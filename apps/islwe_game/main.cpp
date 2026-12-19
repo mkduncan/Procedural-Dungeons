@@ -1373,7 +1373,11 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     frame.hud_vertices = hud.vertices();
     frame.render_shadows = pres.shadows_enabled && st.fps_ctrl.lantern_lit;
     frame.max_flicker_frac = flicker_cap;
-    (void)vk.render_frame(frame);
+    const Status rf_st = vk.render_frame(frame);
+    if (!rf_st.ok() && st.frame_num == 0u) {
+        std::cerr << "[islwe_game] Initial render_frame failed: "
+                  << (rf_st.message ? rf_st.message : "unknown error") << "\n";
+    }
 }
 
 int run_play(const tools::CliArgs& args) {
@@ -1495,6 +1499,56 @@ int run_play(const tools::CliArgs& args) {
         replay_rec.gameplay_hash = w.Omega.rules.gameplay_hash;
     }
 
+    st.prefer_natural_voice = args.has("natural-voice");
+    st.save_file_path = !resolved_world_path.empty() ? resolved_world_path
+                                                     : (tools::default_user_data_dir() / "saves" / "quicksave.islwe");
+
+    // Pre-build audio SFX/ambience banks and initial world chunk plan/spawn BEFORE opening the OS window
+    // so the window never sits white/unresponsive during heavy startup synthesis (Frame 0 renders promptly).
+    PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
+    if (!offscreen) {
+        populate_play_ambience_bank(sfx, w.Omega.world_key);
+    }
+
+    JobSystem sim_jobs(sim_threads);
+    const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
+    const std::size_t init_plan_cap =
+        std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
+    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
+    streamer.set_attached_world(&w);
+    if (recording_replay) {
+        streamer.set_world_command_sink(
+            [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
+    }
+
+    if (loaded_existing_world && loaded_player_state) {
+        restore_player_state_snapshot(init_player_state, w, streamer, st);
+    } else {
+        streamer.sync_chunk_to_world(w, *chunk_res);
+        if (loaded_existing_world) streamer.sync_world_edits_from_dcal(w, true);
+        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+    }
+    if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
+        streamer.sync_chunk_to_world(w, *chunk_res);
+        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+    }
+    streamer.sync_chunk_to_world(w, streamer.origin_chunk());
+    if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
+    if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
+    if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
+    if (args.has("dx") || args.has("dy") || args.has("dz")) {
+        streamer.sync_authoritative_body_from_local(st.lx, st.ly, st.lz, st.fps_ctrl);
+    }
+    st.prev_lx = st.lx;
+    st.prev_ly = st.ly;
+    st.prev_lz = st.lz;
+    if (args.has("yaw-deg")) st.yaw = static_cast<float>(*yaw_res) * (3.14159265f / 180.0f);
+    if (args.has("pitch-deg")) {
+        st.pitch = std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f);
+    }
+    st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
+    if (st.caption_queue.empty()) st.push_caption(st.caption);
+
     // Initialize Platform uniformly with video=false on offscreen paths (AP7-D16)
     platform::Platform plat;
     {
@@ -1504,7 +1558,10 @@ int run_play(const tools::CliArgs& args) {
         wcfg.height = req_h;
         wcfg.video = !offscreen;
         wcfg.resizable = !offscreen;
-        if (!plat.init(wcfg)) return 1;
+        if (!plat.init(wcfg)) {
+            std::cerr << "[islwe_game] Failed to initialize platform/window backend\n";
+            return 1;
+        }
         plat.set_gamepad_button_map(game::make_gamepad_button_map(w.Omega.rules.presentation.bindings));
         if (!offscreen) {
             if (st.user_settings.fullscreen) plat.set_fullscreen(true);
@@ -1523,8 +1580,16 @@ int run_play(const tools::CliArgs& args) {
     ropts.shadow_cubemap_size = w.Omega.rules.presentation.shadow_cubemap_size;
     ropts.window = plat.native_handle();
     if (!no_gpu) {
-        if (!vk.init(ropts).ok()) return 1;
+        const Status vk_st = vk.init(ropts);
+        if (!vk_st.ok()) {
+            std::cerr << "[islwe_game] Vulkan initialization failed: "
+                      << (vk_st.message ? vk_st.message : "unknown error") << "\n";
+            plat.shutdown();
+            return 1;
+        }
+        if (!offscreen) plat.poll_events();
         upload_game_pbr_atlas_13(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
+        if (!offscreen) plat.poll_events();
     }
 
     audio::Mixer mixer;
@@ -1533,9 +1598,7 @@ int run_play(const tools::CliArgs& args) {
     audio_dev.start(&mixer, !offscreen);
     ScopedDeterministicFp fp_post_init;
 
-    PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
     if (!offscreen) {
-        populate_play_ambience_bank(sfx, w.Omega.world_key);
         auto air_bed = media::audio::synthesize_nhpp_ambience(w.Omega.world_key, media::audio::AmbienceFamily::Airflow,
                                                               9500u, 90u);
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f,
@@ -1560,46 +1623,6 @@ int run_play(const tools::CliArgs& args) {
             return 2;
         }
     }
-
-    JobSystem sim_jobs(sim_threads);
-    const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
-    const std::size_t init_plan_cap =
-        std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
-    streamer.set_attached_world(&w);
-    if (recording_replay) {
-        streamer.set_world_command_sink(
-            [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
-    }
-    st.prefer_natural_voice = args.has("natural-voice");
-    st.save_file_path = !resolved_world_path.empty() ? resolved_world_path
-                                                     : (tools::default_user_data_dir() / "saves" / "quicksave.islwe");
-
-    if (loaded_existing_world && loaded_player_state) {
-        restore_player_state_snapshot(init_player_state, w, streamer, st);
-    } else {
-        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
-        if (loaded_existing_world) streamer.sync_world_edits_from_dcal(w, true);
-    }
-    if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
-        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
-    }
-    streamer.sync_chunk_to_world(w, streamer.origin_chunk());
-    if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
-    if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
-    if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
-    if (args.has("dx") || args.has("dy") || args.has("dz")) {
-        streamer.sync_authoritative_body_from_local(st.lx, st.ly, st.lz, st.fps_ctrl);
-    }
-    st.prev_lx = st.lx;
-    st.prev_ly = st.ly;
-    st.prev_lz = st.lz;
-    if (args.has("yaw-deg")) st.yaw = static_cast<float>(*yaw_res) * (3.14159265f / 180.0f);
-    if (args.has("pitch-deg")) {
-        st.pitch = std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f);
-    }
-    st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
-    if (st.caption_queue.empty()) st.push_caption(st.caption);
 
     simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
     std::uint64_t time_us_rem = 0u;
@@ -1905,8 +1928,7 @@ int main(int argc, char** argv) try {
     if (args.has("slice")) return islwe::game::run_slice(args);
     if (args.has("determinism-check")) return islwe::game::run_determinism_check(args, threads);
     if (args.has("inspect-presentation")) return islwe::game::run_inspect_presentation(args);
-    if (args.has("play")) return run_play(args);
-    return islwe::game::run_smoke(threads);
+    return run_play(args);
 } catch (const std::exception& e) {
     std::fprintf(stderr, "fatal: %s\n", e.what());
     return 1;

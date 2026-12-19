@@ -214,7 +214,10 @@ int main(int argc, char** argv) try {
         wcfg.height = req_h;
         wcfg.video = !offscreen;
         wcfg.resizable = !offscreen;
-        if (!plat.init(wcfg)) return 1;
+        if (!plat.init(wcfg)) {
+            std::cerr << "[Procedural Dungeons Showcase] ERROR: platform init failed\n";
+            return 1;
+        }
         if (!offscreen) {
             std::cerr << "[Procedural Dungeons Showcase] platform_backend="
                       << platform::window_backend_name(plat.native_handle().backend) << "\n";
@@ -228,7 +231,13 @@ int main(int argc, char** argv) try {
     ropts.offscreen = offscreen;
     ropts.shadow_cubemap_size = rules.presentation.shadow_cubemap_size;
     ropts.window = plat.native_handle();
-    if (!vk.init(ropts).ok()) return 1;
+    const Status vk_init_res = vk.init(ropts);
+    if (!vk_init_res.ok()) {
+        std::cerr << "[Procedural Dungeons Showcase] ERROR: Vulkan init failed: "
+                  << (vk_init_res.message ? vk_init_res.message : "unknown error") << "\n";
+        plat.shutdown();
+        return 1;
+    }
 
     const WorldKey wk = derive_world_key(seed);
     runtime::InfiniteWorldStreamer streamer(
@@ -459,7 +468,10 @@ int main(int argc, char** argv) try {
                 }
             }
         }
-        if (in.keys_pressed['H'] || (in.mouse_captured && in.lmb_pressed) || in.keys_pressed['R']) {
+        const bool mouse_on_workbench =
+            show_ui && in.mouse_x >= 14.0f && in.mouse_x <= 470.0f && in.mouse_y >= 14.0f && in.mouse_y <= 664.0f;
+        const bool lmb_melee = in.lmb_pressed && (in.mouse_captured || ((active_tab == 0 || !show_ui) && !mouse_on_workbench));
+        if (in.keys_pressed['H'] || lmb_melee || in.keys_pressed['R']) {
             const bool excavate = in.keys_pressed['R'];
             const auto hr = streamer.strike_survey_hammer(lx, ly, lz, look_dx, look_dy, look_dz, excavate, fps_ctrl);
             live_status = hr.report;
@@ -471,6 +483,8 @@ int main(int argc, char** argv) try {
                 if (hr.defeated_enemy)
                     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_stalker_roar, 0.72f, 0.0f,
                                     lp_cut);
+            } else if (hr.pending_windup) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_wood, 0.55f, 0.0f, lp_cut);
             } else if (hr.hit_crystal) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_crystal_chime, 0.85f, 0.0f, lp_cut);
             } else {
@@ -520,6 +534,22 @@ int main(int argc, char** argv) try {
         streamer.step_fps_controller(lx, ly, lz, fps_ctrl, wish_x, wish_z, fly_y,
                                      in.keys[platform::Platform::kKeyShift], in.keys[platform::Platform::kKeySpace],
                                      in.keys['C'], in.keys[platform::Platform::kKeyCtrl], dt_s, pitch, yaw);
+        if (fps_ctrl.has_completed_melee_result) {
+            fps_ctrl.has_completed_melee_result = false;
+            if (!fps_ctrl.completed_melee_report.empty()) {
+                live_status = fps_ctrl.completed_melee_report;
+            }
+            if (fps_ctrl.completed_melee_hit_enemy) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_hard_impact, 0.90f, 0.0f, lp_cut);
+                if (fps_ctrl.completed_melee_defeated_enemy) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_stalker_roar, 0.72f, 0.0f,
+                                    lp_cut);
+                }
+            }
+            fps_ctrl.completed_melee_hit_enemy = false;
+            fps_ctrl.completed_melee_defeated_enemy = false;
+            fps_ctrl.completed_melee_report.clear();
+        }
 
         float proj_imp = 0.0f;
         bool proj_splash = false;
@@ -692,8 +722,10 @@ int main(int argc, char** argv) try {
                               arch_label.data(), fps_ctrl.health_hp);
                 deck.text_line(info);
                 char geo_info[160];
-                std::snprintf(geo_info, sizeof(geo_info), "Regime:%s | WaterTbl:%.1fm | Macro(%lld)",
-                              generation::geology::depth_regime_name(cp->geo.regime),
+                std::string_view regime_sv = generation::geology::depth_regime_name(cp->geo.regime);
+                if (regime_sv.size() > 24u) regime_sv = regime_sv.substr(0u, 24u);
+                std::snprintf(geo_info, sizeof(geo_info), "%.*s | WT:%.1fm | M(%lld)",
+                              static_cast<int>(regime_sv.size()), regime_sv.data(),
                               static_cast<double>(cp->hydro.water_surface_y_mm) * 0.001,
                               static_cast<long long>(streamer.macro_shift().x));
                 deck.text_line(geo_info, 0.72f, 0.88f, 0.96f);
@@ -706,18 +738,27 @@ int main(int argc, char** argv) try {
                 // Live HydroChamberNode + evaluate_safety_lamp simulator (AP8-A3)
                 world::HydroChamberNode sim_ch =
                     generation::hydrology::make_hydro_chamber(wk, cp->coord, 0, 6000, 6000, 0, false, cp->geo);
-                sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::O2)] = 200'000LL;
+                sim_ch.gas_umol[2].fill(0LL);
+                sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::O2)] = 209'000LL;
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::N2)] = 780'000LL;
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] =
                     static_cast<std::int64_t>(std::llround(eff_ch4_halo * 120'000.0));
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CO2)] = 4'000LL;
                 const auto sim_lamp = simulation::evaluate_safety_lamp(sim_ch, 2u);
+                const char* lamp_badge = "[SAFE]";
+                if (sim_lamp.flame_extinguished || sim_lamp.flame_dim_red) {
+                    lamp_badge = "[LOW-O2!]";
+                } else if (sim_lamp.explosive_envelope) {
+                    lamp_badge = "[LEL!]";
+                } else if (sim_lamp.methane_halo_q16 > 0) {
+                    lamp_badge = "[HALO]";
+                }
+                const bool lamp_warn = sim_lamp.explosive_envelope || sim_lamp.flame_extinguished || sim_lamp.flame_dim_red;
                 char lsim[128];
                 std::snprintf(lsim, sizeof(lsim), "Davy Sim: CH4=%d.%d%% O2=%d.%d%% %s", sim_lamp.ch4_permille / 10,
                               sim_lamp.ch4_permille % 10, sim_lamp.o2_permille / 10, sim_lamp.o2_permille % 10,
-                              sim_lamp.explosive_envelope ? "[LEL!]" : "[SAFE]");
-                deck.text_line(lsim, sim_lamp.explosive_envelope ? 1.0f : 0.88f,
-                               sim_lamp.explosive_envelope ? 0.38f : 0.90f, 0.52f);
+                              lamp_badge);
+                deck.text_line(lsim, lamp_warn ? 1.0f : 0.88f, lamp_warn ? 0.38f : 0.90f, 0.52f);
 
                 deck.slider_int("SLICE dCY", slice_dy, -2, 2, 230.0f);
                 deck.combo_cycle("SHADE", shade_mode, {"Lit GGX PBR", "Normals", "Albedo", "Depth", "LOD Tiers"});
@@ -1009,9 +1050,14 @@ int main(int argc, char** argv) try {
 
             const std::string prompt = streamer.peek_interaction_prompt(lx, ly, lz, look_dx, look_dy, look_dz);
             if (!prompt.empty()) {
-                hud.add_rect(cx_scr - 210.0f, cy_scr + 22.0f, 420.0f, 28.0f, 0.04f, 0.08f, 0.12f, 0.86f);
-                hud.add_rect_outline(cx_scr - 210.0f, cy_scr + 22.0f, 420.0f, 28.0f, 1.5f, 0.95f, 0.78f, 0.32f, 0.92f);
-                hud.add_text(cx_scr - 198.0f, cy_scr + 28.0f, 1.15f, prompt, 0.98f, 0.92f, 0.65f, 1.0f);
+                float text_px = 0.0f;
+                for (char ch : prompt) text_px += (ch == ' ' ? 6.0f : 8.0f) * 1.15f;
+                const float max_pr_w = std::max(220.0f, static_cast<float>(ropts.width) - 32.0f);
+                const float pr_w = std::clamp(text_px + 24.0f, 220.0f, max_pr_w);
+                const float pr_x = cx_scr - pr_w * 0.5f;
+                hud.add_rect(pr_x, cy_scr + 22.0f, pr_w, 28.0f, 0.04f, 0.08f, 0.12f, 0.86f);
+                hud.add_rect_outline(pr_x, cy_scr + 22.0f, pr_w, 28.0f, 1.5f, 0.95f, 0.78f, 0.32f, 0.92f);
+                hud.add_text(pr_x + 12.0f, cy_scr + 28.0f, 1.15f, prompt, 0.98f, 0.92f, 0.65f, 1.0f);
             }
             const float hp_frac = std::clamp(fps_ctrl.health_hp / std::max(1.0f, fps_ctrl.max_health_hp), 0.0f, 1.0f);
             const float hbx = static_cast<float>(ropts.width) - 340.0f;

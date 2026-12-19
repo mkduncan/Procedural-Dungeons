@@ -98,6 +98,7 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.pending_melee_strike = false;
     ctrl.pending_strike_hit_delivered = false;
     ctrl.queued_melee_swing = false;
+    ctrl.pending_strike_had_target = false;
     ctrl.has_completed_melee_result = false;
     ctrl.completed_melee_hit_enemy = false;
     ctrl.completed_melee_defeated_enemy = false;
@@ -213,11 +214,11 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.hammer_swing_phase = 1.0f;
         ctrl.pending_melee_strike = true;
         ctrl.pending_strike_hit_delivered = false;
+        ctrl.pending_strike_had_target = false;
         physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, true);
     }
     if (ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc && ctrl.pending_melee_strike &&
         !ctrl.pending_strike_hit_delivered) {
-        ctrl.pending_melee_strike = false;
         float sdx = ctrl.pending_strike_dx;
         float sdy = ctrl.pending_strike_dy;
         float sdz = ctrl.pending_strike_dz;
@@ -226,9 +227,11 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             sdy = det_sin_f(look_pitch_rad);
             sdz = -det_cos_f(look_yaw_rad) * det_cos_f(look_pitch_rad);
         }
-        const auto hr = strike_survey_hammer(lx_m, ly_m, lz_m, sdx, sdy, sdz, false, ctrl);
-        ctrl.pending_strike_hit_delivered = true;
-        if (hr.hit_enemy || hr.hit_prop || !hr.report.empty()) {
+        const auto hr = strike_survey_hammer(lx_m, ly_m, lz_m, sdx, sdy, sdz, false, ctrl, true);
+        if (hr.hit_enemy || hr.hit_prop) {
+            ctrl.pending_strike_hit_delivered = true;
+            ctrl.pending_melee_strike = false;
+            ctrl.pending_strike_had_target = false;
             ctrl.has_completed_melee_result = true;
             ctrl.completed_melee_hit_enemy = hr.hit_enemy;
             ctrl.completed_melee_defeated_enemy = hr.defeated_enemy;
@@ -236,8 +239,15 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         }
     } else if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Idle ||
                ctrl.hammer_combat_state.phase == physics::CombatPhase::Recovery) {
+        if (ctrl.pending_strike_had_target && !ctrl.pending_strike_hit_delivered) {
+            ctrl.has_completed_melee_result = true;
+            ctrl.completed_melee_hit_enemy = false;
+            ctrl.completed_melee_defeated_enemy = false;
+            ctrl.completed_melee_report = "[COMBAT] Survey Hammer swing missed.";
+        }
         ctrl.pending_melee_strike = false;
         ctrl.pending_strike_hit_delivered = false;
+        ctrl.pending_strike_had_target = false;
     }
     if (ctrl.hammer_swing_phase > 0.0f) {
         ctrl.hammer_swing_phase = std::max(0.0f, ctrl.hammer_swing_phase - dt * 2.6f);
