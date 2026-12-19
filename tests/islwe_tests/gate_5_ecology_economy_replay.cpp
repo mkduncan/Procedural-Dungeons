@@ -1501,6 +1501,26 @@ void gate_5_ecology_economy_epistemic_realization() {
                     simulation::step_world_tick(prop_w, kEnvStepTicks20Hz, nullptr);
                     CHECK(prop_w.Rho.last_tick_accepted_proposals == 1u &&
                           prop_w.Rho.last_tick_rejected_proposals == 1u);
+
+                    // Non-authoritative TickStageTimings must record all 9 stages without altering hashes
+                    static std::uint64_t g_fake_clock_us = 0u;
+                    g_fake_clock_us = 1000u;
+                    world::World tw_a = world::World::create(p4_seed, p4_rules);
+                    simulation::run_world_genesis(tw_a, 100u);
+                    world::World tw_b = tw_a;
+                    simulation::TickStageTimings timings{};
+                    timings.now_us = []() noexcept -> std::uint64_t {
+                        g_fake_clock_us += 10u;
+                        return g_fake_clock_us;
+                    };
+                    simulation::step_world_tick(tw_a, kEnvStepTicks20Hz, nullptr, nullptr);
+                    simulation::step_world_tick(tw_b, kEnvStepTicks20Hz, nullptr, &timings);
+                    CHECK(tw_a.compute_authoritative_hash() == tw_b.compute_authoritative_hash());
+                    bool all_stages_10 = true;
+                    for (std::size_t si = 0u; si < 9u; ++si) {
+                        if (timings.stage_us[si] != 10u) all_stages_10 = false;
+                    }
+                    CHECK(all_stages_10);
                 }
             }
 

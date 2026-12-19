@@ -128,10 +128,21 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 void transition_region_tier(world::World& w, ChunkCoord3D region, world::RealizationTier target_tier);
 [[nodiscard]] bool verify_single_custodian_artifacts(const world::World& w) noexcept;
 
+// Optional non-authoritative per-stage wall-clock timing probe for step_world_tick.
+// When now_us is non-null, accumulates elapsed microseconds for each of the 9 §4.2 stages plus the
+// periodic ISLWE_BUILD_DETERMINISM double-hash check without altering authoritative simulation state.
+struct TickStageTimings {
+    std::uint64_t (*now_us)() noexcept {nullptr};
+    std::array<std::uint64_t, 9> stage_us{};
+    std::uint64_t determinism_hash_us{0};
+    std::uint64_t determinism_hash_calls{0};
+};
+
 // Master fixed-step authoritative simulation tick (20 Hz = 6,000 ticks at 120 kHz, §3.1)
 // When jobs != nullptr and jobs->worker_count() > 1, executes data-parallel simulation phases
 // deterministically (bit-identical to jobs == nullptr single-threaded execution).
-void step_world_tick(world::World& w, std::int64_t dt_ticks = kEnvStepTicks20Hz, JobSystem* jobs = nullptr);
+void step_world_tick(world::World& w, std::int64_t dt_ticks = kEnvStepTicks20Hz, JobSystem* jobs = nullptr,
+                     TickStageTimings* stage_timings = nullptr);
 
 // Clock Drivers (§11.4.1, 120 kHz)
 enum class ClockDriverKind : std::uint8_t {

@@ -1882,7 +1882,14 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
     return true;
 }
 
-void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
+void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, TickStageTimings* stage_timings) {
+    const auto now_fn = (stage_timings != nullptr) ? stage_timings->now_us : nullptr;
+    auto stamp = [now_fn]() noexcept -> std::uint64_t { return (now_fn != nullptr) ? now_fn() : 0u; };
+    auto record_stage = [stage_timings, now_fn](std::size_t idx, std::uint64_t t_start, std::uint64_t t_end) noexcept {
+        if (now_fn != nullptr && t_end >= t_start) {
+            stage_timings->stage_us[idx] += (t_end - t_start);
+        }
+    };
     ScopedDeterministicFp fp_guard;
 #if defined(ISLWE_BUILD_DETERMINISM)
     if (!is_deterministic_fp_env_active()) {
@@ -1900,6 +1907,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
     }
 
     // Stage 1: Intake quantized due ScheduledEvents from Channel T (§4.2)
+    std::uint64_t st_t0 = stamp();
     if (dt_ticks > 0LL) {
         const auto due_events = w.T.pop_due(next_now);
         for (const auto& ev : due_events) {
@@ -1913,15 +1921,23 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
             }
         }
     }
+    std::uint64_t st_t1 = stamp();
+    record_stage(0u, st_t0, st_t1);
 
     // Stage 2: Sync EntityChannel SoA tables (Jolt R4 step attaches in Phase 5/7)
     for (std::size_t i = 0u; i < w.E.entities.size(); ++i) {
         w.E.sync_soa_at(i);
     }
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(1u, st_t0, st_t1);
 
     // Stage 3: Hoek-Brown / Voussoir structural evaluation BEFORE Hcal (§4.2)
     std::vector<world::StateProposal> tick_proposals;
     (void)structure::step_rock_mechanics(w, jobs, step_i32, &tick_proposals);
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(2u, st_t0, st_t1);
 
     // Stage 4: Portal / sluice / breach conductance update -> Hcal
     for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
@@ -1933,23 +1949,35 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
             }
         }
     }
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(3u, st_t0, st_t1);
 
     // Stage 5: Coupled HydroGraph + FlashFloodGrid (F0-F2 authoritative hydrology) -> Hcal + FluxReceipts
     std::vector<tx::FluxReceipt> tick_flux;
     step_hydrology(w, step_i32, &tick_flux);
     step_flash_flood_grids(w, step_i32, jobs, &tick_flux);
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(4u, st_t0, st_t1);
 
     // Stage 6: Coupled AMD / 3-zone & SpatialGasGrid buoyancy / fire-deflagration -> Hcal / Rho / Theta
     step_acid_mine_drainage(w, step_i32, jobs);
     step_three_zone_gases_and_wind(w, step_i32, jobs);
     step_spatial_gas_grids(w, step_i32, jobs);
     (void)step_fire_and_deflagration(w, step_i32);
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(5u, st_t0, st_t1);
 
     // Stage 7: Ecology (Lambda), Economy (Xi) -> FluxReceipts, Epistemic Rumors (Kappa), Expeditions (Sigma)
     step_ecology(w, step_i32, jobs, &tick_flux);
     step_economy(w, step_i32, &tick_flux);
     step_epistemic_rumors(w, dt_ticks);
     (void)step_expeditions_and_rescues_at(w, next_now);
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(6u, st_t0, st_t1);
 
     // Stage 8: Cross-subsystem proposal barrier + UPGX/FluxReceipt zero-sum gate -> Atomic Epoch Publish (§4.2)
     w.Rho.last_tick_accepted_proposals = 0u;
@@ -1990,13 +2018,25 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
         ++w.Omega.snapshot.geom_rev;
         ++w.N.version;
     }
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(7u, st_t0, st_t1);
 
     // Stage 9: Derived fidelity & cache refresh
     refresh_fidelity_channel(w);
+    st_t0 = st_t1;
+    st_t1 = stamp();
+    record_stage(8u, st_t0, st_t1);
 #if defined(ISLWE_BUILD_DETERMINISM)
     if ((w.Omega.now.ticks % (kEnvStepTicks20Hz * 20LL)) == 0LL) {
+        const std::uint64_t th0 = stamp();
         const auto h1 = w.compute_authoritative_hash();
         const auto h2 = w.compute_authoritative_hash();
+        const std::uint64_t th1 = stamp();
+        if (now_fn != nullptr) {
+            if (th1 >= th0) stage_timings->determinism_hash_us += (th1 - th0);
+            ++stage_timings->determinism_hash_calls;
+        }
         if (h1 != h2) {
             std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: unstable authoritative hash in step_world_tick\n");
             std::abort();
