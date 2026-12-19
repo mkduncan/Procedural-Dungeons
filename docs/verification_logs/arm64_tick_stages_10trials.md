@@ -1,6 +1,6 @@
 # ARM64 Per-Stage Tick Timing Spread (`ARM64-10`, 10 Trials)
 
-- **Workflow:** `.github/workflows/probe-arm64-tick-stages.yml` (temporary; `workflow_dispatch` on `main`, deleted in PR #78)
+- **Workflow:** `.github/workflows/probe-arm64-tick-stages.yml` (temporary; `workflow_dispatch` on `main`, deleted in PR #78, temporarily restored in PR #86 for the post-fix 30-trial verification below, and deleted again in PR #88)
 - **Run:** [`50435462633`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50435462633) (`11/11` jobs completed `success`, 2026-12-19, commit `e0b3b8d`)
 - **Runner:** `ubuntu-24.04-arm` (4 vCPU ARM64, `LP_NUM_THREADS=2`, single GCC 14 `determinism` binary built once in `build-arm64`)
 - **Configurations per trial (`--verify-budgets --runs 3 --frames 20`):**
@@ -10,7 +10,10 @@
 
 ## Summary & Root Cause
 
-All variance comes from the **exact three stages** that invoke `JobSystem::parallel_for_deterministic` (`s3_rock_mech`, `s6_gas_fire`, `s7_eco_econ`). Every other stage (`s1_events`, `s2_entity_soa`, `s4_conduits`, `s5_hydrology`, `s8_barrier`, `s9_fidelity`) and `det_hash` is flat across all 30 runs (within 3 us of `T1_RENDER`).
+*(Corrected `2026-12-19`: the earlier wording claiming "All variance comes from the exact three stages" and that every other stage was "flat across all 30 runs (within 3 us of `T1_RENDER`)" was inaccurate.)* In the pre-fix `e0b3b8d` 10-trial data (`50435462633`), the **dominant** variance came from the three stages that invoke `JobSystem::parallel_for_deterministic` (`s6_gas_fire`, `s3_rock_mech`, `s7_eco_econ`), while several other stages also varied:
+
+- **Dominant variance (parallel micro-dispatch stages):** `s6_gas_fire` (`CI_EXACT` `145–1,259 us`, spread `1,114 us`; `NO_RENDER` `863–2,138 us`, spread `1,275 us`; `T1_RENDER` `64–77 us`, spread `13 us`), `s3_rock_mech` (`CI_EXACT` `269–610 us`, spread `341 us`; `NO_RENDER` `389–1,588 us`, spread `1,199 us`; `T1_RENDER` `2–3 us`, spread `1 us`), and `s7_eco_econ` (`CI_EXACT` `24–396 us`, spread `372 us`; `NO_RENDER` `278–737 us`, spread `459 us`; `T1_RENDER` `14–20 us`, spread `6 us`).
+- **Additional stages that varied:** `s5_hydrology` (`CI_EXACT` `19–40 us`, spread `21 us`, single-tick max `32–84 us`; `NO_RENDER` `16–38 us`, spread `22 us`, max `24–84 us`; `T1_RENDER` `19–35 us`, spread `16 us`, max `24–61 us`), `s8_barrier` (`CI_EXACT` `16–22 us`, spread `6 us`, max `22–53 us`; `NO_RENDER` `16–21 us`, spread `5 us`, max `22–46 us`; `T1_RENDER` `16–20 us`, spread `4 us`, max `21–61 us`), `det_hash` (`CI_EXACT` `17–21 us`, spread `4 us`, max `349–438 us`; `NO_RENDER` `17–21 us`, spread `4 us`, max `347–435 us`; `T1_RENDER` `17–21 us`, spread `4 us`, max `347–440 us`), `s9_fidelity` (`CI_EXACT` `0–2 us`, spread `2 us`, max `2–10 us`; `NO_RENDER` `0–1 us`, spread `1 us`, max `2–3 us`; `T1_RENDER` `0–1 us`, spread `1 us`, max `2–25 us`), plus single-tick max jitter on `s1_events` (`NO_RENDER`/`T1_RENDER` max `1–2 us`) and `s2_entity_soa` (`NO_RENDER` max `1–10 us`). Only `s4_conduits` remained `0–0 us` avg and `1–1 us` max across all 30 pre-fix runs.
 
 - **`T1_RENDER` (1T, 10/10 `ok=true`):** `sim_tick_avg_us` `136–183 us` (median `175.0 us`, spread `47 us`, max single tick `622 us`). True compute cost: `s3_rock_mech` `2–3 us`, `s6_gas_fire` `64–77 us`, `s7_eco_econ` `14–20 us`.
 - **`CI_EXACT` (4T + Lavapipe, 10/10 `ok=true`, though 5/10 trials had `run 0 > 4,000 us` up to `5,340 us`):** `sim_tick_avg_us` `349–1,673 us` (median `995.0 us`, spread `1,324 us`, max single tick `11,948 us`). `s3_rock_mech` jumps to `269–610 us` (`max 5,016 us`), `s6_gas_fire` to `145–1,259 us` (`max 8,013 us`, spread `1,114 us`), `s7_eco_econ` to `24–396 us` (`max 3,949 us`).
@@ -101,3 +104,73 @@ All variance comes from the **exact three stages** that invoke `JobSystem::paral
 | 8 | `true` | 175 | 599 | `[171, 175, 182]` | 3 | 76 | 19 |
 | 9 | `true` | 174 | 622 | `[173, 174, 181]` | 3 | 76 | 18 |
 | 10 | `true` | 176 | 593 | `[176, 173, 179]` | 3 | 75 | 18 |
+
+---
+
+## Intermediate Pre-PR #87 Dispatches (`main` commit `b4e3cd7`, 2026-12-19)
+
+After PR #78 (`JobSystem` `kClosed` gate + `>= 64` micro-dispatch thresholds) and PR #86 (`JobSystem::parallel_dispatches()` telemetry + Gate 5 `5.15`), two sequential 10-trial runs were dispatched on `b4e3cd7`:
+
+- **`ARM64-30-R1a`** ([`50495560618`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50495560618)): `11/11` jobs completed `success`. `CI_EXACT` `10/10 ok` (`sim_tick_avg_us = 144–187 us`, med `164.0 us`, spread `43 us`, `cb_p99 = 66–165 us`); `T1_RENDER` `10/10 ok` (`140–182 us`, spread `42 us`, `cb_p99 = 68–104 us`); `NO_RENDER` `9/10 ok` (`trial_2_NO_RENDER.json` `ok=false`, `commit_barrier_p99_us = 2,475 > 2,000`, `sim_tick_avg_us = 323 us`).
+- **`ARM64-30-R2a`** ([`50499745897`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50499745897)): `10/11` jobs completed `success`. `CI_EXACT` `9/10 ok` (`sim_tick_avg_us = 131–181 us`, med `165.5 us`, spread `50 us`, `trial_7_CI_EXACT.json` `ok=false`, `commit_barrier_p99_us = 3,061 > 2,000`, `sim_det_hash_max_us = 3,423 us`); `NO_RENDER` `10/10 ok` (`133–172 us`, `cb_p99 = 50–1,096 us`); `T1_RENDER` `10/10 ok` (`136–175 us`, `cb_p99 = 63–133 us`).
+- **Stop & root-cause fix (PR #87, merged as `3ca653b`):** Stopped before dispatching a 3rd run. Investigation showed `InfiniteWorldStreamer` held coarse `cache_mtx_` across `std::make_shared<ChunkPlan>(*it->second)` deep copies, `certified_volumes_` writes, and `ready_queue_`/`ready_plan_queue_`/`ready_hero_lod_mesh_` pushes while its 4 background meshing workers ran at the same OS priority as the main simulation/commit thread on 4-vCPU runners. PR #87 added `JobSystem(..., low_priority_workers = true)` (Linux `nice +10`, Windows `THREAD_PRIORITY_BELOW_NORMAL`), made published `ChunkPlan`s immutable via external `plan_access_seqs_`, and split `ready_mtx_` and `cert_mtx_` (never nested with `cache_mtx_`).
+
+---
+
+## Post-Fix 30-Trial Verification (`ARM64-30-R1`..`R3`, `main` commit `3ca653b`, 2026-12-19)
+
+- **Runs (3 sequential `workflow_dispatch` runs on `main`, `33/33` jobs `success`, `90/90` probes `ok=true`):**
+  - **`ARM64-30-R1`:** [`50505113404`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50505113404) (`11/11`, `30/30 ok`)
+  - **`ARM64-30-R2`:** [`50509041387`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50509041387) (`11/11`, `30/30 ok`)
+  - **`ARM64-30-R3`:** [`50511003951`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50511003951) (`11/11`, `30/30 ok`)
+- **Stages that varied across the 30 post-fix trials:** In `CI_EXACT` (`30/30`), average variance appeared in `s5_hydrology` (`15–31`, spread `16`), `s6_gas_fire` (`62–79`, spread `17`), `s7_eco_econ` (`11–25`, spread `14`), `s8_barrier` (`15–22`, spread `7`), `det_hash` (`17–21`, spread `4`), `s3_rock_mech` (`0–2`, spread `2`), and `s9_fidelity` (`0–2`, spread `2`), with single-tick max jitter also on `s1_events` (`1–7`) and `s4_conduits` (`1–22`). In `NO_RENDER` (`30/30`), one outlier tick raised `s6_gas_fire` (`max 2,094`, avg `60–112`) and `s8_barrier` (`max 3,023`, avg `15–69`), while `cb_p99` stayed `30–85 us` (`cb_max = 173 us`). In `T1_RENDER` (`30/30`), `sim_tick_avg_us` stayed `126–182 us` (spread `56 us`) and `cb_p99` stayed `56–217 us`.
+- **Temporary probe cleanup:** Both `.github/workflows/probe-arm64-tick-stages.yml` and `.github/workflows/probe-item4-reverts.yml` are deleted in PR #88.
+- **Revert proof log:** See [`item4_jobsystem_and_thresholds_reverts.txt`](item4_jobsystem_and_thresholds_reverts.txt) (`MUT-11` `5/5` killed + `MUT-12b` `6/6` killed).
+
+### Post-Fix `CI_EXACT` (`ok = 30/30`, `sim_tick_avg_us` min `118` / med `161.5` / max `178` us, spread `60` us, `cb_p99` `59–1064` us, `cb_max` `1064` us, `sim_tick_max` `471–675` us)
+
+| Stage | Avg Min (us) | Avg Median (us) | Avg Max (us) | Avg Spread (us) | Single-Tick Max Range (us) |
+|---|---:|---:|---:|---:|---:|
+| `s1_events` | 0 | 0.0 | 0 | 0 | 1–7 |
+| `s2_entity_soa` | 0 | 0.0 | 0 | 0 | 1–1 |
+| `s3_rock_mech` | 0 | 1.0 | 2 | 2 | 2–25 |
+| `s4_conduits` | 0 | 0.0 | 0 | 0 | 1–22 |
+| `s5_hydrology` | 15 | 27.0 | 31 | 16 | 24–69 |
+| `s6_gas_fire` | 62 | 76.0 | 79 | 17 | 69–114 |
+| `s7_eco_econ` | 11 | 17.0 | 25 | 14 | 19–64 |
+| `s8_barrier` | 15 | 19.0 | 22 | 7 | 21–86 |
+| `s9_fidelity` | 0 | 1.0 | 2 | 2 | 1–46 |
+| `det_hash` | 17 | 20.0 | 21 | 4 | 346–453 |
+
+| Run-Trial | `ok` | `sim_tick_avg_us` | `sim_tick_max_us` | `cb_p99` | `cb_max` | Per-Run Avgs (us) | `s5` | `s6` | `s7` | `s8` | `det_hash` |
+|---|:---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| R1-T1 | `true` | 171 | 597 | 78 | 146 | `[168, 171, 180]` | 30 | 77 | 17 | 20 | 21 |
+| R1-T2 | `true` | 162 | 576 | 1064 | 1064 | `[160, 162, 178]` | 23 | 77 | 17 | 22 | 20 |
+| R1-T3 | `true` | 136 | 472 | 68 | 110 | `[136, 134, 141]` | 17 | 65 | 14 | 18 | 17 |
+| R1-T4 | `true` | 125 | 475 | 59 | 96 | `[122, 125, 140]` | 16 | 62 | 13 | 15 | 17 |
+| R1-T5 | `true` | 161 | 599 | 74 | 154 | `[159, 161, 182]` | 28 | 77 | 16 | 19 | 21 |
+| R1-T6 | `true` | 128 | 474 | 98 | 98 | `[128, 123, 142]` | 17 | 62 | 13 | 16 | 17 |
+| R1-T7 | `true` | 171 | 594 | 71 | 149 | `[171, 171, 185]` | 29 | 78 | 19 | 20 | 21 |
+| R1-T8 | `true` | 176 | 612 | 76 | 154 | `[176, 175, 195]` | 28 | 79 | 25 | 21 | 21 |
+| R1-T9 | `true` | 172 | 618 | 70 | 143 | `[172, 170, 180]` | 30 | 77 | 17 | 20 | 21 |
+| R1-T10 | `true` | 168 | 580 | 72 | 147 | `[168, 158, 183]` | 27 | 76 | 18 | 19 | 20 |
+| R2-T1 | `true` | 123 | 479 | 63 | 94 | `[120, 123, 142]` | 17 | 62 | 12 | 16 | 17 |
+| R2-T2 | `true` | 128 | 471 | 59 | 93 | `[128, 125, 140]` | 15 | 63 | 14 | 17 | 17 |
+| R2-T3 | `true` | 178 | 602 | 78 | 143 | `[172, 178, 185]` | 31 | 77 | 20 | 21 | 21 |
+| R2-T4 | `true` | 176 | 627 | 110 | 153 | `[175, 176, 185]` | 29 | 79 | 20 | 20 | 20 |
+| R2-T5 | `true` | 156 | 595 | 111 | 141 | `[153, 156, 178]` | 24 | 75 | 18 | 19 | 20 |
+| R2-T6 | `true` | 153 | 675 | 78 | 136 | `[153, 152, 186]` | 22 | 75 | 20 | 20 | 20 |
+| R2-T7 | `true` | 162 | 598 | 72 | 157 | `[162, 157, 181]` | 28 | 76 | 16 | 20 | 21 |
+| R2-T8 | `true` | 174 | 603 | 79 | 164 | `[172, 174, 187]` | 31 | 78 | 19 | 20 | 21 |
+| R2-T9 | `true` | 118 | 478 | 60 | 92 | `[117, 118, 141]` | 15 | 62 | 11 | 15 | 17 |
+| R2-T10 | `true` | 135 | 481 | 64 | 98 | `[134, 135, 142]` | 16 | 65 | 17 | 17 | 17 |
+| R3-T1 | `true` | 165 | 594 | 69 | 143 | `[162, 165, 183]` | 29 | 76 | 16 | 20 | 21 |
+| R3-T2 | `true` | 165 | 580 | 66 | 172 | `[165, 165, 184]` | 29 | 77 | 17 | 19 | 20 |
+| R3-T3 | `true` | 165 | 591 | 77 | 141 | `[165, 162, 181]` | 28 | 77 | 17 | 19 | 20 |
+| R3-T4 | `true` | 129 | 480 | 79 | 99 | `[129, 127, 142]` | 16 | 63 | 15 | 16 | 17 |
+| R3-T5 | `true` | 153 | 584 | 91 | 134 | `[153, 147, 182]` | 23 | 75 | 18 | 18 | 20 |
+| R3-T6 | `true` | 124 | 474 | 111 | 111 | `[123, 124, 139]` | 16 | 62 | 12 | 16 | 17 |
+| R3-T7 | `true` | 121 | 478 | 59 | 91 | `[121, 120, 139]` | 16 | 62 | 12 | 16 | 17 |
+| R3-T8 | `true` | 173 | 593 | 82 | 157 | `[170, 173, 184]` | 29 | 78 | 18 | 21 | 21 |
+| R3-T9 | `true` | 169 | 593 | 71 | 147 | `[166, 169, 182]` | 29 | 77 | 17 | 20 | 20 |
+| R3-T10 | `true` | 158 | 591 | 70 | 153 | `[158, 158, 179]` | 27 | 75 | 16 | 19 | 21 |
