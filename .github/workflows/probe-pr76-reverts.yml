@@ -1,17 +1,17 @@
-name: "Probe PR #75 Parts 6 & 10 Reverts (Temporary)"
+name: "Probe PR #76 Part 7 Reverts (Temporary)"
 
 on:
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: probe-pr75-reverts-${{ github.ref }}
+  group: probe-pr76-reverts-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 jobs:
-  revert-parts6-10-fixes:
-    name: "Targeted Revert Proof (PR #75 Parts 6 & 10)"
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/3.2.1-parts6-10-audit'
+  revert-part7-fixes:
+    name: "Targeted Revert Proof (PR #76 Part 7)"
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/3.2.1-part7-meshing-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -25,39 +25,53 @@ jobs:
 
       - name: Configure and build baseline headless islwe_tests
         run: |
-          cmake -B build/mut-pr75 -G Ninja \
+          cmake -B build/mut-pr76 -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_ENABLE_GPU_TESTS=OFF
-          cmake --build build/mut-pr75 --target islwe_tests
-          ./build/mut-pr75/tests/islwe_tests/islwe_tests --gate 4
+          cmake --build build/mut-pr76 --target islwe_tests
+          ./build/mut-pr76/tests/islwe_tests/islwe_tests --gate 3
 
-      - name: "Assert gate fails when each PR #75 defect fix is reverted"
+      - name: "Assert gate fails when each PR #76 defect fix is reverted"
         run: |
           python3 - <<'PY'
           import os, pathlib, shlex, subprocess, sys
 
           MUTATIONS = [
               (
-                  'pr75-icecave-drip-gate',
-                  'libs/L4_generation/src/speleogenesis.cpp',
-                  '--gate 4',
-                  'sp.emits_drips = ((w[3] & 1u) == 0u) && !ice_mode;',
-                  'sp.emits_drips = ((w[3] & 1u) == 0u);',
+                  'pr76-herolod-tag-3-fn',
+                  'libs/L2_geometry/src/surface_nets.cpp',
+                  '--gate 3',
+                  'return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 3u, field_fn, mat_fn, false,',
+                  'return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 0u, field_fn, mat_fn, false,',
               ),
               (
-                  'pr75-pressure-trap-null-ctrl',
-                  'libs/L8_runtime/src/infinite_world_interactions.cpp',
-                  '--gate 4',
-                  'if (ctrl == nullptr || ctrl->piton_count == 0u) {',
-                  'if (ctrl != nullptr && ctrl->piton_count == 0u) {',
+                  'pr76-stream-director-bfs-depth-6',
+                  'libs/L3_world/src/stream_director.cpp',
+                  '--gate 3',
+                  'if (depth >= 6) continue;',
+                  'if (depth >= 4) continue;',
+              ),
+              (
+                  'pr76-gamma-g-unconditional-hit',
+                  'libs/L8_runtime/src/infinite_world_meshing.cpp',
+                  '--gate 3',
+                  '        if (net_ptr && gg_ptr) {\n            const std::int64_t rcx = floor_mod(c.x, kChunksPerRegion);',
+                  '        if (net_ptr && gg_ptr) {\n            prefetch_gamma_g_hits_.fetch_add(1u, std::memory_order_relaxed);\n            const std::int64_t rcx = floor_mod(c.x, kChunksPerRegion);',
+              ),
+              (
+                  'pr76-gamma-g-no-traversal',
+                  'libs/L8_runtime/src/infinite_world_meshing.cpp',
+                  '--gate 3',
+                  '                    if (overlaps) {\n                        gamma_g_hit = true;',
+                  '                    if (false && overlaps) {\n                        gamma_g_hit = true;',
               ),
           ]
 
           summary = [
-              "### PR #75 Targeted Revert Proof (Parts 6 & 10)",
+              "### PR #76 Targeted Revert Proof (Part 7)",
               "",
               "| Revert | File | Gate | Exit Code | First Failing Line |",
               "|---|---|---|---:|---|",
@@ -69,9 +83,9 @@ jobs:
               assert orig.count(old) == 1, f"{name}: expected 1 match in {rel}, got {orig.count(old)}"
               try:
                   p.write_text(orig.replace(old, new, 1), encoding="utf-8")
-                  subprocess.check_call(["cmake", "--build", "build/mut-pr75", "--target", "islwe_tests"])
+                  subprocess.check_call(["cmake", "--build", "build/mut-pr76", "--target", "islwe_tests"])
                   res = subprocess.run(
-                      ["./build/mut-pr75/tests/islwe_tests/islwe_tests"] + shlex.split(gate_arg),
+                      ["./build/mut-pr76/tests/islwe_tests/islwe_tests"] + shlex.split(gate_arg),
                       capture_output=True, text=True, check=False,
                   )
                   out = (res.stderr + "\n" + res.stdout).splitlines()

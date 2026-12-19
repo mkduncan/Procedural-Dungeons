@@ -1,0 +1,12 @@
+# CI-of-Record Targeted Revert Proof (`MUT-07`: PR #75 Parts 6 & 10)
+
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50419363604 (`ubuntu-24.04`, GCC 14 Release headless, commit `64fa504`, PR #75 head, 2026-12-19, attempt 1)
+- Workflow: `.github/workflows/probe-pr75-reverts.yml` (temporary; deleted in PR #76)
+- Baseline: Gate 4 `116,984/917`
+
+```text
+ISLWE Verification Suite: 116984/116984 assertions passed across 917 distinct check sites (0 failures)
+[pr75-icecave-drip-gate] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5257: ice_dripping == 0 (6.3-R3: frozen IceCave glacial icicles must not emit liquid water drips (dripping=4/5))
+[pr75-pressure-trap-null-ctrl] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6358: !r_null.item_collected && !is_trap_toggled() (10.2-R3: PressureTrap wedging must fail closed when ctrl == nullptr (no piton inventory))
+OK: all 2/2 targeted reverts killed.
+```

@@ -981,7 +981,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                         norm3(nrm * 0.80f + t2 * 0.60f),
                         norm3(nrm * 0.80f - t2 * 0.60f),
                     };
-                    const int n_rays = (lod_tag == 0u) ? 4 : ((lod_tag == 1u) ? 2 : 1);
+                    const int n_rays = (lod_tag == 0u || lod_tag == 3u) ? 4 : ((lod_tag == 1u) ? 2 : 1);
                     const float step_g = 0.88f;
                     const float step_m = step_g * delta_m;
                     float ao_accum = 0.0f;
@@ -1403,14 +1403,14 @@ SurfaceNetMesh extract_hero_lod_surface(ChunkCoord3D chunk, Vec3Mm region_origin
                                         void* mat_ctx, SurfaceBoxScopeRawFn scope_fn, SurfaceBoxCertRawFn cert_fn,
                                         SurfaceExtractionStats* stats_out, SurfaceEvalBlockRawFn eval_block_fn,
                                         SurfaceBisectEdgeRawFn bisect_edge_fn) {
-    return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 0u, field_fn, field_ctx,
+    return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 3u, field_fn, field_ctx,
                                 mat_fn, mat_ctx, false, scope_fn, cert_fn, stats_out, eval_block_fn, bisect_edge_fn);
 }
 
 SurfaceNetMesh extract_hero_lod_surface(ChunkCoord3D chunk, Vec3Mm region_origin_mm, int cells_per_axis,
                                         const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn,
                                         SurfaceExtractionStats* stats_out) {
-    return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 0u, field_fn, mat_fn, false,
+    return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 3u, field_fn, mat_fn, false,
                                 stats_out);
 }
 

@@ -123,7 +123,7 @@ StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
             while (!bfs.empty()) {
                 const auto [cur, depth] = bfs.front();
                 bfs.pop();
-                if (depth >= 4) continue;
+                if (depth >= 6) continue;
                 const PortalConnectivityMask pm = portal_fn(cur);
                 const std::array<std::pair<ChunkCoord3D, bool>, 6> nbrs = {{
                     {{cur.x - 1, cur.y, cur.z}, pm.west},

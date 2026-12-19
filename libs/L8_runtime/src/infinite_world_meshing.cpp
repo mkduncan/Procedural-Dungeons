@@ -1501,7 +1501,6 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             }
         }
         if (net_ptr && gg_ptr) {
-            prefetch_gamma_g_hits_.fetch_add(1u, std::memory_order_relaxed);
             const std::int64_t rcx = floor_mod(c.x, kChunksPerRegion);
             const std::int64_t rcy = floor_mod(c.y, kChunksPerRegion);
             const std::int64_t rcz = floor_mod(c.z, kChunksPerRegion);
@@ -1511,6 +1510,11 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 return p.x >= c_min.x && p.x < c_max.x && p.y >= c_min.y && p.y < c_max.y && p.z >= c_min.z &&
                        p.z < c_max.z;
             };
+            const double bmin[3] = {static_cast<double>(c_min.x), static_cast<double>(c_min.y),
+                                    static_cast<double>(c_min.z)};
+            const double bmax[3] = {static_cast<double>(c_max.x), static_cast<double>(c_max.y),
+                                    static_cast<double>(c_max.z)};
+            bool gamma_g_hit = false;
             const std::size_t nn = net_ptr->nodes.size();
             for (const auto& [ea, eb] : gg_ptr->edges) {
                 if (ea >= nn || eb >= nn) continue;
@@ -1518,14 +1522,77 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 const Vec3Mm pb = net_ptr->nodes[eb].region_local_mm;
                 const bool a_in = in_c(pa);
                 const bool b_in = in_c(pb);
-                if (!a_in && !b_in) continue;
-                const Vec3Mm p_ext = a_in ? pb : pa;
-                if (p_ext.x < c_min.x) mask.west = true;
-                if (p_ext.x >= c_max.x) mask.east = true;
-                if (p_ext.y < c_min.y) mask.down = true;
-                if (p_ext.y >= c_max.y) mask.up = true;
-                if (p_ext.z < c_min.z) mask.north = true;
-                if (p_ext.z >= c_max.z) mask.south = true;
+                if (a_in || b_in) {
+                    gamma_g_hit = true;
+                    const Vec3Mm p_ext = a_in ? pb : pa;
+                    if (p_ext.x < c_min.x) mask.west = true;
+                    if (p_ext.x >= c_max.x) mask.east = true;
+                    if (p_ext.y < c_min.y) mask.down = true;
+                    if (p_ext.y >= c_max.y) mask.up = true;
+                    if (p_ext.z < c_min.z) mask.north = true;
+                    if (p_ext.z >= c_max.z) mask.south = true;
+                } else {
+                    const double p0[3] = {static_cast<double>(pa.x), static_cast<double>(pa.y),
+                                          static_cast<double>(pa.z)};
+                    const double p1[3] = {static_cast<double>(pb.x), static_cast<double>(pb.y),
+                                          static_cast<double>(pb.z)};
+                    double tmin = 0.0;
+                    double tmax = 1.0;
+                    int enter_face = -1;
+                    int exit_face = -1;
+                    bool overlaps = true;
+                    for (int ax = 0; ax < 3; ++ax) {
+                        const double d = p1[ax] - p0[ax];
+                        if (d == 0.0) {
+                            if (p0[ax] < bmin[ax] || p0[ax] >= bmax[ax]) {
+                                overlaps = false;
+                                break;
+                            }
+                        } else {
+                            const double t_lo = (bmin[ax] - p0[ax]) / d;
+                            const double t_hi = (bmax[ax] - p0[ax]) / d;
+                            const bool pos = (d > 0.0);
+                            const double t_enter = pos ? t_lo : t_hi;
+                            const double t_exit = pos ? t_hi : t_lo;
+                            const int f_enter = ax * 2 + (pos ? 0 : 1);
+                            const int f_exit = ax * 2 + (pos ? 1 : 0);
+                            if (t_enter > tmin) {
+                                tmin = t_enter;
+                                enter_face = f_enter;
+                            }
+                            if (t_exit < tmax) {
+                                tmax = t_exit;
+                                exit_face = f_exit;
+                            }
+                            if (tmin > tmax) {
+                                overlaps = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (overlaps) {
+                        gamma_g_hit = true;
+                        auto open_face = [&](int f) noexcept {
+                            if (f == 0)
+                                mask.west = true;
+                            else if (f == 1)
+                                mask.east = true;
+                            else if (f == 2)
+                                mask.down = true;
+                            else if (f == 3)
+                                mask.up = true;
+                            else if (f == 4)
+                                mask.north = true;
+                            else if (f == 5)
+                                mask.south = true;
+                        };
+                        open_face(enter_face);
+                        open_face(exit_face);
+                    }
+                }
+            }
+            if (gamma_g_hit) {
+                prefetch_gamma_g_hits_.fetch_add(1u, std::memory_order_relaxed);
             }
         }
         return mask;
