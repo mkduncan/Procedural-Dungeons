@@ -1375,8 +1375,8 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     frame.max_flicker_frac = flicker_cap;
     const Status rf_st = vk.render_frame(frame);
     if (!rf_st.ok() && st.frame_num == 0u) {
-        std::cerr << "[islwe_game] Initial render_frame failed: "
-                  << (rf_st.message ? rf_st.message : "unknown error") << "\n";
+        std::cerr << "[islwe_game] Initial render_frame failed: " << (rf_st.message ? rf_st.message : "unknown error")
+                  << "\n";
     }
 }
 

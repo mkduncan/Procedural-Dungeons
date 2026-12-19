@@ -5235,9 +5235,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     {
         // (a) Safe spawn clearance across BOTH default seeds on fixed showcase/start chunks.
         auto local_f_to_mm = [](ChunkCoord3D c, float lx, float ly, float lz) -> Vec3Mm {
-            return Vec3Mm{c.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lx) * 1000.0)),
-                          c.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(ly) * 1000.0)),
-                          c.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lz) * 1000.0))};
+            return Vec3Mm{
+                c.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lx) * 1000.0)),
+                c.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(ly) * 1000.0)),
+                c.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lz) * 1000.0))};
         };
         const std::array<Seed128, 2> kDefaultSeeds = {{
             seed128_from_u64(0x1517E5C0ull, 42ull),
@@ -5267,8 +5268,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const bool submerged = cp && cp->has_water && (feet_y < eff_wy - 0.05f);
                 const std::string tag = "seed_idx=" + std::to_string(si) + " chunk=(" + std::to_string(cc.x) + "," +
                                         std::to_string(cc.y) + "," + std::to_string(cc.z) + ") pos=(" +
-                                        std::to_string(slx) + "," + std::to_string(feet_y) + "," +
-                                        std::to_string(slz) + ") water=" + std::to_string(eff_wy);
+                                        std::to_string(slx) + "," + std::to_string(feet_y) + "," + std::to_string(slz) +
+                                        ") water=" + std::to_string(eff_wy);
                 CHECK_MSG(d_low >= 280LL && d_mid >= 280LL && d_chest >= 280LL && d_head >= 280LL,
                           "3.32a: Spawn clipped into solid object (" + tag + "): d_low=" + std::to_string(d_low) +
                               " d_mid=" + std::to_string(d_mid) + " d_chest=" + std::to_string(d_chest) +
@@ -5282,8 +5283,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // Helper: load fixed chunk {-1,0,0} with Abyssal Rock-Lurker spider for melee tests (b)-(e).
         constexpr ChunkCoord3D c_pred{-1, 0, 0};
-        auto find_lurker = [&](runtime::InfiniteWorldStreamer& st,
-                               runtime::WorldInteractiveEntity& out_e) -> bool {
+        auto find_lurker = [&](runtime::InfiniteWorldStreamer& st, runtime::WorldInteractiveEntity& out_e) -> bool {
             for (const auto& e : st.snapshot_entities()) {
                 if (e.active && e.home_chunk == c_pred && e.kind == runtime::InteractiveKind::HostilePredator) {
                     out_e = e;
@@ -5323,8 +5323,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 st_wi.sync_authoritative_body_from_local(px, py, pz, ctrl);
                 bool hit = false;
                 for (int t = 0; t < 8; ++t) {
-                    st_wi.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f,
-                                              ap, ay);
+                    st_wi.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f, ap,
+                                              ay);
                     if (ctrl.has_completed_melee_result && ctrl.completed_melee_hit_enemy) {
                         hit = true;
                         ctrl.has_completed_melee_result = false;
@@ -5359,7 +5359,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 st_tn.sync_authoritative_body_from_local(px, py, pz, ctrl);
                 (void)st_tn.strike_survey_hammer(px, py, pz, std::sin(away_yaw), 0.0f, -std::cos(away_yaw), false,
                                                  ctrl);
-                // Advance in small 0.02s steps until we observe the first tick inside ActiveArc (miss while facing away).
+                // Advance in small 0.02s steps until we observe the first tick inside ActiveArc (miss while facing
+                // away).
                 bool saw_active_miss = false;
                 bool hit_after_turn = false;
                 for (int t = 0; t < 25; ++t) {
@@ -5377,10 +5378,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         break;
                     }
                 }
-                CHECK_MSG(saw_active_miss && hit_after_turn,
-                          "3.32c: Mid-ActiveArc turn-on-target failed! saw_miss=" +
-                              std::to_string(saw_active_miss ? 1 : 0) +
-                              " hit=" + std::to_string(hit_after_turn ? 1 : 0));
+                CHECK_MSG(saw_active_miss && hit_after_turn, "3.32c: Mid-ActiveArc turn-on-target failed! saw_miss=" +
+                                                                 std::to_string(saw_active_miss ? 1 : 0) +
+                                                                 " hit=" + std::to_string(hit_after_turn ? 1 : 0));
             }
         }
 
@@ -5426,7 +5426,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(occ_prompt.find("[H/LMB] Strike") == std::string::npos,
                           "3.32d: Prompt must not show strike through solid rock! prompt=" + occ_prompt);
                 runtime::FpsControllerState occ_ctrl{};
-                const auto hr_occ = st_los.strike_survey_hammer(occ_px, occ_py, occ_pz, 0.0f, 1.0f, 0.0f, false, occ_ctrl);
+                const auto hr_occ =
+                    st_los.strike_survey_hammer(occ_px, occ_py, occ_pz, 0.0f, 1.0f, 0.0f, false, occ_ctrl);
                 occ_ctrl.combat_clock_ms += 200;
                 const auto hr_occ2 =
                     st_los.strike_survey_hammer(occ_px, occ_py, occ_pz, 0.0f, 1.0f, 0.0f, false, occ_ctrl);
@@ -5435,7 +5436,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
         }
 
-        // (e) Prompt-to-melee parity: whenever peek_interaction_prompt displays "[H/LMB] Strike ...", swinging must hit.
+        // (e) Prompt-to-melee parity: whenever peek_interaction_prompt displays "[H/LMB] Strike ...", swinging must
+        // hit.
         {
             runtime::InfiniteWorldStreamer st_pm(seed, 1u, 16u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
@@ -5486,8 +5488,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     continue;
                 }
                 const float d_mid = st_wk.eval_world_sdf_global_mm(Vec3Mm{e.pos_mm.x, e.pos_mm.y + 500LL, e.pos_mm.z});
-                CHECK_MSG(d_mid > 0.0f, "3.32f: Ground walker " + e.name + " embedded in solid rock (d_mid=" +
-                                            std::to_string(d_mid) + ")");
+                CHECK_MSG(d_mid > 0.0f, "3.32f: Ground walker " + e.name +
+                                            " embedded in solid rock (d_mid=" + std::to_string(d_mid) + ")");
             }
         }
     }

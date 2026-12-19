@@ -344,8 +344,7 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
 
 namespace {
 
-template <typename EvalFn>
-bool has_direct_los_5pt(EvalFn&& eval_sdf_mm, Vec3Mm player_mm, Vec3Mm target_mm) {
+template <typename EvalFn> bool has_direct_los_5pt(EvalFn&& eval_sdf_mm, Vec3Mm player_mm, Vec3Mm target_mm) {
     static constexpr std::array<double, 5> kLosSamples = {{0.20, 0.35, 0.50, 0.65, 0.80}};
     for (double t : kLosSamples) {
         const Vec3Mm p_mm{

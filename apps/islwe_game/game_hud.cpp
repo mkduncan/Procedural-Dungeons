@@ -239,7 +239,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     const std::string prompt = streamer.peek_interaction_prompt(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz);
     if (!prompt.empty() && !st.pause_menu.open) {
         float text_px = 0.0f;
-        for (char ch : prompt) text_px += (ch == ' ' ? 6.0f : 8.0f) * 1.05f * ui_sc;
+        for (char ch : prompt)
+            text_px += (ch == ' ' ? 6.0f : 8.0f) * 1.05f * ui_sc;
         const float min_pr_w = 220.0f * ui_sc;
         const float pr_w = std::clamp(text_px + 24.0f * ui_sc, min_pr_w, std::max(min_pr_w, max_hud_w));
         const float pr_h = 28.0f * ui_sc;

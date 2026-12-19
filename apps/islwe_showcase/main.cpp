@@ -470,7 +470,8 @@ int main(int argc, char** argv) try {
         }
         const bool mouse_on_workbench =
             show_ui && in.mouse_x >= 14.0f && in.mouse_x <= 470.0f && in.mouse_y >= 14.0f && in.mouse_y <= 664.0f;
-        const bool lmb_melee = in.lmb_pressed && (in.mouse_captured || ((active_tab == 0 || !show_ui) && !mouse_on_workbench));
+        const bool lmb_melee =
+            in.lmb_pressed && (in.mouse_captured || ((active_tab == 0 || !show_ui) && !mouse_on_workbench));
         if (in.keys_pressed['H'] || lmb_melee || in.keys_pressed['R']) {
             const bool excavate = in.keys_pressed['R'];
             const auto hr = streamer.strike_survey_hammer(lx, ly, lz, look_dx, look_dy, look_dz, excavate, fps_ctrl);
@@ -753,7 +754,8 @@ int main(int argc, char** argv) try {
                 } else if (sim_lamp.methane_halo_q16 > 0) {
                     lamp_badge = "[HALO]";
                 }
-                const bool lamp_warn = sim_lamp.explosive_envelope || sim_lamp.flame_extinguished || sim_lamp.flame_dim_red;
+                const bool lamp_warn =
+                    sim_lamp.explosive_envelope || sim_lamp.flame_extinguished || sim_lamp.flame_dim_red;
                 char lsim[128];
                 std::snprintf(lsim, sizeof(lsim), "Davy Sim: CH4=%d.%d%% O2=%d.%d%% %s", sim_lamp.ch4_permille / 10,
                               sim_lamp.ch4_permille % 10, sim_lamp.o2_permille / 10, sim_lamp.o2_permille % 10,
@@ -1051,7 +1053,8 @@ int main(int argc, char** argv) try {
             const std::string prompt = streamer.peek_interaction_prompt(lx, ly, lz, look_dx, look_dy, look_dz);
             if (!prompt.empty()) {
                 float text_px = 0.0f;
-                for (char ch : prompt) text_px += (ch == ' ' ? 6.0f : 8.0f) * 1.15f;
+                for (char ch : prompt)
+                    text_px += (ch == ' ' ? 6.0f : 8.0f) * 1.15f;
                 const float max_pr_w = std::max(220.0f, static_cast<float>(ropts.width) - 32.0f);
                 const float pr_w = std::clamp(text_px + 24.0f, 220.0f, max_pr_w);
                 const float pr_x = cx_scr - pr_w * 0.5f;
