@@ -1,0 +1,11 @@
+# CI-of-Record Targeted Revert Proof (`MUT-10b`: PR #78 `JobSystem` `kClosed` Gate)
+
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50440450200 (`ubuntu-24.04`, GCC 14 Release headless, commit `08614a7`, PR #78 head, 2026-12-19, attempt 1; supersedes `MUT-10a` `50437138060` on earlier commit `d82a959`)
+- Workflow: `.github/workflows/probe-pr78-reverts.yml` (temporary; deleted in PR #79)
+- Baseline: Gate 1 headless `1,105/361` (full non-headless `1,107/363`)
+
+```text
+ISLWE Verification Suite: 1105/1105 assertions passed across 361 distinct check sites (0 failures)
+[pr78-job-system-kclosed-gate] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_1_crypto_math_config.cpp:365: completed_while_pinned && busy_sum.load() == 28 (JobSystem::parallel_for_deterministic must not stall waiting on unstarted queued helpers)
+OK: all 1/1 targeted reverts killed.
+```
