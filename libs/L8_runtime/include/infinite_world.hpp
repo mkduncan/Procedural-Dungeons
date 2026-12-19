@@ -1059,8 +1059,11 @@ private:
         district_net_cache_;
     std::vector<std::pair<DistrictCoord3D, std::uint32_t>> district_net_lru_;
 
+    mutable std::mutex ready_mtx_; // Guards ready_queue_, ready_plan_queue_, ready_hero_lod_mesh_; never nested.
+    mutable std::mutex cert_mtx_;  // Guards certified_volumes_; never nested.
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
+    std::map<ChunkCoord3D, std::uint64_t> plan_access_seqs_;
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
     std::map<ChunkCoord3D, bool> gate_open_states_;

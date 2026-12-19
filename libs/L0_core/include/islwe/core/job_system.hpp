@@ -28,7 +28,9 @@ public:
     // thread_count == 0 -> auto max(1u, min(8u, hardware_concurrency - 1)) (1 if hw <= 1)
     // thread_count == 1 -> synchronous deterministic single-threaded execution
     // thread_count > 1  -> clamped to kMaxWorkers
-    explicit JobSystem(std::uint32_t thread_count = 0);
+    // low_priority_workers == true lowers spawned worker threads below normal OS priority (Linux nice +10,
+    // Windows THREAD_PRIORITY_BELOW_NORMAL) so background pools yield to the main simulation/commit thread.
+    explicit JobSystem(std::uint32_t thread_count = 0, bool low_priority_workers = false);
     ~JobSystem();
 
     JobSystem(const JobSystem&) = delete;
@@ -106,6 +108,7 @@ private:
     std::atomic<std::uint64_t> parallel_dispatches_{0};
     std::atomic<std::uint64_t> unhandled_exceptions_{0};
     bool stopping_{false};
+    bool low_priority_workers_{false};
 #if defined(__cpp_lib_jthread)
     std::vector<std::jthread> workers_;
 #else

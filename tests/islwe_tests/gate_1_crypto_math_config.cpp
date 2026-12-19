@@ -39,6 +39,20 @@
 #include <type_traits>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <algorithm>
+#include <cerrno>
+#include <sys/resource.h>
+#endif
+
 extern "C" int islwe_test_upg_backend_c11_abi(void);
 
 namespace islwe::tests {
@@ -364,6 +378,52 @@ void gate_1_crypto_math_config() {
             js_busy.wait_idle();
             CHECK_MSG(completed_while_pinned && busy_sum.load() == 28,
                       "JobSystem::parallel_for_deterministic must not stall waiting on unstarted queued helpers");
+        }
+
+        {
+            const std::thread::id main_id = std::this_thread::get_id();
+            std::atomic<bool> ran_on_worker{false};
+            std::atomic<bool> worker_low_prio{false};
+            bool main_unchanged = false;
+#if defined(_WIN32)
+            const int main_prio_before = ::GetThreadPriority(::GetCurrentThread());
+            JobSystem js_bg(2u, true);
+            js_bg.enqueue([&]() {
+                ran_on_worker.store(std::this_thread::get_id() != main_id, std::memory_order_relaxed);
+                worker_low_prio.store(::GetThreadPriority(::GetCurrentThread()) == THREAD_PRIORITY_BELOW_NORMAL,
+                                      std::memory_order_relaxed);
+            });
+            js_bg.wait_idle();
+            main_unchanged = (::GetThreadPriority(::GetCurrentThread()) == main_prio_before);
+#elif defined(__linux__)
+            errno = 0;
+            const int raw_main_before = ::getpriority(PRIO_PROCESS, 0);
+            const int main_nice_before = (raw_main_before == -1 && errno != 0) ? 0 : raw_main_before;
+            const int expected_nice = std::min(19, main_nice_before + 10);
+            JobSystem js_bg(2u, true);
+            js_bg.enqueue([&]() {
+                ran_on_worker.store(std::this_thread::get_id() != main_id, std::memory_order_relaxed);
+                errno = 0;
+                const int raw_w = ::getpriority(PRIO_PROCESS, 0);
+                const bool ok = !(raw_w == -1 && errno != 0) && (raw_w >= expected_nice);
+                worker_low_prio.store(ok, std::memory_order_relaxed);
+            });
+            js_bg.wait_idle();
+            errno = 0;
+            const int raw_main_after = ::getpriority(PRIO_PROCESS, 0);
+            main_unchanged = !(raw_main_after == -1 && errno != 0) && (raw_main_after == main_nice_before);
+#else
+            JobSystem js_bg(2u, true);
+            js_bg.enqueue([&]() {
+                ran_on_worker.store(std::this_thread::get_id() != main_id, std::memory_order_relaxed);
+                worker_low_prio.store(true, std::memory_order_relaxed);
+            });
+            js_bg.wait_idle();
+            main_unchanged = true;
+#endif
+            CHECK_MSG(ran_on_worker.load(std::memory_order_relaxed) &&
+                          worker_low_prio.load(std::memory_order_relaxed) && main_unchanged,
+                      "JobSystem low_priority_workers must lower worker OS priority without affecting main thread");
         }
     }
 
