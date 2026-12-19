@@ -461,7 +461,7 @@ void World::drop_derivable_caches() {
 Blake3Hash World::compute_authoritative_hash() const {
     std::vector<std::uint8_t> buf;
     buf.reserve(4096u + Hcal.chambers.size() * 320u + Hcal.gas_grids.size() * 49200u +
-                Hcal.surge_grids.size() * 28700u + Theta.events.size() * 128u + E.entities.size() * 256u);
+                Hcal.surge_grids.size() * 45100u + Theta.events.size() * 128u + E.entities.size() * 256u);
 
     // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash)
     append_stable_id_le(buf, Omega.world_id);
@@ -532,6 +532,8 @@ Blake3Hash World::compute_authoritative_hash() const {
             append_i32_le(buf, sg.flux_s_mL[i]);
             append_i32_le(buf, sg.flux_e_mL[i]);
             append_i32_le(buf, sg.flux_w_mL[i]);
+            append_i64_le(buf, sg.hu_mm2_s[i]);
+            append_i64_le(buf, sg.hv_mm2_s[i]);
         }
     }
     append_u64_le(buf, Hcal.gas_grids.size());

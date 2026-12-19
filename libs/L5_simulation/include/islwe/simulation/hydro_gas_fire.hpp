@@ -2,6 +2,7 @@
 
 #include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/world/channels.hpp"
 
 #include <cstdint>
@@ -51,9 +52,37 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D c
                                                  Vec3Mm entity_vel_mm_s,
                                                  std::int32_t cross_section_cm2 = 5000) noexcept;
 
-// Steps coupled multi-chunk 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
+// Exact FlashFloodGrid cell geometry helpers (1.024 m x 1.024 m = 1,048,576 mm^2, §8.1).
+// surge_volume_mL_to_h_um(surge_depth_mm_to_mL(d)) == d * 1,000 identically for all d >= 0.
+inline constexpr std::int64_t kSurgeCellAreaMm2 = 1'048'576LL;
+
+[[nodiscard]] constexpr std::int64_t surge_depth_mm_to_mL(std::int64_t depth_mm) noexcept {
+    if (depth_mm <= 0) return 0LL;
+    const WideInt128 num =
+        wide_add(wide_mul_u64(static_cast<std::uint64_t>(depth_mm), static_cast<std::uint64_t>(kSurgeCellAreaMm2)),
+                 wide_from_u64(500ull));
+    const WideInt128 q = wide_div_u(num, wide_from_u64(1'000ull));
+    return (q.hi != 0ull || q.lo > static_cast<std::uint64_t>(0x7FFFFFFFFFFFFFFFLL)) ? 0x7FFFFFFFFFFFFFFFLL
+                                                                                     : static_cast<std::int64_t>(q.lo);
+}
+
+[[nodiscard]] constexpr std::int64_t surge_volume_mL_to_h_um(std::int64_t water_mL) noexcept {
+    if (water_mL <= 0) return 0LL;
+    const WideInt128 num =
+        wide_add(wide_mul_u64(static_cast<std::uint64_t>(water_mL), 15'625ull), wide_from_u64(8'192ull));
+    const WideInt128 q = wide_shr_u(num, 14u);
+    return (q.hi != 0ull || q.lo > static_cast<std::uint64_t>(0x7FFFFFFFFFFFFFFFLL)) ? 0x7FFFFFFFFFFFFFFFLL
+                                                                                     : static_cast<std::int64_t>(q.lo);
+}
+
+// Steps coupled multi-chunk 2.5D well-balanced Audusse/HLL shallow-water surge grids conservatively into sump nodes
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
+
+// Applies quadratic hydrodynamic drag from active FlashFloodGrids to submerged Jolt debris shards (§8.1).
+// Returns the number of shards that received a non-zero drag impulse.
+std::uint32_t apply_surge_drag_to_jolt_bodies(const world::World& w, physics::JoltDebrisWorld& debris,
+                                              std::int32_t dt_ticks);
 
 // Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§9.1)
 world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk,

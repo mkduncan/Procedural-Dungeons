@@ -16,6 +16,7 @@ inline constexpr std::int64_t kMaxChamberCapacityMl = 4'000'000'000'000LL; // 4 
 // V_mL = min(V_max, max(1, floor(4189 * r_mm^3 / 1,000,000)))
 [[nodiscard]] constexpr std::int64_t sphere_capacity_mL(std::int64_t r_mm) noexcept {
     if (r_mm <= 0) return 1LL;
+    if (r_mm >= 1'000'000LL) return kMaxChamberCapacityMl;
     const std::uint64_t r = static_cast<std::uint64_t>(r_mm);
     const WideInt128 r2 = wide_mul_u64(r, r);
     const WideInt128 r3 = wide_mul(r2, wide_from_u64(r));

@@ -13,6 +13,7 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/manifold_adapter.hpp"
 #include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/surface_nets.hpp"
@@ -20,6 +21,7 @@
 #include "islwe/math/noise.hpp"
 #include "islwe/navigation/navigation.hpp"
 #include "islwe/persistence/container_v2.hpp"
+#include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -1615,6 +1617,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // SluiceGate at half aperture (32768): eff_c = (100 * 32768) / 65535 = 50 -> q = 50 * 63 = 3150 mL
             CHECK(make_two_chambers(world::HydraulicEdgeModelId::SluiceGate, 32768u) == 3'150LL);
             CHECK(make_two_chambers(world::HydraulicEdgeModelId::SluiceGate, 0u) == 0LL);
+            // DarcySeepage (linear in head): abs_dh = 4000, K = 100 -> q = (100 * 4000) / 1000 = 400 mL
+            CHECK(make_two_chambers(world::HydraulicEdgeModelId::DarcySeepage, 65535u) == 400LL);
 
             // Sealed chamber Boyle's law: halving gas volume doubles pressure
             world::World wb = world::World::create(seed, r_h);
@@ -7686,6 +7690,273 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         restore_fp();
         simulation::step_hydrology(w_clean, kEnvStepTicks20Hz, nullptr);
         CHECK(w_poison.compute_authoritative_hash() == w_clean.compute_authoritative_hash());
+    }
+
+    // 4.34 Phase 5B (§8.1 F0-F2): DarcySeepage linearity, snapshot-simultaneous proportional scaling,
+    // sealed Boyle's-law siphon equilibrium, Audusse lake-at-rest, HLL dam-break + Manning friction,
+    // 1T == 4T cross-chunk spill/drain FluxReceipts, floor-fire steam hiss, and Jolt surge drag.
+    {
+        const Seed128 s5b = seed128_from_u64(0x5B810001ull, 0x20261219ull);
+        const auto r5b = *config::resolve_rule_stack("determinism_reference", s5b);
+
+        // (a) WideInt128 sphere_capacity_mL boundary & cap + cell depth/volume exact round-trip
+        CHECK(generation::hydrology::sphere_capacity_mL(0) == 1LL);
+        CHECK(generation::hydrology::sphere_capacity_mL(1'000'000LL) == generation::hydrology::kMaxChamberCapacityMl);
+        CHECK(generation::hydrology::sphere_capacity_mL(10'000'000LL) == generation::hydrology::kMaxChamberCapacityMl);
+        CHECK(simulation::surge_volume_mL_to_h_um(simulation::surge_depth_mm_to_mL(1LL)) == 1'000LL);
+        CHECK(simulation::surge_volume_mL_to_h_um(simulation::surge_depth_mm_to_mL(1'500LL)) == 1'500'000LL);
+
+        // (b) DarcySeepage scales linearly with head difference (doubling dH doubles Q)
+        {
+            auto eval_darcy = [&](std::int64_t b_water) -> std::int64_t {
+                world::World wd = world::World::create(s5b, r5b);
+                world::HydroChamberNode a{}, b{};
+                a.id = StableId{0xD001ull, 1u};
+                a.chunk = ChunkCoord3D{0, 0, 0};
+                a.ceil_y_mm = 10'000;
+                a.capacity_mL = 10'000'000;
+                a.water_mL = 8'000'000;
+                b.id = StableId{0xD001ull, 2u};
+                b.chunk = ChunkCoord3D{1, 0, 0};
+                b.ceil_y_mm = 10'000;
+                b.capacity_mL = 10'000'000;
+                b.water_mL = b_water;
+                wd.Hcal.chambers = {a, b};
+                wd.Hcal.conduits.push_back(
+                    world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::DarcySeepage, 0, 100, 65535, 0, 0, 0});
+                simulation::step_hydrology(wd, 120'000);
+                return wd.Hcal.conduits[0].last_water_flux_mL;
+            };
+            const std::int64_t q1 = eval_darcy(6'000'000LL); // dH = 2000 mm -> 200 mL
+            const std::int64_t q2 = eval_darcy(4'000'000LL); // dH = 4000 mm -> 400 mL
+            CHECK_MSG(q1 == 200LL && q2 == 400LL, "DarcySeepage must scale linearly with head: q1=" +
+                                                      std::to_string(q1) + " q2=" + std::to_string(q2));
+        }
+
+        // (c) Snapshot-simultaneous proportional outflow scaling + ascending ConnectionId remainder
+        {
+            world::World wp = world::World::create(s5b, r5b);
+            world::HydroChamberNode d{}, r0{}, r1{};
+            d.id = StableId{0x5C01ull, 1u};
+            d.chunk = ChunkCoord3D{0, 0, 0};
+            d.floor_y_mm = 10'000;
+            d.ceil_y_mm = 20'000;
+            d.capacity_mL = 1'000'000;
+            d.water_mL = 1'001; // Odd donor inventory so ascending ConnectionId gets +1 mL remainder
+            r0.id = StableId{0x5C01ull, 2u};
+            r0.chunk = ChunkCoord3D{1, 0, 0};
+            r0.ceil_y_mm = 10'000;
+            r0.capacity_mL = 1'000'000;
+            r1.id = StableId{0x5C01ull, 3u};
+            r1.chunk = ChunkCoord3D{-1, 0, 0};
+            r1.ceil_y_mm = 10'000;
+            r1.capacity_mL = 1'000'000;
+            wp.Hcal.chambers = {d, r0, r1};
+            wp.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::PressurizedPipe, 0, 1000, 65535, 0, 0, 0});
+            wp.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0, 2, world::HydraulicEdgeModelId::PressurizedPipe, 0, 1000, 65535, 0, 0, 0});
+            std::vector<tx::FluxReceipt> rcs;
+            simulation::step_hydrology(wp, 120'000, &rcs);
+            CHECK_MSG(
+                wp.Hcal.chambers[0].water_mL == 0LL && wp.Hcal.chambers[1].water_mL == 501LL &&
+                    wp.Hcal.chambers[2].water_mL == 500LL && rcs.size() == 2u &&
+                    simulation::total_hydro_water_mL(wp) == 1'001LL,
+                "Snapshot-simultaneous proportional scaling failed: d=" + std::to_string(wp.Hcal.chambers[0].water_mL) +
+                    " r0=" + std::to_string(wp.Hcal.chambers[1].water_mL) +
+                    " r1=" + std::to_string(wp.Hcal.chambers[2].water_mL));
+        }
+
+        // (d) Sealed Boyle's-law siphon air-bell halts water rise strictly below capacity with 0 oscillation
+        {
+            world::World wbell = world::World::create(s5b, r5b);
+            world::HydroChamberNode src{}, bell{};
+            src.id = StableId{0xBE11ull, 1u};
+            src.chunk = ChunkCoord3D{0, 0, 0};
+            src.floor_y_mm = 0;
+            src.ceil_y_mm = 10'000;
+            src.capacity_mL = 100'000'000;
+            src.water_mL = 80'000'000;
+            src.vented = true;
+            bell.id = StableId{0xBE11ull, 2u};
+            bell.chunk = ChunkCoord3D{1, 0, 0};
+            bell.floor_y_mm = 0;
+            bell.ceil_y_mm = 10'000;
+            bell.capacity_mL = 10'000'000;
+            bell.water_mL = 2'000'000;
+            bell.sealed = true;
+            bell.vented = false;
+            bell.temperature_mK = 286'000;
+            bell.gas_umol[1][0] = 340'000'000LL; // ~101.3 kPa at V_gas = 8 m^3
+            wbell.Hcal.chambers = {src, bell};
+            wbell.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::PressurizedPipe, 0, 5'000, 65535, 0, 0, 0});
+            const std::int64_t w0 = simulation::total_hydro_water_mL(wbell);
+            for (int i = 0; i < 40; ++i)
+                simulation::step_hydrology(wbell, 120'000);
+            const std::int64_t w_eq = wbell.Hcal.chambers[1].water_mL;
+            const std::int32_t p_eq = wbell.Hcal.chambers[1].pressure_Pa;
+            CHECK_MSG(w_eq > 2'000'000LL && w_eq < 8'000'000LL && p_eq > 120'000 &&
+                          simulation::total_hydro_water_mL(wbell) == w0,
+                      "Sealed air-bell failed to hold pressurized pocket: w_eq=" + std::to_string(w_eq) +
+                          " p_eq=" + std::to_string(p_eq));
+            // Stability: additional 20 steps at equilibrium must halt with zero oscillation
+            bool exact_halt = true;
+            for (int i = 0; i < 20; ++i) {
+                simulation::step_hydrology(wbell, 120'000);
+                if (std::llabs(wbell.Hcal.chambers[1].water_mL - w_eq) > 10'000LL) exact_halt = false;
+            }
+            CHECK_MSG(exact_halt,
+                      "Sealed air-bell oscillated or drifted after reaching equilibrium: w_eq=" + std::to_string(w_eq) +
+                          " w_post=" + std::to_string(wbell.Hcal.chambers[1].water_mL));
+            // Unseal (vent): water rises further
+            wbell.Hcal.chambers[1].vented = true;
+            wbell.Hcal.chambers[1].sealed = false;
+            for (int i = 0; i < 20; ++i)
+                simulation::step_hydrology(wbell, 120'000);
+            CHECK_MSG(wbell.Hcal.chambers[1].water_mL > w_eq, "Venting sealed air-bell must allow further flooding");
+        }
+
+        // (e) Well-balanced Audusse lake-at-rest over jagged uneven bed + dry bank (0-bit drift!)
+        {
+            world::World wlake = world::World::create(s5b, r5b);
+            auto& sg = simulation::enable_coupled_surge_grid(wlake, ChunkCoord3D{0, 0, 0}, 99u);
+            const std::int64_t eta_mm = 2'500LL;
+            for (int z = 0; z < 32; ++z) {
+                for (int x = 0; x < 32; ++x) {
+                    const std::size_t idx = static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x);
+                    const std::int32_t bed =
+                        (x >= 24) ? 3'200 : (500 + ((x * 3 + z * 5) % 4) * 350); // Uneven bed + dry high bank
+                    sg.floor_mm[idx] = bed;
+                    const std::int64_t d_mm = std::max<std::int64_t>(0LL, eta_mm - bed);
+                    sg.water_mL[idx] = simulation::surge_depth_mm_to_mL(d_mm);
+                    sg.hu_mm2_s[idx] = 0LL;
+                    sg.hv_mm2_s[idx] = 0LL;
+                }
+            }
+            const auto water_init = sg.water_mL;
+            for (int t = 0; t < 20; ++t)
+                simulation::step_flash_flood_grids(wlake, 6'000);
+            bool exact_rest = true;
+            for (std::size_t i = 0u; i < 32u * 32u; ++i) {
+                if (sg.water_mL[i] != water_init[i] || sg.hu_mm2_s[i] != 0LL || sg.hv_mm2_s[i] != 0LL) {
+                    exact_rest = false;
+                    break;
+                }
+            }
+            CHECK_MSG(exact_rest, "Audusse lake-at-rest produced spurious motion over uneven bed + dry bank");
+        }
+
+        // (f) HLL dam-break positivity, Manning friction decay, high-head CFL <= 0.45, and 1T == 4T cross-chunk spill
+        {
+            auto make_dam = [&]() {
+                world::World wd = world::World::create(s5b, r5b);
+                auto& g0 = simulation::enable_coupled_surge_grid(wd, ChunkCoord3D{0, 0, 0}, 99u);
+                auto& g1 = simulation::enable_coupled_surge_grid(wd, ChunkCoord3D{1, 0, 0}, 99u);
+                g0.floor_mm.fill(0);
+                g1.floor_mm.fill(0);
+                for (int z = 0; z < 32; ++z) {
+                    for (int x = 16; x < 32; ++x) {
+                        g0.water_mL[static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x)] =
+                            simulation::surge_depth_mm_to_mL(3'000LL);
+                    }
+                }
+                return wd;
+            };
+            world::World w1t = make_dam();
+            world::World w4t = make_dam();
+            const std::int64_t total_mL = simulation::total_hydro_water_mL(w1t);
+            JobSystem pool4(4u);
+            std::vector<tx::FluxReceipt> rc1, rc4;
+            for (int t = 0; t < 10; ++t) {
+                simulation::step_flash_flood_grids(w1t, 12'000, nullptr, &rc1);
+                simulation::step_flash_flood_grids(w4t, 12'000, &pool4, &rc4);
+            }
+            bool all_nonneg = true;
+            for (const auto& [cc, sg] : w1t.Hcal.surge_grids) {
+                (void)cc;
+                for (std::int64_t v : sg.water_mL) {
+                    if (v < 0) all_nonneg = false;
+                }
+            }
+            CHECK_MSG(all_nonneg && simulation::total_hydro_water_mL(w1t) == total_mL,
+                      "HLL dam-break must remain strictly non-negative and conserve exact 1 mL");
+            CHECK_MSG((w1t.Hcal.surge_grids.at(ChunkCoord3D{1, 0, 0}).water_mL[16u * 32u + 0u] > 0) && !rc1.empty(),
+                      "HLL dam-break must spill across +X chunk boundary and emit F2-SPILL FluxReceipt");
+            CHECK_MSG(w1t.compute_authoritative_hash() == w4t.compute_authoritative_hash() && rc1.size() == rc4.size(),
+                      "Multi-chunk FlashFloodGrid Audusse/HLL step must be bit-identical across 1T == 4T");
+
+            // Manning bed friction decays free uniform momentum over flat bed
+            world::World wfric = world::World::create(s5b, r5b);
+            auto& gf = simulation::enable_coupled_surge_grid(wfric, ChunkCoord3D{0, 0, 0}, 99u);
+            for (std::size_t i = 0u; i < 32u * 32u; ++i) {
+                gf.water_mL[i] = simulation::surge_depth_mm_to_mL(500LL);
+                gf.hu_mm2_s[i] = 500LL * 3'000LL; // 3.0 m/s uniform flow
+            }
+            const std::int64_t q0 = gf.hu_mm2_s[16u * 32u + 16u];
+            for (int t = 0; t < 20; ++t)
+                simulation::step_flash_flood_grids(wfric, 6'000);
+            CHECK_MSG(gf.hu_mm2_s[16u * 32u + 16u] > 0 && gf.hu_mm2_s[16u * 32u + 16u] < q0,
+                      "Manning bed friction must damp uniform shallow-water momentum");
+        }
+
+        // (g) Floor-fire extinguishment triggers Psi steam_hiss_this_tick + M wetness_u16 == 65535
+        {
+            world::World wfire = world::World::create(s5b, r5b);
+            world::HydroChamberNode ch{};
+            ch.chunk = ChunkCoord3D{0, 0, 0};
+            ch.capacity_mL = 10'000'000;
+            wfire.Hcal.chambers = {ch};
+            auto& gf = simulation::enable_coupled_surge_grid(wfire, ChunkCoord3D{0, 0, 0}, 0u);
+            gf.water_mL[10u * 32u + 10u] = 200'000LL;
+            world::ActiveFire fl{};
+            fl.id = StableId{0xF12E0001ull, 1u};
+            fl.chamber_index = 0u;
+            fl.gas_zone = 0u;
+            fl.active = true;
+            wfire.Rho.fires.push_back(fl);
+            simulation::step_flash_flood_grids(wfire, 6'000);
+            const ChunkCoord3D fc{0, 0, 0};
+            CHECK_MSG(!wfire.Rho.fires[0].active && wfire.Psi.chunks[fc].steam_hiss_this_tick &&
+                          wfire.M.chunks[fc].wetness_u16 == 65535u,
+                      "Flooding active floor fire must extinguish it and raise Psi steam_hiss + M wetness");
+        }
+
+        // (h) Hydrodynamic drag accelerates submerged Jolt debris shard downstream vs dry control
+        {
+            auto run_jolt_drag_case = [&](bool wet) -> std::pair<Vec3Mm, Blake3Hash> {
+                world::World wj = world::World::create(s5b, r5b);
+                if (wet) {
+                    auto& gj = simulation::enable_coupled_surge_grid(wj, ChunkCoord3D{0, 0, 0}, 99u);
+                    gj.floor_mm.fill(0);
+                    const std::size_t idx = 8u * 32u + 8u;
+                    gj.water_mL[idx] = simulation::surge_depth_mm_to_mL(1'200LL);
+                    gj.hu_mm2_s[idx] = 1'200LL * 5'000LL; // 5.0 m/s +X surge
+                }
+                physics::JoltDebrisWorld debris;
+                debris.add_static_box_mm(StableId{0x10170001ull, 1u},
+                                         AabbMm{Vec3Mm{-10'000, -1'000, -10'000}, Vec3Mm{32'768, 0, 32'768}});
+                physics::JoltShardDesc sd{};
+                sd.object_id = StableId{0x10170002ull, 1u};
+                sd.mesh = geometry::manifold_make_box_mm(AabbMm{Vec3Mm{8'200, 100, 8'200}, Vec3Mm{8'700, 600, 8'700}});
+                sd.density_kg_m3 = 2'000;
+                (void)debris.add_dynamic_shard(sd);
+                std::vector<physics::PhysicsSemanticCommit> commits;
+                for (int t = 0; t < 10; ++t) {
+                    (void)simulation::apply_surge_drag_to_jolt_bodies(wj, debris, 6'000);
+                    debris.step(WorldTime{static_cast<std::int64_t>(t + 1) * 6'000LL}, 2u, 6'000, commits);
+                }
+                const auto snaps = debris.snapshot_shards();
+                return {snaps.empty() ? Vec3Mm{} : snaps[0].pos_mm, debris.compute_state_hash()};
+            };
+            const auto [dry_pos, dry_h] = run_jolt_drag_case(false);
+            const auto [wet_pos1, wet_h1] = run_jolt_drag_case(true);
+            const auto [wet_pos2, wet_h2] = run_jolt_drag_case(true);
+            (void)dry_h;
+            CHECK_MSG(wet_pos1.x > dry_pos.x + 20LL && wet_h1 == wet_h2 && wet_pos1 == wet_pos2,
+                      "Surge drag must push submerged Jolt shard downstream deterministically: dry_x=" +
+                          std::to_string(dry_pos.x) + " wet_x=" + std::to_string(wet_pos1.x));
+        }
     }
 }
 

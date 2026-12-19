@@ -534,12 +534,12 @@ void gate_5_ecology_economy_epistemic_realization() {
                   "Distinct seeds must vary genesis hold placement/names (AP1-C1)");
         CHECK(!w_long.Dcal.stelae.empty());
         CHECK(!w_long.Dcal.sdf_edits.empty());
-        std::array<bool, 4> seen_conduit{};
+        std::array<bool, 5> seen_conduit{};
         for (const auto& cd : w_long.Hcal.conduits) {
-            if (static_cast<std::size_t>(cd.model) < 4u) seen_conduit[static_cast<std::size_t>(cd.model)] = true;
+            if (static_cast<std::size_t>(cd.model) < 5u) seen_conduit[static_cast<std::size_t>(cd.model)] = true;
         }
-        CHECK_MSG(seen_conduit[0] && seen_conduit[1] && seen_conduit[2] && seen_conduit[3],
-                  "run_world_genesis must instantiate all 4 HydraulicEdgeModelId conduit models (AP4-D2)");
+        CHECK_MSG(seen_conduit[0] && seen_conduit[1] && seen_conduit[2] && seen_conduit[3] && seen_conduit[4],
+                  "run_world_genesis must instantiate all 5 HydraulicEdgeModelId conduit models (§8.1)");
         // Strict verify_single_custodian_artifacts rejects broken event_chain
         CHECK(simulation::verify_single_custodian_artifacts(w_long));
         world::World w_bad_art = w_long;
@@ -1959,6 +1959,82 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK_MSG(h1 == h2 && ready1 == ready2 && st1 == st2 && vol1 == vol2 && commits1.size() == commits2.size() &&
                       blast_ke1 == blast_ke2 && blast_st1 == blast_st2 && n_shards1 == n_shards2,
                   "JoltDebrisWorld must be bit-identical across repeated runs");
+    }
+
+    // 5.17 Phase 5B (4.2-R1e): Stage-4 conductance sync across Hcal.conduits & Gamma.edges
+    // (sluice aperture, door close/reopen, collapsed span choking, and live tick > 0 SDF breach).
+    {
+        const Seed128 s4s = seed128_from_u64(0x42041E01ull, 52u);
+        const auto r4s = *config::resolve_rule_stack("determinism_reference", s4s);
+        world::World w4 = world::World::create(s4s, r4s);
+        const ChunkCoord3D c0{0, 0, 0}, c1{1, 0, 0};
+        world::HydroChamberNode ch0{}, ch1{};
+        ch0.id = StableId{0xC001ull, 1u};
+        ch0.chunk = c0;
+        ch0.capacity_mL = 10'000'000;
+        ch0.water_mL = 1'000'000;
+        ch1.id = StableId{0xC001ull, 2u};
+        ch1.chunk = c1;
+        ch1.capacity_mL = 10'000'000;
+        ch1.water_mL = 1'000'000;
+        w4.Hcal.chambers = {ch0, ch1};
+        w4.Hcal.conduits = {
+            world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::SluiceGate, 0, 100, 65535, 50, 0, 0},
+            world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::PressurizedPipe, 0, 100, 65535, 50, 0, 0},
+            world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::DarcySeepage, 0, 40, 65535, 0, 0, 0},
+        };
+        w4.Gamma.nodes = {
+            world::TopologyNode{StableId{0x6001ull, 1u}, c0, Vec3Mm{16'000, 0, 16'000}, 2000, 0u},
+            world::TopologyNode{StableId{0x6001ull, 2u}, c1, Vec3Mm{48'000, 0, 16'000}, 2000, 0u},
+        };
+        constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+        constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+        constexpr std::uint16_t kCapCart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
+        w4.Gamma.edges = {
+            world::TopologyEdge{0, 1, 32'000, 2000, 2400, static_cast<std::uint16_t>(kCapWalk | kCapFluid | kCapCart),
+                                false, true, true},
+        };
+
+        // 1. Sluice aperture closed -> zeroes conduit[0] & clears Gamma Fluid bit
+        w4.Dcal.sluice_apertures[StableId{0x5101CEull, 0u}] = 0u;
+        simulation::step_world_tick(w4, 6'000);
+        CHECK_MSG(w4.Hcal.conduits[0].aperture_u16 == 0u && (w4.Gamma.edges[0].capabilities & kCapFluid) == 0u,
+                  "Stage 4 must sync closed sluice aperture to Hcal and clear Gamma_G Fluid bit");
+
+        // 2. Door closed -> blocks Gamma edge, clears Walk/Fluid, zeroes PressurizedPipe conduit[1]
+        w4.Dcal.door_states[StableId{0xD002ED6Eull, 0u}] = false;
+        simulation::step_world_tick(w4, 6'000);
+        CHECK_MSG(w4.Gamma.edges[0].blocked && !w4.Gamma.edges[0].door_open &&
+                      (w4.Gamma.edges[0].capabilities & (kCapWalk | kCapFluid)) == 0u &&
+                      w4.Hcal.conduits[1].aperture_u16 == 0u,
+                  "Stage 4 must close Gamma_G door edge and zero matching Hcal conduit");
+
+        // 3. Reopen door -> restores Walk/Fluid & conduit[1] aperture
+        w4.Dcal.door_states[StableId{0xD002ED6Eull, 0u}] = true;
+        simulation::step_world_tick(w4, 6'000);
+        CHECK_MSG(!w4.Gamma.edges[0].blocked && w4.Gamma.edges[0].door_open &&
+                      (w4.Gamma.edges[0].capabilities & (kCapWalk | kCapFluid)) == (kCapWalk | kCapFluid) &&
+                      w4.Hcal.conduits[1].aperture_u16 == 65535u,
+                  "Stage 4 must reopen Gamma_G door edge and restore matching Hcal conduit");
+
+        // 4. Collapsed span -> blocks Gamma edge, clears Walk/Minecart, chokes non-Darcy conduits <= 6554
+        world::StructuralSpan csp{};
+        csp.id = StableId{0x59AA0001ull, 1u};
+        csp.chunk = c0;
+        csp.collapsed = true;
+        w4.Rho.spans.push_back(csp);
+        simulation::step_world_tick(w4, 6'000);
+        CHECK_MSG(w4.Gamma.edges[0].blocked && (w4.Gamma.edges[0].capabilities & (kCapWalk | kCapCart)) == 0u &&
+                      w4.Hcal.conduits[1].aperture_u16 <= 6'554u,
+                  "Stage 4 must block collapsed Gamma_G edges and choke incident Hcal conduits");
+
+        // 5. Live excavation (tick > 0) breaches DarcySeepage conduit[2] -> SubmergedOrifice
+        w4.Dcal.sdf_edits[c1].push_back(geometry::SdfEditDelta{
+            geometry::SdfEditKind::CarveSphere, Vec3Mm{16'000, 2'000, 16'000}, Vec3Mm{}, 1'500, 0, 0, 6'000LL});
+        simulation::step_world_tick(w4, 6'000);
+        CHECK_MSG(w4.Hcal.conduits[2].model == world::HydraulicEdgeModelId::SubmergedOrifice &&
+                      w4.Hcal.conduits[2].conductance >= 160LL && w4.Hcal.conduits[2].air_conductance >= 40LL,
+                  "Stage 4 must breach DarcySeepage conduit into SubmergedOrifice on live excavation");
     }
 }
 

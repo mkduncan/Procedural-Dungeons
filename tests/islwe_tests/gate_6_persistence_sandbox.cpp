@@ -2417,6 +2417,125 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 }
             }
         }
+        // 6.Y Phase 5B (§8.1): WLD5 round-trips DarcySeepage (mid=4) + W5EX surge momentum and rejects mid=5/bad W5EX
+        {
+            const Seed128 h_seed = seed128_from_u64(0x5B810002ull, 52u);
+            const auto h_rules = *config::resolve_rule_stack("default", h_seed);
+            world::World hw = world::World::create(h_seed, h_rules);
+            world::HydroChamberNode c0{}, c1{};
+            c0.id = StableId{0x5B01ull, 1u};
+            c0.chunk = ChunkCoord3D{0, 0, 0};
+            c0.capacity_mL = 1'000'000;
+            c1.id = StableId{0x5B01ull, 2u};
+            c1.chunk = ChunkCoord3D{1, 0, 0};
+            c1.capacity_mL = 1'000'000;
+            hw.Hcal.chambers = {c0, c1};
+            hw.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::DarcySeepage, 0, 77, 65535, 0, 0, 0});
+            world::FlashFloodGrid sg{};
+            sg.chunk = ChunkCoord3D{0, 0, 0};
+            sg.target_sump_node = 0u;
+            sg.active = true;
+            sg.water_mL[5u * 32u + 7u] = 250'000LL;
+            sg.hu_mm2_s[5u * 32u + 7u] = 1'234'567LL;
+            sg.hv_mm2_s[5u * 32u + 7u] = -765'432LL;
+            hw.Hcal.surge_grids[sg.chunk] = sg;
+
+            const auto hw_path = tmp_dir / "phase5b_w5ex.v3.islwe";
+            {
+                auto sc = persistence::SaveContainer::create_new(hw_path, hw.Omega.world_id, h_seed);
+                CHECK(sc.has_value());
+                if (sc) CHECK(sc->save_world_snapshot(hw, false).has_value());
+            }
+            {
+                auto sc = persistence::SaveContainer::open_existing(hw_path);
+                CHECK(sc.has_value());
+                if (sc) {
+                    auto loaded = sc->load_world_snapshot();
+                    CHECK(loaded.has_value());
+                    if (loaded) {
+                        CHECK(loaded->Hcal.conduits.size() == 1u &&
+                              loaded->Hcal.conduits[0].model == world::HydraulicEdgeModelId::DarcySeepage &&
+                              loaded->Hcal.conduits[0].conductance == 77LL);
+                        const auto sit = loaded->Hcal.surge_grids.find(ChunkCoord3D{0, 0, 0});
+                        CHECK(sit != loaded->Hcal.surge_grids.end() &&
+                              sit->second.hu_mm2_s[5u * 32u + 7u] == 1'234'567LL &&
+                              sit->second.hv_mm2_s[5u * 32u + 7u] == -765'432LL);
+                        CHECK(loaded->compute_authoritative_hash() == hw.compute_authoritative_hash());
+                    }
+
+                    // Corrupt W5EX magic bytes in checkpoint -> must fail closed
+                    auto ck = sc->read_segment(persistence::SegmentTypeV2::Checkpoint, hw.Omega.world_id);
+                    CHECK(ck.has_value());
+                    if (ck) {
+                        const std::array<std::uint8_t, 4u> w5ex{'W', '5', 'E', 'X'};
+                        auto wit = std::search(ck->begin(), ck->end(), w5ex.begin(), w5ex.end());
+                        CHECK(wit != ck->end());
+                        if (wit != ck->end()) {
+                            auto bad_magic = *ck;
+                            bad_magic[static_cast<std::size_t>(wit - ck->begin())] = 'X';
+                            persistence::SegmentWriteSpec bseg{};
+                            bseg.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                            bseg.scope_id = hw.Omega.world_id;
+                            bseg.logical_sequence = 100u;
+                            bseg.state_class = world::StateClass::Authoritative;
+                            bseg.codec = persistence::CodecIdV2::None;
+                            bseg.raw_payload = std::move(bad_magic);
+                            const auto bpath = tmp_dir / "phase5b_bad_w5ex_magic.v3.islwe";
+                            auto bsc = persistence::SaveContainer::create_new(bpath, hw.Omega.world_id, h_seed);
+                            CHECK(bsc.has_value());
+                            if (bsc && bsc->commit_transaction({bseg}).has_value()) {
+                                auto bopen = persistence::SaveContainer::open_existing(bpath);
+                                CHECK(bopen.has_value());
+                                if (bopen) CHECK(!bopen->load_world_snapshot().has_value());
+                            }
+
+                            // Corrupt W5EX section tag (1 -> 99) -> must fail closed with SchemaMismatch
+                            auto bad_tag = *ck;
+                            const std::size_t tag_off = static_cast<std::size_t>(wit - ck->begin()) + 8u;
+                            bad_tag[tag_off] = 99u;
+                            persistence::SegmentWriteSpec tseg = bseg;
+                            tseg.raw_payload = std::move(bad_tag);
+                            const auto tpath = tmp_dir / "phase5b_bad_w5ex_tag.v3.islwe";
+                            auto tsc = persistence::SaveContainer::create_new(tpath, hw.Omega.world_id, h_seed);
+                            CHECK(tsc.has_value());
+                            if (tsc && tsc->commit_transaction({tseg}).has_value()) {
+                                auto topen = persistence::SaveContainer::open_existing(tpath);
+                                CHECK(topen.has_value());
+                                if (topen) {
+                                    const auto tload = topen->load_world_snapshot();
+                                    CHECK(!tload.has_value() && tload.error().kind == FailureKind::SchemaMismatch);
+                                }
+                            }
+                        }
+
+                        // Mutate conduit model byte from DarcySeepage (4) to invalid (5) -> must fail closed
+                        const std::array<std::uint8_t, 9u> cneedle{0u, 0u, 0u, 0u, 1u, 0u, 0u, 0u, 4u};
+                        auto cit = std::search(ck->begin(), ck->end(), cneedle.begin(), cneedle.end());
+                        CHECK(cit != ck->end());
+                        if (cit != ck->end()) {
+                            auto bad_mid = *ck;
+                            bad_mid[static_cast<std::size_t>(cit - ck->begin()) + 8u] = 5u;
+                            persistence::SegmentWriteSpec mseg{};
+                            mseg.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                            mseg.scope_id = hw.Omega.world_id;
+                            mseg.logical_sequence = 101u;
+                            mseg.state_class = world::StateClass::Authoritative;
+                            mseg.codec = persistence::CodecIdV2::None;
+                            mseg.raw_payload = std::move(bad_mid);
+                            const auto mpath = tmp_dir / "phase5b_bad_conduit_mid.v3.islwe";
+                            auto msc = persistence::SaveContainer::create_new(mpath, hw.Omega.world_id, h_seed);
+                            CHECK(msc.has_value());
+                            if (msc && msc->commit_transaction({mseg}).has_value()) {
+                                auto mopen = persistence::SaveContainer::open_existing(mpath);
+                                CHECK(mopen.has_value());
+                                if (mopen) CHECK(!mopen->load_world_snapshot().has_value());
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     std::filesystem::remove_all(tmp_dir, ec);
