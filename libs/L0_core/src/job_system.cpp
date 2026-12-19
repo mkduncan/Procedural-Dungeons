@@ -96,6 +96,7 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
         return;
     }
 
+    parallel_dispatches_.fetch_add(1u, std::memory_order_relaxed);
     const std::size_t num_workers = std::min<std::size_t>(worker_count_, count);
     const std::size_t helper_tasks = (num_workers > 1u) ? (num_workers - 1u) : 0u;
 

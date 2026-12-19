@@ -83,6 +83,11 @@ public:
     // Wait until all queued background tasks finish.
     void wait_idle();
 
+    // Non-authoritative telemetry count of multi-worker parallel_for_deterministic dispatches.
+    [[nodiscard]] std::uint64_t parallel_dispatches() const noexcept {
+        return parallel_dispatches_.load(std::memory_order_relaxed);
+    }
+
     [[nodiscard]] static std::uint32_t default_worker_count() noexcept;
 
 private:
@@ -98,6 +103,7 @@ private:
     std::condition_variable idle_cv_;
     std::deque<std::function<void()>> queue_;
     std::size_t active_tasks_{0};
+    std::atomic<std::uint64_t> parallel_dispatches_{0};
     std::atomic<std::uint64_t> unhandled_exceptions_{0};
     bool stopping_{false};
 #if defined(__cpp_lib_jthread)

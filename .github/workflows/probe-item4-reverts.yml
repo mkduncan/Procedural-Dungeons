@@ -1,0 +1,104 @@
+name: "Probe Item 4 JobSystem & Loop-Threshold Reverts (Temporary)"
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: probe-item4-reverts-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+
+jobs:
+  revert-item4:
+    name: "Targeted Revert Proof (kClosed gate + 4 >=64 loop thresholds)"
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'test/3.2.2-item4-arm64-probe-and-thresholds'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, CMake, and Python 3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake python3
+
+      - name: Configure and build baseline headless islwe_tests
+        run: |
+          cmake -B build/mut-item4 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/mut-item4 --target islwe_tests
+          ./build/mut-item4/tests/islwe_tests/islwe_tests --gate 1
+          ./build/mut-item4/tests/islwe_tests/islwe_tests --gate 5
+
+      - name: "Assert all 5/5 targeted reverts fail Gate 1 / Gate 5"
+        run: |
+          git fetch --depth=1 origin e0b3b8d10f2492cf188076ec5cc01f82b8d4ce68
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys, time
+
+          def touch_now(path: pathlib.Path) -> None:
+              now = time.time() + 1.0
+              os.utime(path, (now, now))
+
+          def run_revert(name: str, path_str: str, mutate_fn, gate: str, timeout_s: int) -> None:
+              p = pathlib.Path(path_str)
+              orig = p.read_text(encoding="utf-8")
+              mutated = mutate_fn(orig)
+              assert mutated != orig, f"[{name}] mutation made no change to {path_str}"
+              try:
+                  p.write_text(mutated, encoding="utf-8", newline="\n")
+                  touch_now(p)
+                  subprocess.check_call(["cmake", "--build", "build/mut-item4", "--target", "islwe_tests"])
+                  res = subprocess.run(
+                      ["./build/mut-item4/tests/islwe_tests/islwe_tests", "--gate", gate],
+                      capture_output=True, text=True, check=False, timeout=timeout_s,
+                  )
+                  out = (res.stderr + "\n" + res.stdout).splitlines()
+                  first_fail = next((l for l in out if "[FAIL]" in l or "failures" in l), "(no FAIL line)")
+                  print(f"[{name}] rc={res.returncode} | {first_fail}", flush=True)
+                  if res.returncode == 0 or "[FAIL]" not in "\n".join(out):
+                      print(f"ERROR: revert [{name}] survived!", file=sys.stderr)
+                      sys.exit(1)
+              finally:
+                  p.write_text(orig, encoding="utf-8", newline="\n")
+                  touch_now(p)
+
+          def replace_once(src: str, old: str, new: str) -> str:
+              cnt = src.count(old)
+              assert cnt == 1, f"expected exactly 1 match for {old!r}, got {cnt}"
+              return src.replace(old, new, 1)
+
+          reverted_js = subprocess.check_output(
+              ["git", "show", "e0b3b8d10f2492cf188076ec5cc01f82b8d4ce68:libs/L0_core/src/job_system.cpp"],
+              text=True, encoding="utf-8",
+          )
+
+          cases = [
+              ("item4-job-system-kclosed-gate", "libs/L0_core/src/job_system.cpp",
+               lambda _: reverted_js, "1", 60),
+              ("item4-rock-mechanics-threshold-64", "libs/L5_simulation/src/rock_mechanics.cpp",
+               lambda s: replace_once(s, "if (jobs && jobs->worker_count() > 1u && n >= 64u)", "if (jobs)"),
+               "5", 120),
+              ("item4-amd-threshold-64", "libs/L5_simulation/src/hydro_gas_fire.cpp",
+               lambda s: replace_once(s, "if (jobs && jobs->worker_count() > 1u && n >= 64u)",
+                                      "if (jobs && jobs->worker_count() > 1u && n >= 2u)"),
+               "5", 120),
+              ("item4-gas-wind-threshold-64", "libs/L5_simulation/src/hydro_gas_fire.cpp",
+               lambda s: replace_once(s, "if (jobs && jobs->worker_count() > 1u && nc >= 64u)",
+                                      "if (jobs && jobs->worker_count() > 1u && nc >= 2u)"),
+               "5", 120),
+              ("item4-ecology-threshold-64", "libs/L5_simulation/src/living_world.cpp",
+               lambda s: replace_once(s, "if (jobs && jobs->worker_count() > 1u && n_regs >= 64u)",
+                                      "if (jobs && jobs->worker_count() > 1u && n_regs >= 2u)"),
+               "5", 120),
+          ]
+
+          for c in cases:
+              run_revert(*c)
+          print("OK: all 5/5 targeted reverts killed.")
+          PY
