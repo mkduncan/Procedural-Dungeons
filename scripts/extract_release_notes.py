@@ -147,6 +147,84 @@ def render_evidence_block(
     return "\n".join(lines) + "\n"
 
 
+def check_balanced_backticks(text: str) -> list[str]:
+    """Check balanced/uninverted inline backtick spans and fenced code blocks."""
+    errs: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_start = 0
+    for idx, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        m_fence = re.match(r"^(`{3,}|~{3,})", stripped)
+        if in_fence:
+            if m_fence and m_fence.group(1)[0] == fence_char and len(m_fence.group(1)) >= fence_len:
+                if stripped[len(m_fence.group(1)):].strip() == "":
+                    in_fence = False
+            continue
+        if m_fence:
+            in_fence = True
+            fence_char = m_fence.group(1)[0]
+            fence_len = len(m_fence.group(1))
+            fence_start = idx
+            continue
+        pos = 0
+        spans: list[str] = []
+        outside_parts: list[str] = []
+        last = 0
+        unbalanced = False
+        while pos < len(line):
+            if line[pos] == "`":
+                j = pos
+                while j < len(line) and line[j] == "`":
+                    j += 1
+                n = j - pos
+                delim = "`" * n
+                end = line.find(delim, j)
+                while end != -1:
+                    if (end == 0 or line[end - 1] != "`") and (end + n == len(line) or line[end + n] != "`"):
+                        break
+                    end = line.find(delim, end + 1)
+                if end == -1:
+                    errs.append(f"Unbalanced backtick code span (opened with {n} backtick(s)) on line {idx}")
+                    unbalanced = True
+                    break
+                outside_parts.append(line[last:pos])
+                spans.append(line[pos + n : end])
+                last = end + n
+                pos = end + n
+            else:
+                pos += 1
+        if not unbalanced:
+            outside_parts.append(line[last:])
+            outside = "".join(outside_parts)
+            if outside.count("**") % 2 != 0:
+                errs.append(f"Unbalanced bold marker '**' (possible inverted backtick) on line {idx}")
+            for sp in spans:
+                if sp.strip() == "**" or sp.startswith("** ") or sp.endswith(" **"):
+                    errs.append(f"Inverted backtick wrapping bold marker ({sp[:32]!r}) on line {idx}")
+                if "](" in sp and not sp.startswith("http"):
+                    errs.append(f"Inverted backtick wrapping markdown link ({sp[:40]!r}) on line {idx}")
+    if in_fence:
+        errs.append(f"Unclosed fenced code block opened on line {fence_start}")
+    return errs
+
+
+def check_text_hygiene(text: str) -> list[str]:
+    """Check control characters, mojibake, and balanced backticks."""
+    errs: list[str] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        for col, ch in enumerate(line, start=1):
+            cp = ord(ch)
+            if (cp < 32 and ch not in ("\t", "\r")) or cp == 127 or (0x80 <= cp <= 0x9F):
+                errs.append(f"Unexpected control character U+{cp:04X} on line {idx}:{col}")
+        for tok in MOJIBAKE_TOKENS:
+            if tok in line:
+                errs.append(f"Mis-encoded text {tok!r} on line {idx}")
+    errs.extend(check_balanced_backticks(text))
+    return errs
+
+
 def validate_release_notes(notes: str) -> list[str]:
     errs: list[str] = []
     if not CI_URL_RE.search(notes):
@@ -162,13 +240,7 @@ def validate_release_notes(notes: str) -> list[str]:
         m = PLACEHOLDER_RE.search(line)
         if m:
             errs.append(f"Unresolved placeholder {m.group(0)!r} on line {idx}")
-        for col, ch in enumerate(line, start=1):
-            cp = ord(ch)
-            if (cp < 32 and ch not in ("\t", "\r")) or cp == 127 or (0x80 <= cp <= 0x9F):
-                errs.append(f"Unexpected control character U+{cp:04X} on line {idx}:{col}")
-        for tok in MOJIBAKE_TOKENS:
-            if tok in line:
-                errs.append(f"Mis-encoded text {tok!r} on line {idx}")
+    errs.extend(check_text_hygiene(notes))
     return errs
 
 
@@ -205,6 +277,20 @@ def run_self_test() -> int:
     # Reject control characters and mojibake
     assert any("control character" in e for e in validate_release_notes(full + "\n- Bad\x07char\n"))
     assert any("Mis-encoded" in e for e in validate_release_notes(full + "\n- Bad \u00e2\u20ac\u2014 dash\n"))
+
+    # Balanced backticks: positive cases
+    ok_bt = full + "\n- Single `ok`, double ``foo ` bar``.\n\n```text\nliteral ` tick\n```\n"
+    assert validate_release_notes(ok_bt) == [], validate_release_notes(ok_bt)
+
+    # Balanced backticks: negative cases (odd span, CHANGELOG.md:35 inverted span, unmatched double, unclosed fence)
+    bad_bt_odd = full + "\n- Unclosed `backtick span here\n"
+    assert any("Unbalanced backtick" in e for e in validate_release_notes(bad_bt_odd)), validate_release_notes(bad_bt_odd)
+    bad_bt_inv = full + "\n- Achieved `**`29/20`** consecutive `main` runs ([`docs/foo.md`](docs/foo.md))`\n"
+    assert any("Inverted backtick" in e for e in validate_release_notes(bad_bt_inv)), validate_release_notes(bad_bt_inv)
+    bad_bt2 = full + "\n- Unmatched ``double ` span\n"
+    assert any("Unbalanced backtick" in e for e in validate_release_notes(bad_bt2)), validate_release_notes(bad_bt2)
+    bad_fence = full + "\n```text\nnever closed\n"
+    assert any("Unclosed fenced code block" in e for e in validate_release_notes(bad_fence)), validate_release_notes(bad_fence)
 
     # Reject missing target
     tim_bad = {"four_way_bit_identical": True, "targets": {k: dict(t_row) for k in REQUIRED_TARGETS[:-1]}}
@@ -244,11 +330,21 @@ def main() -> int:
     ap.add_argument("--ci-jobs", default="", help="Passed/total CI jobs (e.g. 11/11)")
     ap.add_argument("--coverage-json", type=Path, default=None, help="JSON file with coverage percentages")
     ap.add_argument("--timing-json", type=Path, default=None, help="JSON file with 4-target timing metrics")
+    ap.add_argument("--check-backticks", type=Path, default=None, help="Check a markdown file for unbalanced backticks, control chars, and mojibake")
     ap.add_argument("--self-test", action="store_true", help="Run built-in unit checks and exit")
     args = ap.parse_args()
 
     if args.self_test:
         return run_self_test()
+    if args.check_backticks is not None:
+        errs = check_text_hygiene(args.check_backticks.read_text(encoding="utf-8"))
+        if errs:
+            print(f"ERROR: Text hygiene / backtick check failed for {args.check_backticks}:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(f"OK: {args.check_backticks} passed backtick parity, control-char, and mojibake checks.")
+        return 0
     if not args.version:
         ap.error("version is required unless --self-test is passed")
 

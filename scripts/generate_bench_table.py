@@ -49,10 +49,14 @@ def render_table(data: dict) -> str:
     local = data.get("local_hardware")
 
     ci_ver = ci_meta.get("engine_version", "2.3.2")
+    ci_commit = ci_meta["commit"]
+    tagged_ver = ci_meta.get("tagged_version")
+    tag_suffix = f" (tag `v{tagged_ver}`)" if tagged_ver else ""
+    col_tag = f"`{ci_commit}` CI"
     lines = [
         f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).",
         "",
-        f"- **CI Source (`v{ci_ver}`, commit `{ci_meta['commit']}`):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
+        f"- **CI Source (commit `{ci_commit}`{tag_suffix}):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_commit}` ({ci_meta['date']}); median of `3` runs per runner.",
     ]
     if local:
         rf = local.get("bench", {}).get("render_frames", 12)
@@ -62,10 +66,10 @@ def render_table(data: dict) -> str:
         )
     lines.append("")
 
-    header = f"| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
+    header = f"| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC ({col_tag}) | Linux GCC 14 ({col_tag}) | Linux Clang 18 ({col_tag}) |"
     sep = "| :--- | :---: | :---: | :---: | :---: | :---: |"
     if arm64:
-        header += f" Linux ARM64 (v{ci_ver} CI) |"
+        header += f" Linux ARM64 ({col_tag}) |"
         sep += " :---: |"
     if local:
         header += " Local Laptop (Provisional) |"
@@ -274,7 +278,7 @@ def render_table(data: dict) -> str:
         local_clause = " Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately)."
         title = "Caveat on CI Software Rasterizer & Budget Enforcement"
     lines.append(
-        f"> **{title}:** The {ci_col_desc} are **v{ci_ver}** (commit `{ci_meta['commit']}`) GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`.{local_clause} The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
+        f"> **{title}:** The {ci_col_desc} are **commit `{ci_commit}`**{tag_suffix} GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`.{local_clause} The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
     )
     return "\n".join(lines)
 
@@ -348,7 +352,36 @@ def run_self_test() -> int:
         p.write_text(json.dumps(good), encoding="utf-8")
         assert compare_current_bench(base, p, "missing_runner", 3.0), "expected failure for missing_runner"
 
-    print("OK: generate_bench_table.py --self-test passed (1 positive, 6 negative checks).")
+    # Verify render_table labels columns by commit and never labels an untagged commit with a version tag
+    fake_bench = {
+        "sim_tick_avg_us": 50, "sim_parallel_tick_avg_us": 45, "chunk_lod0_mesh_us": 40000,
+        "chunk_lod0_verts": 11585, "audio_block_avg_us": 12, "ok": True,
+    }
+    fake_vb = {
+        "sim_tick_avg_us": 150, "working_set_bytes": 100000000, "estimated_vram_bytes": 30000000,
+        "main_thread_mesh_stalls": 0, "ok": True,
+    }
+    fake_data = {
+        "ci": {
+            "engine_version": "9.9.9",
+            "commit": "abc1234",
+            "run_id": "12345678901",
+            "date": "2026-12-19",
+            "windows_msvc": {"bench": fake_bench, "verify_budgets": fake_vb},
+            "linux_gcc": {"bench": fake_bench, "verify_budgets": fake_vb},
+            "linux_clang": {"bench": fake_bench, "verify_budgets": fake_vb},
+            "linux_arm64": {"bench": fake_bench, "verify_budgets": fake_vb},
+        }
+    }
+    rendered = render_table(fake_data)
+    assert "Windows MSVC (`abc1234` CI)" in rendered, rendered
+    assert "v9.9.9 CI" not in rendered, rendered
+    assert "(tag `v9.9.9`)" not in rendered, rendered
+    fake_data["ci"]["tagged_version"] = "9.9.9"
+    rendered_tagged = render_table(fake_data)
+    assert "(tag `v9.9.9`)" in rendered_tagged, rendered_tagged
+
+    print("OK: generate_bench_table.py --self-test passed (1 positive, 6 negative, and commit-label checks).")
     return 0
 
 
