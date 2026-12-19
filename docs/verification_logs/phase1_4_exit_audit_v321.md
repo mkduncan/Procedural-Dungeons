@@ -2,7 +2,7 @@
 
 - **Scope:** Read-only pre-release phase-exit audit of `docs/CONFORMANCE.md`, `docs/conformance/part-01.md`–`part-16.md`, and Phases 1–4 runtime/test coverage on the `v3.2.1` branch stack (covering PRs #58–#78 (`55ba3d5`), prior to tagging `v3.2.1`).
 - **Date:** 2026-12-19 UTC
-- **Automated scripts:** `python scripts/verify_doc_counts.py` EXIT 0 (`2,525` `§` citations, re-verified after PR #79 edits); `python scripts/sync_spec.py --check` EXIT 0 (`1` verbatim block `upg_backend_v1.h` matched).
+- **Automated scripts:** `python scripts/verify_doc_counts.py` EXIT 0 (`2,482` `§` citations, matching CI run `50453455541` on `63b2ddf`); `python scripts/sync_spec.py --check` EXIT 0 (`1` verbatim block `upg_backend_v1.h` matched).
 - **`SPECIFICATION.md` Appendix B:** `Open items: 0` confirmed (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`).
 
 ## Headline Verdict

@@ -63,6 +63,12 @@ jobs:
           python3 scripts/verify_dependency_lock.py --self-test
           cmake -DISLWE_TEST_LAYERING_NEGATIVE=ON -P cmake/VerifyLayering.cmake
           python3 scripts/check_hygiene_and_determinism.py --self-test
+          python3 scripts/extract_release_notes.py --self-test
+          python3 scripts/extract_release_notes.py --check-backticks CHANGELOG.md
+          python3 scripts/verify_release_gate.py --self-test
+          python3 scripts/compute_windows_mesh_streak.py --self-test
+          python3 scripts/compute_windows_mesh_streak.py --check
+          python3 scripts/verify_doc_counts.py --self-test
           python3 scripts/sync_spec.py --check
           python3 scripts/verify_doc_counts.py
 

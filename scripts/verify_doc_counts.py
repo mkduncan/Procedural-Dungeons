@@ -564,6 +564,28 @@ def verify_lockfile_disclosures(repo_root: Path) -> list[str]:
     return errors
 
 
+def verify_no_laptop_figures(repo_root: Path) -> list[str]:
+    """Enforce absence of local laptop figures/references in ci_benchmarks.json, README.md, and docs/STATUS.md."""
+    errors: list[str] = []
+    bench_path = repo_root / "docs" / "benchmarks" / "ci_benchmarks.json"
+    if bench_path.is_file():
+        import json
+
+        data = json.loads(bench_path.read_text(encoding="utf-8"))
+        if "local_hardware" in data:
+            errors.append("docs/benchmarks/ci_benchmarks.json must not contain 'local_hardware' laptop entries")
+    pat = re.compile(r"\b(?:Iris Xe|V-25)\b", re.IGNORECASE)
+    for rel in ("README.md", "docs/STATUS.md"):
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
+            m = pat.search(line)
+            if m:
+                errors.append(f"{rel}:{idx}: disallowed laptop result reference {m.group(0)!r}")
+    return errors
+
+
 def verify_version_sync(repo_root: Path) -> list[str]:
     errors: list[str] = []
     cmake = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -590,12 +612,44 @@ def verify_version_sync(repo_root: Path) -> list[str]:
     return errors
 
 
+def run_self_test() -> int:
+    import json
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "docs" / "benchmarks").mkdir(parents=True)
+        (root / "docs" / "benchmarks" / "ci_benchmarks.json").write_text(json.dumps({"ci": {}}), encoding="utf-8")
+        (root / "README.md").write_text("# Clean README\n", encoding="utf-8")
+        (root / "docs" / "STATUS.md").write_text("# Clean Status\n", encoding="utf-8")
+        assert verify_no_laptop_figures(root) == []
+
+        # Planted local_hardware key must fail
+        (root / "docs" / "benchmarks" / "ci_benchmarks.json").write_text(
+            json.dumps({"ci": {}, "local_hardware": {"gpu": "fake"}}), encoding="utf-8"
+        )
+        assert verify_no_laptop_figures(root), "Expected failure for local_hardware key"
+
+        # Planted Iris Xe / V-25 reference in STATUS.md must fail
+        (root / "docs" / "benchmarks" / "ci_benchmarks.json").write_text(json.dumps({"ci": {}}), encoding="utf-8")
+        (root / "docs" / "STATUS.md").write_text("Compared with local Intel Iris Xe (V-25).\n", encoding="utf-8")
+        errs = verify_no_laptop_figures(root)
+        assert any("Iris Xe" in e for e in errs), errs
+
+    print("OK: verify_doc_counts.py --self-test passed (no-laptop-figures positive + 2 negative checks).")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     ap.add_argument("--test-log", type=Path, default=None, help="Path to captured islwe_tests stdout")
     ap.add_argument("--skip-version-check", action="store_true", help="Skip version sync check during intermediate commits")
+    ap.add_argument("--self-test", action="store_true", help="Run built-in negative self-tests and exit")
     args = ap.parse_args()
+
+    if args.self_test:
+        return run_self_test()
 
     repo_root = args.repo_root.resolve()
     lex_count = count_klatt_lexicon_entries(repo_root)
@@ -610,6 +664,7 @@ def main() -> int:
     errors.extend(verify_conformance_rollup(repo_root))
     errors.extend(verify_conformance_part_files(repo_root))
     errors.extend(verify_lockfile_disclosures(repo_root))
+    errors.extend(verify_no_laptop_figures(repo_root))
     if not args.skip_version_check:
         errors.extend(verify_version_sync(repo_root))
 
