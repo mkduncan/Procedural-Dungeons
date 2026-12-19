@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Verify release gate on a tagged (or dry-run) commit and extract required CI figures.
+
+Checks:
+  1. Every workflow under .github/workflows/ that triggers on `push` (excluding
+     `push.tags`-only workflows like release.yml) has a completed `success` run
+     on the target commit SHA (and no job failed on that run).
+  2. The `ci.yml` run on that commit contains `ALL_FOUR_TARGETS_BIT_IDENTICAL`,
+     full 8-gate test suite counts, LLVM source coverage totals, and timing
+     figures for all 4 determinism targets (MSVC x64, GCC x64, Clang x64,
+     GCC ARM64). Fails rather than leaving any figure missing.
+  3. Writes coverage JSON and timing JSON for `scripts/extract_release_notes.py`,
+     and prints machine-readable `KEY=VALUE` lines for `$GITHUB_OUTPUT`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+")
+TOTAL_COV_RE = re.compile(
+    r"^TOTAL\s+\d+\s+\d+\s+([0-9.]+%)\s+\d+\s+\d+\s+([0-9.]+%)\s+\d+\s+\d+\s+([0-9.]+%)"
+    r"(?:\s+\d+\s+\d+\s+([0-9.]+%))?"
+)
+SUITE_RE = re.compile(r"ISLWE Verification Suite:\s*(\d+)/(\d+) assertions passed across (\d+) distinct check sites")
+RUN_URL_RE = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/actions/runs/(\d+)")
+# Bare 10-11 digit run IDs (GitHub Actions run IDs in 2026 are 11 digits, e.g. 50367240535).
+# Avoid matching hex digests, comma-formatted numbers, or job IDs (12 digits / preceded by 'job').
+BARE_RUN_ID_RE = re.compile(r"(?<![0-9a-fA-F,.\-:/])(\d{10,11})(?![0-9a-fA-F,.\-])")
+NON_RUN_PREFIX_RE = re.compile(r"(?:job|jobs|job_id|seed|bytes?|ram|vram|offset|addr|size|ticks?)\s*[:=#`\"']?\s*$", re.IGNORECASE)
+
+TARGET_JOBS = {
+    "Windows x64 (MSVC Determinism)": "windows_msvc",
+    "Linux x64 (GCC 14 Determinism)": "linux_gcc",
+    "Linux x64 (Clang 18 Determinism)": "linux_clang",
+    "Linux ARM64 (GCC 14 Determinism)": "linux_arm64",
+}
+
+
+def discover_push_workflows(workflows_dir: Path) -> list[str]:
+    """Return workflow filenames that trigger on branch `push` (not `push.tags` only)."""
+    found: list[str] = []
+    for p in sorted(workflows_dir.glob("*.y*ml")):
+        text = p.read_text(encoding="utf-8")
+        # Lightweight line-based check of top-level `on:` block (no PyYAML required).
+        in_on = False
+        in_push = False
+        push_seen = False
+        push_has_branches_or_bare = False
+        push_has_tags = False
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].rstrip()
+            if not line.strip():
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent == 0:
+                in_on = bool(re.match(r"^on\s*:", line))
+                if in_on and re.search(r"\bpush\b", line.split(":", 1)[1]):
+                    push_seen = True
+                    push_has_branches_or_bare = True
+                in_push = False
+                continue
+            if not in_on:
+                continue
+            if indent == 2:
+                stripped = line.strip()
+                if stripped == "push:" or stripped == "- push":
+                    push_seen = True
+                    in_push = (stripped == "push:")
+                    if stripped == "- push":
+                        push_has_branches_or_bare = True
+                elif stripped.startswith("push:"):
+                    push_seen = True
+                    push_has_branches_or_bare = True
+                    in_push = False
+                else:
+                    in_push = False
+            elif in_push and indent == 4:
+                stripped = line.strip()
+                if stripped.startswith(("branches:", "branches-ignore:", "paths:", "paths-ignore:")):
+                    push_has_branches_or_bare = True
+                elif stripped.startswith("tags:"):
+                    push_has_tags = True
+        if push_seen and (push_has_branches_or_bare or not push_has_tags):
+            found.append(p.name)
+    return found
+
+
+def gh_api_json(path: str) -> dict | list:
+    out = subprocess.check_output(["gh", "api", path], text=True, encoding="utf-8", errors="replace")
+    return json.loads(out)
+
+
+def gh_job_log(repo: str, job_id: int) -> str:
+    url = f"repos/{repo}/actions/jobs/{job_id}/logs"
+    res = subprocess.run(
+        ["gh", "api", "--allow-escape-sequences", url],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if res.returncode != 0 and "unknown flag" in res.stderr:
+        res = subprocess.run(
+            ["gh", "api", url],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    if res.returncode != 0:
+        raise RuntimeError(f"gh api {url} failed (rc={res.returncode}): {res.stderr.strip()}")
+    return ANSI_RE.sub("", res.stdout)
+
+
+def extract_cited_run_ids(text: str) -> list[str]:
+    """Extract all cited GitHub Actions run IDs from URLs and bare 10-11 digit IDs."""
+    ids: list[str] = []
+    seen: set[str] = set()
+    for m in RUN_URL_RE.finditer(text):
+        rid = m.group(1)
+        if rid not in seen:
+            seen.add(rid)
+            ids.append(rid)
+    # Strip URLs first so URL segments (like /actions/jobs/...) aren't re-scanned as bare IDs.
+    stripped = re.sub(r"https?://[^\s)>\"]+", " ", text)
+    for m in BARE_RUN_ID_RE.finditer(stripped):
+        rid = m.group(1)
+        if rid in seen:
+            continue
+        val = int(rid)
+        if val < 1_000_000_000 or val >= 100_000_000_000:
+            continue
+        prefix = stripped[max(0, m.start() - 24):m.start()]
+        suffix = stripped[m.end():m.end() + 8]
+        if NON_RUN_PREFIX_RE.search(prefix):
+            continue
+        if re.match(r"^\s*`?\s*(?:B|KiB|MiB|GiB|bytes?|us|µs|ms|ns|mm|mK|Hz)\b", suffix):
+            continue
+        seen.add(rid)
+        ids.append(rid)
+    return ids
+
+
+def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
+    """Verify every cited run URL and bare run ID in release notes succeeded."""
+    if resolver is None:
+        def resolver(rid: str) -> dict:
+            data = gh_api_json(f"repos/{repo}/actions/runs/{rid}")
+            return data if isinstance(data, dict) else {}
+    errors: list[str] = []
+    ids = extract_cited_run_ids(notes_text)
+    if not ids:
+        errors.append("Release notes cite zero GitHub Actions run IDs/URLs")
+        return errors
+    for rid in ids:
+        try:
+            run = resolver(rid)
+        except Exception as exc:
+            errors.append(f"Cited run {rid} could not be fetched: {exc}")
+            continue
+        status = run.get("status")
+        conclusion = run.get("conclusion")
+        if status != "completed" or conclusion != "success":
+            errors.append(f"Cited run {rid} did not succeed (status={status!r}, conclusion={conclusion!r})")
+    return errors
+
+
+def run_self_test() -> int:
+    sample = (
+        "CI: https://github.com/o/r/actions/runs/50367240535 and bare `50354835724` "
+        "(job `155384479056`, bytes 1079951360 B, seed 4290512345)."
+    )
+    ids = extract_cited_run_ids(sample)
+    assert ids == ["50367240535", "50354835724"], ids
+
+    def mock_ok(rid: str) -> dict:
+        return {"status": "completed", "conclusion": "success"}
+
+    assert verify_cited_runs("o/r", sample, resolver=mock_ok) == []
+
+    def mock_fail_bare(rid: str) -> dict:
+        if rid == "50354835724":
+            return {"status": "completed", "conclusion": "failure"}
+        return {"status": "completed", "conclusion": "success"}
+
+    errs = verify_cited_runs("o/r", sample, resolver=mock_fail_bare)
+    assert any("50354835724" in e for e in errs), errs
+
+    def mock_fail_url(rid: str) -> dict:
+        if rid == "50367240535":
+            return {"status": "completed", "conclusion": "cancelled"}
+        return {"status": "completed", "conclusion": "success"}
+
+    errs = verify_cited_runs("o/r", sample, resolver=mock_fail_url)
+    assert any("50367240535" in e for e in errs), errs
+
+    assert verify_cited_runs("o/r", "No runs cited here", resolver=mock_ok)
+    print("OK: verify_release_gate.py --self-test passed (URL + bare run ID checks).")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--repo", help="owner/repo")
+    ap.add_argument("--sha", help="Full 40-char commit SHA to verify")
+    ap.add_argument("--workflows-dir", type=Path, default=Path(".github/workflows"))
+    ap.add_argument("--coverage-out", type=Path)
+    ap.add_argument("--timing-out", type=Path)
+    ap.add_argument("--github-output", type=Path, default=None)
+    ap.add_argument("--check-cited-runs", type=Path, default=None, help="Verify every run URL and bare run ID in this file succeeded")
+    ap.add_argument("--self-test", action="store_true", help="Run built-in self-test")
+    args = ap.parse_args()
+
+    if args.self_test:
+        return run_self_test()
+    if args.check_cited_runs is not None:
+        if not args.repo:
+            ap.error("--repo is required with --check-cited-runs")
+        txt = args.check_cited_runs.read_text(encoding="utf-8")
+        errs = verify_cited_runs(args.repo, txt)
+        if errs:
+            print("ERROR: Cited-run verification failed:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(f"OK: all {len(extract_cited_run_ids(txt))} cited run(s) in {args.check_cited_runs} succeeded.")
+        return 0
+    if not (args.repo and args.sha and args.coverage_out and args.timing_out):
+        ap.error("--repo, --sha, --coverage-out, and --timing-out are required")
+
+    push_wfs = discover_push_workflows(args.workflows_dir)
+    if not push_wfs:
+        print("ERROR: No push workflows discovered under .github/workflows/", file=sys.stderr)
+        return 1
+    if "ci.yml" not in push_wfs:
+        print(f"ERROR: Expected ci.yml in discovered push workflows, got {push_wfs}", file=sys.stderr)
+        return 1
+    print(f"Discovered branch-push workflows: {push_wfs}")
+
+    # Query all workflow runs on this exact commit SHA.
+    data = gh_api_json(f"repos/{args.repo}/actions/runs?head_sha={args.sha}&per_page=100")
+    all_runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
+
+    ci_run = None
+    for wf_name in push_wfs:
+        wf_path = f".github/workflows/{wf_name}"
+        matching = [r for r in all_runs if r.get("path") == wf_path]
+        if not matching:
+            print(f"ERROR: Push workflow '{wf_name}' has NO workflow run on commit {args.sha}.", file=sys.stderr)
+            return 1
+        # Check whether any run is completed+success (prefer push event, newest first).
+        matching.sort(key=lambda r: (r.get("event") == "push", r.get("run_number", 0), r.get("id", 0)), reverse=True)
+        green = [r for r in matching if r.get("status") == "completed" and r.get("conclusion") == "success"]
+        if not green:
+            latest = matching[0]
+            print(
+                f"ERROR: Push workflow '{wf_name}' has not succeeded on commit {args.sha} "
+                f"(latest: id={latest.get('id')} event={latest.get('event')} status={latest.get('status')} conclusion={latest.get('conclusion')}).",
+                file=sys.stderr,
+            )
+            return 1
+        chosen = green[0]
+        print(f"OK: '{wf_name}' green on {args.sha[:12]} -> run {chosen['id']} ({chosen['html_url']})")
+        if wf_name == "ci.yml":
+            ci_run = chosen
+
+    assert ci_run is not None
+    ci_id = ci_run["id"]
+    ci_url = ci_run["html_url"]
+    jobs_data = gh_api_json(f"repos/{args.repo}/actions/runs/{ci_id}/jobs?per_page=100")
+    jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
+    passed = sum(1 for j in jobs if j.get("conclusion") == "success")
+    total = len(jobs)
+    if total == 0 or passed != total:
+        print(f"ERROR: CI run {ci_id} is not fully green ({passed}/{total}).", file=sys.stderr)
+        return 1
+
+    four_way = False
+    coverage = None
+    suite_full = None
+    targets: dict[str, dict] = {}
+
+    for j in jobs:
+        name = j.get("name", "")
+        jid = j["id"]
+        if name == "Cross-Compiler Determinism (MSVC vs GCC vs Clang)":
+            if "ALL_FOUR_TARGETS_BIT_IDENTICAL" in gh_job_log(args.repo, jid):
+                four_way = True
+        elif name == "Linux x64 (Clang 18 LLVM Source Coverage)":
+            log = gh_job_log(args.repo, jid)
+            for raw in log.splitlines():
+                line = TS_RE.sub("", raw).strip()
+                m = TOTAL_COV_RE.match(line)
+                if m:
+                    coverage = {
+                        "regions_pct": m.group(1),
+                        "functions_pct": m.group(2),
+                        "lines_pct": m.group(3),
+                    }
+                    if m.group(4):
+                        coverage["branches_pct"] = m.group(4)
+                    break
+        elif name in TARGET_JOBS:
+            tk = TARGET_JOBS[name]
+            log = gh_job_log(args.repo, jid)
+            bench = None
+            bud = None
+            all_verify_ok = True
+            verify_count = 0
+            for raw in log.splitlines():
+                if '"chunk_lod0_mesh_us"' in raw:
+                    try:
+                        bench = json.loads(raw[raw.index("{"):])
+                    except Exception:
+                        pass
+                if '"mode":"verify-budgets"' in raw or '"mode": "verify-budgets"' in raw:
+                    try:
+                        cand_bud = json.loads(raw[raw.index("{"):])
+                        verify_count += 1
+                        if cand_bud.get("ok") is not True:
+                            all_verify_ok = False
+                        if bud is None:
+                            bud = cand_bud
+                    except Exception:
+                        pass
+                if tk == "linux_gcc":
+                    ms = SUITE_RE.search(raw)
+                    if ms and int(ms.group(1)) == int(ms.group(2)) and int(ms.group(1)) > 10000:
+                        suite_full = {"assertions": int(ms.group(1)), "sites": int(ms.group(3))}
+            if bench is None or bud is None:
+                print(f"ERROR: Missing bench/verify-budgets JSON in job '{name}' ({jid}).", file=sys.stderr)
+                return 1
+            targets[tk] = {
+                "chunk_lod0_mesh_us": bench.get("chunk_lod0_mesh_us"),
+                "chunk_lod0_verts": bench.get("chunk_lod0_verts"),
+                "sim_tick_avg_us": bench.get("sim_tick_avg_us"),
+                "sim_parallel_tick_avg_us": bench.get("sim_parallel_tick_avg_us"),
+                "audio_block_avg_us": bench.get("audio_block_avg_us"),
+                "bench_ok": bench.get("ok"),
+                "verify_sim_tick_avg_us": bud.get("sim_tick_avg_us"),
+                "verify_ok": (bud.get("ok") is True and all_verify_ok),
+                "verify_count": verify_count,
+            }
+
+    if not four_way:
+        print(f"ERROR: CI run {ci_id} missing ALL_FOUR_TARGETS_BIT_IDENTICAL marker.", file=sys.stderr)
+        return 1
+    if coverage is None:
+        print(f"ERROR: CI run {ci_id} missing LLVM coverage TOTAL line.", file=sys.stderr)
+        return 1
+    missing_targets = [k for k in TARGET_JOBS.values() if k not in targets]
+    if missing_targets:
+        print(f"ERROR: CI run {ci_id} missing timing data for targets: {missing_targets}", file=sys.stderr)
+        return 1
+    if suite_full is None:
+        print(f"ERROR: CI run {ci_id} missing full 8-gate test suite count in linux-gcc.", file=sys.stderr)
+        return 1
+    bad_budgets = [
+        f"{k}(bench_ok={v['bench_ok']},verify_ok={v['verify_ok']})"
+        for k, v in targets.items()
+        if v.get("bench_ok") is not True or v.get("verify_ok") is not True
+    ]
+    if bad_budgets:
+        print(f"ERROR: CI run {ci_id} has failing budget JSON(s): {bad_budgets}", file=sys.stderr)
+        return 1
+
+    timings = {
+        "ci_run_id": ci_id,
+        "ci_run_url": ci_url,
+        "ci_commit": args.sha,
+        "ci_jobs": f"{passed}/{total}",
+        "four_way_bit_identical": True,
+        "suite_full": suite_full,
+        "targets": targets,
+    }
+    args.coverage_out.parent.mkdir(parents=True, exist_ok=True)
+    args.coverage_out.write_text(json.dumps(coverage, indent=2) + "\n", encoding="utf-8", newline="\n")
+    args.timing_out.parent.mkdir(parents=True, exist_ok=True)
+    args.timing_out.write_text(json.dumps(timings, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    print(f"Coverage: {coverage}")
+    print(f"Suite: {suite_full}")
+    for k, v in targets.items():
+        print(f"  {k}: mesh={v['chunk_lod0_mesh_us']} sim1={v['sim_tick_avg_us']} simP={v['sim_parallel_tick_avg_us']} vsim={v['verify_sim_tick_avg_us']} (ok={v['verify_ok']}) aud={v['audio_block_avg_us']}")
+
+    if args.github_output is not None:
+        with args.github_output.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(f"ci_run_id={ci_id}\n")
+            fh.write(f"ci_run_url={ci_url}\n")
+            fh.write(f"ci_jobs={passed}/{total}\n")
+            fh.write(f"ci_commit={args.sha}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

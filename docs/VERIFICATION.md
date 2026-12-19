@@ -256,15 +256,17 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `AUD-EXIT` | 2026-12-19 | `55ba3d5` (PRs #58–#78, pre-`v3.2.1`) | Mandatory read-only pre-release Phase 1–4 exit audit across `docs/CONFORMANCE.md` & `docs/conformance/part-01..16.md` | Read-only static/test audit | **`3/4` HOLDS** (`§3.3`, `§14.5`, `GATE-1`), **`1/4` REVERTED** (`ALG-ENCOUNTER-NWAY-v3` / `ALG-05` + child `6.2-R1`, `Ph 5/6`); `10.1-R1` & `10.3-R2` reverted (`Ph 6`) for consistency with `ALG-07`/`ALG-09`; `0` unassigned `open` lines; `195 verified / 204 open / 9 deferred / 3 hardware-gated` requirement lines (`411` total) | [`phase1_4_exit_audit_v321.md`](verification_logs/phase1_4_exit_audit_v321.md) | Docs-only PR #79; also confirms `part-10.md` `\|\|` escape and fixes `part-14.md`/`part-03.md`/`part-16.md`/`part-02.md`/`CONFORMANCE.md` citations; rollup `3 verified / 0 implemented / 112 open / 3 hardware-gated / 3 deferred` (`0/36` `ALG-*-v3`). |
 | `CI-78` | 2026-12-19 | `08614a7` | `ci.yml` on PR #78 head (`ci/3.2.1-enforce-linux-arm64-budgets`, attempt 1) | `windows-2025`, `ubuntu-24.04`, `ubuntu-24.04-arm` | **PASS 11/11** (`ALL_FOUR_TARGETS_BIT_IDENTICAL`; `242,521/2,965` full 8-gate [Gates 1–7 `242,315/2,847` + Gate 8 Lavapipe `206/118`]; `0/70` golden delta; Win `chunk_lod0_mesh_us = 52,475` [`11,585` verts, `INTEL(R) XEON(R) PLATINUM 8573C`, `vctip=1 mspdbsrv=1`, `cb = 61`, `max = 354`, `vsim = 399`, `sim1 = 113`, `sim_par = 103`, `audio = 17`]; GCC `50,452` [`cb = 83`, `max = 217`, `vsim = 277`, `sim1 = 74`, `sim_par = 73`, `audio = 15`]; Clang `45,572` [`cb = 87`, `max = 161`, `vsim = 254`, `sim1 = 67`, `sim_par = 65`, `audio = 12`]; ARM64 `38,109` [`cb = 72`, `max = 176`, `vsim = 164`, `sim1 = 60`, `sim_par = 59`, `audio = 13`]) | [PR #78 `50440450199`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50440450199), [`windows_mesh_budget_history.md`](verification_logs/windows_mesh_budget_history.md) | JobSystem kClosed gate, >= 64 micro-dispatch grain & all-4-platform budget enforcement (vsim 164-399 us across all 4 targets, all ok=true); merged into `main` as `55ba3d5`. |
 | `CI-78m` | 2026-12-19 | `55ba3d5` (`main`) | `ci.yml` push run on merged `main` (PR #78 merge, attempt 1) | `windows-2025`, `ubuntu-24.04`, `ubuntu-24.04-arm` | **PASS 11/11** (`ALL_FOUR_TARGETS_BIT_IDENTICAL`; `242,521/2,965` full 8-gate [Gates 1–7 `242,315/2,847` + Gate 8 Lavapipe `206/118`]; `0/70` golden delta; Win `chunk_lod0_mesh_us = 43,798` [`11,585` verts, `AMD EPYC 9V74`, `vctip=1 mspdbsrv=1`, `cb = 67`, `max = 313`, `vsim = 239`, `sim1 = 81`, `sim_par = 70`, `audio = 14`]; GCC `36,640` [`cb = 83`, `max = 137`, `vsim = 188`, `sim1 = 55`, `sim_par = 54`, `audio = 11`]; Clang `44,737` [`cb = 75`, `max = 168`, `vsim = 233`, `sim1 = 67`, `sim_par = 64`, `audio = 10`]; ARM64 `38,224` [`cb = 72`, `max = 175`, `vsim = 172`, `sim1 = 60`, `sim_par = 59`, `audio = 13`]) | [`main` `50443362478`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50443362478), [`windows_main_push_mesh_history.md`](verification_logs/windows_main_push_mesh_history.md), [`windows_mesh_budget_history.md`](verification_logs/windows_mesh_budget_history.md) | First-attempt green push run on `main @ 55ba3d5` (`28/20` consecutive `main` push runs `< 85,000 us` since `fcbb6f0`, median `52,124.0 us`, min `33,977 us`, max `72,830 us`). |
+| `CI-79` | 2026-12-19 | `4f14dea` | `ci.yml` on PR #79 head (`docs/3.2.1-phase-exit-audit`, attempt 1) | `windows-2025`, `ubuntu-24.04`, `ubuntu-24.04-arm` | **PASS 11/11** (`ALL_FOUR_TARGETS_BIT_IDENTICAL`; `242,521/2,965` full 8-gate [Gates 1–7 `242,315/2,847` + Gate 8 Lavapipe `206/118`]; `0/70` golden delta; Win `chunk_lod0_mesh_us = 52,402` [`11,585` verts, `AMD EPYC 7763`, `vctip=1 mspdbsrv=1`, `cb = 74`, `max = 385`, `vsim = 298`, `sim1 = 96`, `sim_par = 85`, `audio = 19`]; GCC `42,017` [`cb = 72`, `max = 159`, `vsim = 209`, `sim1 = 62`, `sim_par = 61`, `audio = 12`]; Clang `51,493` [`cb = 227`, `max = 227`, `vsim = 239`, `sim1 = 71`, `sim_par = 69`, `audio = 11`]; ARM64 `32,994` [`cb = 66`, `max = 125`, `vsim = 137`, `sim1 = 49`, `sim_par = 47`, `audio = 14`]) | [PR #79 `50445664298`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50445664298), [`windows_mesh_budget_history.md`](verification_logs/windows_mesh_budget_history.md) | Phase 1-4 exit audit (AUD-EXIT, 3/121 verified), PR #78 ledger & delete probe-pr78-reverts.yml; merged into `main` as `2fac92d`. |
+| `CI-79m` | 2026-12-19 | `2fac92d` (`main`) | `ci.yml` push run on merged `main` (PR #79 merge, attempt 1) | `windows-2025`, `ubuntu-24.04`, `ubuntu-24.04-arm` | **PASS 11/11** (`ALL_FOUR_TARGETS_BIT_IDENTICAL`; `242,521/2,965` full 8-gate [Gates 1–7 `242,315/2,847` + Gate 8 Lavapipe `206/118`]; `0/70` golden delta; Win `chunk_lod0_mesh_us = 36,567` [`11,585` verts, `AMD EPYC 9V45`, `vctip=1 mspdbsrv=1`, `cb = 63`, `max = 262`, `vsim = 180`, `sim1 = 58`, `sim_par = 51`, `audio = 11`]; GCC `47,570` [`cb = 72`, `max = 223`, `vsim = 284`, `sim1 = 71`, `sim_par = 70`, `audio = 15`]; Clang `48,225` [`cb = 67`, `max = 172`, `vsim = 242`, `sim1 = 71`, `sim_par = 70`, `audio = 11`]; ARM64 `33,148` [`cb = 61`, `max = 109`, `vsim = 122`, `sim1 = 48`, `sim_par = 48`, `audio = 14`]) | [`main` `50448248503`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50448248503), [`windows_main_push_mesh_history.md`](verification_logs/windows_main_push_mesh_history.md), [`windows_mesh_budget_history.md`](verification_logs/windows_mesh_budget_history.md) | First-attempt green push run on `main @ 2fac92d` (`29/20` consecutive `main` push runs `< 85,000 us` since `fcbb6f0`, median `52,047.0 us`, min `33,977 us`, max `72,830 us`). |
 ---
 
 ## Branch Disposition
 
-Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after PR #78 merged (`55ba3d5`), the remote holds `main` (`55ba3d5`) only, with no open pull requests (except the active work branch while a PR is open).
+Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after PR #79 merged (`2fac92d`), the remote holds `main` (`2fac92d`) only, with no open pull requests (except the active work branch while a PR is open).
 
 | Branch | Head Commit | Pull Request | Disposition |
 |---|---|---|---|
-| `main` | `55ba3d5` | — | Default branch (retained). |
+| `main` | `2fac92d` | — | Default branch (retained). |
 | `docs/3.2.1-records-reconciliation` | `8fb658b` | PR #56 | Merged into `main` as `acd04b2` (`2026-12-18T02:38Z`); remote branch auto-deleted on merge. |
 | `perf/3.2.1-windows-mesh-budget` | `2a569e4` | PR #57 | Merged into `main` as `57739fc` (`2026-12-18T04:26Z`); remote branch auto-deleted on merge. |
 | `fix/3.2.1-gate3-fixed-chunks` | `728a8e4` | PR #58 | Merged into `main` as `9c91393` (`2026-12-18T05:35Z`); remote branch auto-deleted on merge. |
@@ -288,6 +290,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `fix/3.2.1-part7-meshing-audit` | `afeb2d0` | PR #76 | Merged into `main` as `bfac1ba` (`2026-12-19T02:18Z`); remote branch auto-deleted on merge. |
 | `perf/3.2.1-arm64-tick-stages` | `7c5fbeb` | PR #77 | Merged into `main` as `e0b3b8d` (`2026-12-19T02:52Z`); remote branch auto-deleted on merge. |
 | `ci/3.2.1-enforce-linux-arm64-budgets` | `08614a7` | PR #78 | Merged into `main` as `55ba3d5` (`2026-12-19T04:27Z`); remote branch auto-deleted on merge. |
+| `docs/3.2.1-phase-exit-audit` | `4f14dea` | PR #79 | Merged into `main` as `2fac92d` (`2026-12-19T05:20Z`); remote branch auto-deleted on merge. |
 ---
 
 ## Architectural Notes & Deferrals
@@ -316,6 +319,30 @@ In PR #71, `docs/benchmarks/ci_benchmarks.json` was updated from PR #23 run `487
 | Linux GCC 14 ARM64 | `audio_block_avg_us` | `14` | `164` | `14` | `164` | unchanged (`+0`) |
 | Linux GCC 14 ARM64 | `chunk_lod0_mesh_us` | `35,640` | `85,000` | `38,256` | `85,000` | unchanged (`+0`) |
 | Linux GCC 14 ARM64 | `--verify-budgets` `sim_tick_avg_us` | `3,956` | `4,000` (hard) | `2,899` | `4,000` (hard) | hard cap unchanged (`ok=true`) |
+
+
+### `v3.2.1` Baseline Refresh (`docs/benchmarks/ci_benchmarks.json`, PR #80)
+
+In PR #80, `docs/benchmarks/ci_benchmarks.json` was refreshed from `CI-70m` [`50367240535`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50367240535) (`dc9593f`, `2026-12-18`) to `CI-79m` [`50448248503`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50448248503) (pre-bump `main` commit `2fac92d`, `2026-12-19`, `11/11` PASS, identical engine/test/world code to `v3.2.1`; all 4 targets `ok=true` on both `islwe_bench` and `--verify-budgets`, reflecting PR #78's `JobSystem` `kClosed` gate fix; no `local_hardware` entries). All hard spec budgets remain unchanged:
+
+| Runner | Metric | Old (`50367240535` / `dc9593f`) | Old Limit | New (`50448248503` / `2fac92d`) | New Limit | Limit Delta |
+|---|---|---:|---:|---:|---:|---|
+| Windows MSVC x64 | `sim_tick_avg_us` | `57` | `207` | `58` | `208` | loosened (`+1`) |
+| Windows MSVC x64 | `audio_block_avg_us` | `12` | `162` | `11` | `161` | tightened (`-1`) |
+| Windows MSVC x64 | `chunk_lod0_mesh_us` | `53,461` | `85,000` | `36,567` | `85,000` | unchanged (`+0`) |
+| Windows MSVC x64 | `--verify-budgets` `sim_tick_avg_us` | `953` | `4,000` (hard) | `180` | `4,000` (hard) | hard cap unchanged (`ok=true`) |
+| Linux GCC 14 x64 | `sim_tick_avg_us` | `83` | `249` | `71` | `221` | tightened (`-28`) |
+| Linux GCC 14 x64 | `audio_block_avg_us` | `15` | `165` | `15` | `165` | unchanged (`+0`) |
+| Linux GCC 14 x64 | `chunk_lod0_mesh_us` | `54,146` | `85,000` | `47,570` | `85,000` | unchanged (`+0`) |
+| Linux GCC 14 x64 | `--verify-budgets` `sim_tick_avg_us` | `787` | `4,000` (hard) | `284` | `4,000` (hard) | hard cap unchanged (`ok=true`) |
+| Linux Clang 18 x64 | `sim_tick_avg_us` | `60` | `210` | `71` | `221` | loosened (`+11`) |
+| Linux Clang 18 x64 | `audio_block_avg_us` | `9` | `159` | `11` | `161` | loosened (`+2`) |
+| Linux Clang 18 x64 | `chunk_lod0_mesh_us` | `40,043` | `85,000` | `48,225` | `85,000` | unchanged (`+0`) |
+| Linux Clang 18 x64 | `--verify-budgets` `sim_tick_avg_us` | `470` | `4,000` (hard) | `242` | `4,000` (hard) | hard cap unchanged (`ok=true`) |
+| Linux GCC 14 ARM64 | `sim_tick_avg_us` | `61` | `211` | `48` | `198` | tightened (`-13`) |
+| Linux GCC 14 ARM64 | `audio_block_avg_us` | `14` | `164` | `14` | `164` | unchanged (`+0`) |
+| Linux GCC 14 ARM64 | `chunk_lod0_mesh_us` | `38,256` | `85,000` | `33,148` | `85,000` | unchanged (`+0`) |
+| Linux GCC 14 ARM64 | `--verify-budgets` `sim_tick_avg_us` | `2,899` | `4,000` (hard) | `122` | `4,000` (hard) | hard cap unchanged (`ok=true`) |
 
 **CI budget enforcement:** Prior to PR #78 (`dc9593f`), only `Windows x64 (MSVC Determinism)` enforced the 4-thread `--verify-budgets` exit code, while `Linux x64` (GCC & Clang) and `Linux ARM64` 4-thread `--verify-budgets` steps (and `Linux ARM64` `islwe_bench`) piped through `tee` without explicit `set -o pipefail` or an `ok` check. As of PR #78, all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce explicit `set -o pipefail` (across every Linux/ARM64 `| tee` step), `scripts/check_budget_json.py` (strict boolean `ok == true` on `--verify-budgets`, `A0`, and `islwe_bench`), and `scripts/generate_bench_table.py --compare-current --tolerance 3.0`, and run `--self-test` for both checkers against failing JSON inputs.
 
