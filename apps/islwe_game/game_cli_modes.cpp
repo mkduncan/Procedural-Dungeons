@@ -26,8 +26,9 @@ namespace {
 std::int64_t percentile_i64(std::vector<std::int64_t> v, double pct) {
     if (v.empty()) return 0;
     std::sort(v.begin(), v.end());
-    const double idx_f = (pct / 100.0) * static_cast<double>(v.size() - 1u);
-    const std::size_t idx = std::min(v.size() - 1u, static_cast<std::size_t>(std::llround(idx_f)));
+    const double rank_f = std::ceil((pct / 100.0) * static_cast<double>(v.size()));
+    const std::size_t rank = (rank_f <= 1.0) ? 1u : static_cast<std::size_t>(rank_f);
+    const std::size_t idx = std::min(v.size() - 1u, rank - 1u);
     return v[idx];
 }
 

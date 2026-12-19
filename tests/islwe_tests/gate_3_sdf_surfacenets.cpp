@@ -3948,6 +3948,23 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             bowtie.indices = {0, 1, 2, 0, 3, 4}; // Two disjoint fans meeting solely at pinch vertex 0
             const auto rep_bow = geometry::verify_mesh_manifold_and_enclosure(bowtie, hex_dom, {}, true);
             CHECK(!rep_bow.ok() && rep_bow.non_manifold_vertices >= 1u && rep_bow.malformed_surface_faults >= 1u);
+
+            // 7.2-R7: Degenerate triangles (repeated index + collinear zero-area) must be flagged
+            geometry::SurfaceNetMesh deg{};
+            deg.vertices = {pv(0, 0, 0), pv(1, 0, 0), pv(2, 0, 0), pv(0, 1, 0)};
+            deg.indices = {0, 0, 3, 0, 1, 2, 0, 1, 3};
+            const auto rep_deg = geometry::verify_mesh_manifold_and_enclosure(deg, hex_dom, {}, true);
+            CHECK_MSG(!rep_deg.ok() && rep_deg.degenerate_triangles == 2u,
+                      "7.2-R7: expected 2 degenerate triangles (repeated index + collinear), got " +
+                          std::to_string(rep_deg.degenerate_triangles));
+
+            // 7.2-R7: Isolated 2-triangle reversed-winding half-edge (every undirected edge count <= 2)
+            geometry::SurfaceNetMesh rev{};
+            rev.vertices = {pv(0, 0, 0), pv(1, 0, 0), pv(0, 1, 0), pv(0, -1, 0)};
+            rev.indices = {0, 1, 2, 0, 1, 3}; // Both traverse directed 0->1 while undirected {0,1} has count 2
+            const auto rep_rev = geometry::verify_mesh_manifold_and_enclosure(rev, hex_dom, {}, true);
+            CHECK_MSG(!rep_rev.ok() && rep_rev.non_manifold_edges >= 1u,
+                      "7.2-R7: 2-triangle reversed-winding shared edge must fail directed half-edge check");
         }
         {
             auto open_tunnel = [](Vec3Mm p) noexcept -> float {
@@ -4024,6 +4041,35 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(lod1_box.indices.size() == 16u * 16u * 6u,
                       "7.2-R6: Expected skirtless LOD1 plane to emit 1536 indices, got " +
                           std::to_string(lod1_box.indices.size()));
+
+            // 7.2-R6: Outward CCW winding facing D > 0 void on +X, +Y, and +Z planar slabs
+            auto check_outward_ccw = [](const geometry::SurfaceNetMesh& m, float ax, float ay, float az,
+                                        const char* label) {
+                CHECK(!m.indices.empty());
+                std::size_t bad = 0u;
+                for (std::size_t t = 0u; t + 2u < m.indices.size(); t += 3u) {
+                    const auto& a = m.vertices[m.indices[t + 0u]];
+                    const auto& b = m.vertices[m.indices[t + 1u]];
+                    const auto& c = m.vertices[m.indices[t + 2u]];
+                    const float e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+                    const float e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+                    const float nx = e1y * e2z - e1z * e2y;
+                    const float ny = e1z * e2x - e1x * e2z;
+                    const float nz = e1x * e2y - e1y * e2x;
+                    if (nx * ax + ny * ay + nz * az <= 0.0f) ++bad;
+                }
+                CHECK_MSG(bad == 0u, std::string("7.2-R6: non-outward CCW triangle winding on ") + label +
+                                         " slab (bad=" + std::to_string(bad) + ")");
+            };
+            const auto slab_x = geometry::extract_surface_grid(
+                ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 4, 1024LL, 0u,
+                [](Vec3Mm p) noexcept -> float { return static_cast<float>(p.x - 2'000LL) * 0.001f; });
+            const auto slab_z = geometry::extract_surface_grid(
+                ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 4, 1024LL, 0u,
+                [](Vec3Mm p) noexcept -> float { return static_cast<float>(p.z - 2'000LL) * 0.001f; });
+            check_outward_ccw(slab_x, 1.0f, 0.0f, 0.0f, "+X");
+            check_outward_ccw(lod1_box, 0.0f, 1.0f, 0.0f, "+Y");
+            check_outward_ccw(slab_z, 0.0f, 0.0f, 1.0f, "+Z");
         }
     }
 
@@ -4505,6 +4551,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const AabbMm tw_hero_dom{Vec3Mm{0, 0, 0}, Vec3Mm{16384, 16384, 16384}};
             const auto tw_hero =
                 geometry::extract_hero_lod_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 64, thin_wall_512);
+            CHECK_MSG(tw_hero.lod == 3u,
+                      "7.2-R1: HeroLOD surface must carry distinct lod_tag=3 (not collide with LOD0=0/1/2), got " +
+                          std::to_string(tw_hero.lod));
             const auto tw_hrep = geometry::verify_mesh_manifold_and_enclosure(tw_hero, tw_hero_dom, {}, true);
             CHECK_MSG(tw_hrep.ok() && tw_hrep.open_boundary_edges == 0u && tw_hrep.non_manifold_edges == 0u &&
                           tw_hrep.self_intersecting_pairs == 0u,
@@ -4639,6 +4688,33 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK(sd.state_of({world::streaming::StreamableKind::ChunkMeshLod2, {}, {3, 3, 3}, 2u}) ==
                   world::streaming::StreamState::Queued);
 
+            // 7.4-R2: With all portals open, BFS must reach all 98 outer 5x5x5 shell slots (incl. L1=5 and L1=6
+            // corners)
+            world::streaming::StreamDirector sd_all(256u, 256u);
+            sd_all.begin_frame(1u);
+            auto all_open = [](ChunkCoord3D) -> world::streaming::PortalConnectivityMask {
+                return world::streaming::PortalConnectivityMask{true, true, true, true, true, true};
+            };
+            (void)sd_all.prefetch_portal_aware(pq, all_open, false);
+            int queued_r2 = 0;
+            for (std::int64_t dz = -2; dz <= 2; ++dz) {
+                for (std::int64_t dy = -2; dy <= 2; ++dy) {
+                    for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                        if (std::max({std::llabs(dx), std::llabs(dy), std::llabs(dz)}) != 2) continue;
+                        if (sd_all.state_of({world::streaming::StreamableKind::ChunkMeshLod1, {}, {dx, dy, dz}, 1u}) ==
+                            world::streaming::StreamState::Queued) {
+                            ++queued_r2;
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(queued_r2 == 98, "7.4-R2: all-open portal BFS must reach all 98 outer 5x5x5 shell slots (got " +
+                                           std::to_string(queued_r2) + "/98)");
+            CHECK(sd_all.state_of({world::streaming::StreamableKind::ChunkMeshLod1, {}, {2, 2, 1}, 1u}) ==
+                  world::streaming::StreamState::Queued);
+            CHECK(sd_all.state_of({world::streaming::StreamableKind::ChunkMeshLod1, {}, {2, 2, 2}, 1u}) ==
+                  world::streaming::StreamState::Queued);
+
             // Strict eviction order: LOD2 -> non-pinned LOD1 -> out-of-cube LOD0 (pinned 3x3x3 LOD0 stays resident)
             world::streaming::StreamDirector sd_ev(3u, 64u);
             sd_ev.begin_frame(1u);
@@ -4697,7 +4773,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
             async_plan_st.flush_streaming();
             std::sort(cb_samples.begin(), cb_samples.end());
-            const std::size_t p99_idx = std::min(cb_samples.size() - 1u, (99u * (cb_samples.size() - 1u) + 50u) / 100u);
+            const std::size_t p99_idx = std::min(cb_samples.size() - 1u, ((99u * cb_samples.size() + 99u) / 100u) - 1u);
             const std::uint64_t p99_cb_us = cb_samples[p99_idx];
             CHECK_MSG(async_plan_st.main_thread_plan_stalls() == 0u && async_plan_st.main_thread_mesh_stalls() == 0u,
                       "7.4-R6: Async streaming stalled on main thread! plan_stalls=" +
@@ -4705,8 +4781,45 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           " mesh_stalls=" + std::to_string(async_plan_st.main_thread_mesh_stalls()));
             CHECK_MSG(p99_cb_us <= 2000u, "7.4-R6: Async commit barrier p99=" + std::to_string(p99_cb_us) +
                                               " max=" + std::to_string(async_plan_st.max_commit_barrier_us()));
-            CHECK_MSG(async_plan_st.prefetch_gamma_g_hits() > 0u,
-                      "7.4-R6: Expected prefetch portal_fn to consult cached Gamma_G edges");
+            // 7.4-R6: prefetch_gamma_g_hits() increments only when a cached Gamma_G edge actually intersects the
+            // queried chunk (not on an empty region_net_cache_ lookup). Verify the counter stays 0 along the non-edge
+            // origin walk, then jumps > 0 at the exact midpoint chunk of Region(0,0,0)'s first Gamma_G edge (testing
+            // Liang-Barsky traversal on a chunk holding neither endpoint).
+            const std::uint64_t hits_origin = async_plan_st.prefetch_gamma_g_hits();
+            CHECK_MSG(hits_origin == 0u,
+                      "7.4-R6: non-intersecting origin walk must not inflate prefetch_gamma_g_hits (got " +
+                          std::to_string(hits_origin) + ")");
+            const auto p_reg0 = async_plan_st.ensure_plan(0, 0, 0);
+            const std::uint32_t reg0_prof =
+                (p_reg0 && p_reg0->region_profile_id != 0u) ? p_reg0->region_profile_id : 2u;
+            const auto rn0 =
+                async_plan_st.ensure_region_network(generation::speleogenesis::RegionCoord{0, 0, 0}, reg0_prof);
+            CHECK(rn0 != nullptr);
+            if (rn0) {
+                const auto gg0 = generation::speleogenesis::extract_geometric_graph_gamma_g(*rn0);
+                CHECK(!gg0.edges.empty());
+                if (!gg0.edges.empty()) {
+                    const auto [ea, eb] = gg0.edges[0];
+                    const Vec3Mm pa = rn0->nodes[ea].region_local_mm;
+                    const Vec3Mm pb = rn0->nodes[eb].region_local_mm;
+                    const ChunkCoord3D ca{pa.x / kChunkExtentMm, pa.y / kChunkExtentMm, pa.z / kChunkExtentMm};
+                    const ChunkCoord3D cb{pb.x / kChunkExtentMm, pb.y / kChunkExtentMm, pb.z / kChunkExtentMm};
+                    const ChunkCoord3D mid_c{((pa.x + pb.x) / 2LL) / kChunkExtentMm,
+                                             ((pa.y + pb.y) / 2LL) / kChunkExtentMm,
+                                             ((pa.z + pb.z) / 2LL) / kChunkExtentMm};
+                    CHECK(!(mid_c == ca) && !(mid_c == cb));
+                    float gx = 16.384f, gy = 16.384f, gz = 16.384f;
+                    async_plan_st.teleport_to_chunk(mid_c.x, mid_c.y, mid_c.z, gx, gy, gz, false);
+                    (void)async_plan_st.update_player(gx, gy, gz, 8.0f, 0.0f, 0.0f, false);
+                    async_plan_st.flush_streaming();
+                    CHECK_MSG(
+                        async_plan_st.prefetch_gamma_g_hits() > hits_origin,
+                        "7.4-R6: expected prefetch portal_fn to record a Gamma_G hit on traversing midpoint chunk "
+                        "(" +
+                            std::to_string(mid_c.x) + "," + std::to_string(mid_c.y) + "," + std::to_string(mid_c.z) +
+                            ") prof=" + std::to_string(reg0_prof));
+                }
+            }
         }
 
         // G. 7.4-R8 & 7.4-R9: 3x3x3 ChunkPlan SDF constants, 9 archetypes, TalusCollapse & IceCave/8-class speleothems
