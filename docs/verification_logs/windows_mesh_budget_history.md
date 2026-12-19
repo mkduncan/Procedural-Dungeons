@@ -127,6 +127,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50434238975` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50434238975) | 2026-12-19 02:52:45 | `e0b3b8d` | `main` (PR #77 merge) | `success` *(11/11 PASS)* | `57,767` | 11,585 | 71 | 98 | 17 |
 | [`50440450199` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50440450199) | 2026-12-19 03:56:55 | `08614a7` | PR #78 (`ci/3.2.1-enforce-linux-arm64-budgets`) | `success` *(11/11 PASS)* | `52,475` | 11,585 | 61 | 113 | 17 |
 | [`50443362478` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50443362478) | 2026-12-19 04:27:31 | `55ba3d5` | `main` (PR #78 merge) | `success` *(11/11 PASS)* | `43,798` | 11,585 | 67 | 81 | 14 |
+| [`50445664298` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50445664298) | 2026-12-19 04:52:36 | `4f14dea` | PR #79 (`docs/3.2.1-phase-exit-audit`) | `success` *(11/11 PASS)* | `52,402` | 11,585 | 74 | 96 | 19 |
+| [`50448248503` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50448248503) | 2026-12-19 05:20:06 | `2fac92d` | `main` (PR #79 merge) | `success` *(11/11 PASS)* | `36,567` | 11,585 | 63 | 58 | 11 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

@@ -5,6 +5,17 @@ on:
     tags:
       - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate release gate & notes without packaging or publishing"
+        required: false
+        default: true
+        type: boolean
+      tag:
+        description: "Version/tag to validate (e.g. v3.2.1); defaults to v<CMakeLists.txt VERSION>"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -16,8 +27,90 @@ env:
   GLSLANG_VERSION: "16.7.0"
 
 jobs:
+  verify-release-gate:
+    name: Verify Release Gate & Release Notes (CI, Coverage, Timings)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      ci_run_url: ${{ steps.gate.outputs.ci_run_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check every push workflow is green and extract CI coverage & timing figures
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          PROJ_VER="$(sed -nE 's/^project\(ISLWE[[:space:]]+VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | head -n1)"
+          if [ -z "$PROJ_VER" ]; then
+            echo "ERROR: Could not parse project(ISLWE VERSION ...) from CMakeLists.txt" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v${PROJ_VER}"
+          fi
+          if [ "${TAG#v}" != "$PROJ_VER" ]; then
+            echo "ERROR: Release tag '$TAG' does not match CMakeLists.txt version '$PROJ_VER'" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Validating release gate for $TAG (commit ${GITHUB_SHA}, dry_run=${DRY_RUN:-false})"
+
+          python3 scripts/verify_release_gate.py --self-test
+          python3 scripts/verify_release_gate.py \
+            --repo "${{ github.repository }}" \
+            --sha "${{ github.sha }}" \
+            --coverage-out release-gate/coverage.json \
+            --timing-out release-gate/timings.json \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Extract and validate release notes (dated CHANGELOG + all required figures)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.gate.outputs.tag }}
+          CI_URL: ${{ steps.gate.outputs.ci_run_url }}
+          CI_JOBS: ${{ steps.gate.outputs.ci_jobs }}
+          CI_COMMIT: ${{ steps.gate.outputs.ci_commit }}
+        run: |
+          set -euo pipefail
+          python3 scripts/extract_release_notes.py --self-test
+          python3 scripts/extract_release_notes.py "$TAG" \
+            --require-date \
+            --require-figures \
+            --ci-run-url "$CI_URL" \
+            --ci-commit "$CI_COMMIT" \
+            --ci-jobs "$CI_JOBS" \
+            --coverage-json release-gate/coverage.json \
+            --timing-json release-gate/timings.json \
+            --out release-gate/release_notes.md
+          python3 scripts/verify_release_gate.py \
+            --repo "${{ github.repository }}" \
+            --check-cited-runs release-gate/release_notes.md
+          cat release-gate/release_notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verified release notes and gate metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gate-notes
+          retention-days: 7
+          path: |
+            release-gate/release_notes.md
+            release-gate/coverage.json
+            release-gate/timings.json
+
   package-windows:
     name: Build & Package Windows x64 Release
+    needs: [verify-release-gate]
+    if: github.ref_type == 'tag' || inputs.dry_run != true
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -208,6 +301,8 @@ jobs:
 
   package-linux:
     name: Build, Smoke-Test & Package Linux x64 Release
+    needs: [verify-release-gate]
+    if: github.ref_type == 'tag' || inputs.dry_run != true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -304,31 +399,19 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release (Windows x64 + Linux x64)
-    needs: [package-windows, package-linux]
+    needs: [verify-release-gate, package-windows, package-linux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Verify CI workflow is green for tagged commit
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          RUNS_JSON="$(gh run list --repo "${{ github.repository }}" --workflow ci.yml --commit "${{ github.sha }}" --limit 20 --json status,conclusion,databaseId,url)"
-          echo "$RUNS_JSON"
-          python3 - "$RUNS_JSON" <<'PY'
-          import json, sys
-          runs = json.loads(sys.argv[1])
-          if not runs:
-              print("ERROR: No completed CI workflow run found for tagged commit; run CI before publishing a release.", file=sys.stderr)
-              sys.exit(1)
-          if not any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
-              print("ERROR: CI workflow has not succeeded for tagged commit.", file=sys.stderr)
-              sys.exit(1)
-          print("OK: Verified green CI workflow run for tagged commit.")
-          PY
-
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download verified release notes artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate-notes
+          path: release-assets
 
       - name: Download Windows release artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -342,13 +425,23 @@ jobs:
           name: release-linux-x64
           path: release-assets
 
-      - name: Combine SHA256SUMS.txt and extract curated release notes from CHANGELOG.md
+      - name: Combine SHA256SUMS.txt and verify release notes completeness
         run: |
+          set -euo pipefail
           tr -d '\r' < release-assets/SHA256SUMS-win64.txt > release-assets/SHA256SUMS.txt
           tr -d '\r' < release-assets/SHA256SUMS-linux-x64.txt >> release-assets/SHA256SUMS.txt
           cat release-assets/SHA256SUMS.txt
-          python3 scripts/extract_release_notes.py "${{ needs.package-windows.outputs.tag }}" --out release-assets/release_notes.md
-          cat release-assets/release_notes.md
+          python3 - <<'PY'
+          import pathlib, sys
+          sys.path.insert(0, "scripts")
+          import extract_release_notes as ern
+          notes = pathlib.Path("release-assets/release_notes.md").read_text(encoding="utf-8")
+          errs = ern.validate_release_notes(notes)
+          if errs:
+              print("ERROR: release_notes.md failed completeness check:", errs, file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: release_notes.md validated ({len(notes)} bytes).")
+          PY
 
       - name: Create GitHub Release with Windows & Linux archives (refuses overwriting existing releases)
         env:
