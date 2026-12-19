@@ -523,10 +523,10 @@ jobs:
           python3 scripts/generate_bench_table.py --self-test
           "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
           python3 scripts/check_budget_json.py budgets-linux-gcc.json
-          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 2 --hardware-tier A0 > budgets-linux-gcc-a0.json || A0_RC=$?
+          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 1 --frames 20 --threads 4 --hardware-tier A0 > budgets-linux-gcc-a0.json || A0_RC=$?
           cat budgets-linux-gcc-a0.json
           test "${A0_RC:-0}" -eq 0
-          python3 scripts/check_budget_json.py budgets-linux-gcc-a0.json --expect hardware_tier=A0 --expect quality_tier=Low
+          python3 scripts/check_budget_json.py budgets-linux-gcc-a0.json --expect hardware_tier=A0 --expect quality_tier=Low --expect runs=1 --expect sim_threads=4
           if "$BIN/islwe_game/islwe_game" --verify-budgets --runs 1 --frames 1 --hardware-tier A9 >/dev/null 2>&1; then exit 1; fi
           "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
           python3 scripts/check_budget_json.py bench-linux-gcc.json

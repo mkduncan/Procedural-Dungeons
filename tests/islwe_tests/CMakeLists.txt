@@ -100,6 +100,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_islwe_gate_timeout 480)
     set(_islwe_gate3_timeout 2400)
     set(_islwe_gate8_timeout 600)
+elseif(CMAKE_CXX_FLAGS MATCHES "fsanitize=thread")
+    # -O1 + ThreadSanitizer instrumentation adds 5-7x runtime overhead over Release (CI-85a hit 420.16s vs 309.12s on identical C++)
+    set(_islwe_gate_timeout 360)
+    set(_islwe_gate3_timeout 900)
 endif()
 set_tests_properties(
     gate_1_crypto_math_config
