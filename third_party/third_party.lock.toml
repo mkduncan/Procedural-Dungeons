@@ -41,6 +41,52 @@ cmake_options = [
   "BUILD_SHARED_LIBS=OFF",
 ]
 
+[[dependency]]
+name = "manifold"
+spdx_license = "Apache-2.0"
+upstream_url = "https://github.com/elalish/manifold"
+upstream_version = "4.0.0"
+git_commit_sha1_40 = "2800e3b453e4c16b4c28530d8cdaa6451d423369"
+vendor_subdir = "Manifold"
+vendor_path = "third_party/vendor/Manifold"
+license_file = "third_party/vendor/Manifold/LICENSE"
+license_file_sha256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+license_file_blake3_256 = "3833fc3c91a379ff509b431db1f7fd40dea69a6614249f420ec62398957087b1"
+source_tree_blake3_256 = "1671c8653dea7908e3ad16cb33121cafe3a2a14f7657f9ca2110504c5440162f"
+first_phase = 5
+adapter_owner = "L2_geometry"
+cmake_options = [
+  "MANIFOLD_PAR=-1",
+  "MANIFOLD_NO_IOSTREAM=1",
+  "MANIFOLD_NO_FILESYSTEM=1",
+  "BUILD_SHARED_LIBS=OFF",
+]
+
+[[dependency]]
+name = "joltphysics"
+spdx_license = "MIT"
+upstream_url = "https://github.com/jrouwe/JoltPhysics"
+upstream_version = "5.7.0"
+git_commit_sha1_40 = "cf16769bb0ede9c45d57d06068ff0689e9702f5c"
+vendor_subdir = "JoltPhysics"
+vendor_path = "third_party/vendor/JoltPhysics"
+license_file = "third_party/vendor/JoltPhysics/LICENSE"
+license_file_sha256 = "8d1c7e0303333dfdafcc6583c620eb163e9c6c53c7cebcb53db78eaa9807e76c"
+license_file_blake3_256 = "330002d98d9db927743d1690e7bdb57fb9d63a84b909c370850032d3176d4039"
+source_tree_blake3_256 = "e444f68b8903102895c72d4aab2ecdfc3a1a6c97e4273d58900793f2b286a02c"
+first_phase = 5
+adapter_owner = "L4_physics"
+cmake_options = [
+  "JPH_CROSS_PLATFORM_DETERMINISTIC=1",
+  "JPH_OBJECT_LAYER_BITS=16",
+  "JPH_USE_FMADD=OFF",
+  "JPH_USE_AVX=OFF",
+  "JPH_USE_SSE4=OFF",
+  "JPH_OBJECT_STREAM=OFF",
+  "JPH_DEBUG_RENDERER=OFF",
+  "BUILD_SHARED_LIBS=OFF",
+]
+
 [[build_tool]]
 name = "glslangValidator"
 role = "offline_spirv_compiler"
