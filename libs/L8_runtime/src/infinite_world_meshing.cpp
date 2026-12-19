@@ -2162,10 +2162,16 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         ready_plan_queue_.clear();
         ready_hero_lod_mesh_.reset();
     }
+    const std::int64_t dx_mm = dmx * kMacroExtentMm;
+    const std::int64_t dy_mm = dmy * kMacroExtentMm;
+    const std::int64_t dz_mm = dmz * kMacroExtentMm;
+    std::int64_t neg_dx_mm = 0, neg_dy_mm = 0, neg_dz_mm = 0;
+    const bool neg_ok = !preserve_state || (checked_neg(dx_mm, &neg_dx_mm) && checked_neg(dy_mm, &neg_dy_mm) &&
+                                            checked_neg(dz_mm, &neg_dz_mm));
     if (!preserve_state) {
         std::lock_guard<std::mutex> clk(cert_mtx_);
         certified_volumes_.clear();
-    } else {
+    } else if (neg_ok) {
         const std::int64_t dcx = dmx * static_cast<std::int64_t>(kChunksPerMacroAxis);
         const std::int64_t dcy = dmy * static_cast<std::int64_t>(kChunksPerMacroAxis);
         const std::int64_t dcz = dmz * static_cast<std::int64_t>(kChunksPerMacroAxis);
@@ -2221,11 +2227,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     const std::int64_t dcx = dmx * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t dcy = dmy * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t dcz = dmz * static_cast<std::int64_t>(kChunksPerMacroAxis);
-    const std::int64_t dx_mm = dmx * kMacroExtentMm;
-    const std::int64_t dy_mm = dmy * kMacroExtentMm;
-    const std::int64_t dz_mm = dmz * kMacroExtentMm;
-    std::int64_t neg_dx_mm = 0, neg_dy_mm = 0, neg_dz_mm = 0;
-    if (!checked_neg(dx_mm, &neg_dx_mm) || !checked_neg(dy_mm, &neg_dy_mm) || !checked_neg(dz_mm, &neg_dz_mm)) {
+    if (!neg_ok) {
         return;
     }
 
