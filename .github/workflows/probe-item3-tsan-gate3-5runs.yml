@@ -103,7 +103,7 @@ jobs:
           TRIAL_NUM: "${{ matrix.trial }}"
         run: |
           chmod +x build/tsan/tests/islwe_tests/islwe_tests
-          (cd build/tsan/tests/islwe_tests && sha256sum -c islwe_tests.sha256)
+          sha256sum -c build/tsan/tests/islwe_tests/islwe_tests.sha256
           ldd build/tsan/tests/islwe_tests/islwe_tests
           python3 - <<'PY'
           import hashlib, json, os, pathlib, re, subprocess, time
