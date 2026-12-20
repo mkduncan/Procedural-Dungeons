@@ -2208,6 +2208,7 @@ int main(int argc, char** argv) {
         if (args.has("slice")) return islwe::game::run_slice(args);
         if (args.has("determinism-check")) return islwe::game::run_determinism_check(args, threads);
         if (args.has("inspect-presentation")) return islwe::game::run_inspect_presentation(args);
+        if (!args.has("play")) return islwe::game::run_smoke(threads);
         return run_play(args);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "fatal: %s\n", e.what());
