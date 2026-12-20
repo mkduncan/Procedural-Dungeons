@@ -437,8 +437,8 @@ int main(int argc, char** argv) try {
         if (in.keys[0x26]) pitch = std::clamp(pitch + 1.4f * dt_s, -1.42f, 1.42f);
         if (in.keys[0x28]) pitch = std::clamp(pitch - 1.4f * dt_s, -1.42f, 1.42f);
         if (in.rmb_down || in.mouse_captured) {
-            yaw += in.raw_mouse_dx * 0.0032f;
-            pitch = std::clamp(pitch - in.raw_mouse_dy * 0.0032f, -1.42f, 1.42f);
+            yaw += in.raw_mouse_dx * 0.0020f;
+            pitch = std::clamp(pitch - in.raw_mouse_dy * 0.0020f, -1.42f, 1.42f);
         }
 
         const float lp_cut = fps_ctrl.diving ? 650.0f : 16500.0f;

@@ -342,6 +342,55 @@ void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_tr
     }
 }
 
+void Win32RawMouseDecoder::reset() noexcept {
+    has_last_abs = false;
+    last_abs_virtual_desktop = false;
+    last_abs_device = 0;
+    last_abs_x = 0.0f;
+    last_abs_y = 0.0f;
+}
+
+void Win32RawMouseDecoder::feed_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
+                                          std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
+                                          std::int32_t virtual_w, std::int32_t virtual_h, InputState& out) noexcept {
+    if ((us_flags & kFlagMoveAbsolute) != 0u) {
+        // Ignore button/wheel/attribute-change absolute packets with (0, 0) coordinates so baseline stays intact.
+        if (last_x == 0 && last_y == 0) return;
+        const bool virt = (us_flags & kFlagVirtualDesktop) != 0u;
+        const float sw = static_cast<float>(std::max<std::int32_t>(virt ? virtual_w : primary_w, 1));
+        const float sh = static_cast<float>(std::max<std::int32_t>(virt ? virtual_h : primary_h, 1));
+        const float px = static_cast<float>(last_x) * (sw / 65535.0f);
+        const float py = static_cast<float>(last_y) * (sh / 65535.0f);
+        if (!has_last_abs || last_abs_virtual_desktop != virt || last_abs_device != device_id) {
+            has_last_abs = true;
+            last_abs_virtual_desktop = virt;
+            last_abs_device = device_id;
+            last_abs_x = px;
+            last_abs_y = py;
+            return;
+        }
+        out.raw_mouse_dx += (px - last_abs_x);
+        out.raw_mouse_dy += (py - last_abs_y);
+        last_abs_x = px;
+        last_abs_y = py;
+        return;
+    }
+    has_last_abs = false;
+    out.raw_mouse_dx += static_cast<float>(last_x);
+    out.raw_mouse_dy += static_cast<float>(last_y);
+}
+
+void Platform::feed_win32_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
+                                    std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
+                                    std::int32_t virtual_w, std::int32_t virtual_h) noexcept {
+    win32_raw_mouse_.feed_raw_mouse(device_id, us_flags, last_x, last_y, primary_w, primary_h, virtual_w, virtual_h,
+                                    input_);
+}
+
+void Platform::reset_win32_raw_mouse() noexcept {
+    win32_raw_mouse_.reset();
+}
+
 #ifdef _WIN32
 namespace {
 
@@ -395,6 +444,15 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KILLFOCUS:
         in.keys.fill(false);
         in.lmb_down = in.rmb_down = in.mmb_down = false;
+        self->set_mouse_capture(false);
+        self->reset_win32_raw_mouse();
+        in.raw_mouse_dx = 0.0f;
+        in.raw_mouse_dy = 0.0f;
+        return 0;
+    case WM_SETFOCUS:
+        self->reset_win32_raw_mouse();
+        in.raw_mouse_dx = 0.0f;
+        in.raw_mouse_dy = 0.0f;
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
@@ -438,18 +496,22 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         in.mouse_y = static_cast<float>(static_cast<short>(HIWORD(lp)));
         return 0;
     case WM_INPUT: {
-        // HID 0x01/0x02 raw mouse deltas (§15.6)
+        // HID 0x01/0x02 raw mouse deltas (§15.6), handling both relative and MOUSE_MOVE_ABSOLUTE devices.
         UINT sz = 0;
         GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz,
                         sizeof(RAWINPUTHEADER)); // NOLINT(performance-no-int-to-ptr)
         if (sz > 0 && sz <= 256u) {
-            std::uint8_t buf[256];
+            alignas(RAWINPUT) std::uint8_t buf[256];
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) ==
                 sz) { // NOLINT(performance-no-int-to-ptr)
                 const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                 if (raw->header.dwType == RIM_TYPEMOUSE) {
-                    in.raw_mouse_dx += static_cast<float>(raw->data.mouse.lLastX);
-                    in.raw_mouse_dy += static_cast<float>(raw->data.mouse.lLastY);
+                    self->feed_win32_raw_mouse(
+                        reinterpret_cast<std::uintptr_t>(raw->header.hDevice), raw->data.mouse.usFlags,
+                        static_cast<std::int32_t>(raw->data.mouse.lLastX),
+                        static_cast<std::int32_t>(raw->data.mouse.lLastY), GetSystemMetrics(SM_CXSCREEN),
+                        GetSystemMetrics(SM_CYSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                        GetSystemMetrics(SM_CYVIRTUALSCREEN));
                 }
             }
         }
@@ -857,6 +919,7 @@ bool Platform::init(const WindowConfig& cfg) {
     width_ = cfg.width;
     height_ = cfg.height;
     input_ = InputState{};
+    win32_raw_mouse_.reset();
     handle_ = NativeWindowHandle{};
 
     if (!cfg.video) {
@@ -1082,6 +1145,7 @@ void Platform::shutdown() {
     }
 #endif
     handle_ = NativeWindowHandle{};
+    win32_raw_mouse_.reset();
     has_window_ = false;
 }
 
@@ -1333,9 +1397,13 @@ void Platform::poll_events() {
 }
 
 void Platform::set_mouse_capture(bool capture) {
+    const bool was_captured = input_.mouse_captured;
     input_.mouse_captured = capture;
+    win32_raw_mouse_.reset();
+    input_.raw_mouse_dx = 0.0f;
+    input_.raw_mouse_dy = 0.0f;
 #ifdef _WIN32
-    if (!has_window_) return;
+    if (!has_window_ || capture == was_captured) return;
     if (capture) {
         ShowCursor(FALSE);
         RECT rc{};
@@ -1350,6 +1418,7 @@ void Platform::set_mouse_capture(bool capture) {
         ShowCursor(TRUE);
     }
 #else
+    (void)was_captured;
 #ifdef ISLWE_HAS_WAYLAND
     if (has_window_ && handle_.backend == WindowBackend::Wayland && linux_state_) {
         auto* st = static_cast<LinuxPlatformState*>(linux_state_);

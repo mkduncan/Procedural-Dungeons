@@ -260,8 +260,8 @@ int main(int argc, char** argv) try {
         const float dt_s = offscreen ? 0.025f : std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
         prev_us = now_us;
         if (in.rmb_down) {
-            yaw += in.raw_mouse_dx * 0.0032f;
-            pitch = std::clamp(pitch - in.raw_mouse_dy * 0.0032f, -1.42f, 1.42f);
+            yaw += in.raw_mouse_dx * 0.0020f;
+            pitch = std::clamp(pitch - in.raw_mouse_dy * 0.0020f, -1.42f, 1.42f);
         }
         const float fx = std::sin(yaw), fz = -std::cos(yaw);
         const float rx = std::cos(yaw), rz = std::sin(yaw);
