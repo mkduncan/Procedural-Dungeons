@@ -1103,7 +1103,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             std::lock_guard<std::mutex> lk(cache_mtx_);
             for (std::size_t i = 0; i < physics_props_.size(); ++i) {
                 auto& pp = physics_props_[i];
-                if (!pp.active || pp.home_chunk != cur_origin) continue;
+                if (!pp.active || pp.jolt_driven || pp.home_chunk != cur_origin) continue;
                 if (pp.kind == PhysicsPropKind::HangingLantern) {
                     const float gust =
                         det_sin_f(static_cast<float>(frame_counter_.load(std::memory_order_relaxed)) * 0.045f +
@@ -1182,6 +1182,129 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     dst.pitch_tilt = std::clamp(dz_t / len_t, -0.55f, 0.55f);
                     dst.roll_tilt = std::clamp(-dx_t / len_t, -0.55f, 0.55f);
                 }
+            }
+        }
+
+        // Step active Ring-1 Jolt Voronoi fracture debris clusters & bake settled talus into Dcal (§9.3.2)
+        struct ShardSyncBatch {
+            std::uint32_t cluster_id{0};
+            std::vector<physics::JoltShardState> states;
+        };
+        struct BakedTalusBatch {
+            std::uint32_t cluster_id{0};
+            ChunkCoord3D chunk{};
+            Vec3Mm breakout_local_mm{};
+            Vec3Mm talus_world_mm{};
+            std::int64_t baked_volume_mm3{0};
+            geometry::SdfEditDelta talus_edit{};
+        };
+        std::vector<ShardSyncBatch> shard_syncs;
+        std::vector<BakedTalusBatch> baked_batches;
+        {
+            const std::int32_t jolt_dt_ticks =
+                std::clamp<std::int32_t>(static_cast<std::int32_t>(std::lround(dt * 120000.0f)), 1'200, 6'000);
+            std::lock_guard<std::mutex> flk(fracture_mtx_);
+            for (auto it = active_fracture_debris_.begin(); it != active_fracture_debris_.end();) {
+                if (!it->debris) {
+                    it = active_fracture_debris_.erase(it);
+                    continue;
+                }
+                const auto commits = it->debris->step(combat_now, 2u, jolt_dt_ticks);
+                for (const auto& c : commits) {
+                    if (c.kind == physics::SemanticEventKind::ImpactDamage && out_events) {
+                        const float imp_mps = static_cast<float>(c.impulse_mNs) * 0.0001f;
+                        if (imp_mps > out_events->prop_impact_mps) {
+                            out_events->prop_impact_mps = imp_mps;
+                            out_events->prop_impact_mat = 0u;
+                            Vec3Mm c_mm{};
+                            if (world_position_to_mm(c.contact, &c_mm)) {
+                                out_events->prop_pos_mm = c_mm;
+                            }
+                        }
+                    }
+                }
+                if (it->debris->baked) {
+                    const auto talus_ed = it->debris->build_conserved_talus_edit(combat_now, 0u);
+                    const Vec3Mm talus_world_mm{it->chunk.x * kChunkExtentMm + talus_ed.local_center_mm.x,
+                                                it->chunk.y * kChunkExtentMm + talus_ed.local_center_mm.y,
+                                                it->chunk.z * kChunkExtentMm + talus_ed.local_center_mm.z};
+                    ++baked_talus_count_;
+                    last_baked_talus_volume_mm3_ = it->debris->baked_volume_mm3;
+                    last_baked_talus_radius_mm_ = talus_ed.radius_mm;
+                    baked_batches.push_back(BakedTalusBatch{it->cluster_id, it->chunk, it->breakout_local_mm,
+                                                            talus_world_mm, it->debris->baked_volume_mm3, talus_ed});
+                    it = active_fracture_debris_.erase(it);
+                } else {
+                    shard_syncs.push_back(ShardSyncBatch{it->cluster_id, it->debris->snapshot_shards()});
+                    ++it;
+                }
+            }
+        }
+        if (!shard_syncs.empty()) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (const auto& batch : shard_syncs) {
+                for (auto& pp : physics_props_) {
+                    if (!pp.jolt_driven || pp.fracture_cluster_id != batch.cluster_id) continue;
+                    if (pp.fracture_shard_index < batch.states.size()) {
+                        const auto& st = batch.states[pp.fracture_shard_index];
+                        pp.body.prev_pos_mm = pp.body.pos_mm;
+                        pp.body.pos_mm = st.pos_mm;
+                        pp.body.vel_mm_s = st.vel_mm_s;
+                        pp.body.sleeping = st.sleeping;
+                    }
+                }
+            }
+        }
+        for (const auto& bb : baked_batches) {
+            apply_chunk_edit(bb.chunk, bb.talus_edit);
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                talus_mounds_.push_back(TalusMound{bb.chunk, bb.talus_world_mm, bb.talus_edit.radius_mm});
+                std::erase_if(physics_props_, [&bb](const LivePhysicsProp& pp) {
+                    return pp.jolt_driven && pp.fracture_cluster_id == bb.cluster_id;
+                });
+            }
+            if (attached_world_ != nullptr) {
+                simulation::RecordedCommand ccmd{};
+                ccmd.command_type = "collapse_pair";
+                ccmd.chunk = bb.chunk;
+                ccmd.arg0 = bb.breakout_local_mm.x;
+                ccmd.arg1 = bb.breakout_local_mm.y;
+                ccmd.arg2 = bb.breakout_local_mm.z;
+                ccmd.arg3 = bb.talus_edit.radius_mm;
+                ccmd.tag = std::to_string(bb.talus_edit.local_center_mm.y);
+                dispatch_world_command(*attached_world_, std::move(ccmd));
+                ++attached_world_->Omega.snapshot.geom_rev;
+                ++attached_world_->N.version;
+                auto& surf = attached_world_->M.chunks[bb.chunk];
+                surf.chunk = bb.chunk;
+                surf.soot_u16 = static_cast<std::uint16_t>(std::min<std::uint32_t>(65'535u, surf.soot_u16 + 4'096u));
+                auto& psi = attached_world_->Psi.chunks[bb.chunk];
+                psi.chunk = bb.chunk;
+                psi.mean_absorption = std::min(0.85f, psi.mean_absorption + 0.04f);
+                {
+                    std::lock_guard<std::mutex> lk(cache_mtx_);
+                    applied_dcal_counts_[bb.chunk] = attached_world_->Dcal.sdf_edits[bb.chunk].size();
+                }
+                if (attached_world_->Dcal.sdf_edits[bb.chunk].size() > geometry::kMaxDeltaChainLength) {
+                    (void)compact_chunk_deltas(*attached_world_, bb.chunk);
+                }
+            }
+            constexpr std::int64_t r_reb = 6'200LL;
+            for (std::int64_t rz = floor_div(bb.talus_world_mm.z - r_reb, kChunkExtentMm);
+                 rz <= floor_div(bb.talus_world_mm.z + r_reb, kChunkExtentMm); ++rz) {
+                for (std::int64_t ry = floor_div(bb.talus_world_mm.y - r_reb, kChunkExtentMm);
+                     ry <= floor_div(bb.talus_world_mm.y + r_reb, kChunkExtentMm); ++ry) {
+                    for (std::int64_t rx = floor_div(bb.talus_world_mm.x - r_reb, kChunkExtentMm);
+                         rx <= floor_div(bb.talus_world_mm.x + r_reb, kChunkExtentMm); ++rx) {
+                        enqueue_chunk_mesh_rebuild(ChunkCoord3D{rx, ry, rz}, 0u);
+                    }
+                }
+            }
+            if (out_events) {
+                out_events->talus_baked_this_frame = true;
+                out_events->talus_baked_volume_mL = bb.baked_volume_mm3 / 1'000LL;
+                out_events->talus_baked_radius_mm = bb.talus_edit.radius_mm;
             }
         }
 

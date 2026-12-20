@@ -991,7 +991,8 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, sp.depth_m);
         append_i64_le(buf, sp.safety_factor_q16);
         buf.push_back(static_cast<std::uint8_t>((sp.collapsed ? 1u : 0u) | (sp.precursor_pop_emitted ? 2u : 0u) |
-                                                (sp.rockburst_triggered ? 4u : 0u)));
+                                                (sp.rockburst_triggered ? 4u : 0u) |
+                                                (sp.pore_water_saturated ? 8u : 0u)));
         append_i32_le(buf, sp.iron_corrosion_u16);
         append_i32_le(buf, sp.principal_stress_s1_q16);
         append_i32_le(buf, sp.principal_stress_s2_q16);

@@ -1266,6 +1266,10 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_mycelium, 0.55f, 0.0f, lp_cut);
         st.push_caption("[ROCK-STRESS] Stepped on conductive rhizomorph web — seismic pulse sent 20 m!");
     }
+    if (ev.talus_baked_this_frame) {
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.72f, 0.0f, lp_cut);
+        st.push_caption("[COLLAPSE] Settled Voronoi rubble baked into permanent Dcal talus bed!");
+    }
     if (ev.prop_impact_mps > 2.2f) {
         const float g_pr = std::clamp(ev.prop_impact_mps * 0.11f, 0.22f, 0.85f);
         const auto& pclip = (ev.prop_impact_mat == 3u)

@@ -2318,7 +2318,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i32_le(b, sp.depth_m);
         append_i64_le(b, sp.safety_factor_q16);
         b.push_back(static_cast<std::uint8_t>((sp.collapsed ? 1u : 0u) | (sp.precursor_pop_emitted ? 2u : 0u) |
-                                              (sp.rockburst_triggered ? 4u : 0u)));
+                                              (sp.rockburst_triggered ? 4u : 0u) |
+                                              (sp.pore_water_saturated ? 8u : 0u)));
         append_i32_le(b, sp.iron_corrosion_u16);
         append_i32_le(b, sp.principal_stress_s1_q16);
         append_i32_le(b, sp.principal_stress_s2_q16);
@@ -3126,6 +3127,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         sp.collapsed = (fl & 1u) != 0;
         sp.precursor_pop_emitted = (fl & 2u) != 0;
         sp.rockburst_triggered = (fl & 4u) != 0;
+        sp.pore_water_saturated = (fl & 8u) != 0;
     }
     if (is_wld3) {
         if (!rd.read_u64(n) || !rd.check_count(n, 34u)) return fail();

@@ -15,6 +15,7 @@
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/stream_director.hpp"
 
 #include <array>
@@ -213,6 +214,9 @@ struct LivePhysicsProp {
     float roll_tilt{0.0f};
     bool lit{true};
     bool active{true};
+    bool jolt_driven{false};
+    std::uint32_t fracture_cluster_id{0};
+    std::uint32_t fracture_shard_index{0};
 };
 
 struct TimberShoringPost {
@@ -291,6 +295,9 @@ struct LivingWorldAudioEvents {
     float prop_impact_mps{0.0f};
     std::uint16_t prop_impact_mat{1};
     Vec3Mm prop_pos_mm{};
+    bool talus_baked_this_frame{false};
+    std::int64_t talus_baked_volume_mL{0};
+    std::int32_t talus_baked_radius_mm{0};
 };
 
 struct ThrownProjectile {
@@ -618,6 +625,10 @@ struct HammerStrikeResult {
     ChunkCoord3D applied_chunk{};
     Vec3Mm applied_center_mm{};
     std::int32_t applied_radius_mm{0};
+    std::uint32_t fracture_shard_count{0};
+    std::int64_t fracture_source_volume_mm3{0};
+    std::int64_t fracture_shard_volume_mm3{0};
+    bool fracture_all_watertight{false};
     std::string report;
 };
 
@@ -809,6 +820,11 @@ public:
 
     [[nodiscard]] std::vector<LivePhysicsProp> snapshot_physics_props() const;
     [[nodiscard]] std::size_t shoring_post_count(ChunkCoord3D c) const;
+    [[nodiscard]] std::size_t active_fracture_cluster_count() const;
+    [[nodiscard]] std::size_t active_fracture_shard_count() const;
+    [[nodiscard]] std::uint64_t baked_talus_count() const;
+    [[nodiscard]] std::int64_t last_baked_talus_volume_mm3() const;
+    [[nodiscard]] std::int32_t last_baked_talus_radius_mm() const;
     [[nodiscard]] std::uint8_t dungeon_unlocked_gate_mask(ChunkCoord3D c) const;
     [[nodiscard]] std::vector<TimberShoringPost> snapshot_shoring_posts() const;
 
@@ -1065,6 +1081,7 @@ private:
 
     mutable std::mutex ready_mtx_; // Guards ready_queue_, ready_plan_queue_, ready_hero_lod_mesh_; never nested.
     mutable std::mutex cert_mtx_;  // Guards certified_volumes_; never nested.
+    mutable std::mutex fracture_mtx_;
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
     std::map<ChunkCoord3D, std::uint64_t> plan_access_seqs_;
@@ -1078,6 +1095,18 @@ private:
     std::map<ChunkCoord3D, std::uint32_t> chunk_excavations_;
     std::map<ChunkCoord3D, std::uint32_t> chunk_shoring_count_;
     std::map<ChunkCoord3D, bool> chunk_collapsed_;
+    struct LiveClusterEntry {
+        std::uint32_t cluster_id{0};
+        ChunkCoord3D chunk{};
+        Vec3Mm breakout_local_mm{};
+        std::int32_t breakout_radius_mm{0};
+        std::unique_ptr<simulation::structure::LiveFractureDebris> debris;
+    };
+    std::vector<LiveClusterEntry> active_fracture_debris_;
+    std::uint32_t next_fracture_cluster_id_{1};
+    std::uint64_t baked_talus_count_{0};
+    std::int64_t last_baked_talus_volume_mm3_{0};
+    std::int32_t last_baked_talus_radius_mm_{0};
     std::vector<TalusMound> talus_mounds_;
     std::vector<TimberShoringPost> shoring_posts_;
     std::vector<LivePhysicsProp> physics_props_;

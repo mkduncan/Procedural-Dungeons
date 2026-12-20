@@ -2183,6 +2183,15 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         certified_volumes_ = std::move(nxt);
     }
 
+    {
+        std::lock_guard<std::mutex> flk(fracture_mtx_);
+        active_fracture_debris_.clear();
+        if (!preserve_state) {
+            baked_talus_count_ = 0u;
+            last_baked_talus_volume_mm3_ = 0LL;
+            last_baked_talus_radius_mm_ = 0;
+        }
+    }
     std::lock_guard<std::mutex> lk(cache_mtx_);
     in_flight_.clear();
     in_flight_plans_.clear();
@@ -2315,11 +2324,17 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         for (auto& wp : e.nav_waypoints_mm)
             wp = shift_mm(wp);
     }
-    for (auto& pp : physics_props_) {
+    for (auto it = physics_props_.begin(); it != physics_props_.end();) {
+        if (it->jolt_driven) {
+            it = physics_props_.erase(it);
+            continue;
+        }
+        auto& pp = *it;
         pp.home_chunk = shift_c(pp.home_chunk);
         pp.body.pos_mm = shift_mm(pp.body.pos_mm);
         pp.body.prev_pos_mm = shift_mm(pp.body.prev_pos_mm);
         pp.tether.world_anchor_mm = shift_mm(pp.tether.world_anchor_mm);
+        ++it;
     }
     for (auto& tm : talus_mounds_) {
         tm.chunk = shift_c(tm.chunk);
