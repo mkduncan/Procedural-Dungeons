@@ -5618,10 +5618,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 if (found_after) {
                     const float d_mid_after =
                         st_ov.eval_world_sdf_global_mm(Vec3Mm{after.pos_mm.x, after.pos_mm.y + 500LL, after.pos_mm.z});
-                    CHECK_MSG(d_mid_after > 0.0f && after.pos_mm.y <= orig_pos.y + 400LL,
-                              "3.32f: Ground walker snapped up into low overhang (d_mid=" +
-                                  std::to_string(d_mid_after) +
-                                  " dy_mm=" + std::to_string(after.pos_mm.y - orig_pos.y) + ")");
+                    const std::string ov_msg =
+                        "3.32f: Ground walker snapped up into low overhang (d_mid=" + std::to_string(d_mid_after) +
+                        " dy_mm=" + std::to_string(after.pos_mm.y - orig_pos.y) + ")";
+                    CHECK_MSG(d_mid_after > 0.0f && after.pos_mm.y <= orig_pos.y + 400LL, ov_msg);
                 }
             }
         }
