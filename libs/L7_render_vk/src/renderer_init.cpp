@@ -144,8 +144,14 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     ici.ppEnabledLayerNames = inst_layers.empty() ? nullptr : inst_layers.data();
     ici.enabledExtensionCount = static_cast<std::uint32_t>(inst_exts.size());
     ici.ppEnabledExtensionNames = inst_exts.empty() ? nullptr : inst_exts.data();
-    if (vkCreateInstance(&ici, nullptr, &s.instance) != VK_SUCCESS) {
-        return fail(StatusCode::Unavailable, "vkCreateInstance failed", "vulkan_instance");
+    const VkResult ir = vkCreateInstance(&ici, nullptr, &s.instance);
+    if (ir != VK_SUCCESS) {
+        char err_buf[96];
+        std::snprintf(err_buf, sizeof(err_buf), "vkCreateInstance failed (VkResult=%d)", static_cast<int>(ir));
+        emit_phase("vulkan_instance", false, err_buf);
+        shutdown();
+        impl_->telem.failed_phase = "vulkan_instance";
+        return Status{StatusCode::Unavailable, "vkCreateInstance failed"};
     }
     {
         char inst_buf[128];

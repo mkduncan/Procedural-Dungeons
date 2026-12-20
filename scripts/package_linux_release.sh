@@ -151,8 +151,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         ISLWE_VK_VALIDATION=1 \
         ISLWE_REQUIRE_VK_VALIDATION=1 \
         ISLWE_NO_MESSAGEBOX=1 \
-        sh -c 'echo $$ > "$1"; exec "$2"' _ "$NOARG_PIDFILE" "$DIST/bin/islwe_game" \
-        >"$NOARG_OUT" 2>"$NOARG_ERR" &
+        sh -c 'echo $$ > "$1"; exec "$2" >"$3" 2>"$4"' _ "$NOARG_PIDFILE" "$DIST/bin/islwe_game" "$NOARG_OUT" "$NOARG_ERR" &
     NOARG_WRAPPER_PID=$!
 
     SAW_FIRST_FRAME=0
@@ -188,6 +187,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         --expect-backend xcb \
         --expect-exit-code 0 \
         --min-frames 1 \
+        --require-validation-layer \
         --forbid-validation-errors \
         --forbid-smoke-stdout
 
@@ -201,8 +201,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         ISLWE_ALSA_DEVICE=null \
         ISLWE_NO_MESSAGEBOX=1 \
         ISLWE_STARTUP_LOG="$SHOT_LOG" \
-        "$DIST/play_game.sh" --frames 4 --seed 42 --screenshot "$SHOT_BMP" \
-        >"$SHOT_OUT" 2>"$SHOT_ERR"
+        sh -c 'exec "$1" --frames 4 --seed 42 --screenshot "$2" >"$3" 2>"$4"' _ "$DIST/play_game.sh" "$SHOT_BMP" "$SHOT_OUT" "$SHOT_ERR"
     cat "$SHOT_ERR" >&2
     python3 "$REPO_ROOT/scripts/verify_packaged_launch.py" \
         --check-log "$SHOT_LOG" \
@@ -226,8 +225,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         ISLWE_STARTUP_LOG="$FAIL_LOG" \
         VK_DRIVER_FILES="$BAD_ICD" \
         VK_ICD_FILENAMES="$BAD_ICD" \
-        "$DIST/bin/islwe_game" \
-        >"$FAIL_OUT" 2>"$FAIL_ERR"
+        sh -c 'exec "$1" >"$2" 2>"$3"' _ "$DIST/bin/islwe_game" "$FAIL_OUT" "$FAIL_ERR"
     FAIL_RC=$?
     set -e
     cat "$FAIL_LOG" >&2 || true

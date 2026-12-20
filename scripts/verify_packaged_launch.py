@@ -100,6 +100,7 @@ def check_startup_log(
     min_frames: Optional[int],
     exact_frames: Optional[int],
     max_window_ms: Optional[int],
+    require_validation_layer: bool = False,
 ) -> List[str]:
     errors: List[str] = []
     try:
@@ -124,6 +125,20 @@ def check_startup_log(
         backends = [str(e["kv"].get("backend", "")) for e in win_events]  # type: ignore[union-attr]
         if expect_backend not in backends:
             errors.append(f"{path}: expected window backend={expect_backend}, got {backends}")
+
+    if require_validation_layer:
+        inst_ok = [e for e in by_phase.get("vulkan_instance", []) if e["status"] == "ok"]
+        if not inst_ok:
+            errors.append(f"{path}: cannot check require_validation_layer without vulkan_instance ok event")
+        else:
+            ikv = inst_ok[0]["kv"]
+            assert isinstance(ikv, dict)
+            try:
+                layer_cnt = int(str(ikv.get("layers", "0")))
+            except ValueError:
+                layer_cnt = 0
+            if layer_cnt < 1:
+                errors.append(f"{path}: expected vulkan_instance layers>=1 when validation required, got {layer_cnt}")
 
     dev_ok = [e for e in by_phase.get("vulkan_device", []) if e["status"] == "ok"]
     if dev_ok:
@@ -311,7 +326,7 @@ def run_self_test() -> int:
                 [
                     '[+0ms] phase=start status=ok version=3.2.2 mode=play seed=0001',
                     '[+80ms] phase=window status=ok backend=win32 width=1440 height=900 dpi_scale=1.00',
-                    '[+150ms] phase=vulkan_instance status=ok api=1.3',
+                    '[+150ms] phase=vulkan_instance status=ok api=1.3 validation_requested=1 layers=1',
                     '[+240ms] phase=vulkan_device status=ok device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
                     '[+300ms] phase=swapchain status=ok images=3',
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis',
@@ -323,7 +338,15 @@ def run_self_test() -> int:
             + "\n",
             encoding="utf-8",
         )
-        assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000) == []
+        assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True) == []
+
+        # Missing validation layer count must fail when required
+        no_layer_log = d / "nolayer.log"
+        no_layer_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace("layers=1", "layers=0"),
+            encoding="utf-8",
+        )
+        assert len(check_startup_log(no_layer_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
 
         # Missing device/driver keys in vulkan_device must fail
         no_drv_log = d / "nodrv.log"
@@ -411,6 +434,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--max-window-ms", type=int, help="Maximum allowed timestamp (ms) for phase=window status=ok")
     ap.add_argument("--require-phases", type=str, help="Comma-separated list of required phases")
     ap.add_argument("--forbid-validation-errors", action="store_true", help="Fail on Vulkan validation errors")
+    ap.add_argument(
+        "--require-validation-layer",
+        action="store_true",
+        help="Require phase=vulkan_instance status=ok to report layers>=1",
+    )
     ap.add_argument("--forbid-smoke-stdout", action="store_true", help='Fail if stdout contains "mode":"smoke"')
     args = ap.parse_args(argv)
 
@@ -436,6 +464,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.min_frames,
                 args.exact_frames,
                 args.max_window_ms,
+                args.require_validation_layer,
             )
         )
     if args.check_failure_log:

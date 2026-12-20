@@ -1586,9 +1586,9 @@ int run_play(const tools::CliArgs& args) {
     StartupLogger startup_log(args);
     {
         const std::string mode_s = no_gpu ? "no-gpu" : (offscreen ? "offscreen" : "play");
-        startup_log.log_phase("start", "ok",
-                              "version=" + std::string(kEngineVersion) + " mode=" + mode_s +
-                                  " seed=" + hex_encode(seed));
+        const std::string detail =
+            "version=" + std::string(kEngineVersion) + " mode=" + mode_s + " seed=" + hex_encode(seed);
+        startup_log.log_phase("start", "ok", detail);
     }
 
     auto rules_res = config::resolve_rule_stack(preset, seed);
@@ -2111,9 +2111,8 @@ int run_play(const tools::CliArgs& args) {
                                                                : static_cast<float>(now_us - t0_us) * 1e-6f);
             const auto cur_plan =
                 streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
-            const bool want_capture_now = (max_frames > 0 &&
-                                           static_cast<std::int64_t>(st.frame_num + 1u) >= max_frames &&
-                                           args.has("screenshot"));
+            const bool last_frame = max_frames > 0 && static_cast<std::int64_t>(st.frame_num + 1u) >= max_frames;
+            const bool want_capture_now = last_frame && args.has("screenshot");
             const std::filesystem::path capture_path =
                 want_capture_now ? std::filesystem::path(args.get("screenshot")) : std::filesystem::path{};
             const Status rf_st = render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas,
@@ -2170,8 +2169,7 @@ int main(int argc, char** argv) {
         const bool cli_only = args.has("version") || args.has("help") || args.command == "help" || args.has("smoke") ||
                               args.has("slice") || args.has("determinism-check") || args.has("verify-budgets") ||
                               args.has("hash-geometry") || args.has("inspect-presentation") || args.has("replay-file");
-        allow_fatal_dialog =
-            !cli_only && !args.has("offscreen") && !args.has("no-gpu") && !args.has("no-messagebox");
+        allow_fatal_dialog = !cli_only && !args.has("offscreen") && !args.has("no-gpu") && !args.has("no-messagebox");
         if (args.has("version")) {
             std::cout << "islwe_game " << islwe::kEngineVersion << "\n";
             return 0;

@@ -216,6 +216,7 @@ try {
             "--forbid-smoke-stdout"
         )
         if (-not $SkipValidationOnNoArgs) {
+            $noArgVerify += "--require-validation-layer"
             $noArgVerify += "--forbid-validation-errors"
         }
         if ($MaxWindowMs -gt 0) {
@@ -259,22 +260,49 @@ try {
         )
 
         # (c) Forced invalid Vulkan ICD failure test
+        # Elevated Windows processes ignore VK_DRIVER_FILES/VK_ICD_FILENAMES via loader_secure_getenv(),
+        # so when elevated also temporarily disable HKLM:\SOFTWARE\Khronos\Vulkan\Drivers entries and restore in finally.
         Write-Host "--- (c) Forced Vulkan failure startup.log check ---"
         $badIcd = Join-Path $LogsDir "nonexistent_icd.json"
         $failLog = Join-Path $LogsDir "fail_startup.log"
         $failOut = Join-Path $LogsDir "fail_stdout.log"
         $failErr = Join-Path $LogsDir "fail_stderr.log"
-        $failRc = With-EnvVars @{
-            "VK_DRIVER_FILES"     = $badIcd
-            "VK_ICD_FILENAMES"    = $badIcd
-            "ISLWE_VK_VALIDATION" = "0"
-            "ISLWE_NO_MESSAGEBOX" = "1"
-            "ISLWE_STARTUP_LOG"   = $failLog
-            "LOCALAPPDATA"        = (Join-Path $TempRoot "localappdata-fail")
-        } {
-            $proc = Start-Process -FilePath $gameExe -WorkingDirectory $Unpack `
-                -RedirectStandardOutput $failOut -RedirectStandardError $failErr -Wait -PassThru
-            return [int]$proc.ExitCode
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator
+        )
+        $driversKey = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+        $disabledBackups = @()
+        if ($isAdmin -and (Test-Path $driversKey)) {
+            $props = Get-ItemProperty -Path $driversKey
+            foreach ($p in $props.PSObject.Properties) {
+                if ($p.Name -like "PS*") { continue }
+                if ($p.Value -eq 0) {
+                    $disabledBackups += $p.Name
+                    Set-ItemProperty -Path $driversKey -Name $p.Name -Value 1 -Type DWord
+                }
+            }
+            Write-Host "Elevated runner: temporarily disabled $($disabledBackups.Count) HKLM Vulkan driver entry/entries"
+        }
+        try {
+            $failRc = With-EnvVars @{
+                "VK_DRIVER_FILES"     = $badIcd
+                "VK_ICD_FILENAMES"    = $badIcd
+                "ISLWE_VK_VALIDATION" = "0"
+                "ISLWE_NO_MESSAGEBOX" = "1"
+                "ISLWE_STARTUP_LOG"   = $failLog
+                "LOCALAPPDATA"        = (Join-Path $TempRoot "localappdata-fail")
+            } {
+                $proc = Start-Process -FilePath $gameExe -WorkingDirectory $Unpack `
+                    -RedirectStandardOutput $failOut -RedirectStandardError $failErr -Wait -PassThru
+                return [int]$proc.ExitCode
+            }
+        } finally {
+            foreach ($name in $disabledBackups) {
+                Set-ItemProperty -Path $driversKey -Name $name -Value 0 -Type DWord
+            }
+            if ($disabledBackups.Count -gt 0) {
+                Write-Host "Restored $($disabledBackups.Count) HKLM Vulkan driver entry/entries"
+            }
         }
         Write-Host (Get-Content -Raw $failLog)
         if (Test-Path $failErr) {

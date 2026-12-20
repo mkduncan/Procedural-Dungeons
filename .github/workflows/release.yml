@@ -168,15 +168,34 @@ jobs:
           if ($actual -ne $env:VULKAN_RT_SHA256) {
             throw "VulkanRT.exe SHA256 mismatch: expected $($env:VULKAN_RT_SHA256), got $actual"
           }
-          if (-not (Test-Path "C:\Windows\System32\vulkan-1.dll")) {
-            Write-Host "Installing VulkanRT.exe /S (vulkan-1.dll not present in System32)"
+          $dll = "C:\Windows\System32\vulkan-1.dll"
+          $needRt = -not (Test-Path $dll)
+          if (-not $needRt) {
+            $pv = (Get-Item $dll).VersionInfo.ProductVersion
+            Write-Host "Existing vulkan-1.dll ProductVersion: $pv"
+            try {
+              $parsed = [version](($pv -split '[-\s]')[0])
+              if ($parsed -lt [version]"1.4.363.0") { $needRt = $true }
+            } catch {
+              $needRt = $true
+            }
+          }
+          if ($needRt) {
+            Write-Host "Installing VulkanRT.exe /S (vulkan-1.dll missing or older than 1.4.363.0)"
             $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
             if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited with code $($proc.ExitCode)" }
           }
-          if (-not (Test-Path "C:\Windows\System32\vulkan-1.dll")) {
-            throw "C:\Windows\System32\vulkan-1.dll is still missing after VulkanRT install"
+          if (-not (Test-Path $dll)) {
+            throw "$dll is still missing after VulkanRT install"
           }
-          Write-Host "OK: C:\Windows\System32\vulkan-1.dll present; VulkanRT SHA256 verified: $actual"
+          $valJson = "$sdk\Bin\VkLayer_khronos_validation.json"
+          if (-not (Test-Path $valJson)) {
+            throw "Expected validation layer manifest at $valJson"
+          }
+          $layerKey = "HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers"
+          if (-not (Test-Path $layerKey)) { New-Item -Path $layerKey -Force | Out-Null }
+          New-ItemProperty -Path $layerKey -Name $valJson -Value 0 -PropertyType DWord -Force | Out-Null
+          Write-Host "OK: $dll ($((Get-Item $dll).VersionInfo.ProductVersion)) present; validation layer registered in HKLM; VulkanRT SHA256 verified: $actual"
 
       - name: Cache pinned Mesa Lavapipe software Vulkan driver (${{ env.MESA_LAVAPIPE_VERSION }})
         id: lavapipecache
@@ -208,7 +227,19 @@ jobs:
           if (-not (Test-Path "$dest\lvp_icd.x86_64.json")) {
             throw "Expected $dest\lvp_icd.x86_64.json after Mesa Lavapipe setup"
           }
-          Write-Host "OK: Mesa Lavapipe $ver ready at $dest"
+          $icdJson = "$dest\lvp_icd.x86_64.json"
+          $drvKey = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          if (-not (Test-Path $drvKey)) { New-Item -Path $drvKey -Force | Out-Null }
+          New-ItemProperty -Path $drvKey -Name $icdJson -Value 0 -PropertyType DWord -Force | Out-Null
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          foreach ($vi in @("$sdk\Bin\vulkaninfo.exe", "$sdk\Bin\vulkaninfoSDK.exe")) {
+            if (Test-Path $vi) {
+              Write-Host "=== $vi --summary ==="
+              & $vi --summary
+              break
+            }
+          }
+          Write-Host "OK: Mesa Lavapipe $ver ready and registered in HKLM at $icdJson"
 
       - name: Setup MSVC x64 Developer Command Prompt
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
