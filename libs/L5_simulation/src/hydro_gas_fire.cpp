@@ -370,8 +370,7 @@ inline std::int64_t apply_chamber_heat_delta(std::int64_t cap, std::int32_t& t_m
 }
 
 inline std::int64_t apply_chamber_gas_heat_delta_mJ(world::HydroChamberNode& c, std::int64_t dQ_mJ) noexcept {
-    return apply_chamber_heat_delta(chamber_gas_heat_capacity_mJ_per_mK(c), c.temperature_mK, c.gas_heat_rem_mJ,
-                                    dQ_mJ);
+    return apply_chamber_heat_delta(chamber_gas_heat_capacity_mJ_per_mK(c), c.temperature_mK, c.gas_heat_rem_mJ, dQ_mJ);
 }
 
 inline std::int64_t apply_chamber_wall_heat_delta_mJ(world::HydroChamberNode& c, std::int64_t dQ_mJ) noexcept {
@@ -385,8 +384,8 @@ inline std::int64_t heat_transfer_toward_eq_mJ(std::int64_t e_a, std::int64_t c_
     const std::uint64_t sum_c = static_cast<std::uint64_t>(c_a) + static_cast<std::uint64_t>(c_b);
     const WideInt128 sum_e = wide_from_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, e_a)) +
                                            static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, e_b)));
-    const WideInt128 eq_a_w = wide_div_u(wide_mul(sum_e, wide_from_u64(static_cast<std::uint64_t>(c_a))),
-                                         wide_from_u64(sum_c));
+    const WideInt128 eq_a_w =
+        wide_div_u(wide_mul(sum_e, wide_from_u64(static_cast<std::uint64_t>(c_a))), wide_from_u64(sum_c));
     const std::int64_t eq_a = static_cast<std::int64_t>(eq_a_w.lo);
     const std::int64_t gap = e_a - eq_a; // > 0 means a is hotter -> transfer a -> b
     if (gap == 0LL) return 0LL;
@@ -414,7 +413,8 @@ inline void sync_chamber_temp_from_grids(world::World& w, std::uint32_t ci) noex
     if (!found_any || sum_q <= 0LL) return;
     auto& ch = w.Hcal.chambers[ci];
     const std::int64_t cap = chamber_gas_heat_capacity_mJ_per_mK(ch);
-    ch.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(floor_div(sum_q, cap), 1'000LL, 5'000'000LL));
+    ch.temperature_mK =
+        static_cast<std::int32_t>(std::clamp<std::int64_t>(floor_div(sum_q, cap), 1'000LL, 5'000'000LL));
     ch.gas_heat_rem_mJ = floor_mod(sum_q, cap);
 }
 
@@ -1321,10 +1321,9 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
     std::vector<SurgeNeighbors> surge_nbs(grids.size());
     for (std::size_t gi = 0; gi < grids.size(); ++gi) {
         const ChunkCoord3D cc = keys[gi];
-        const std::array<ChunkCoord3D, 4> tccs = {{ChunkCoord3D{cc.x + 1, cc.y, cc.z},
-                                                   ChunkCoord3D{cc.x - 1, cc.y, cc.z},
-                                                   ChunkCoord3D{cc.x, cc.y, cc.z + 1},
-                                                   ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
+        const std::array<ChunkCoord3D, 4> tccs = {
+            {ChunkCoord3D{cc.x + 1, cc.y, cc.z}, ChunkCoord3D{cc.x - 1, cc.y, cc.z}, ChunkCoord3D{cc.x, cc.y, cc.z + 1},
+             ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
         for (std::size_t d = 0u; d < 4u; ++d) {
             if (auto it = w.Hcal.surge_grids.find(tccs[d]); it != w.Hcal.surge_grids.end()) {
                 surge_nbs[gi].gptr[d] = &it->second;
@@ -1725,7 +1724,8 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
         }
         constexpr std::int64_t kStandaloneE = 1'206LL * 286'000LL;
         constexpr std::int64_t kPer = kStandaloneE / static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
-        constexpr std::int64_t kRem = kStandaloneE - kPer * static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+        constexpr std::int64_t kRem =
+            kStandaloneE - kPer * static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
         grid.thermal_mJ.fill(kPer);
         grid.thermal_mJ[0] += kRem;
     }
@@ -1960,8 +1960,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                             const std::int64_t q_nz = grid.thermal_mJ[ci - static_cast<std::size_t>(kDX)];
                             const std::int64_t q_py = (y + 1 < kDY) ? grid.thermal_mJ[ci + kLayerStride] : cur_q;
                             const std::int64_t q_ny = (y > 0) ? grid.thermal_mJ[ci - kLayerStride] : cur_q;
-                            const bool q_uniform = (((cur_q ^ q_px) | (cur_q ^ q_nx) | (cur_q ^ q_pz) |
-                                                     (cur_q ^ q_nz) | (cur_q ^ q_py) | (cur_q ^ q_ny)) == 0LL);
+                            const bool q_uniform = (((cur_q ^ q_px) | (cur_q ^ q_nx) | (cur_q ^ q_pz) | (cur_q ^ q_nz) |
+                                                     (cur_q ^ q_py) | (cur_q ^ q_ny)) == 0LL);
                             if (!q_uniform) {
                                 std::int64_t q_out = 0LL;
                                 auto push_q = [&](std::size_t tidx, std::int64_t nq) {
@@ -2063,8 +2063,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                                 if (nb_local[vd]) {
                                     sc.self_delta[nb_tidx[vd]][si] += vamt;
                                 } else {
-                                    sc.external_spills.push_back(
-                                        GasBoundarySpill{gnb.tcc[vd], nb_tidx[vd], static_cast<std::uint8_t>(si), vamt});
+                                    sc.external_spills.push_back(GasBoundarySpill{gnb.tcc[vd], nb_tidx[vd],
+                                                                                  static_cast<std::uint8_t>(si), vamt});
                                 }
                             }
                         }
@@ -2270,7 +2270,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         const std::int64_t o2_need = eff_units * kO2UmolPerUnit;
         const std::int64_t pre_ch_o2_z0 = std::max<std::int64_t>(0LL, ch_o2);
         const std::int64_t pre_ch_o2 =
-            pre_ch_o2_z0 + std::max<std::int64_t>(0LL, ch.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::O2)]) +
+            pre_ch_o2_z0 +
+            std::max<std::int64_t>(0LL, ch.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::O2)]) +
             std::max<std::int64_t>(0LL, ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::O2)]);
         const std::int64_t from_ch_o2 = std::min<std::int64_t>(pre_ch_o2_z0, o2_need);
         ch_o2 -= from_ch_o2;
@@ -2771,8 +2772,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                     if (adv_umol <= 0) continue;
                     const std::int64_t pre_d_tot =
                         (g_donor != nullptr) ? total_gg_sp(*g_donor, s) : total_ch_sp(donor, s);
-                    const std::int64_t pre_r_tot =
-                        (g_recv != nullptr) ? total_gg_sp(*g_recv, s) : total_ch_sp(recv, s);
+                    const std::int64_t pre_r_tot = (g_recv != nullptr) ? total_gg_sp(*g_recv, s) : total_ch_sp(recv, s);
                     std::int64_t moved = 0;
                     if (g_donor != nullptr) {
                         moved = -add_umol_to_grid_layer(*g_donor, 1, s, -adv_umol, avail);
@@ -2801,7 +2801,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                     (g_donor != nullptr) ? sum_grid_thermal_mJ(*g_donor) : chamber_gas_energy_mJ_exact(donor);
                 const std::int64_t e_r =
                     (g_recv != nullptr) ? sum_grid_thermal_mJ(*g_recv) : chamber_gas_energy_mJ_exact(recv);
-                const std::int64_t dQ_signed = heat_transfer_toward_eq_mJ(e_d, c_d, e_r, c_r, (adv_ppm * 10'000LL) / 1'000'000LL);
+                const std::int64_t dQ_signed =
+                    heat_transfer_toward_eq_mJ(e_d, c_d, e_r, c_r, (adv_ppm * 10'000LL) / 1'000'000LL);
                 if (dQ_signed != 0LL) {
                     const bool d_to_r = (dQ_signed > 0LL);
                     const std::int64_t dQ = d_to_r ? dQ_signed : -dQ_signed;
@@ -2864,8 +2865,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
         // Excite Psi Helmholtz / waveguide cave-throat wind whistle (§9.1)
         if (v_air_mm_s >= 1'500LL) {
             const float v_mps = static_cast<float>(v_air_mm_s) * 0.001f;
-            const float d_throat_m =
-                std::clamp(2.0f * (static_cast<float>(edge.aperture_u16) / 65535.0f), 0.15f, 2.0f);
+            const float d_throat_m = std::clamp(2.0f * (static_cast<float>(edge.aperture_u16) / 65535.0f), 0.15f, 2.0f);
             const float whistle_hz = std::clamp(0.20f * v_mps / d_throat_m, 60.0f, 1200.0f);
             const float whistle_gain = std::clamp((v_mps - 1.5f) / 10.0f, 0.0f, 1.0f);
             auto excite_psi = [&](ChunkCoord3D cc) {
@@ -3019,9 +3019,8 @@ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* 
         const auto& d = deltas[i];
         if (d.dQ_gas_to_wall == 0LL) continue;
         if (ch_grids[i] != nullptr) sync_chamber_temp_from_grids(w, static_cast<std::uint32_t>(i));
-        const StableId gas_oid =
-            (ch_grids[i] != nullptr) ? gas_grid_flux_owner(ch_grids[i]->chunk)
-                                     : hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
+        const StableId gas_oid = (ch_grids[i] != nullptr) ? gas_grid_flux_owner(ch_grids[i]->chunk)
+                                                          : hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
         const StableId wall_oid = chamber_wall_flux_owner(w, static_cast<std::uint32_t>(i));
         (void)ensure_flux_owner_seeded(w, gas_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
                                        d.pre_gas_e);
@@ -3125,8 +3124,7 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
 }
 
 FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
-                                          std::vector<tx::FluxReceipt>* out_flux,
-                                          physics::JoltDebrisWorld* debris) {
+                                          std::vector<tx::FluxReceipt>* out_flux, physics::JoltDebrisWorld* debris) {
     ScopedDeterministicFp fp_guard;
     FireStepReport rep{};
     if (dt_ticks <= 0) return rep;

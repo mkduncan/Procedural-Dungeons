@@ -194,11 +194,11 @@ struct HydroChamberNode {
     std::int64_t ceil_y_mm{6000};
     std::int64_t capacity_mL{1'000'000};
     std::int64_t water_mL{0};
-    std::int32_t pH_q8{1894};            // 7.40 * 256 = 1894
-    std::int32_t temperature_mK{286000}; // 286 K
+    std::int32_t pH_q8{1894};                 // 7.40 * 256 = 1894
+    std::int32_t temperature_mK{286000};      // 286 K
     std::int32_t wall_temperature_mK{286000}; // Rock/ice wall shell temperature in mK (§9.2)
-    std::int64_t gas_heat_rem_mJ{0};     // Exact sub-mK gas thermal residual in [0, C_gas - 1] (§9.2.1)
-    std::int64_t wall_heat_rem_mJ{0};    // Exact sub-mK wall thermal residual in [0, C_wall - 1] (§9.2.1)
+    std::int64_t gas_heat_rem_mJ{0};          // Exact sub-mK gas thermal residual in [0, C_gas - 1] (§9.2.1)
+    std::int64_t wall_heat_rem_mJ{0};         // Exact sub-mK wall thermal residual in [0, C_wall - 1] (§9.2.1)
     std::int32_t pressure_Pa{101325};
     bool sealed{false};
     bool vented{true};

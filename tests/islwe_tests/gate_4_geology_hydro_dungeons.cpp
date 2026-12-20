@@ -2522,7 +2522,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 for (int t = 0; t < 40; ++t)
                     simulation::step_three_zone_gases_and_wind(w_sm, 6'000);
                 const std::int64_t h2o_tot = w_sm.Hcal.chambers[0].gas_umol[0][6] +
-                                             w_sm.Hcal.chambers[0].gas_umol[1][6] + w_sm.Hcal.chambers[0].gas_umol[2][6];
+                                             w_sm.Hcal.chambers[0].gas_umol[1][6] +
+                                             w_sm.Hcal.chambers[0].gas_umol[2][6];
                 const std::int64_t rn_tot = w_sm.Hcal.chambers[0].gas_umol[0][7] +
                                             w_sm.Hcal.chambers[0].gas_umol[1][7] + w_sm.Hcal.chambers[0].gas_umol[2][7];
                 CHECK_MSG(h2o_tot == 300'000LL && w_sm.Hcal.chambers[0].gas_umol[2][6] > 101'000LL &&
@@ -8310,31 +8311,36 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
 
                 // Vertical +Y sluice surge into center F2 grid + seepage
-                wd.Hcal.conduits.push_back(
-                    world::HydroConduitEdge{c_up, c_mid, world::HydraulicEdgeModelId::SluiceGate, 0LL, 25'000LL,
-                                            65535u, 0LL});
-                wd.Hcal.conduits.push_back(
-                    world::HydroConduitEdge{c_mid, c_dn, world::HydraulicEdgeModelId::FreeSurfaceWeir, -2'000LL,
-                                            12'000LL, 65535u, 0LL});
+                wd.Hcal.conduits.push_back(world::HydroConduitEdge{c_up, c_mid, world::HydraulicEdgeModelId::SluiceGate,
+                                                                   0LL, 25'000LL, 65535u, 0LL});
+                wd.Hcal.conduits.push_back(world::HydroConduitEdge{
+                    c_mid, c_dn, world::HydraulicEdgeModelId::FreeSurfaceWeir, -2'000LL, 12'000LL, 65535u, 0LL});
                 // Spread from +Y source and center to upper/mid/lower faces & all 8 3D corners
                 const std::array<std::pair<std::uint32_t, std::uint32_t>, 12> face_edges = {{
-                    {c_up, ch_idx(1, 1, 0)}, {c_up, ch_idx(-1, 1, 0)}, {c_up, ch_idx(0, 1, 1)}, {c_up, ch_idx(0, 1, -1)},
-                    {c_mid, ch_idx(1, 0, 0)}, {c_mid, ch_idx(-1, 0, 0)}, {c_mid, ch_idx(0, 0, 1)}, {c_mid, ch_idx(0, 0, -1)},
-                    {c_dn, ch_idx(1, -1, 0)}, {c_dn, ch_idx(-1, -1, 0)}, {c_dn, ch_idx(0, -1, 1)}, {c_dn, ch_idx(0, -1, -1)},
+                    {c_up, ch_idx(1, 1, 0)},
+                    {c_up, ch_idx(-1, 1, 0)},
+                    {c_up, ch_idx(0, 1, 1)},
+                    {c_up, ch_idx(0, 1, -1)},
+                    {c_mid, ch_idx(1, 0, 0)},
+                    {c_mid, ch_idx(-1, 0, 0)},
+                    {c_mid, ch_idx(0, 0, 1)},
+                    {c_mid, ch_idx(0, 0, -1)},
+                    {c_dn, ch_idx(1, -1, 0)},
+                    {c_dn, ch_idx(-1, -1, 0)},
+                    {c_dn, ch_idx(0, -1, 1)},
+                    {c_dn, ch_idx(0, -1, -1)},
                 }};
                 for (std::size_t k = 0; k < face_edges.size(); ++k) {
                     const auto m = static_cast<world::HydraulicEdgeModelId>((k % 4u == 0u) ? 4u : (k % 3u));
-                    wd.Hcal.conduits.push_back(
-                        world::HydroConduitEdge{face_edges[k].first, face_edges[k].second, m, -15'000LL, 30'000LL,
-                                                65535u, 0LL});
+                    wd.Hcal.conduits.push_back(world::HydroConduitEdge{face_edges[k].first, face_edges[k].second, m,
+                                                                       -15'000LL, 30'000LL, 65535u, 0LL});
                 }
                 for (int sy = -1; sy <= 1; sy += 2) {
                     for (int sx = -1; sx <= 1; sx += 2) {
                         for (int sz = -1; sz <= 1; sz += 2) {
-                            wd.Hcal.conduits.push_back(
-                                world::HydroConduitEdge{ch_idx(sx, sy, 0), ch_idx(sx, sy, sz),
-                                                        world::HydraulicEdgeModelId::DarcySeepage, -15'000LL, 40'000LL,
-                                                        65535u, 0LL});
+                            wd.Hcal.conduits.push_back(world::HydroConduitEdge{
+                                ch_idx(sx, sy, 0), ch_idx(sx, sy, sz), world::HydraulicEdgeModelId::DarcySeepage,
+                                -15'000LL, 40'000LL, 65535u, 0LL});
                         }
                     }
                 }
@@ -8384,14 +8390,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                                         ChunkCoord3D{0, 1, 0}, ChunkCoord3D{0, -1, 0},
                                                         ChunkCoord3D{0, 0, 1}, ChunkCoord3D{0, 0, -1}}};
             for (const auto& f : faces) {
-                const bool ch_wet = w1t.Hcal.chambers[ch_idx(static_cast<int>(f.x), static_cast<int>(f.y),
-                                                             static_cast<int>(f.z))]
-                                        .water_mL > 0LL;
+                const bool ch_wet =
+                    w1t.Hcal.chambers[ch_idx(static_cast<int>(f.x), static_cast<int>(f.y), static_cast<int>(f.z))]
+                        .water_mL > 0LL;
                 const bool sg_wet = (f.y == 0) && (grid_sum(w1t.Hcal.surge_grids.at(f)) > 0LL);
                 if (!ch_wet && !sg_wet) {
                     all_faces_wet = false;
-                    dry_report += " face(" + std::to_string(f.x) + "," + std::to_string(f.y) + "," +
-                                  std::to_string(f.z) + ")";
+                    dry_report +=
+                        " face(" + std::to_string(f.x) + "," + std::to_string(f.y) + "," + std::to_string(f.z) + ")";
                 }
             }
             bool all_h_corners_wet = true;
@@ -8415,8 +8421,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     }
                 }
             }
-            CHECK_MSG(all_ok && all_nonneg && simulation::total_hydro_water_mL(w1t) == init_mL,
-                      "4.36(a): 1,000-tick 3x3x3 water conservation failed (must be 0 mL drift, non-negative, gate ok)");
+            CHECK_MSG(
+                all_ok && all_nonneg && simulation::total_hydro_water_mL(w1t) == init_mL,
+                "4.36(a): 1,000-tick 3x3x3 water conservation failed (must be 0 mL drift, non-negative, gate ok)");
             CHECK_MSG(all_faces_wet && all_h_corners_wet && all_3d_corners_wet,
                       "4.36(a): 1,000-tick water must reach all 6 faces, 4 horizontal F2 corners, and 8 3D corners:" +
                           dry_report);
@@ -8429,10 +8436,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         {
             auto make_gas_lattice = [&]() {
                 world::World wg = world::World::create(s5d, r5d);
-                const std::array<ChunkCoord3D, 7> ccs = {{ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
-                                                            ChunkCoord3D{-1, 0, 0}, ChunkCoord3D{0, 0, 1},
-                                                            ChunkCoord3D{0, 0, -1}, ChunkCoord3D{0, 1, 0},
-                                                            ChunkCoord3D{0, -1, 0}}};
+                const std::array<ChunkCoord3D, 7> ccs = {
+                    {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}, ChunkCoord3D{-1, 0, 0}, ChunkCoord3D{0, 0, 1},
+                     ChunkCoord3D{0, 0, -1}, ChunkCoord3D{0, 1, 0}, ChunkCoord3D{0, -1, 0}}};
                 for (std::size_t i = 0; i < ccs.size(); ++i) {
                     world::HydroChamberNode ch{};
                     ch.id = StableId{0x5D6A0001ull, static_cast<std::uint64_t>(i) + 1ull};
@@ -8452,14 +8458,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                         ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::H2O_vapor)] = 180'000LL;
                     }
                     wg.Hcal.chambers.push_back(ch);
-                    auto& gg = simulation::enable_spatial_gas_grid(
-                        wg, ccs[i], static_cast<std::uint32_t>(i), (i == 0u) ? 500 : 0, (i == 0u) ? 500 : 0);
+                    auto& gg = simulation::enable_spatial_gas_grid(wg, ccs[i], static_cast<std::uint32_t>(i),
+                                                                   (i == 0u) ? 500 : 0, (i == 0u) ? 500 : 0);
                     (void)gg;
                     if (i > 0u) {
-                        wg.Hcal.conduits.push_back(
-                            world::HydroConduitEdge{0u, static_cast<std::uint32_t>(i),
-                                                    world::HydraulicEdgeModelId::FreeSurfaceWeir, 0LL, 0LL, 65535u,
-                                                    400LL});
+                        wg.Hcal.conduits.push_back(world::HydroConduitEdge{0u, static_cast<std::uint32_t>(i),
+                                                                           world::HydraulicEdgeModelId::FreeSurfaceWeir,
+                                                                           0LL, 0LL, 65535u, 400LL});
                     }
                 }
                 return wg;
@@ -8507,14 +8512,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const auto& g_nx = w1t.Hcal.gas_grids.at(ChunkCoord3D{-1, 0, 0});
             const auto& g_pz = w1t.Hcal.gas_grids.at(ChunkCoord3D{0, 0, 1});
             const auto& g_nz = w1t.Hcal.gas_grids.at(ChunkCoord3D{0, 0, -1});
-            const bool saw_up = gg_sp_sum(g_up, world::GasSpecies::CH4) > 0LL &&
-                                gg_sp_sum(g_up, world::GasSpecies::H2O_vapor) > 0LL;
-            const bool saw_dn = gg_sp_sum(g_dn, world::GasSpecies::CO2) > 0LL &&
-                                gg_sp_sum(g_dn, world::GasSpecies::Radon_Spores) > 0LL;
-            const bool saw_horiz = gg_sp_sum(g_px, world::GasSpecies::CH4) > 0LL &&
-                                   gg_sp_sum(g_nx, world::GasSpecies::CH4) > 0LL &&
-                                   gg_sp_sum(g_pz, world::GasSpecies::CH4) > 0LL &&
-                                   gg_sp_sum(g_nz, world::GasSpecies::CH4) > 0LL;
+            const bool saw_up =
+                gg_sp_sum(g_up, world::GasSpecies::CH4) > 0LL && gg_sp_sum(g_up, world::GasSpecies::H2O_vapor) > 0LL;
+            const bool saw_dn =
+                gg_sp_sum(g_dn, world::GasSpecies::CO2) > 0LL && gg_sp_sum(g_dn, world::GasSpecies::Radon_Spores) > 0LL;
+            const bool saw_horiz =
+                gg_sp_sum(g_px, world::GasSpecies::CH4) > 0LL && gg_sp_sum(g_nx, world::GasSpecies::CH4) > 0LL &&
+                gg_sp_sum(g_pz, world::GasSpecies::CH4) > 0LL && gg_sp_sum(g_nz, world::GasSpecies::CH4) > 0LL;
             bool saw_gas_rc = false, saw_heat_rc = false;
             for (const auto& rc : w1t.flux_gate.committed_receipts()) {
                 if (rc.quantity == tx::ConservedQuantity::GasMicromoles) saw_gas_rc = true;
@@ -8553,14 +8557,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             deep.temperature_mK = 340'000;
             deep.pressure_Pa = 102'000;
             ww.Hcal.chambers = {surf, deep};
-            ww.Hcal.conduits.push_back(
-                world::HydroConduitEdge{1u, 0u, world::HydraulicEdgeModelId::FreeSurfaceWeir, 0LL, 0LL, 32'768u, 120LL});
+            ww.Hcal.conduits.push_back(world::HydroConduitEdge{1u, 0u, world::HydraulicEdgeModelId::FreeSurfaceWeir,
+                                                               0LL, 0LL, 32'768u, 120LL});
             simulation::inject_chamber_scent(ww, ChunkCoord3D{1, 0, 0}, 50'000);
             for (int t = 0; t < 10; ++t)
                 simulation::step_three_zone_gases_and_wind(ww, 6'000);
             const auto& psi0 = ww.Psi.chunks.at(ChunkCoord3D{0, 0, 0});
-            CHECK_MSG(psi0.wind_speed_mps >= 1.5f && psi0.wind_whistle_hz >= 60.0f &&
-                          psi0.wind_whistle_hz <= 1200.0f && psi0.wind_whistle_gain > 0.0f,
+            CHECK_MSG(psi0.wind_speed_mps >= 1.5f && psi0.wind_whistle_hz >= 60.0f && psi0.wind_whistle_hz <= 1200.0f &&
+                          psi0.wind_whistle_gain > 0.0f,
                       "4.36(c): narrow cave throat airflow must excite Psi Helmholtz wind whistle");
             CHECK_MSG(simulation::sample_advected_scent_q16(ww, ChunkCoord3D{0, 0, 0}) > 0,
                       "4.36(c): scent plume must advect strictly downwind");
@@ -8614,8 +8618,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             lc.chunk = ChunkCoord3D{0, 0, 0};
             lc.gas_umol[1] = {735'000LL, 190'000LL, 0LL, 75'000LL, 0LL, 0LL, 0LL, 0LL};
             wlamp.Hcal.chambers.push_back(lc);
-            wlamp.Rho.fires.push_back(world::ActiveFire{StableId{0xDA710002ull, 2u}, 0u, 1u, 100LL, 900'000, true,
-                                                        true});
+            wlamp.Rho.fires.push_back(
+                world::ActiveFire{StableId{0xDA710002ull, 2u}, 0u, 1u, 100LL, 900'000, true, true});
             const auto frep = simulation::step_fire_and_deflagration(wlamp, 6'000);
             CHECK_MSG(frep.firedamp_deflagrations == 0u && frep.fires_burned == 1u,
                       "4.36(d): shielded Davy lamp must never trigger firedamp deflagration");
@@ -8632,8 +8636,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             fc.wall_temperature_mK = 286'000;
             fc.gas_umol[1] = {780'000LL, 210'000LL, 10'000LL, 0LL, 0LL, 0LL, 0LL, 0LL};
             wf.Hcal.chambers.push_back(fc);
-            wf.Rho.fires.push_back(
-                world::ActiveFire{StableId{0xF12E5D02ull, 2u}, 0u, 1u, 500LL, 950'000, false, true});
+            wf.Rho.fires.push_back(world::ActiveFire{StableId{0xF12E5D02ull, 2u}, 0u, 1u, 500LL, 950'000, false, true});
             const std::int64_t m0 = wf.Hcal.chambers[0].gas_umol[1][1] + wf.Hcal.chambers[0].gas_umol[1][2] +
                                     wf.Hcal.chambers[0].gas_umol[1][4] + wf.Hcal.chambers[0].gas_umol[1][6];
             const std::int64_t e0 = simulation::total_hydro_thermal_energy_mJ(wf);
@@ -8740,8 +8743,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                      AabbMm{Vec3Mm{-10'000, -1'000, -10'000}, Vec3Mm{40'000, 0, 40'000}});
                 physics::JoltShardDesc sd{};
                 sd.object_id = StableId{0x5D100002ull, 2u};
-                sd.mesh =
-                    geometry::manifold_make_box_mm(AabbMm{Vec3Mm{18'000, 2'100, 16'200}, Vec3Mm{18'300, 2'400, 16'500}});
+                sd.mesh = geometry::manifold_make_box_mm(
+                    AabbMm{Vec3Mm{18'000, 2'100, 16'200}, Vec3Mm{18'300, 2'400, 16'500}});
                 sd.density_kg_m3 = 2'200;
                 (void)jw.add_dynamic_shard(sd);
                 if (apply_blast) {

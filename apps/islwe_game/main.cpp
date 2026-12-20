@@ -1372,7 +1372,8 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
             const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.9f;
             float whistle_gain = 0.0f;
             float whistle_hz = 0.0f;
-            if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end() && pit->second.wind_whistle_gain > 0.05f) {
+            if (auto pit = w.Psi.chunks.find(cur_c);
+                pit != w.Psi.chunks.end() && pit->second.wind_whistle_gain > 0.05f) {
                 whistle_gain = pit->second.wind_whistle_gain;
                 whistle_hz = pit->second.wind_whistle_hz;
             }

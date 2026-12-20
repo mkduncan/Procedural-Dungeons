@@ -21,11 +21,10 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
             ? "LAMP:OUT[X]"
             : (lamp.explosive_envelope
                    ? "LAMP:LEL[!!]"
-                   : (lamp.gauze_blue_flame
-                          ? "LAMP:HISS[!!]"
-                          : ((lamp.methane_halo_q16 > 0 || env.ch4_halo > 0.18f)
-                                 ? "LAMP:HALO[^]"
-                                 : (lamp.flame_dim_red ? "LAMP:LOW-O2[v]" : "LAMP:OK[*]"))));
+                   : (lamp.gauze_blue_flame ? "LAMP:HISS[!!]"
+                                            : ((lamp.methane_halo_q16 > 0 || env.ch4_halo > 0.18f)
+                                                   ? "LAMP:HALO[^]"
+                                                   : (lamp.flame_dim_red ? "LAMP:LOW-O2[v]" : "LAMP:OK[*]"))));
     const std::int64_t depth_m =
         -static_cast<std::int64_t>(static_cast<float>(streamer.origin_chunk().y) * 32.768f + st.ly);
     const char* stance_str =

@@ -1894,8 +1894,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                 w63.Hcal.chambers.push_back(make_warm(i));
             const std::uint64_t d0 = js4.parallel_dispatches();
             simulation::step_thermal_conduction(w63, kEnvStepTicks20Hz, &js4);
-            CHECK_MSG(js4.parallel_dispatches() == d0,
-                      "5.15: step_thermal_conduction must stay inline for nc=63 < 64");
+            CHECK_MSG(js4.parallel_dispatches() == d0, "5.15: step_thermal_conduction must stay inline for nc=63 < 64");
 
             world::World w64 = world::World::create(seed, rs);
             for (std::int64_t i = 0; i < 64; ++i)
@@ -1904,8 +1903,7 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::uint64_t d1 = js4.parallel_dispatches();
             simulation::step_thermal_conduction(w64, kEnvStepTicks20Hz, &js4);
             simulation::step_thermal_conduction(w64_1t, kEnvStepTicks20Hz, &js1);
-            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u,
-                      "5.15: step_thermal_conduction must dispatch for nc=64");
+            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u, "5.15: step_thermal_conduction must dispatch for nc=64");
             CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
                       "5.15: step_thermal_conduction 1T vs 4T hash mismatch at nc=64");
         }

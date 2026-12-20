@@ -2461,9 +2461,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             }
         }
         if (has_thermal_ext) {
-            const std::uint32_t sec_bytes = static_cast<std::uint32_t>(
-                8u + w.Hcal.chambers.size() * 20u + 8u +
-                thermal_grid_keys.size() * (24u + world::SpatialGasGrid::kCellCount * 8u));
+            const std::uint32_t sec_bytes =
+                static_cast<std::uint32_t>(8u + w.Hcal.chambers.size() * 20u + 8u +
+                                           thermal_grid_keys.size() * (24u + world::SpatialGasGrid::kCellCount * 8u));
             append_u16_le(b, kW5ExtThermalState);
             append_u32_le(b, sec_bytes);
             append_u64_le(b, w.Hcal.chambers.size());
