@@ -1672,4 +1672,43 @@ bool LinuxGamepadDecoder::poll_evdev(GamepadEventReader& reader, InputState& inp
     return true;
 }
 
+bool should_suppress_fatal_dialog(bool non_interactive_flag, bool env_no_messagebox, bool env_ci) noexcept {
+    return non_interactive_flag || env_no_messagebox || env_ci;
+}
+
+bool show_fatal_error_dialog(std::string_view title, std::string_view message, bool suppress_ui) {
+    auto env_equals_any = [](const char* name, std::string_view a, std::string_view b) -> bool {
+#ifdef _WIN32
+        char* val = nullptr;
+        std::size_t len = 0;
+        const bool ok = (_dupenv_s(&val, &len, name) == 0 && val != nullptr);
+        const bool hit = ok && (std::string_view(val) == a || (!b.empty() && std::string_view(val) == b));
+        std::free(val);
+        return hit;
+#else
+        const char* val = std::getenv(name);
+        if (!val) return false;
+        const std::string_view sv(val);
+        return sv == a || (!b.empty() && sv == b);
+#endif
+    };
+
+    const bool env_no_mb = env_equals_any("ISLWE_NO_MESSAGEBOX", "1", "true");
+    const bool env_ci = env_equals_any("CI", "true", "1") || env_equals_any("GITHUB_ACTIONS", "true", "1");
+    if (should_suppress_fatal_dialog(suppress_ui, env_no_mb, env_ci)) {
+        return false;
+    }
+
+#ifdef _WIN32
+    const std::wstring wtitle = utf8_to_wide(title.empty() ? std::string_view("Procedural Dungeons") : title);
+    const std::wstring wmsg = utf8_to_wide(message);
+    (void)MessageBoxW(nullptr, wmsg.c_str(), wtitle.c_str(), MB_OK | MB_ICONERROR);
+    return true;
+#else
+    (void)title;
+    (void)message;
+    return false;
+#endif
+}
+
 } // namespace islwe::platform

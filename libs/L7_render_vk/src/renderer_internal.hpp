@@ -84,7 +84,7 @@ struct VulkanRenderer::Impl {
     bool render_fence_in_flight{false};   // True ONLY after a successful vkQueueSubmit/2 until waited (D5)
     VkFence upload_fence{VK_NULL_HANDLE}; // Dedicated fence for one-shot transfers instead of vkQueueWaitIdle (D13)
     VkSemaphore sem_avail{VK_NULL_HANDLE};
-    VkSemaphore sem_done{VK_NULL_HANDLE};
+    std::vector<VkSemaphore> sem_done_per_image; // One render-done semaphore per swapchain image (VUID 03868)
     VkQueryPool ts_query_pool{VK_NULL_HANDLE};
     float timestamp_period_ns{0.0f};
     bool ts_written_prev_frame{false};
@@ -664,6 +664,9 @@ struct VulkanRenderer::Impl {
                                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
         vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
     }
+
+    static Status write_rgba_or_bgra_bmp(const std::filesystem::path& out_bmp_path, std::uint32_t w, std::uint32_t h,
+                                         const std::uint8_t* src, VkFormat fmt);
 };
 
 } // namespace islwe::render

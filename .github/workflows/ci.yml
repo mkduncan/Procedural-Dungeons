@@ -20,6 +20,9 @@ env:
   DETERMINISM_SEEDS: "42 108 777 2026 99999"
   VULKAN_SDK_VERSION: "1.4.363.1"
   VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  MESA_LAVAPIPE_VERSION: "26.3.2"
+  MESA_LAVAPIPE_SHA256: "2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b"
   GLSLANG_VERSION: "16.7.0"
 
 jobs:
@@ -66,6 +69,7 @@ jobs:
           python3 scripts/extract_release_notes.py --self-test
           python3 scripts/extract_release_notes.py --check-backticks CHANGELOG.md
           python3 scripts/verify_release_gate.py --self-test
+          python3 scripts/verify_packaged_launch.py --self-test
           python3 scripts/compute_windows_mesh_streak.py --self-test
           python3 scripts/check_test_search_loops.py --self-test
           python3 scripts/check_test_search_loops.py
@@ -142,6 +146,60 @@ jobs:
           Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
           & "$sdk\Bin\glslangValidator.exe" --version
           & "$sdk\Bin\glslc.exe" --version
+
+      - name: Verify and install Vulkan Runtime loader (even on SDK cache hit)
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $rt = "$sdk\Helpers\VulkanRT.exe"
+          if (-not (Test-Path $rt)) {
+            throw "Expected bundled VulkanRT installer at $rt"
+          }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $rt).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_RT_SHA256) {
+            throw "VulkanRT.exe SHA256 mismatch: expected $($env:VULKAN_RT_SHA256), got $actual"
+          }
+          if (-not (Test-Path "C:\Windows\System32\vulkan-1.dll")) {
+            Write-Host "Installing VulkanRT.exe /S (vulkan-1.dll not present in System32)"
+            $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
+            if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited with code $($proc.ExitCode)" }
+          }
+          if (-not (Test-Path "C:\Windows\System32\vulkan-1.dll")) {
+            throw "C:\Windows\System32\vulkan-1.dll is still missing after VulkanRT install"
+          }
+          Write-Host "OK: C:\Windows\System32\vulkan-1.dll present; VulkanRT SHA256 verified: $actual"
+
+      - name: Cache pinned Mesa Lavapipe software Vulkan driver (${{ env.MESA_LAVAPIPE_VERSION }})
+        id: lavapipecache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\mesa-lavapipe-${{ env.MESA_LAVAPIPE_VERSION }}
+          key: mesa-lavapipe-win64-${{ env.MESA_LAVAPIPE_VERSION }}-${{ env.MESA_LAVAPIPE_SHA256 }}
+
+      - name: Install and verify pinned Mesa Lavapipe (${{ env.MESA_LAVAPIPE_VERSION }})
+        shell: pwsh
+        run: |
+          $ver = $env:MESA_LAVAPIPE_VERSION
+          $dest = "C:\mesa-lavapipe-$ver"
+          if (-not (Test-Path "$dest\lvp_icd.x86_64.json")) {
+            $url = "https://github.com/mmozeiko/build-mesa/releases/download/$ver/mesa-lavapipe-x64-$ver.7z"
+            $archive = "$env:RUNNER_TEMP\mesa-lavapipe-x64-$ver.7z"
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+            $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+            if ($actual -ne $env:MESA_LAVAPIPE_SHA256) {
+              throw "Mesa Lavapipe SHA256 mismatch: expected $($env:MESA_LAVAPIPE_SHA256), got $actual"
+            }
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+            $szExe = if ($sevenZip) { $sevenZip.Source } else { "C:\Program Files\7-Zip\7z.exe" }
+            & $szExe x -y "-o$dest" $archive
+            if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with exit code $LASTEXITCODE" }
+            Remove-Item -Force $archive
+          }
+          if (-not (Test-Path "$dest\lvp_icd.x86_64.json")) {
+            throw "Expected $dest\lvp_icd.x86_64.json after Mesa Lavapipe setup"
+          }
+          Write-Host "OK: Mesa Lavapipe $ver ready at $dest"
 
       - name: Setup MSVC x64 Developer Command Prompt
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -363,6 +421,25 @@ jobs:
           & "$bin\islwe_headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\corrupt_replay.json" | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for corrupt headless replay JSON, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
+
+      - name: Windowed packaged launch smoke test (Mesa Lavapipe + Vulkan validation)
+        shell: pwsh
+        env:
+          LP_NUM_THREADS: "4"
+        run: |
+          python scripts/verify_packaged_launch.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $icd = "C:\mesa-lavapipe-$($env:MESA_LAVAPIPE_VERSION)\lvp_icd.x86_64.json"
+          $env:VK_DRIVER_FILES = $icd
+          $env:VK_ICD_FILENAMES = $icd
+          $env:VK_LAYER_PATH = "$sdk\Bin"
+          & "$PWD\scripts\package_windows_release.ps1" `
+            -BuildDir "$PWD\build\determinism" `
+            -Tag "ci-smoke" `
+            -OutDir "$env:RUNNER_TEMP\pkg-smoke-win" `
+            -SmokeTest `
+            -Frames 120
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
         shell: pwsh

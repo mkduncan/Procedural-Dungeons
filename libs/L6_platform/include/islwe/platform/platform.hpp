@@ -253,4 +253,9 @@ private:
     InputState input_{};
 };
 
+// Fatal startup error dialog policy & OS prompt (safe no-op when suppressed or in CI / non-Win32)
+[[nodiscard]] bool should_suppress_fatal_dialog(bool non_interactive_flag, bool env_no_messagebox,
+                                                bool env_ci) noexcept;
+bool show_fatal_error_dialog(std::string_view title, std::string_view message, bool suppress_ui = false);
+
 } // namespace islwe::platform
