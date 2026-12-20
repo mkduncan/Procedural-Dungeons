@@ -162,19 +162,56 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         }
     }
 
+    // Prepare optional in-frame screenshot staging buffer BEFORE vkAcquireNextImageKHR so any validation or
+    // allocation failure never leaves s.sem_avail signaled without a matching wait, and RAII prevents leaks.
+    const bool do_frame_capture = !frame.capture_screenshot_bmp_path.empty();
+    struct CaptureStgGuard {
+        VulkanRenderer::Impl& impl;
+        VkBufferRes buf{};
+        ~CaptureStgGuard() {
+            if (buf.buffer != VK_NULL_HANDLE) impl.destroy_buffer(buf);
+        }
+        void release() {
+            if (buf.buffer != VK_NULL_HANDLE) impl.destroy_buffer(buf);
+        }
+    } capture_guard{s};
+    auto alloc_capture_stg = [&]() -> Status {
+        capture_guard.release();
+        const Status vs =
+            validate_screenshot_readback(s.target_supports_transfer_src, static_cast<std::uint32_t>(s.color_format));
+        if (!vs.ok()) return vs;
+        const VkDeviceSize read_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u;
+        if (!s.create_buffer(read_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                             capture_guard.buf, true)) {
+            return Status{StatusCode::BackendFailure, "in-frame screenshot staging buffer failed"};
+        }
+        return kStatusOk;
+    };
+    if (do_frame_capture) {
+        const Status cs = alloc_capture_stg();
+        if (!cs.ok()) return cs;
+    }
+
     std::uint32_t img_idx = 0;
     if (!s.opts.offscreen) {
         VkResult ar = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.sem_avail, VK_NULL_HANDLE, &img_idx);
         if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
+            const VkExtent2D prev_ext = s.extent;
             const Status rs = resize(s.extent.width, s.extent.height);
             if (rs.code == StatusCode::Unavailable) return kStatusOk; // Minimized window: skip frame safely
             if (!rs.ok()) return rs;
+            if (do_frame_capture && (s.extent.width != prev_ext.width || s.extent.height != prev_ext.height)) {
+                const Status cs = alloc_capture_stg();
+                if (!cs.ok()) return cs;
+            }
             ar = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.sem_avail, VK_NULL_HANDLE, &img_idx);
         }
         if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) {
             return Status{StatusCode::BackendFailure, "vkAcquireNextImageKHR failed"};
         }
     }
+    VkBufferRes& capture_stg = capture_guard.buf;
     // Do NOT reset render_fence before fallible buffer grows / command recording (D5).
     // Reset occurs immediately before vkQueueSubmit/2 once all fallible preparation succeeds.
     s.last_image_index = img_idx;
@@ -286,6 +323,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             std::memcpy(s.hud_vbo.mapped, frame.hud_vertices.data(), static_cast<std::size_t>(hud_bytes));
         }
     }
+
+    // Screenshot staging buffer is already prepared before vkAcquireNextImageKHR (capture_guard).
 
     vkResetCommandBuffer(s.cmd_buf, 0);
     auto cbi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
@@ -481,15 +520,34 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         draw_main_and_hud();
         s.pfn_end_rendering(s.cmd_buf);
 
-        const VkImageLayout final_l =
-            s.opts.offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        const VkPipelineStageFlags2 dst_st =
-            s.opts.offscreen ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
-        const VkAccessFlags2 dst_ac = s.opts.offscreen ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_NONE;
-        s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, dst_st, dst_ac,
-                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_l);
+        if (do_frame_capture) {
+            s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                     VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy reg{};
+            reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            reg.imageExtent = {s.extent.width, s.extent.height, 1u};
+            vkCmdCopyImageToBuffer(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   capture_stg.buffer, 1u, &reg);
+            if (!s.opts.offscreen) {
+                s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                         VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                         VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, VK_ACCESS_2_NONE,
+                                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            }
+        } else {
+            const VkImageLayout final_l =
+                s.opts.offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            const VkPipelineStageFlags2 dst_st =
+                s.opts.offscreen ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+            const VkAccessFlags2 dst_ac = s.opts.offscreen ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_NONE;
+            s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, dst_st, dst_ac,
+                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_l);
+        }
     } else {
         VkClearValue clears[2]{};
         clears[0].color = {{0.0015f, 0.0022f, 0.0045f, 1.0f}};
@@ -504,6 +562,21 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdBeginRenderPass(s.cmd_buf, &mrp, VK_SUBPASS_CONTENTS_INLINE);
         draw_main_and_hud();
         vkCmdEndRenderPass(s.cmd_buf);
+        if (do_frame_capture) {
+            if (!s.opts.offscreen) {
+                s.transition_image(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            }
+            VkBufferImageCopy reg{};
+            reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            reg.imageExtent = {s.extent.width, s.extent.height, 1u};
+            vkCmdCopyImageToBuffer(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   capture_stg.buffer, 1u, &reg);
+            if (!s.opts.offscreen) {
+                s.transition_image(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            }
+        }
     }
     if (s.ts_query_pool) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 3u);
@@ -517,6 +590,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         return Status{StatusCode::BackendFailure, "vkResetFences failed"};
     }
 
+    const VkSemaphore render_done_sem =
+        (!s.opts.offscreen && img_idx < s.sem_done_per_image.size()) ? s.sem_done_per_image[img_idx] : VK_NULL_HANDLE;
+    if (!s.opts.offscreen && render_done_sem == VK_NULL_HANDLE) {
+        return Status{StatusCode::BackendFailure, "missing per-image render-done semaphore"};
+    }
+
     if (s.use_vk13_dynamic && s.pfn_queue_submit2) {
         auto cb_sub = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
         cb_sub.commandBuffer = s.cmd_buf;
@@ -526,8 +605,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         if (!s.opts.offscreen) {
             wait_si.semaphore = s.sem_avail;
             wait_si.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            sig_si.semaphore = s.sem_done;
-            sig_si.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+            sig_si.semaphore = render_done_sem;
+            sig_si.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             si2.waitSemaphoreInfoCount = 1u;
             si2.pWaitSemaphoreInfos = &wait_si;
             si2.signalSemaphoreInfoCount = 1u;
@@ -546,7 +625,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             si.pWaitSemaphores = &s.sem_avail;
             si.pWaitDstStageMask = &wait_stage;
             si.signalSemaphoreCount = 1u;
-            si.pSignalSemaphores = &s.sem_done;
+            si.pSignalSemaphores = &render_done_sem;
         }
         si.commandBufferCount = 1u;
         si.pCommandBuffers = &s.cmd_buf;
@@ -556,10 +635,19 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     }
     s.render_fence_in_flight = true;
 
+    Status capture_status = kStatusOk;
+    if (do_frame_capture) {
+        s.wait_render_fence_if_in_flight();
+        capture_status = VulkanRenderer::Impl::write_rgba_or_bgra_bmp(
+            frame.capture_screenshot_bmp_path, s.extent.width, s.extent.height,
+            static_cast<const std::uint8_t*>(capture_stg.mapped), s.color_format);
+        capture_guard.release();
+    }
+
     if (!s.opts.offscreen) {
         auto pi = vk_init<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
         pi.waitSemaphoreCount = 1u;
-        pi.pWaitSemaphores = &s.sem_done;
+        pi.pWaitSemaphores = &render_done_sem;
         pi.swapchainCount = 1u;
         pi.pSwapchains = &s.swapchain;
         pi.pImageIndices = &img_idx;
@@ -580,7 +668,61 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (s.ts_query_pool) s.ts_written_prev_frame = true;
 
     ++s.telem.frames_rendered;
-    return kStatusOk;
+    return capture_status;
+}
+
+Status VulkanRenderer::Impl::write_rgba_or_bgra_bmp(const std::filesystem::path& out_bmp_path, std::uint32_t w,
+                                                    std::uint32_t h, const std::uint8_t* src, VkFormat fmt) {
+    if (!src || w == 0u || h == 0u) {
+        return Status{StatusCode::InvalidArgument, "invalid BMP pixel buffer"};
+    }
+    if (out_bmp_path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(out_bmp_path.parent_path(), ec);
+    }
+
+    const std::uint32_t row_stride = ((w * 3u) + 3u) & ~3u;
+    const std::uint32_t pixel_bytes = row_stride * h;
+    const std::uint32_t file_size = 54u + pixel_bytes;
+
+    std::array<std::uint8_t, 54> hdr{};
+    hdr[0] = 'B';
+    hdr[1] = 'M';
+    encode_u32_le(hdr.data() + 2, file_size);
+    encode_u32_le(hdr.data() + 10, 54u);
+    encode_u32_le(hdr.data() + 14, 40u);
+    encode_i32_le(hdr.data() + 18, static_cast<std::int32_t>(w));
+    encode_i32_le(hdr.data() + 22, static_cast<std::int32_t>(h)); // Positive = bottom-up 24-bit BMP
+    encode_u16_le(hdr.data() + 26, 1u);
+    encode_u16_le(hdr.data() + 28, 24u);
+    encode_u32_le(hdr.data() + 34, pixel_bytes);
+
+    std::vector<std::uint8_t> bmp_pixels(pixel_bytes, 0u);
+    const bool is_bgra = (fmt == VK_FORMAT_B8G8R8A8_SRGB || fmt == VK_FORMAT_B8G8R8A8_UNORM);
+
+    for (std::uint32_t y = 0; y < h; ++y) {
+        const std::uint32_t dst_y = h - 1u - y; // Bottom-up BMP row order
+        std::uint8_t* dst_row = bmp_pixels.data() + static_cast<std::size_t>(dst_y) * row_stride;
+        const std::uint8_t* src_row = src + static_cast<std::size_t>(y) * w * 4u;
+        for (std::uint32_t x = 0; x < w; ++x) {
+            if (is_bgra) {
+                dst_row[x * 3u + 0u] = src_row[x * 4u + 0u]; // B
+                dst_row[x * 3u + 1u] = src_row[x * 4u + 1u]; // G
+                dst_row[x * 3u + 2u] = src_row[x * 4u + 2u]; // R
+            } else {
+                dst_row[x * 3u + 0u] = src_row[x * 4u + 2u]; // B
+                dst_row[x * 3u + 1u] = src_row[x * 4u + 1u]; // G
+                dst_row[x * 3u + 2u] = src_row[x * 4u + 0u]; // R
+            }
+        }
+    }
+
+    std::ofstream ofs(out_bmp_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return Status{StatusCode::BackendFailure, "failed to create bmp file"};
+    ofs.write(reinterpret_cast<const char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
+    ofs.write(reinterpret_cast<const char*>(bmp_pixels.data()), static_cast<std::streamsize>(bmp_pixels.size()));
+    ofs.close();
+    return ofs ? kStatusOk : Status{StatusCode::BackendFailure, "failed writing bmp"};
 }
 
 // 24-Bit .BMP Swapchain / Render-Target Readback (§14.1)
@@ -621,55 +763,10 @@ Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_b
     }
     s.end_one_shot(cb);
 
-    if (out_bmp_path.has_parent_path()) {
-        std::error_code ec;
-        std::filesystem::create_directories(out_bmp_path.parent_path(), ec);
-    }
-
-    const std::uint32_t row_stride = ((w * 3u) + 3u) & ~3u;
-    const std::uint32_t pixel_bytes = row_stride * h;
-    const std::uint32_t file_size = 54u + pixel_bytes;
-
-    std::array<std::uint8_t, 54> hdr{};
-    hdr[0] = 'B';
-    hdr[1] = 'M';
-    encode_u32_le(hdr.data() + 2, file_size);
-    encode_u32_le(hdr.data() + 10, 54u);
-    encode_u32_le(hdr.data() + 14, 40u);
-    encode_i32_le(hdr.data() + 18, static_cast<std::int32_t>(w));
-    encode_i32_le(hdr.data() + 22, static_cast<std::int32_t>(h)); // Positive = bottom-up 24-bit BMP
-    encode_u16_le(hdr.data() + 26, 1u);
-    encode_u16_le(hdr.data() + 28, 24u);
-    encode_u32_le(hdr.data() + 34, pixel_bytes);
-
-    std::vector<std::uint8_t> bmp_pixels(pixel_bytes, 0u);
-    const auto* src = static_cast<const std::uint8_t*>(stg.mapped);
-    const bool is_bgra = (s.color_format == VK_FORMAT_B8G8R8A8_SRGB || s.color_format == VK_FORMAT_B8G8R8A8_UNORM);
-
-    for (std::uint32_t y = 0; y < h; ++y) {
-        const std::uint32_t dst_y = h - 1u - y; // Bottom-up BMP row order
-        std::uint8_t* dst_row = bmp_pixels.data() + static_cast<std::size_t>(dst_y) * row_stride;
-        const std::uint8_t* src_row = src + static_cast<std::size_t>(y) * w * 4u;
-        for (std::uint32_t x = 0; x < w; ++x) {
-            if (is_bgra) {
-                dst_row[x * 3u + 0u] = src_row[x * 4u + 0u]; // B
-                dst_row[x * 3u + 1u] = src_row[x * 4u + 1u]; // G
-                dst_row[x * 3u + 2u] = src_row[x * 4u + 2u]; // R
-            } else {
-                dst_row[x * 3u + 0u] = src_row[x * 4u + 2u]; // B
-                dst_row[x * 3u + 1u] = src_row[x * 4u + 1u]; // G
-                dst_row[x * 3u + 2u] = src_row[x * 4u + 0u]; // R
-            }
-        }
-    }
+    const Status wr = VulkanRenderer::Impl::write_rgba_or_bgra_bmp(
+        out_bmp_path, w, h, static_cast<const std::uint8_t*>(stg.mapped), s.color_format);
     s.destroy_buffer(stg);
-
-    std::ofstream ofs(out_bmp_path, std::ios::binary | std::ios::trunc);
-    if (!ofs) return Status{StatusCode::BackendFailure, "failed to create bmp file"};
-    ofs.write(reinterpret_cast<const char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
-    ofs.write(reinterpret_cast<const char*>(bmp_pixels.data()), static_cast<std::streamsize>(bmp_pixels.size()));
-    ofs.close();
-    return ofs ? kStatusOk : Status{StatusCode::BackendFailure, "failed writing bmp"};
+    return wr;
 }
 
 } // namespace islwe::render

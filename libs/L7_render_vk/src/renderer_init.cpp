@@ -55,8 +55,16 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     s.extent = {std::max(64u, opts.width), std::max(64u, opts.height)};
     s.shadow_size = std::clamp(opts.shadow_cubemap_size, 1u, 1024u);
 
-    auto fail = [&](StatusCode code, const char* msg) -> Status {
+    auto emit_phase = [&](const char* phase, bool ok, const char* detail) {
+        if (opts.on_startup_phase) {
+            opts.on_startup_phase(opts.on_startup_phase_user, phase, ok, detail ? detail : "");
+        }
+    };
+
+    auto fail = [&](StatusCode code, const char* msg, const char* phase = "vulkan_init") -> Status {
+        emit_phase(phase, false, msg);
         shutdown();
+        impl_->telem.failed_phase = phase;
         return Status{code, msg};
     };
 
@@ -114,17 +122,18 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 #ifdef VK_USE_PLATFORM_XCB_KHR
             inst_exts.push_back(VK_KHR_XCB_SURFACE_EXTENSION_NAME);
 #else
-            return Status{StatusCode::Unsupported, "Vulkan XCB surface extension was not compiled in"};
+            return fail(StatusCode::Unsupported, "Vulkan XCB surface extension was not compiled in", "vulkan_instance");
 #endif
         } else if (opts.window.backend == platform::WindowBackend::Wayland) {
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
             inst_exts.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
 #else
-            return Status{StatusCode::Unsupported, "Vulkan Wayland surface extension was not compiled in"};
+            return fail(StatusCode::Unsupported, "Vulkan Wayland surface extension was not compiled in",
+                        "vulkan_instance");
 #endif
         } else {
-            return Status{StatusCode::InvalidArgument,
-                          "missing native Linux Wayland/XCB window handle for windowed Vulkan"};
+            return fail(StatusCode::InvalidArgument,
+                        "missing native Linux Wayland/XCB window handle for windowed Vulkan", "vulkan_instance");
         }
 #endif
     }
@@ -135,8 +144,20 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     ici.ppEnabledLayerNames = inst_layers.empty() ? nullptr : inst_layers.data();
     ici.enabledExtensionCount = static_cast<std::uint32_t>(inst_exts.size());
     ici.ppEnabledExtensionNames = inst_exts.empty() ? nullptr : inst_exts.data();
-    if (vkCreateInstance(&ici, nullptr, &s.instance) != VK_SUCCESS) {
+    const VkResult ir = vkCreateInstance(&ici, nullptr, &s.instance);
+    if (ir != VK_SUCCESS) {
+        char err_buf[96];
+        std::snprintf(err_buf, sizeof(err_buf), "vkCreateInstance failed (VkResult=%d)", static_cast<int>(ir));
+        emit_phase("vulkan_instance", false, err_buf);
+        shutdown();
+        impl_->telem.failed_phase = "vulkan_instance";
         return Status{StatusCode::Unavailable, "vkCreateInstance failed"};
+    }
+    {
+        char inst_buf[128];
+        std::snprintf(inst_buf, sizeof(inst_buf), "api=1.3 validation_requested=%d layers=%zu", want_validation ? 1 : 0,
+                      inst_layers.size());
+        emit_phase("vulkan_instance", true, inst_buf);
     }
 
     if (!inst_layers.empty()) {
@@ -175,48 +196,49 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     if (!opts.offscreen) {
 #ifdef _WIN32
         if (!opts.window.native_window || !opts.window.native_instance) {
-            return Status{StatusCode::InvalidArgument, "missing native Win32 handle for windowed Vulkan"};
+            return fail(StatusCode::InvalidArgument, "missing native Win32 handle for windowed Vulkan",
+                        "window_surface");
         }
         auto sci = vk_init<VkWin32SurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR);
         sci.hinstance = static_cast<HINSTANCE>(opts.window.native_instance);
         sci.hwnd = static_cast<HWND>(opts.window.native_window);
         if (vkCreateWin32SurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
-            return Status{StatusCode::BackendFailure, "vkCreateWin32SurfaceKHR failed"};
+            return fail(StatusCode::BackendFailure, "vkCreateWin32SurfaceKHR failed", "window_surface");
         }
 #else
         if (opts.window.backend == platform::WindowBackend::Xcb) {
 #ifdef VK_USE_PLATFORM_XCB_KHR
             if (!opts.window.native_instance || opts.window.xcb_window_id == 0u) {
-                return Status{StatusCode::InvalidArgument, "invalid XCB window handle"};
+                return fail(StatusCode::InvalidArgument, "invalid XCB window handle", "window_surface");
             }
             auto sci = vk_init<VkXcbSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR);
             sci.connection = static_cast<xcb_connection_t*>(opts.window.native_instance);
             sci.window = opts.window.xcb_window_id;
             if (vkCreateXcbSurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
-                return Status{StatusCode::BackendFailure, "vkCreateXcbSurfaceKHR failed"};
+                return fail(StatusCode::BackendFailure, "vkCreateXcbSurfaceKHR failed", "window_surface");
             }
 #endif
         } else if (opts.window.backend == platform::WindowBackend::Wayland) {
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
             if (!opts.window.native_instance || !opts.window.native_window) {
-                return Status{StatusCode::InvalidArgument, "invalid Wayland window handle"};
+                return fail(StatusCode::InvalidArgument, "invalid Wayland window handle", "window_surface");
             }
             auto sci = vk_init<VkWaylandSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR);
             sci.display = static_cast<wl_display*>(opts.window.native_instance);
             sci.surface = static_cast<wl_surface*>(opts.window.native_window);
             if (vkCreateWaylandSurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
-                return Status{StatusCode::BackendFailure, "vkCreateWaylandSurfaceKHR failed"};
+                return fail(StatusCode::BackendFailure, "vkCreateWaylandSurfaceKHR failed", "window_surface");
             }
 #endif
         } else {
-            return Status{StatusCode::Unsupported, "unsupported window backend for Vulkan surface"};
+            return fail(StatusCode::Unsupported, "unsupported window backend for Vulkan surface", "window_surface");
         }
 #endif
     }
 
     std::uint32_t gpu_count = 0;
     vkEnumeratePhysicalDevices(s.instance, &gpu_count, nullptr);
-    if (gpu_count == 0) return Status{StatusCode::Unavailable, "no Vulkan GPU available"};
+    if (gpu_count == 0) return fail(StatusCode::Unavailable, "no Vulkan GPU available", "vulkan_device");
     std::vector<VkPhysicalDevice> gpus(gpu_count);
     vkEnumeratePhysicalDevices(s.instance, &gpu_count, gpus.data());
 
@@ -242,7 +264,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (s.phys_device != VK_NULL_HANDLE) break;
     }
     if (s.phys_device == VK_NULL_HANDLE) {
-        return Status{StatusCode::Unavailable, "no graphics/present Vulkan queue family found"};
+        return fail(StatusCode::Unavailable, "no graphics/present Vulkan queue family found", "vulkan_device");
     }
 
     VkPhysicalDeviceProperties props{};
@@ -250,6 +272,20 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     vkGetPhysicalDeviceMemoryProperties(s.phys_device, &s.mem_props);
     s.telem.gpu_name = props.deviceName;
     s.telem.api_version = props.apiVersion;
+    s.telem.driver_version = props.driverVersion;
+    if (props.apiVersion >= VK_API_VERSION_1_2) {
+        auto pfn_props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            vkGetInstanceProcAddr(s.instance, "vkGetPhysicalDeviceProperties2"));
+        if (pfn_props2) {
+            auto drv_props =
+                vk_init<VkPhysicalDeviceDriverProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES);
+            auto props2 = vk_init<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+            props2.pNext = &drv_props;
+            pfn_props2(s.phys_device, &props2);
+            s.telem.driver_name = drv_props.driverName;
+            s.telem.driver_info = drv_props.driverInfo;
+        }
+    }
     s.telem.offscreen = opts.offscreen;
     s.telem.width = s.extent.width;
     s.telem.height = s.extent.height;
@@ -324,9 +360,18 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     dci.enabledExtensionCount = static_cast<std::uint32_t>(dev_exts.size());
     dci.ppEnabledExtensionNames = dev_exts.data();
     if (vkCreateDevice(s.phys_device, &dci, nullptr, &s.device) != VK_SUCCESS) {
-        return fail(StatusCode::BackendFailure, "vkCreateDevice failed");
+        return fail(StatusCode::BackendFailure, "vkCreateDevice failed", "vulkan_device");
     }
     vkGetDeviceQueue(s.device, s.queue_family, 0u, &s.queue);
+    {
+        char dev_buf[512];
+        std::snprintf(dev_buf, sizeof(dev_buf),
+                      "device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u software=%d vk13_req=%d",
+                      s.telem.gpu_name.c_str(), s.telem.driver_name.c_str(), s.telem.driver_info.c_str(),
+                      VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
+                      VK_VERSION_PATCH(s.telem.api_version), s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
+        emit_phase("vulkan_device", true, dev_buf);
+    }
 
     if (want_vk13) {
         s.pfn_begin_rendering =
@@ -369,9 +414,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         return fail(StatusCode::BackendFailure, "vkCreateFence(upload) failed");
     }
     auto smci = vk_init<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
-    if (vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_avail) != VK_SUCCESS ||
-        vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_done) != VK_SUCCESS) {
-        return fail(StatusCode::BackendFailure, "vkCreateSemaphore failed");
+    if (vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_avail) != VK_SUCCESS) {
+        return fail(StatusCode::BackendFailure, "vkCreateSemaphore failed", "vulkan_device");
     }
 
     if (selected_ts_valid_bits > 0u && s.timestamp_period_ns > 0.0f) {
@@ -512,10 +556,24 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             vi.format = s.color_format;
             vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             if (vkCreateImageView(s.device, &vi, nullptr, &s.target_views[i]) != VK_SUCCESS) {
-                return fail(StatusCode::BackendFailure, "swapchain vkCreateImageView failed");
+                return fail(StatusCode::BackendFailure, "swapchain vkCreateImageView failed", "swapchain");
             }
         }
+        s.sem_done_per_image.assign(actual_n, VK_NULL_HANDLE);
+        for (std::uint32_t i = 0; i < actual_n; ++i) {
+            if (vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_done_per_image[i]) != VK_SUCCESS) {
+                return fail(StatusCode::BackendFailure, "swapchain render-done vkCreateSemaphore failed", "swapchain");
+            }
+        }
+        s.telem.swapchain_image_count = actual_n;
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
+        {
+            char sw_buf[192];
+            std::snprintf(sw_buf, sizeof(sw_buf), "mode=swapchain width=%u height=%u images=%u srgb=%d vsync=%d",
+                          s.extent.width, s.extent.height, actual_n, s.telem.is_srgb ? 1 : 0,
+                          s.telem.vsync_active ? 1 : 0);
+            emit_phase("swapchain", true, sw_buf);
+        }
     } else {
         if (opts.offscreen_rgba) {
             s.color_format = opts.offscreen_non_srgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB;
@@ -530,10 +588,17 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (!s.create_image_2d(s.extent.width, s.extent.height, s.color_format,
                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                                VK_IMAGE_ASPECT_COLOR_BIT, s.offscreen_color)) {
-            return fail(StatusCode::BackendFailure, "offscreen color target failed");
+            return fail(StatusCode::BackendFailure, "offscreen color target failed", "swapchain");
         }
         s.target_images = {s.offscreen_color.image};
         s.target_views = {s.offscreen_color.view};
+        s.telem.swapchain_image_count = 1u;
+        {
+            char sw_buf[192];
+            std::snprintf(sw_buf, sizeof(sw_buf), "mode=offscreen width=%u height=%u images=1 srgb=%d vsync=0",
+                          s.extent.width, s.extent.height, s.telem.is_srgb ? 1 : 0);
+            emit_phase("swapchain", true, sw_buf);
+        }
     }
 
     // Main depth buffer (§14.1: D32_SFLOAT preferred, validated against physical device features)
@@ -1134,7 +1199,10 @@ void VulkanRenderer::shutdown() {
         if (s.upload_fence) vkDestroyFence(s.device, s.upload_fence, nullptr);
         s.render_fence_in_flight = false;
         if (s.sem_avail) vkDestroySemaphore(s.device, s.sem_avail, nullptr);
-        if (s.sem_done) vkDestroySemaphore(s.device, s.sem_done, nullptr);
+        for (VkSemaphore sem : s.sem_done_per_image) {
+            if (sem) vkDestroySemaphore(s.device, sem, nullptr);
+        }
+        s.sem_done_per_image.clear();
         if (s.cmd_pool) vkDestroyCommandPool(s.device, s.cmd_pool, nullptr);
         vkDestroyDevice(s.device, nullptr);
     }
@@ -1401,6 +1469,17 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
                 return Status{StatusCode::BackendFailure, "swapchain resize image view failed"};
             }
         }
+        for (VkSemaphore sem : s.sem_done_per_image) {
+            if (sem) vkDestroySemaphore(s.device, sem, nullptr);
+        }
+        s.sem_done_per_image.assign(actual_n, VK_NULL_HANDLE);
+        auto smci = vk_init<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+        for (std::uint32_t i = 0; i < actual_n; ++i) {
+            if (vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_done_per_image[i]) != VK_SUCCESS) {
+                return Status{StatusCode::BackendFailure, "swapchain resize render-done semaphore failed"};
+            }
+        }
+        s.telem.swapchain_image_count = actual_n;
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
     }
 

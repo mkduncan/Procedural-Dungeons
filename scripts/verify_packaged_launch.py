@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""Verify packaged islwe_game startup logs, forced-failure logs, validation output, and BMP frames."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import re
+import struct
+import sys
+import tempfile
+from typing import Dict, List, Optional, Tuple
+
+LINE_RE = re.compile(r"^\[\+(\d+)ms\]\s+phase=([a-zA-Z0-9_.-]+)\s+status=([a-zA-Z0-9_.-]+)(?:\s+(.*))?$")
+KV_RE = re.compile(r'([a-zA-Z0-9_.-]+)=("([^"]*)"|(\S+))')
+
+DEFAULT_REQUIRED_PHASES = (
+    "start",
+    "window",
+    "vulkan_instance",
+    "vulkan_device",
+    "swapchain",
+    "loading_screen",
+    "first_chunk",
+    "first_frame",
+    "exit",
+)
+
+VALIDATION_ERROR_PATTERNS = (
+    re.compile(r"\[VK_VALIDATION_ERROR\]"),
+    re.compile(r"\bVUID-[A-Za-z0-9_-]+"),
+    re.compile(r"UNASSIGNED-non-acquired-swapchain-image-used"),
+    re.compile(r"\bVALIDATION_ERROR\b"),
+)
+
+
+def parse_startup_log(path: pathlib.Path) -> List[Dict[str, object]]:
+    if not path.is_file():
+        raise ValueError(f"startup log does not exist: {path}")
+    text = path.read_text(encoding="utf-8", errors="replace")
+    events: List[Dict[str, object]] = []
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        m = LINE_RE.match(line)
+        if not m:
+            raise ValueError(f"{path}:{lineno}: malformed startup log line: {raw!r}")
+        ms = int(m.group(1))
+        phase = m.group(2)
+        status = m.group(3)
+        tail = m.group(4) or ""
+        kv: Dict[str, str] = {}
+        for km in KV_RE.finditer(tail):
+            key = km.group(1)
+            val = km.group(3) if km.group(3) is not None else km.group(4)
+            kv[key] = val
+        events.append({"ms": ms, "phase": phase, "status": status, "kv": kv, "raw": raw})
+    if not events:
+        raise ValueError(f"startup log is empty: {path}")
+    return events
+
+
+def check_text_guards(
+    stdout_path: Optional[pathlib.Path],
+    stderr_path: Optional[pathlib.Path],
+    forbid_validation_errors: bool,
+    forbid_smoke_stdout: bool,
+    expect_backend: Optional[str] = None,
+) -> List[str]:
+    errors: List[str] = []
+    if forbid_smoke_stdout and stdout_path is not None and stdout_path.is_file():
+        out = stdout_path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r'"mode"\s*:\s*"smoke"', out):
+            errors.append(f"{stdout_path}: stdout unexpectedly contains smoke-mode JSON output")
+    if expect_backend and expect_backend != "offscreen" and stderr_path is not None and stderr_path.is_file():
+        err = stderr_path.read_text(encoding="utf-8", errors="replace")
+        pat = re.compile(rf"^\[Procedural Dungeons\] platform_backend={re.escape(expect_backend)}(\s|$)", re.MULTILINE)
+        if not pat.search(err):
+            errors.append(
+                f"{stderr_path}: missing '[Procedural Dungeons] platform_backend={expect_backend}' line on stderr"
+            )
+    if forbid_validation_errors:
+        for p in (stdout_path, stderr_path):
+            if p is None or not p.is_file():
+                continue
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            for pat in VALIDATION_ERROR_PATTERNS:
+                m = pat.search(txt)
+                if m:
+                    errors.append(f"{p}: forbidden Vulkan validation error matched {pat.pattern!r}: {m.group(0)!r}")
+    return errors
+
+
+def check_startup_log(
+    path: pathlib.Path,
+    required_phases: List[str],
+    expect_backend: Optional[str],
+    expect_exit_code: int,
+    min_frames: Optional[int],
+    exact_frames: Optional[int],
+    max_window_ms: Optional[int],
+    require_validation_layer: bool = False,
+) -> List[str]:
+    errors: List[str] = []
+    try:
+        events = parse_startup_log(path)
+    except ValueError as exc:
+        return [str(exc)]
+
+    by_phase: Dict[str, List[Dict[str, object]]] = {}
+    for ev in events:
+        by_phase.setdefault(str(ev["phase"]), []).append(ev)
+
+    for phase in required_phases:
+        if phase not in by_phase:
+            errors.append(f"{path}: missing required phase={phase}")
+            continue
+        statuses = [str(e["status"]) for e in by_phase[phase]]
+        if not any(s == "ok" for s in statuses):
+            errors.append(f"{path}: phase={phase} has no status=ok entry (saw {statuses})")
+
+    if expect_backend:
+        win_events = by_phase.get("window", [])
+        backends = [str(e["kv"].get("backend", "")) for e in win_events]  # type: ignore[union-attr]
+        if expect_backend not in backends:
+            errors.append(f"{path}: expected window backend={expect_backend}, got {backends}")
+
+    if require_validation_layer:
+        inst_ok = [e for e in by_phase.get("vulkan_instance", []) if e["status"] == "ok"]
+        if not inst_ok:
+            errors.append(f"{path}: cannot check require_validation_layer without vulkan_instance ok event")
+        else:
+            ikv = inst_ok[0]["kv"]
+            assert isinstance(ikv, dict)
+            try:
+                layer_cnt = int(str(ikv.get("layers", "0")))
+            except ValueError:
+                layer_cnt = 0
+            if layer_cnt < 1:
+                errors.append(f"{path}: expected vulkan_instance layers>=1 when validation required, got {layer_cnt}")
+
+    dev_ok = [e for e in by_phase.get("vulkan_device", []) if e["status"] == "ok"]
+    if dev_ok:
+        dkv = dev_ok[0]["kv"]
+        assert isinstance(dkv, dict)
+        if not dkv.get("device"):
+            errors.append(f"{path}: phase=vulkan_device missing non-empty device= key")
+        if "driver" not in dkv and "driver_info" not in dkv:
+            errors.append(f"{path}: phase=vulkan_device missing driver=/driver_info= key")
+
+    if max_window_ms is not None:
+        win_events = [e for e in by_phase.get("window", []) if e["status"] == "ok"]
+        if not win_events:
+            errors.append(f"{path}: cannot check max_window_ms without window ok event")
+        else:
+            win_ms = int(win_events[0]["ms"])  # type: ignore[arg-type]
+            if win_ms > max_window_ms:
+                errors.append(f"{path}: window opened at {win_ms}ms, exceeding limit {max_window_ms}ms")
+
+    exit_events = by_phase.get("exit", [])
+    if exit_events:
+        last_exit = exit_events[-1]
+        kv = last_exit["kv"]
+        assert isinstance(kv, dict)
+        if "exit_code" not in kv:
+            errors.append(f"{path}: exit phase missing exit_code")
+        else:
+            got_rc = int(kv["exit_code"])
+            if got_rc != expect_exit_code:
+                errors.append(f"{path}: expected exit_code={expect_exit_code}, got {got_rc}")
+        if "frames_rendered" not in kv:
+            errors.append(f"{path}: exit phase missing frames_rendered")
+        else:
+            frames = int(kv["frames_rendered"])
+            if min_frames is not None and frames < min_frames:
+                errors.append(f"{path}: frames_rendered={frames} < min_frames={min_frames}")
+            if exact_frames is not None and frames != exact_frames:
+                errors.append(f"{path}: frames_rendered={frames} != exact_frames={exact_frames}")
+
+    return errors
+
+
+def check_failure_log(
+    path: pathlib.Path,
+    stderr_path: Optional[pathlib.Path],
+    expect_error_phase: Optional[str],
+) -> List[str]:
+    errors: List[str] = []
+    try:
+        events = parse_startup_log(path)
+    except ValueError as exc:
+        return [str(exc)]
+
+    start_ok = any(e["phase"] == "start" and e["status"] == "ok" for e in events)
+    if not start_ok:
+        errors.append(f"{path}: failure log missing phase=start status=ok")
+
+    non_exit_errors = [e for e in events if e["phase"] != "exit" and e["status"] == "error"]
+    if not non_exit_errors:
+        errors.append(f"{path}: failure log has no non-exit phase with status=error")
+    elif expect_error_phase and not any(e["phase"] == expect_error_phase for e in non_exit_errors):
+        got_phases = [str(e["phase"]) for e in non_exit_errors]
+        errors.append(f"{path}: expected error phase={expect_error_phase}, got {got_phases}")
+    else:
+        if not any("error" in e["kv"] and str(e["kv"]["error"]) for e in non_exit_errors):  # type: ignore[operator,index]
+            errors.append(f"{path}: error phase missing non-empty error= detail")
+
+    exit_events = [e for e in events if e["phase"] == "exit"]
+    if not exit_events:
+        errors.append(f"{path}: failure log missing phase=exit")
+    else:
+        last_exit = exit_events[-1]
+        kv = last_exit["kv"]
+        assert isinstance(kv, dict)
+        if last_exit["status"] != "error":
+            errors.append(f"{path}: failure log exit status should be 'error', got {last_exit['status']!r}")
+        if "exit_code" not in kv or int(kv["exit_code"]) == 0:
+            errors.append(f"{path}: failure log exit_code must be non-zero, got {kv.get('exit_code')!r}")
+        if "frames_rendered" not in kv or int(kv["frames_rendered"]) != 0:
+            errors.append(f"{path}: failure log expected frames_rendered=0, got {kv.get('frames_rendered')!r}")
+
+    if stderr_path is not None and stderr_path.is_file():
+        err_txt = stderr_path.read_text(encoding="utf-8", errors="replace")
+        if "Fatal startup error" not in err_txt and "fatal:" not in err_txt.lower():
+            errors.append(f"{stderr_path}: expected fatal startup error diagnostic on stderr")
+
+    return errors
+
+
+def analyze_bmp(path: pathlib.Path) -> Tuple[int, int, float, float]:
+    if not path.is_file():
+        raise ValueError(f"BMP file does not exist: {path}")
+    data = path.read_bytes()
+    if len(data) < 54:
+        raise ValueError(f"{path}: BMP too small ({len(data)} bytes)")
+    if data[0:2] != b"BM":
+        raise ValueError(f"{path}: invalid BMP signature {data[0:2]!r}")
+    pixel_offset = struct.unpack_from("<I", data, 10)[0]
+    dib_size = struct.unpack_from("<I", data, 14)[0]
+    if dib_size < 40:
+        raise ValueError(f"{path}: unsupported DIB header size {dib_size}")
+    width = struct.unpack_from("<i", data, 18)[0]
+    height = struct.unpack_from("<i", data, 22)[0]
+    planes = struct.unpack_from("<H", data, 26)[0]
+    bpp = struct.unpack_from("<H", data, 28)[0]
+    compression = struct.unpack_from("<I", data, 30)[0]
+    if planes != 1:
+        raise ValueError(f"{path}: unsupported BMP planes={planes}")
+    if bpp not in (24, 32):
+        raise ValueError(f"{path}: unsupported BMP bpp={bpp} (expected 24 or 32)")
+    if compression not in (0, 3):
+        raise ValueError(f"{path}: unsupported BMP compression={compression} (expected BI_RGB or BI_BITFIELDS)")
+    abs_w = abs(width)
+    abs_h = abs(height)
+    if abs_w <= 0 or abs_h <= 0:
+        raise ValueError(f"{path}: invalid BMP dimensions {width}x{height}")
+
+    bytes_per_px = bpp // 8
+    row_stride = ((abs_w * bytes_per_px + 3) // 4) * 4
+    needed = pixel_offset + row_stride * abs_h
+    if len(data) < needed:
+        raise ValueError(f"{path}: truncated BMP pixel buffer ({len(data)} < {needed})")
+
+    luma_sum = 0.0
+    non_black = 0
+    total_px = abs_w * abs_h
+    for y in range(abs_h):
+        row_start = pixel_offset + y * row_stride
+        row = data[row_start : row_start + abs_w * bytes_per_px]
+        for x in range(abs_w):
+            off = x * bytes_per_px
+            b = row[off]
+            g = row[off + 1]
+            r = row[off + 2]
+            luma_sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+            if r + g + b > 12:
+                non_black += 1
+
+    return abs_w, abs_h, luma_sum / total_px, non_black / total_px
+
+
+def check_bmp(path: pathlib.Path, min_luma: float = 8.0, min_non_black: float = 0.05) -> List[str]:
+    try:
+        w, h, mean_luma, non_black_frac = analyze_bmp(path)
+    except ValueError as exc:
+        return [str(exc)]
+    errors: List[str] = []
+    if w < 64 or h < 64:
+        errors.append(f"{path}: BMP dimensions too small ({w}x{h})")
+    if mean_luma < min_luma:
+        errors.append(f"{path}: BMP mean_luma={mean_luma:.2f} < {min_luma:.2f} (looks blank/black)")
+    if non_black_frac < min_non_black:
+        errors.append(f"{path}: BMP non_black_frac={non_black_frac:.4f} < {min_non_black:.4f}")
+    print(f"OK BMP {path.name}: {w}x{h} mean_luma={mean_luma:.2f} non_black_frac={non_black_frac:.4f}")
+    return errors
+
+
+def _write_test_bmp(path: pathlib.Path, w: int, h: int, bgr: Tuple[int, int, int], bpp: int = 24) -> None:
+    bytes_per_px = bpp // 8
+    row_stride = ((w * bytes_per_px + 3) // 4) * 4
+    px = bytearray(row_stride * h)
+    b, g, r = bgr
+    for y in range(h):
+        for x in range(w):
+            off = y * row_stride + x * bytes_per_px
+            px[off] = b
+            px[off + 1] = g
+            px[off + 2] = r
+            if bytes_per_px == 4:
+                px[off + 3] = 255
+    file_size = 54 + len(px)
+    hdr = struct.pack("<2sIHHI", b"BM", file_size, 0, 0, 54)
+    dib = struct.pack("<IiiHHIIiiII", 40, w, h, 1, bpp, 0, len(px), 2835, 2835, 0, 0)
+    path.write_bytes(hdr + dib + bytes(px))
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory() as td:
+        d = pathlib.Path(td)
+
+        # Valid startup log
+        ok_log = d / "ok.log"
+        ok_log.write_text(
+            "\n".join(
+                [
+                    '[+0ms] phase=start status=ok version=3.2.2 mode=play seed=0001',
+                    '[+80ms] phase=window status=ok backend=win32 width=1440 height=900 dpi_scale=1.00',
+                    '[+150ms] phase=vulkan_instance status=ok api=1.3 validation_requested=1 layers=1',
+                    '[+240ms] phase=vulkan_device status=ok device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
+                    '[+300ms] phase=swapchain status=ok images=3',
+                    '[+350ms] phase=loading_screen status=ok stage=world_genesis',
+                    '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
+                    '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
+                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 reason="normal_exit"',
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True) == []
+
+        # Missing validation layer count must fail when required
+        no_layer_log = d / "nolayer.log"
+        no_layer_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace("layers=1", "layers=0"),
+            encoding="utf-8",
+        )
+        assert len(check_startup_log(no_layer_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+
+        # Missing device/driver keys in vulkan_device must fail
+        no_drv_log = d / "nodrv.log"
+        no_drv_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace(
+                'device="llvmpipe" driver="Mesa" driver_info="26.3.2"', 'name="llvmpipe"'
+            ),
+            encoding="utf-8",
+        )
+        assert len(check_startup_log(no_drv_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000)) == 2
+
+        # Missing phase & wrong backend & wrong frame count & too-slow window
+        errs = check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES) + ["missing"], "xcb", 0, 200, 99, 50)
+        assert len(errs) == 5, errs
+
+        # Valid failure log
+        fail_log = d / "fail.log"
+        fail_log.write_text(
+            "\n".join(
+                [
+                    "[+0ms] phase=start status=ok version=3.2.2 mode=play seed=0001",
+                    "[+20ms] phase=window status=ok backend=win32 width=1440 height=900 dpi_scale=1.00",
+                    '[+40ms] phase=vulkan_instance status=error error="vkCreateInstance failed"',
+                    '[+42ms] phase=exit status=error exit_code=1 frames_rendered=0 reason="vkCreateInstance failed"',
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        err_txt = d / "fail.stderr"
+        err_txt.write_text('[islwe_game] Fatal startup error (vulkan_instance): vkCreateInstance failed\n', encoding="utf-8")
+        assert check_failure_log(fail_log, err_txt, "vulkan_instance") == []
+
+        # Ok log must NOT pass failure check
+        assert check_failure_log(ok_log, None, None)
+
+        # Validation error & smoke stdout guards
+        bad_out = d / "out.log"
+        bad_out.write_text('{"mode":"smoke","ok":true}\n', encoding="utf-8")
+        bad_err = d / "err.log"
+        bad_err.write_text("[VK_VALIDATION_ERROR] VUID-vkQueueSubmit2-semaphore-03868\n", encoding="utf-8")
+        gerrs = check_text_guards(bad_out, bad_err, True, True)
+        assert len(gerrs) == 3, gerrs
+
+        clean_out = d / "clean.out"
+        clean_out.write_text("", encoding="utf-8")
+        clean_err = d / "clean.err"
+        clean_err.write_text("[Procedural Dungeons] platform_backend=win32 dpi_scale=1\n", encoding="utf-8")
+        assert check_text_guards(clean_out, clean_err, True, True, "win32") == []
+        # Wrong backend line on stderr must fail
+        assert len(check_text_guards(clean_out, clean_err, True, True, "xcb")) == 1
+        # Empty stderr must fail when backend is expected
+        empty_err = d / "empty.err"
+        empty_err.write_text("", encoding="utf-8")
+        assert len(check_text_guards(clean_out, empty_err, True, True, "win32")) == 1
+
+        # BMP checks (valid 24bpp, valid 32bpp, black 24bpp)
+        good24 = d / "good24.bmp"
+        _write_test_bmp(good24, 64, 64, (80, 120, 160), bpp=24)
+        assert check_bmp(good24) == []
+        good32 = d / "good32.bmp"
+        _write_test_bmp(good32, 64, 64, (90, 90, 90), bpp=32)
+        assert check_bmp(good32) == []
+        black24 = d / "black24.bmp"
+        _write_test_bmp(black24, 64, 64, (1, 1, 1), bpp=24)
+        assert len(check_bmp(black24)) == 2
+
+    print("OK: verify_packaged_launch.py self-test passed.")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="Verify packaged islwe_game startup logs and screenshots.")
+    ap.add_argument("--self-test", action="store_true", help="Run internal unit tests and exit")
+    ap.add_argument("--check-log", type=pathlib.Path, help="Verify a successful startup.log")
+    ap.add_argument("--check-failure-log", type=pathlib.Path, help="Verify a forced-failure startup.log")
+    ap.add_argument("--stderr-log", type=pathlib.Path, help="Optional stderr capture file")
+    ap.add_argument("--stdout-log", type=pathlib.Path, help="Optional stdout capture file")
+    ap.add_argument("--check-bmp", type=pathlib.Path, help="Verify a captured BMP screenshot is non-black")
+    ap.add_argument("--expect-backend", type=str, help="Expected window backend (win32, xcb, wayland, offscreen)")
+    ap.add_argument("--expect-exit-code", type=int, default=0, help="Expected exit code in startup.log")
+    ap.add_argument("--expect-error-phase", type=str, help="Expected non-exit error phase for --check-failure-log")
+    ap.add_argument("--min-frames", type=int, help="Minimum frames_rendered in exit line")
+    ap.add_argument("--exact-frames", type=int, help="Exact frames_rendered in exit line")
+    ap.add_argument("--max-window-ms", type=int, help="Maximum allowed timestamp (ms) for phase=window status=ok")
+    ap.add_argument("--require-phases", type=str, help="Comma-separated list of required phases")
+    ap.add_argument("--forbid-validation-errors", action="store_true", help="Fail on Vulkan validation errors")
+    ap.add_argument(
+        "--require-validation-layer",
+        action="store_true",
+        help="Require phase=vulkan_instance status=ok to report layers>=1",
+    )
+    ap.add_argument("--forbid-smoke-stdout", action="store_true", help='Fail if stdout contains "mode":"smoke"')
+    args = ap.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    if not args.check_log and not args.check_failure_log and not args.check_bmp:
+        ap.error("Specify at least one of --self-test, --check-log, --check-failure-log, or --check-bmp")
+
+    errors: List[str] = []
+    if args.check_log:
+        req = (
+            [p.strip() for p in args.require_phases.split(",") if p.strip()]
+            if args.require_phases
+            else list(DEFAULT_REQUIRED_PHASES)
+        )
+        errors.extend(
+            check_startup_log(
+                args.check_log,
+                req,
+                args.expect_backend,
+                args.expect_exit_code,
+                args.min_frames,
+                args.exact_frames,
+                args.max_window_ms,
+                args.require_validation_layer,
+            )
+        )
+    if args.check_failure_log:
+        errors.extend(check_failure_log(args.check_failure_log, args.stderr_log, args.expect_error_phase))
+    if args.stdout_log or args.stderr_log:
+        backend_guard = args.expect_backend if args.check_log else None
+        errors.extend(
+            check_text_guards(
+                args.stdout_log,
+                args.stderr_log,
+                args.forbid_validation_errors,
+                args.forbid_smoke_stdout,
+                backend_guard,
+            )
+        )
+    if args.check_bmp:
+        errors.extend(check_bmp(args.check_bmp))
+
+    if errors:
+        for e in errors:
+            print(f"FAIL: {e}", file=sys.stderr)
+        return 1
+    print("OK: packaged launch verification passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

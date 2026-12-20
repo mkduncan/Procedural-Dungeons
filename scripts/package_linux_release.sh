@@ -135,6 +135,110 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
     "$DIST/bin/islwe_game" --smoke
     "$DIST/bin/islwe_headless" genesis --seed 42 --years 200 >/dev/null
 
+    echo "--- Tarball Xvfb (XCB) no-arg launch, screenshot, and forced Vulkan failure checks ---"
+    NOARG_HOME="$STAGE_ROOT/noarg-home"
+    NOARG_LOG="$NOARG_HOME/.local/share/procedural-dungeons/startup.log"
+    NOARG_OUT="$STAGE_ROOT/noarg.out"
+    NOARG_ERR="$STAGE_ROOT/noarg.err"
+    NOARG_PIDFILE="$STAGE_ROOT/noarg.pid"
+    mkdir -p "$NOARG_HOME"
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        HOME="$NOARG_HOME" \
+        XDG_DATA_HOME="$NOARG_HOME/.local/share" \
+        LP_NUM_THREADS=2 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_VK_VALIDATION=1 \
+        ISLWE_REQUIRE_VK_VALIDATION=1 \
+        ISLWE_NO_MESSAGEBOX=1 \
+        sh -c 'echo $$ > "$1"; exec "$2" >"$3" 2>"$4"' _ "$NOARG_PIDFILE" "$DIST/bin/islwe_game" "$NOARG_OUT" "$NOARG_ERR" &
+    NOARG_WRAPPER_PID=$!
+
+    SAW_FIRST_FRAME=0
+    for _ in $(seq 1 180); do
+        if [ -f "$NOARG_LOG" ] && grep -Eq 'phase=first_frame[[:space:]]+status=ok' "$NOARG_LOG"; then
+            SAW_FIRST_FRAME=1
+            break
+        fi
+        if ! kill -0 "$NOARG_WRAPPER_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 0.25
+    done
+    if [ "$SAW_FIRST_FRAME" -ne 1 ]; then
+        kill "$NOARG_WRAPPER_PID" 2>/dev/null || true
+        [ -f "$NOARG_PIDFILE" ] && kill -TERM "$(cat "$NOARG_PIDFILE")" 2>/dev/null || true
+        wait "$NOARG_WRAPPER_PID" 2>/dev/null || true
+        echo "ERROR: Linux no-arg islwe_game did not reach phase=first_frame status=ok" >&2
+        [ -f "$NOARG_LOG" ] && cat "$NOARG_LOG" >&2
+        [ -f "$NOARG_ERR" ] && cat "$NOARG_ERR" >&2
+        exit 1
+    fi
+    sleep 0.2
+    GAME_PID="$(cat "$NOARG_PIDFILE")"
+    kill -TERM "$GAME_PID"
+    wait "$NOARG_WRAPPER_PID"
+    cat "$NOARG_LOG" >&2
+    cat "$NOARG_ERR" >&2
+    python3 "$REPO_ROOT/scripts/verify_packaged_launch.py" \
+        --check-log "$NOARG_LOG" \
+        --stdout-log "$NOARG_OUT" \
+        --stderr-log "$NOARG_ERR" \
+        --expect-backend xcb \
+        --expect-exit-code 0 \
+        --min-frames 1 \
+        --require-validation-layer \
+        --forbid-validation-errors \
+        --forbid-smoke-stdout
+
+    SHOT_LOG="$STAGE_ROOT/xcb_shot.log"
+    SHOT_OUT="$STAGE_ROOT/xcb_shot.out"
+    SHOT_ERR="$STAGE_ROOT/xcb_shot.err"
+    SHOT_BMP="$STAGE_ROOT/xcb_shot.bmp"
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=2 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        ISLWE_STARTUP_LOG="$SHOT_LOG" \
+        sh -c 'exec "$1" --frames 4 --seed 42 --screenshot "$2" >"$3" 2>"$4"' _ "$DIST/play_game.sh" "$SHOT_BMP" "$SHOT_OUT" "$SHOT_ERR"
+    cat "$SHOT_ERR" >&2
+    python3 "$REPO_ROOT/scripts/verify_packaged_launch.py" \
+        --check-log "$SHOT_LOG" \
+        --stdout-log "$SHOT_OUT" \
+        --stderr-log "$SHOT_ERR" \
+        --check-bmp "$SHOT_BMP" \
+        --expect-backend xcb \
+        --expect-exit-code 0 \
+        --exact-frames 4
+
+    FAIL_LOG="$STAGE_ROOT/xcb_fail.log"
+    FAIL_OUT="$STAGE_ROOT/xcb_fail.out"
+    FAIL_ERR="$STAGE_ROOT/xcb_fail.err"
+    BAD_ICD="$STAGE_ROOT/nonexistent_icd.json"
+    set +e
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=2 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        ISLWE_STARTUP_LOG="$FAIL_LOG" \
+        VK_DRIVER_FILES="$BAD_ICD" \
+        VK_ICD_FILENAMES="$BAD_ICD" \
+        sh -c 'exec "$1" >"$2" 2>"$3"' _ "$DIST/bin/islwe_game" "$FAIL_OUT" "$FAIL_ERR"
+    FAIL_RC=$?
+    set -e
+    cat "$FAIL_LOG" >&2 || true
+    cat "$FAIL_ERR" >&2 || true
+    if [ "$FAIL_RC" -eq 0 ]; then
+        echo "ERROR: expected non-zero exit code for forced invalid Vulkan ICD" >&2
+        exit 1
+    fi
+    python3 "$REPO_ROOT/scripts/verify_packaged_launch.py" \
+        --check-failure-log "$FAIL_LOG" \
+        --stderr-log "$FAIL_ERR" \
+        --expect-error-phase vulkan_instance
+
     echo "--- Tarball Xvfb (XCB) launcher check ---"
     for entry in "play_game.sh:--frames 2 --seed 42" "open_showcase.sh:--frames 2" "open_editor.sh:--frames 2"; do
         script="${entry%%:*}"

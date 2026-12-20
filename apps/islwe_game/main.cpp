@@ -23,6 +23,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -38,6 +39,147 @@ namespace {
 
 using namespace islwe;
 using game::PlayState;
+
+volatile std::sig_atomic_t g_play_quit_signal = 0;
+
+void handle_play_quit_signal(int /*sig*/) noexcept {
+    g_play_quit_signal = 1;
+}
+
+std::string get_env_string(const char* name) {
+#ifdef _WIN32
+    char* val = nullptr;
+    std::size_t len = 0;
+    std::string out;
+    if (_dupenv_s(&val, &len, name) == 0 && val != nullptr) {
+        out.assign(val);
+    }
+    std::free(val);
+    return out;
+#else
+    const char* val = std::getenv(name);
+    return val ? std::string(val) : std::string{};
+#endif
+}
+
+std::string sanitize_log_detail(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        if (ch == '\r' || ch == '\n') {
+            out.push_back(' ');
+        } else {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
+class StartupLogger {
+public:
+    explicit StartupLogger(const tools::CliArgs& args) : t0_us_(platform::Platform::monotonic_time_us()) {
+        if (args.has("startup-log")) {
+            path_ = args.get("startup-log", "");
+        } else {
+            const std::string env_path = get_env_string("ISLWE_STARTUP_LOG");
+            if (!env_path.empty()) {
+                path_ = env_path;
+            } else {
+                path_ = tools::default_user_data_dir() / "startup.log";
+            }
+        }
+        std::error_code ec;
+        if (path_.has_parent_path()) {
+            std::filesystem::create_directories(path_.parent_path(), ec);
+        }
+        ofs_.open(path_, std::ios::binary | std::ios::trunc);
+    }
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+
+    void log_phase(std::string_view phase, std::string_view status, std::string_view detail = {}) {
+        if (!ofs_) return;
+        const std::uint64_t now_us = platform::Platform::monotonic_time_us();
+        const std::uint64_t ms = (now_us >= t0_us_) ? ((now_us - t0_us_) / 1000u) : 0u;
+        ofs_ << "[+" << ms << "ms] phase=" << phase << " status=" << status;
+        if (!detail.empty()) {
+            ofs_ << " " << sanitize_log_detail(detail);
+        }
+        ofs_ << "\n";
+        ofs_.flush();
+    }
+
+    void finalize(int exit_code, std::uint64_t frames_rendered, std::string_view reason = {}) {
+        if (finalized_) return;
+        finalized_ = true;
+        std::string detail =
+            "exit_code=" + std::to_string(exit_code) + " frames_rendered=" + std::to_string(frames_rendered);
+        if (!reason.empty()) {
+            detail += " reason=\"" + sanitize_log_detail(reason) + "\"";
+        }
+        log_phase("exit", exit_code == 0 ? "ok" : "error", detail);
+    }
+
+    static void vulkan_phase_cb(void* user_data, const char* phase, bool ok, const char* detail) {
+        if (!user_data || !phase) return;
+        static_cast<StartupLogger*>(user_data)->log_phase(phase, ok ? "ok" : "error", detail ? detail : "");
+    }
+
+private:
+    std::uint64_t t0_us_{0};
+    std::filesystem::path path_;
+    std::ofstream ofs_;
+    bool finalized_{false};
+};
+
+int report_fatal_startup_error(StartupLogger& log, std::string_view phase, std::string_view message,
+                               bool suppress_dialog, std::uint64_t frames_rendered = 0u, int exit_code = 1) {
+    const std::string clean_msg = sanitize_log_detail(message);
+    log.log_phase(phase, "error", "error=\"" + clean_msg + "\"");
+    log.finalize(exit_code, frames_rendered, clean_msg);
+    const std::string log_path_s = log.path().string();
+    std::cerr << "[islwe_game] Fatal startup error (" << phase << "): " << clean_msg << " (log: " << log_path_s
+              << ")\n";
+    const std::string dialog_body = "Procedural Dungeons failed during startup (" + std::string(phase) + "):\n\n" +
+                                    clean_msg + "\n\nStartup log:\n" + log_path_s;
+    (void)platform::show_fatal_error_dialog("Procedural Dungeons — Startup Error", dialog_body, suppress_dialog);
+    return exit_code;
+}
+
+void render_loading_screen_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts,
+                                 text::GlyphAtlas512& atlas, std::string_view subtitle, float progress_01) {
+    if (!vk.initialized()) return;
+    const float w = static_cast<float>(ropts.width);
+    const float h = static_cast<float>(ropts.height);
+    const float box_w = std::min(620.0f, std::max(280.0f, w - 48.0f));
+    const float box_h = 152.0f;
+    const float x0 = (w - box_w) * 0.5f;
+    const float y0 = (h - box_h) * 0.5f;
+
+    render::HudCanvas hud(ropts.width, ropts.height, &atlas);
+    hud.add_rect(0.0f, 0.0f, w, h, 0.02f, 0.03f, 0.05f, 1.0f);
+    hud.add_rect(x0, y0, box_w, box_h, 0.05f, 0.07f, 0.11f, 0.96f);
+    hud.add_rect_outline(x0, y0, box_w, box_h, 2.0f, 0.72f, 0.62f, 0.36f, 0.95f);
+    hud.add_text(x0 + 28.0f, y0 + 26.0f, 1.55f, "PROCEDURAL DUNGEONS", 0.96f, 0.92f, 0.80f, 1.0f);
+    hud.add_text(x0 + 28.0f, y0 + 68.0f, 1.05f, subtitle, 0.80f, 0.88f, 0.96f, 1.0f);
+
+    const float bar_x = x0 + 28.0f;
+    const float bar_y = y0 + 108.0f;
+    const float bar_w = box_w - 56.0f;
+    const float bar_h = 16.0f;
+    hud.add_rect(bar_x, bar_y, bar_w, bar_h, 0.10f, 0.12f, 0.17f, 1.0f);
+    const float fill = std::clamp(progress_01, 0.0f, 1.0f);
+    if (fill > 0.0f) {
+        hud.add_rect(bar_x + 2.0f, bar_y + 2.0f, (bar_w - 4.0f) * fill, bar_h - 4.0f, 0.36f, 0.76f, 0.68f, 1.0f);
+    }
+    hud.add_rect_outline(bar_x, bar_y, bar_w, bar_h, 1.0f, 0.45f, 0.62f, 0.74f, 0.90f);
+
+    (void)vk.upload_glyph_atlas(atlas);
+    render::RenderFrameDesc frame{};
+    frame.hud_vertices = hud.vertices();
+    frame.render_shadows = false;
+    (void)vk.render_frame(frame);
+}
 
 struct PlaySfxBank {
     std::array<std::vector<float>, 4> step_stone;
@@ -1303,11 +1445,11 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     return env;
 }
 
-void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
-                       runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
-                       const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
-                       text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
-                       float look_dz) {
+Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
+                         runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
+                         const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
+                         text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
+                         float look_dz, const std::filesystem::path& capture_screenshot_bmp_path) {
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
@@ -1373,15 +1515,29 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     frame.hud_vertices = hud.vertices();
     frame.render_shadows = pres.shadows_enabled && st.fps_ctrl.lantern_lit;
     frame.max_flicker_frac = flicker_cap;
+    frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
     const Status rf_st = vk.render_frame(frame);
     if (!rf_st.ok() && st.frame_num == 0u) {
         std::cerr << "[islwe_game] Initial render_frame failed: " << (rf_st.message ? rf_st.message : "unknown error")
                   << "\n";
     }
+    return rf_st;
 }
 
 int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
+    g_play_quit_signal = 0;
+    const auto prev_sigint = std::signal(SIGINT, handle_play_quit_signal);
+    const auto prev_sigterm = std::signal(SIGTERM, handle_play_quit_signal);
+    struct SignalRestorer {
+        void (*sigint)(int);
+        void (*sigterm)(int);
+        ~SignalRestorer() {
+            std::signal(SIGINT, sigint);
+            std::signal(SIGTERM, sigterm);
+        }
+    } restore_signals{prev_sigint, prev_sigterm};
+
     release_support::install_crash_handlers("crash_reports");
     const std::string preset = args.get("preset", "default");
     if (!config::is_valid_rule_preset(preset)) return game::emit_game_cli_error("invalid preset: " + preset);
@@ -1392,6 +1548,7 @@ int run_play(const tools::CliArgs& args) {
 
     const bool no_gpu = args.has("no-gpu");
     const bool offscreen = args.has("offscreen") || no_gpu;
+    const bool suppress_dialog = offscreen || args.has("no-messagebox");
     const auto max_frames_res = args.try_get_i64("frames", offscreen ? 4 : 0);
     if (!max_frames_res || *max_frames_res < 0) {
         return game::emit_game_cli_error(!max_frames_res ? max_frames_res.error().message : "frames must be >= 0");
@@ -1426,8 +1583,19 @@ int run_play(const tools::CliArgs& args) {
     if (!yaw_res) return game::emit_game_cli_error(yaw_res.error().message);
     if (!pitch_res) return game::emit_game_cli_error(pitch_res.error().message);
 
+    StartupLogger startup_log(args);
+    {
+        const std::string mode_s = no_gpu ? "no-gpu" : (offscreen ? "offscreen" : "play");
+        const std::string detail =
+            "version=" + std::string(kEngineVersion) + " mode=" + mode_s + " seed=" + hex_encode(seed);
+        startup_log.log_phase("start", "ok", detail);
+    }
+
     auto rules_res = config::resolve_rule_stack(preset, seed);
-    if (!rules_res) return 2;
+    if (!rules_res) {
+        return report_fatal_startup_error(startup_log, "config", "failed to resolve rule stack", suppress_dialog, 0u,
+                                          2);
+    }
 
     OperatingProfile op_profile = OperatingProfile::ULive;
     if (args.has("profile")) {
@@ -1441,6 +1609,7 @@ int run_play(const tools::CliArgs& args) {
         } else if (prof == "lab") {
             op_profile = OperatingProfile::ULab;
         } else {
+            startup_log.finalize(2, 0u, "invalid --profile");
             return game::emit_game_cli_error("invalid --profile (expected live|bounded|cine|lab): " + prof);
         }
     }
@@ -1452,7 +1621,10 @@ int run_play(const tools::CliArgs& args) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
     }
-    if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) return 2;
+    if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) {
+        startup_log.finalize(2, 0u, "invalid CLI presentation override");
+        return 2;
+    }
 
     // Discover, verify & mount sandboxed .islwepak mod packages (§16.2, §16.2.2, AP8-A2, AP8-D1)
     {
@@ -1462,6 +1634,7 @@ int run_play(const tools::CliArgs& args) {
         if (explicit_mods || std::filesystem::exists(mods_dir)) {
             auto mounted = tools::mount_mod_packages(mods_dir);
             if (!mounted) {
+                startup_log.finalize(2, 0u, "mod package mount failed");
                 return game::emit_game_cli_error("mod package mount failed: " + mounted.error().message);
             }
             for (const auto& mp : *mounted) {
@@ -1474,17 +1647,99 @@ int run_play(const tools::CliArgs& args) {
         }
     }
 
+    // Open the native OS window and initialize Vulkan FIRST so users see a live loading screen immediately
+    // (< 0.5 s) instead of waiting > 2 s with no window during world genesis and audio synthesis.
+    platform::Platform plat;
+    {
+        platform::WindowConfig wcfg{};
+        wcfg.title = "Procedural Dungeons";
+        wcfg.width = req_w;
+        wcfg.height = req_h;
+        wcfg.video = !offscreen;
+        wcfg.resizable = !offscreen;
+        if (!plat.init(wcfg)) {
+            return report_fatal_startup_error(startup_log, "window", "failed to initialize platform/window backend",
+                                              suppress_dialog);
+        }
+        plat.set_gamepad_button_map(game::make_gamepad_button_map(rules_res->presentation.bindings));
+        if (!offscreen) {
+            if (st.user_settings.fullscreen) plat.set_fullscreen(true);
+            std::cerr << "[Procedural Dungeons] platform_backend="
+                      << platform::window_backend_name(plat.native_handle().backend)
+                      << " dpi_scale=" << plat.dpi_scale() << "\n";
+        }
+        char win_buf[192];
+        std::snprintf(win_buf, sizeof(win_buf), "backend=%s width=%u height=%u dpi_scale=%.2f",
+                      offscreen ? "offscreen" : platform::window_backend_name(plat.native_handle().backend),
+                      plat.width(), plat.height(), plat.dpi_scale());
+        startup_log.log_phase("window", "ok", win_buf);
+    }
+
+    render::VulkanRenderer vk;
+    render::RendererInitOptions ropts{};
+    ropts.width = offscreen ? req_w : plat.width();
+    ropts.height = offscreen ? req_h : plat.height();
+    ropts.offscreen = offscreen;
+    ropts.vsync = st.user_settings.vsync;
+    ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
+    ropts.window = plat.native_handle();
+    ropts.on_startup_phase = StartupLogger::vulkan_phase_cb;
+    ropts.on_startup_phase_user = &startup_log;
+    if (!no_gpu) {
+        const Status vk_st = vk.init(ropts);
+        if (!vk_st.ok()) {
+            const auto vtel = vk.telemetry();
+            const std::string fail_phase = vtel.failed_phase.empty() ? std::string("vulkan_init") : vtel.failed_phase;
+            plat.shutdown();
+            return report_fatal_startup_error(startup_log, fail_phase,
+                                              vk_st.message ? vk_st.message : "unknown Vulkan error", suppress_dialog);
+        }
+    } else {
+        startup_log.log_phase("vulkan_instance", "skipped", "reason=no-gpu");
+        startup_log.log_phase("vulkan_device", "skipped", "reason=no-gpu");
+        startup_log.log_phase("swapchain", "skipped", "reason=no-gpu");
+    }
+    ScopedDeterministicFp fp_post_vk;
+
+    text::GlyphAtlas512 atlas;
+    if (!offscreen && !no_gpu) {
+        render_loading_screen_frame(vk, ropts, atlas, "Loading world genesis...", 0.15f);
+        plat.poll_events();
+        startup_log.log_phase("loading_screen", "ok", "stage=world_genesis");
+        if (plat.input().quit_requested || g_play_quit_signal != 0) {
+            vk.shutdown();
+            plat.shutdown();
+            startup_log.finalize(0, 0u, "quit_during_loading");
+            return 0;
+        }
+    }
+
     world::World w{};
     std::filesystem::path resolved_world_path;
     bool loaded_existing_world = false;
     bool loaded_player_state = false;
     persistence::PlayerStateSnapshot init_player_state{};
     if (!load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
-                                   loaded_existing_world, loaded_player_state, init_player_state))
-        return 2;
+                                   loaded_existing_world, loaded_player_state, init_player_state)) {
+        if (!no_gpu) vk.shutdown();
+        plat.shutdown();
+        return report_fatal_startup_error(startup_log, "world_load", "failed to load or create world", suppress_dialog,
+                                          0u, 2);
+    }
     // Always preserve session presentation preferences (quality/locale/bindings/UI scale) over loaded snapshots
     w.Omega.rules.presentation = rules_res->presentation;
     w.Omega.rules.presentation_hash = rules_res->presentation_hash;
+
+    if (!offscreen && !no_gpu) {
+        plat.poll_events();
+        if (plat.input().quit_requested || g_play_quit_signal != 0) {
+            vk.shutdown();
+            plat.shutdown();
+            startup_log.finalize(0, 0u, "quit_during_loading");
+            return 0;
+        }
+        render_loading_screen_frame(vk, ropts, atlas, "Synthesizing audio banks...", 0.40f);
+    }
 
     const std::string record_replay_path = args.get("record-replay", "");
     const bool recording_replay = !record_replay_path.empty();
@@ -1503,11 +1758,20 @@ int run_play(const tools::CliArgs& args) {
     st.save_file_path = !resolved_world_path.empty() ? resolved_world_path
                                                      : (tools::default_user_data_dir() / "saves" / "quicksave.islwe");
 
-    // Pre-build audio SFX/ambience banks and initial world chunk plan/spawn BEFORE opening the OS window
-    // so the window never sits white/unresponsive during heavy startup synthesis (Frame 0 renders promptly).
     PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
     if (!offscreen) {
         populate_play_ambience_bank(sfx, w.Omega.world_key);
+    }
+
+    if (!offscreen && !no_gpu) {
+        plat.poll_events();
+        if (plat.input().quit_requested || g_play_quit_signal != 0) {
+            vk.shutdown();
+            plat.shutdown();
+            startup_log.finalize(0, 0u, "quit_during_loading");
+            return 0;
+        }
+        render_loading_screen_frame(vk, ropts, atlas, "Generating starting cavern chunk...", 0.65f);
     }
 
     JobSystem sim_jobs(sim_threads);
@@ -1548,46 +1812,29 @@ int run_play(const tools::CliArgs& args) {
     }
     st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
     if (st.caption_queue.empty()) st.push_caption(st.caption);
-
-    // Initialize Platform uniformly with video=false on offscreen paths (AP7-D16)
-    platform::Platform plat;
     {
-        platform::WindowConfig wcfg{};
-        wcfg.title = "Procedural Dungeons";
-        wcfg.width = req_w;
-        wcfg.height = req_h;
-        wcfg.video = !offscreen;
-        wcfg.resizable = !offscreen;
-        if (!plat.init(wcfg)) {
-            std::cerr << "[islwe_game] Failed to initialize platform/window backend\n";
-            return 1;
-        }
-        plat.set_gamepad_button_map(game::make_gamepad_button_map(w.Omega.rules.presentation.bindings));
-        if (!offscreen) {
-            if (st.user_settings.fullscreen) plat.set_fullscreen(true);
-            std::cerr << "[Procedural Dungeons] platform_backend="
-                      << platform::window_backend_name(plat.native_handle().backend)
-                      << " dpi_scale=" << plat.dpi_scale() << "\n";
-        }
+        const auto oc = streamer.origin_chunk();
+        const auto first_plan = streamer.ensure_plan(oc.x, oc.y, oc.z);
+        const std::string_view arch =
+            first_plan ? runtime::chunk_archetype_display_name(first_plan->archetype, "en") : std::string_view("?");
+        char chunk_buf[192];
+        std::snprintf(chunk_buf, sizeof(chunk_buf), "chunk=(%lld,%lld,%lld) archetype=\"%.*s\"",
+                      static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
+                      static_cast<int>(arch.size()), arch.data());
+        startup_log.log_phase("first_chunk", "ok", chunk_buf);
     }
 
-    render::VulkanRenderer vk;
-    render::RendererInitOptions ropts{};
-    ropts.width = offscreen ? req_w : plat.width();
-    ropts.height = offscreen ? req_h : plat.height();
-    ropts.offscreen = offscreen;
-    ropts.vsync = st.user_settings.vsync;
-    ropts.shadow_cubemap_size = w.Omega.rules.presentation.shadow_cubemap_size;
-    ropts.window = plat.native_handle();
     if (!no_gpu) {
-        const Status vk_st = vk.init(ropts);
-        if (!vk_st.ok()) {
-            std::cerr << "[islwe_game] Vulkan initialization failed: "
-                      << (vk_st.message ? vk_st.message : "unknown error") << "\n";
-            plat.shutdown();
-            return 1;
+        if (!offscreen) {
+            plat.poll_events();
+            if (plat.input().quit_requested || g_play_quit_signal != 0) {
+                vk.shutdown();
+                plat.shutdown();
+                startup_log.finalize(0, 0u, "quit_during_loading");
+                return 0;
+            }
+            render_loading_screen_frame(vk, ropts, atlas, "Uploading PBR material atlas...", 0.85f);
         }
-        if (!offscreen) plat.poll_events();
         upload_game_pbr_atlas_13(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
         if (!offscreen) plat.poll_events();
     }
@@ -1614,24 +1861,33 @@ int run_play(const tools::CliArgs& args) {
             if (pr.ec != std::errc{} || pr.ptr != raw_port.data() + raw_port.size() || port_i64 < 1 ||
                 port_i64 > 65535) {
                 std::cerr << "[islwe_game] Invalid --input-listen port (must be 1..65535): " << raw_port << "\n";
+                audio_dev.stop();
+                qa_srv.stop();
+                if (!no_gpu) vk.shutdown();
+                plat.shutdown();
+                startup_log.finalize(2, 0u, "invalid --input-listen port");
                 return 2;
             }
         }
         if (!qa_srv.start(static_cast<std::uint16_t>(port_i64))) {
             std::cerr << "[islwe_game] Failed to start loopback QA server on 127.0.0.1:" << port_i64 << " ("
                       << qa_srv.last_error() << ")\n";
+            audio_dev.stop();
+            qa_srv.stop();
+            if (!no_gpu) vk.shutdown();
+            plat.shutdown();
+            startup_log.finalize(2, 0u, "failed to start loopback QA server");
             return 2;
         }
     }
 
     simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
     std::uint64_t time_us_rem = 0u;
-    text::GlyphAtlas512 atlas;
     const std::uint64_t t0_us = platform::Platform::monotonic_time_us();
     std::uint64_t prev_us = t0_us;
     std::uint32_t last_pbr_size = w.Omega.rules.presentation.pbr_texture_size;
 
-    while (!plat.input().quit_requested && !st.pause_menu.quit_requested) {
+    while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0) {
         if (!offscreen) {
             plat.poll_events();
             if (!no_gpu) {
@@ -1855,15 +2111,30 @@ int run_play(const tools::CliArgs& args) {
                                                                : static_cast<float>(now_us - t0_us) * 1e-6f);
             const auto cur_plan =
                 streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
-            render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas, time_s, interp_alpha,
-                              look_dx, look_dy, look_dz);
+            const bool last_frame = max_frames > 0 && static_cast<std::int64_t>(st.frame_num + 1u) >= max_frames;
+            const bool want_capture_now = last_frame && args.has("screenshot");
+            const std::filesystem::path capture_path =
+                want_capture_now ? std::filesystem::path(args.get("screenshot")) : std::filesystem::path{};
+            const Status rf_st = render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas,
+                                                   time_s, interp_alpha, look_dx, look_dy, look_dz, capture_path);
+            if (!rf_st.ok() && st.frame_num == 0u) {
+                audio_dev.stop();
+                qa_srv.stop();
+                vk.shutdown();
+                plat.shutdown();
+                return report_fatal_startup_error(startup_log, "first_frame",
+                                                  rf_st.message ? rf_st.message : "unknown render error",
+                                                  suppress_dialog, 0u, 1);
+            }
+            if (st.frame_num == 0u) {
+                startup_log.log_phase("first_frame", "ok", "frame=1 frames_rendered=1");
+            }
+        } else if (st.frame_num == 0u) {
+            startup_log.log_phase("first_frame", "skipped", "mode=no-gpu");
         }
         ++st.frame_num;
 
         if (max_frames > 0 && static_cast<std::int64_t>(st.frame_num) >= max_frames) {
-            if (!no_gpu && args.has("screenshot")) {
-                (void)vk.capture_screenshot_bmp(args.get("screenshot"));
-            }
             break;
         }
     }
@@ -1876,6 +2147,7 @@ int run_play(const tools::CliArgs& args) {
             qa_srv.stop();
             if (!no_gpu) vk.shutdown();
             plat.shutdown();
+            startup_log.finalize(2, st.frame_num, "replay_save_failed");
             return 2;
         }
     }
@@ -1884,55 +2156,79 @@ int run_play(const tools::CliArgs& args) {
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();
     plat.shutdown();
+    startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit");
     return 0;
 }
 
 } // namespace
 
-int main(int argc, char** argv) try {
-    const auto args = islwe::tools::CliArgs::parse(argc, argv);
-    if (args.has("version")) {
-        std::cout << "islwe_game " << islwe::kEngineVersion << "\n";
-        return 0;
+int main(int argc, char** argv) {
+    bool allow_fatal_dialog = true;
+    try {
+        const auto args = islwe::tools::CliArgs::parse(argc, argv);
+        const bool cli_only = args.has("version") || args.has("help") || args.command == "help" || args.has("smoke") ||
+                              args.has("slice") || args.has("determinism-check") || args.has("verify-budgets") ||
+                              args.has("hash-geometry") || args.has("inspect-presentation") || args.has("replay-file");
+        allow_fatal_dialog = !cli_only && !args.has("offscreen") && !args.has("no-gpu") && !args.has("no-messagebox");
+        if (args.has("version")) {
+            std::cout << "islwe_game " << islwe::kEngineVersion << "\n";
+            return 0;
+        }
+        if (args.has("help") || args.command == "help") {
+            std::cout
+                << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
+                << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+                << "                  [--profile <live|bounded|cine|lab>]\n"
+                << "                  [--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
+                   "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
+                << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
+                << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
+                << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
+                << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
+                << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
+                << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "
+                   "[--flicker-cap <0..8>]\n"
+                << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
+                << "                  [--smoke | --slice | --determinism-check | --verify-budgets | --hash-geometry | "
+                   "--inspect-presentation | --version]\n"
+                << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
+                << "                  [--startup-log <path>] [--no-messagebox]\n";
+            return 0;
+        }
+        const auto threads_res = args.try_get_i64("threads", 0);
+        if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+            return islwe::game::emit_game_cli_error(!threads_res ? threads_res.error().message
+                                                                 : "threads must be in 0..64");
+        }
+        const auto threads = static_cast<std::uint32_t>(*threads_res);
+        if (args.has("replay-file")) return islwe::game::run_replay_file(args);
+        if (args.has("hash-geometry")) return islwe::game::run_hash_geometry(args);
+        if (args.has("verify-budgets")) return islwe::game::run_verify_budgets(args);
+        if (args.has("smoke")) return islwe::game::run_smoke(threads);
+        if (args.has("slice")) return islwe::game::run_slice(args);
+        if (args.has("determinism-check")) return islwe::game::run_determinism_check(args, threads);
+        if (args.has("inspect-presentation")) return islwe::game::run_inspect_presentation(args);
+        return run_play(args);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "fatal: %s\n", e.what());
+        if (allow_fatal_dialog) {
+            try {
+                (void)islwe::platform::show_fatal_error_dialog("Procedural Dungeons — Fatal Error", e.what(), false);
+            } catch (...) {
+                std::fputs("fatal: failed to display error dialog\n", stderr);
+            }
+        }
+        return 1;
+    } catch (...) {
+        std::fputs("fatal: unknown exception\n", stderr);
+        if (allow_fatal_dialog) {
+            try {
+                (void)islwe::platform::show_fatal_error_dialog("Procedural Dungeons — Fatal Error",
+                                                               "Unknown fatal exception.", false);
+            } catch (...) {
+                std::fputs("fatal: failed to display error dialog\n", stderr);
+            }
+        }
+        return 1;
     }
-    if (args.has("help") || args.command == "help") {
-        std::cout
-            << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
-            << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-            << "                  [--profile <live|bounded|cine|lab>]\n"
-            << "                  [--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
-               "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
-            << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
-            << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
-            << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
-            << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
-            << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
-            << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "
-               "[--flicker-cap <0..8>]\n"
-            << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
-            << "                  [--smoke | --slice | --determinism-check | --verify-budgets | --hash-geometry | "
-               "--inspect-presentation | --version]\n"
-            << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n";
-        return 0;
-    }
-    const auto threads_res = args.try_get_i64("threads", 0);
-    if (!threads_res || *threads_res < 0 || *threads_res > 64) {
-        return islwe::game::emit_game_cli_error(!threads_res ? threads_res.error().message
-                                                             : "threads must be in 0..64");
-    }
-    const auto threads = static_cast<std::uint32_t>(*threads_res);
-    if (args.has("replay-file")) return islwe::game::run_replay_file(args);
-    if (args.has("hash-geometry")) return islwe::game::run_hash_geometry(args);
-    if (args.has("verify-budgets")) return islwe::game::run_verify_budgets(args);
-    if (args.has("smoke")) return islwe::game::run_smoke(threads);
-    if (args.has("slice")) return islwe::game::run_slice(args);
-    if (args.has("determinism-check")) return islwe::game::run_determinism_check(args, threads);
-    if (args.has("inspect-presentation")) return islwe::game::run_inspect_presentation(args);
-    return run_play(args);
-} catch (const std::exception& e) {
-    std::fprintf(stderr, "fatal: %s\n", e.what());
-    return 1;
-} catch (...) {
-    std::fputs("fatal: unknown exception\n", stderr);
-    return 1;
 }

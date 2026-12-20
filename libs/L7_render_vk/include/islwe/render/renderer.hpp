@@ -34,6 +34,7 @@ struct RenderFrameDesc {
     bool render_shadows{true};
     std::uint32_t shadow_index_count{0}; // 0 = draw all world_indices; >0 = draw only [0..shadow_index_count)
     float max_flicker_frac{-1.0f};       // <0 = shader default (5.5%); >=0 = explicit GPU flicker amplitude cap
+    std::filesystem::path capture_screenshot_bmp_path; // When non-empty, copies BEFORE vkQueuePresentKHR
 };
 
 struct RendererInitOptions {
@@ -47,11 +48,18 @@ struct RendererInitOptions {
     bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)
     std::uint32_t shadow_cubemap_size{512};
     platform::NativeWindowHandle window{};
+    void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
+    void* on_startup_phase_user{nullptr};
 };
 
 struct RendererTelemetry {
     std::string gpu_name;
+    std::string driver_name;
+    std::string driver_info;
+    std::uint32_t driver_version{0};
     std::uint32_t api_version{0};
+    std::uint32_t swapchain_image_count{0};
+    std::string failed_phase;
     bool is_srgb{true};
     bool offscreen{false};
     bool is_software_rasterizer{false};
