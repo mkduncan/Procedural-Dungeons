@@ -74,6 +74,25 @@ void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_tr
                                  std::int16_t thumb_lx, std::int16_t thumb_ly, std::int16_t thumb_rx,
                                  std::int16_t thumb_ry, const GamepadButtonMap& map, InputState& input) noexcept;
 
+// Portable Win32 WM_INPUT (RIM_TYPEMOUSE) decoder handling both relative counts and MOUSE_MOVE_ABSOLUTE
+// packets from Precision Touchpads / digitizers / remote pointers (§15.6).
+struct Win32RawMouseDecoder {
+    static constexpr std::uint16_t kFlagMoveAbsolute = 0x0001u;      // MOUSE_MOVE_ABSOLUTE
+    static constexpr std::uint16_t kFlagVirtualDesktop = 0x0002u;    // MOUSE_VIRTUAL_DESKTOP
+    static constexpr std::uint16_t kFlagAttributesChanged = 0x0004u; // MOUSE_ATTRIBUTES_CHANGED
+
+    bool has_last_abs{false};
+    bool last_abs_virtual_desktop{false};
+    std::uintptr_t last_abs_device{0};
+    float last_abs_x{0.0f};
+    float last_abs_y{0.0f};
+
+    void reset() noexcept;
+    void feed_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x, std::int32_t last_y,
+                        std::int32_t primary_w, std::int32_t primary_h, std::int32_t virtual_w, std::int32_t virtual_h,
+                        InputState& out) noexcept;
+};
+
 enum class WindowBackend : std::uint8_t {
     None = 0,
     Win32 = 1,
@@ -204,6 +223,10 @@ public:
     [[nodiscard]] NativeWindowHandle native_handle() const noexcept { return handle_; }
     [[nodiscard]] const InputState& input() const noexcept { return input_; }
     [[nodiscard]] InputState& mutable_input() noexcept { return input_; }
+    void feed_win32_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
+                              std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
+                              std::int32_t virtual_w, std::int32_t virtual_h) noexcept;
+    void reset_win32_raw_mouse() noexcept;
 
     // Monotonic high-resolution timestamp in microseconds
     [[nodiscard]] static std::uint64_t monotonic_time_us() noexcept;
@@ -250,6 +273,7 @@ private:
 #else
     void* linux_state_{nullptr};
 #endif
+    Win32RawMouseDecoder win32_raw_mouse_{};
     InputState input_{};
 };
 

@@ -714,13 +714,15 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     const float dz_norm = std::clamp(static_cast<float>(bind.gamepad_deadzone_u16) / 65535.0f, 0.0f, 0.55f);
     float dyaw_frame = 0.0f, dpitch_frame = 0.0f;
     const float look_y_sign = bind.invert_look_y ? -1.0f : 1.0f;
-    const float mouse_sens = 0.0032f * (static_cast<float>(bind.mouse_sensitivity_q8) / 256.0f);
+    const float mouse_sens = 0.0020f * (static_cast<float>(bind.mouse_sensitivity_q8) / 256.0f);
     const float pad_sens = 2.25f * (static_cast<float>(bind.gamepad_look_sensitivity_q8) / 256.0f);
     if (in.keys[0x25]) dyaw_frame -= 1.8f * frame_dt_s;
     if (in.keys[0x27]) dyaw_frame += 1.8f * frame_dt_s;
     if (in.keys[0x26]) dpitch_frame += 1.4f * frame_dt_s * look_y_sign;
     if (in.keys[0x28]) dpitch_frame -= 1.4f * frame_dt_s * look_y_sign;
-    if (game::is_mouse_button_down(in, bind.mouse_btn_look) || in.mouse_captured) {
+    const bool look_btn_rising = !in.mouse_captured && game::is_mouse_button_pressed(in, bind.mouse_btn_look);
+    if (st.frame_num > 0u && !look_btn_rising &&
+        (game::is_mouse_button_down(in, bind.mouse_btn_look) || in.mouse_captured)) {
         dyaw_frame += in.raw_mouse_dx * mouse_sens;
         dpitch_frame -= in.raw_mouse_dy * mouse_sens * look_y_sign;
     }

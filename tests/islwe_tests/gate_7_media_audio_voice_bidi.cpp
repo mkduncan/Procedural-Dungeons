@@ -1696,6 +1696,70 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(xi_custom.keys['G'] && xi_custom.keys['B'] && !xi_custom.keys['H']);
         }
 
+        // Win32 WM_INPUT raw mouse decoder: handle MOUSE_MOVE_ABSOLUTE (touchpads/digitizers/RDP) without
+        // slamming camera pitch to the ground (-1.42 rad) or spinning yaw wildly (§15.6).
+        {
+            platform::Win32RawMouseDecoder dec{};
+            platform::InputState mi{};
+            constexpr std::uint16_t kAbs = platform::Win32RawMouseDecoder::kFlagMoveAbsolute;
+            constexpr std::uint16_t kVirt = platform::Win32RawMouseDecoder::kFlagVirtualDesktop;
+
+            // Initial absolute packet only seeds the baseline (emits zero delta).
+            dec.feed_raw_mouse(1u, kAbs, 32768, 32768, 1920, 1080, 3840, 1080, mi);
+            CHECK_MSG(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f,
+                      "Initial MOUSE_MOVE_ABSOLUTE packet must seed baseline with zero delta");
+
+            // Move right & UP on 1920x1080: delta is ~(+19.98 px, -20.90 px).
+            // With 0.0020f sensitivity, pitch rises above -0.02f instead of slamming to -1.42f.
+            dec.feed_raw_mouse(1u, kAbs, 33450, 31500, 1920, 1080, 3840, 1080, mi);
+            CHECK_MSG(mi.raw_mouse_dx > 18.0f && mi.raw_mouse_dx < 22.0f && mi.raw_mouse_dy < -18.0f &&
+                          mi.raw_mouse_dy > -23.0f,
+                      "MOUSE_MOVE_ABSOLUTE delta must scale linearly against screen dimensions");
+            float cam_yaw = 0.0f + mi.raw_mouse_dx * 0.0020f;
+            float cam_pitch = std::clamp(-0.05f - mi.raw_mouse_dy * 0.0020f, -1.42f, 1.42f);
+            CHECK(cam_yaw > 0.02f && cam_yaw < 0.06f);
+            CHECK_MSG(cam_pitch > -0.02f, "Dragging pointer UP must raise pitch instead of staring at the ground");
+
+            // Continued UP drag pitches further upward.
+            const float prev_pitch = cam_pitch;
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(1u, kAbs, 33450, 30000, 1920, 1080, 3840, 1080, mi);
+            cam_pitch = std::clamp(cam_pitch - mi.raw_mouse_dy * 0.0020f, -1.42f, 1.42f);
+            CHECK(cam_pitch > prev_pitch);
+
+            // Synthetic / button-only (0, 0) absolute packet emits zero delta and preserves baseline.
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(1u, kAbs, 0, 0, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+            dec.feed_raw_mouse(1u, kAbs, 33450, 29500, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy < -6.0f && mi.raw_mouse_dy > -12.0f);
+
+            // Switching to MOUSE_VIRTUAL_DESKTOP (3840x1080) re-seeds cleanly and scales by virtual width.
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(1u, static_cast<std::uint16_t>(kAbs | kVirt), 16384, 32768, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+            dec.feed_raw_mouse(1u, static_cast<std::uint16_t>(kAbs | kVirt), 16725, 32768, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx > 18.0f && mi.raw_mouse_dx < 22.0f && mi.raw_mouse_dy == 0.0f);
+
+            // Switching device handle re-seeds without jumping.
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(2u, static_cast<std::uint16_t>(kAbs | kVirt), 40000, 10000, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+
+            // Relative packet accumulates signed counts directly and resets absolute baseline.
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(2u, 0u, 14, -9, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 14.0f && mi.raw_mouse_dy == -9.0f);
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(2u, kAbs, 32768, 32768, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+
+            // reset() clears baseline so next absolute event emits zero delta.
+            dec.reset();
+            dec.feed_raw_mouse(2u, kAbs, 50000, 50000, 1920, 1080, 3840, 1080, mi);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+        }
+
         // Cross-platform key-table normalization: '[' / ']' -> 0xDB / 0xDD, Win32 VK_LWIN/RWIN/APPS rejected (AP7-B10)
         {
             CHECK(platform::map_win32_vk(0xDBu) == platform::Platform::kKeyBracketLeft);
