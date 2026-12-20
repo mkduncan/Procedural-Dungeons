@@ -5283,6 +5283,44 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
         }
+        // Obstructed-hub spawn clearance: block all 13 kTeleportOffsets (+-4.2 m) with solid PlaceMasonry so
+        // pre-PR-#83 teleport_to_chunk falls through into solid rock without grid fallback or air->solid scan.
+        {
+            constexpr ChunkCoord3D c_obs{0, 0, 0};
+            runtime::InfiniteWorldStreamer st_obs(kDefaultSeeds[0], 1u, 16u, 320u);
+            const auto p_obs = st_obs.ensure_plan(c_obs.x, c_obs.y, c_obs.z);
+            CHECK_MSG(p_obs != nullptr, "3.32a: missing ChunkPlan for obstructed-hub check");
+            if (p_obs != nullptr) {
+                geometry::SdfEditDelta hub_blk{};
+                hub_blk.kind = geometry::SdfEditKind::PlaceMasonry;
+                hub_blk.local_center_mm = local_f_to_mm(c_obs, p_obs->hub_lx, p_obs->floor_ly + 1.70f, p_obs->hub_lz);
+                hub_blk.half_extents_mm = Vec3Mm{4'800LL, 1'900LL, 4'800LL};
+                hub_blk.mat_id = 1u;
+                hub_blk.tick = 100LL * kTicksPerMillisecond;
+                st_obs.apply_chunk_edit(c_obs, hub_blk);
+                const std::int64_t d_hub = st_obs.eval_collision_sdf_mm(
+                    local_f_to_mm(c_obs, p_obs->hub_lx, p_obs->floor_ly + 0.90f, p_obs->hub_lz));
+                CHECK_MSG(d_hub <= -200LL,
+                          "3.32a: Expected obstructed hub masonry block, got d_hub=" + std::to_string(d_hub));
+                float slx = 16.384f, sly = 12.32f, slz = 16.384f;
+                st_obs.teleport_to_chunk(c_obs.x, c_obs.y, c_obs.z, slx, sly, slz, false);
+                st_obs.flush_streaming();
+                const float feet_y = sly - 1.68f;
+                const std::int64_t d_low = st_obs.eval_collision_sdf_mm(local_f_to_mm(c_obs, slx, feet_y + 0.35f, slz));
+                const std::int64_t d_mid = st_obs.eval_collision_sdf_mm(local_f_to_mm(c_obs, slx, feet_y + 0.90f, slz));
+                const std::int64_t d_chest =
+                    st_obs.eval_collision_sdf_mm(local_f_to_mm(c_obs, slx, feet_y + 1.45f, slz));
+                const std::int64_t d_head =
+                    st_obs.eval_collision_sdf_mm(local_f_to_mm(c_obs, slx, feet_y + 1.72f, slz));
+                const std::int64_t d_sup = st_obs.eval_collision_sdf_mm(local_f_to_mm(c_obs, slx, feet_y - 0.12f, slz));
+                CHECK_MSG(d_low >= 280LL && d_mid >= 280LL && d_chest >= 280LL && d_head >= 280LL,
+                          "3.32a: Obstructed-hub spawn clipped into solid object: d_low=" + std::to_string(d_low) +
+                              " d_mid=" + std::to_string(d_mid) + " d_chest=" + std::to_string(d_chest) +
+                              " d_head=" + std::to_string(d_head));
+                CHECK_MSG(d_sup <= 50LL,
+                          "3.32a: Obstructed-hub spawn lacks floor support: d_sup=" + std::to_string(d_sup));
+            }
+        }
 
         // Helper: load fixed chunk {-1,0,0} with Abyssal Rock-Lurker spider for melee tests (b)-(e).
         constexpr ChunkCoord3D c_pred{-1, 0, 0};
@@ -5302,7 +5340,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             return -1.0f;
         };
 
-        // (b) Walk-in swing: start swing at 3.8 m (outside 3.50 m reach), step in to 2.2 m during Windup -> must hit!
+        // (b) Walk-in swing: start swing at 4.60 m (outside 3.50 + 0.84 = 4.34 m ray_hit reach so unconditional
+        //     Windup arming runs), step in to 2.20 m during Windup -> must hit!
         {
             runtime::InfiniteWorldStreamer st_wi(seed, 1u, 16u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
@@ -5314,14 +5353,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
                 const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
                 const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
-                float px = lkx - 3.80f, py = lky + 1.68f, pz = lkz;
+                float px = lkx - 4.60f, py = lky + 1.68f, pz = lkz;
                 const float adx = lkx - px, ady = (lky + 0.35f) - py, adz = lkz - pz;
                 const float ay = std::atan2(adx, -adz);
                 const float ap = std::atan2(ady, std::hypot(adx, adz));
                 runtime::FpsControllerState ctrl{};
                 const auto hr0 = st_wi.strike_survey_hammer(px, py, pz, adx, ady, adz, false, ctrl);
-                CHECK_MSG(!hr0.hit_enemy && ctrl.pending_melee_strike,
-                          "3.32b: Out-of-reach swing must arm pending_melee_strike for Windup->ActiveArc");
+                CHECK_MSG(!hr0.hit_enemy && !hr0.hit_prop && ctrl.pending_melee_strike &&
+                              !ctrl.pending_strike_had_target,
+                          "3.32b: Out-of-reach swing must unconditionally arm pending_melee_strike without a target");
                 // Walk inside melee reach during Windup.
                 px = lkx - 2.20f;
                 st_wi.sync_authoritative_body_from_local(px, py, pz, ctrl);
@@ -5476,6 +5516,37 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     }
                 }
                 CHECK_MSG(hit, "3.32e: Prompt promised strike but melee swing missed!");
+
+                // Negative parity check at 3.65 m (strictly inside (3.50 m, 3.80 m]) with verified clear 5-point LOS.
+                const float center_y = lky + static_cast<float>(lurker.half_h_mm) * 0.001f;
+                const float dy_far = center_y - py;
+                constexpr float kTargetFarDist = 3.65f;
+                const float horiz_far = std::sqrt(kTargetFarDist * kTargetFarDist - dy_far * dy_far);
+                const float far_px = lkx - horiz_far, far_py = py, far_pz = lkz;
+                const float far_dx = lkx - far_px, far_dz = lkz - far_pz;
+                const float far_len = std::sqrt(far_dx * far_dx + dy_far * dy_far + far_dz * far_dz);
+                const Vec3Mm far_player_mm = local_f_to_mm(c_pred, far_px, far_py, far_pz);
+                const std::int64_t far_center_h_mm = std::max<std::int64_t>(lurker.half_h_mm, 350LL);
+                const Vec3Mm far_target_mm{lurker.pos_mm.x, lurker.pos_mm.y + far_center_h_mm, lurker.pos_mm.z};
+                const double span_x = static_cast<double>(far_target_mm.x - far_player_mm.x);
+                const double span_y = static_cast<double>(far_target_mm.y - far_player_mm.y);
+                const double span_z = static_cast<double>(far_target_mm.z - far_player_mm.z);
+                static constexpr std::array<double, 5> kFarLosT = {{0.20, 0.35, 0.50, 0.65, 0.80}};
+                bool far_los_clear = true;
+                for (double t : kFarLosT) {
+                    const Vec3Mm p_mm{far_player_mm.x + static_cast<std::int64_t>(std::llround(span_x * t)),
+                                      far_player_mm.y + static_cast<std::int64_t>(std::llround(span_y * t)),
+                                      far_player_mm.z + static_cast<std::int64_t>(std::llround(span_z * t))};
+                    if (st_pm.eval_world_sdf_global_mm(p_mm) <= -0.05f) {
+                        far_los_clear = false;
+                        break;
+                    }
+                }
+                CHECK_MSG(far_los_clear, "3.32e: Expected clear 5-point LOS at 3.65m along -X");
+                const std::string far_prompt = st_pm.peek_interaction_prompt(far_px, far_py, far_pz, far_dx / far_len,
+                                                                             dy_far / far_len, far_dz / far_len);
+                CHECK_MSG(far_prompt.find("[H/LMB] Strike") == std::string::npos,
+                          "3.32e: Prompt must not show strike beyond 3.50m reach (3.65m), got '" + far_prompt + "'");
             }
         }
 
@@ -5500,6 +5571,57 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         st_wk.eval_world_sdf_global_mm(Vec3Mm{e.pos_mm.x, e.pos_mm.y + 500LL, e.pos_mm.z});
                     CHECK_MSG(d_mid > 0.0f, "3.32f: Ground walker " + e.name +
                                                 " embedded in solid rock (d_mid=" + std::to_string(d_mid) + ")");
+                }
+            }
+
+            // Low-overhang slab regression: solid rock at [orig_y + 780 mm, orig_y + 4,780 mm] covers ly + 0.95 m
+            // while leaving torso height (orig_y + 500 mm) in open void so pre-PR-#83 raw <= 0.0f floor scan snaps up.
+            runtime::InfiniteWorldStreamer st_ov(seed, 1u, 16u, 320u);
+            float ov_lx = 16.384f, ov_ly = 12.4f, ov_lz = 16.384f;
+            st_ov.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, ov_lx, ov_ly, ov_lz, false);
+            st_ov.flush_streaming();
+            runtime::WorldInteractiveEntity ov_lurker{};
+            CHECK_MSG(find_lurker(st_ov, ov_lurker), "3.32f: expected HostilePredator in {-1,0,0} for overhang check");
+            if (ov_lurker.active) {
+                const Vec3Mm orig_pos = ov_lurker.pos_mm;
+                const Vec3Mm loc_mm{orig_pos.x - c_pred.x * kChunkExtentMm, orig_pos.y - c_pred.y * kChunkExtentMm,
+                                    orig_pos.z - c_pred.z * kChunkExtentMm};
+                geometry::SdfEditDelta slab{};
+                slab.kind = geometry::SdfEditKind::PlaceMasonry;
+                slab.local_center_mm = Vec3Mm{loc_mm.x, loc_mm.y + 2'780LL, loc_mm.z};
+                slab.half_extents_mm = Vec3Mm{4'000LL, 2'000LL, 4'000LL};
+                slab.mat_id = 1u;
+                slab.tick = 100LL * kTicksPerMillisecond;
+                st_ov.apply_chunk_edit(c_pred, slab);
+                const float d_slab_95 =
+                    st_ov.eval_world_sdf_global_mm(Vec3Mm{orig_pos.x, orig_pos.y + 950LL, orig_pos.z});
+                const float d_void_50 =
+                    st_ov.eval_world_sdf_global_mm(Vec3Mm{orig_pos.x, orig_pos.y + 500LL, orig_pos.z});
+                CHECK_MSG(d_slab_95 <= -0.05f,
+                          "3.32f: Expected solid overhang slab at +0.95m, got " + std::to_string(d_slab_95));
+                CHECK_MSG(d_void_50 > 0.10f,
+                          "3.32f: Expected open void at walker torso +0.50m, got " + std::to_string(d_void_50));
+                runtime::FpsControllerState ov_ctrl{};
+                for (int f = 0; f < 30; ++f) {
+                    st_ov.step_living_entities(ov_lx, ov_ly, ov_lz, ov_ctrl, 0.025f);
+                }
+                runtime::WorldInteractiveEntity after{};
+                bool found_after = false;
+                for (const auto& e : st_ov.snapshot_entities()) {
+                    if (e.id == ov_lurker.id && e.active) {
+                        after = e;
+                        found_after = true;
+                        break;
+                    }
+                }
+                CHECK_MSG(found_after, "3.32f: Overhang test walker missing or inactive after 30 ticks");
+                if (found_after) {
+                    const float d_mid_after =
+                        st_ov.eval_world_sdf_global_mm(Vec3Mm{after.pos_mm.x, after.pos_mm.y + 500LL, after.pos_mm.z});
+                    const std::string ov_msg =
+                        "3.32f: Ground walker snapped up into low overhang (d_mid=" + std::to_string(d_mid_after) +
+                        " dy_mm=" + std::to_string(after.pos_mm.y - orig_pos.y) + ")";
+                    CHECK_MSG(d_mid_after > 0.0f && after.pos_mm.y <= orig_pos.y + 400LL, ov_msg);
                 }
             }
         }
