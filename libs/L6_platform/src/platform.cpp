@@ -353,29 +353,13 @@ void Win32RawMouseDecoder::reset() noexcept {
 void Win32RawMouseDecoder::feed_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
                                           std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
                                           std::int32_t virtual_w, std::int32_t virtual_h, InputState& out) noexcept {
-    if ((us_flags & kFlagMoveAbsolute) != 0u) {
-        // Ignore button/wheel/attribute-change absolute packets with (0, 0) coordinates so baseline stays intact.
-        if (last_x == 0 && last_y == 0) return;
-        const bool virt = (us_flags & kFlagVirtualDesktop) != 0u;
-        const float sw = static_cast<float>(std::max<std::int32_t>(virt ? virtual_w : primary_w, 1));
-        const float sh = static_cast<float>(std::max<std::int32_t>(virt ? virtual_h : primary_h, 1));
-        const float px = static_cast<float>(last_x) * (sw / 65535.0f);
-        const float py = static_cast<float>(last_y) * (sh / 65535.0f);
-        if (!has_last_abs || last_abs_virtual_desktop != virt || last_abs_device != device_id) {
-            has_last_abs = true;
-            last_abs_virtual_desktop = virt;
-            last_abs_device = device_id;
-            last_abs_x = px;
-            last_abs_y = py;
-            return;
-        }
-        out.raw_mouse_dx += (px - last_abs_x);
-        out.raw_mouse_dy += (py - last_abs_y);
-        last_abs_x = px;
-        last_abs_y = py;
-        return;
-    }
-    has_last_abs = false;
+    // PROOF REVERT (never merge): restore pre-fix raw addition of MOUSE_MOVE_ABSOLUTE coords into deltas.
+    (void)device_id;
+    (void)us_flags;
+    (void)primary_w;
+    (void)primary_h;
+    (void)virtual_w;
+    (void)virtual_h;
     out.raw_mouse_dx += static_cast<float>(last_x);
     out.raw_mouse_dy += static_cast<float>(last_y);
 }
