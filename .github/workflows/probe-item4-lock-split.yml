@@ -1,0 +1,463 @@
+name: Probe Item 4 ARM64 Cache-Lock Split (Temporary, 60 vs 60)
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-item4-lock-split-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  build-arm64:
+    name: Build ARM64 islwe_game (with and without lock split)
+    if: github.head_ref == 'probe/item4-arm64-lock-split'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+          uname -a
+          g++-14 --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Configure and build islwe_game_with_split
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=OFF \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_game
+          mkdir -p out_bins
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_with_split
+
+      - name: Revert ONLY PR #87 cache-lock split and rebuild islwe_game_without_split
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+
+          diff = subprocess.check_output([
+              "git", "diff", "3ca653b^1", "3ca653b", "--",
+              "libs/L8_runtime/include/infinite_world.hpp",
+              "libs/L8_runtime/src/infinite_world_meshing.cpp",
+              "libs/L8_runtime/src/infinite_world_planning.cpp",
+          ]).decode("utf-8").replace("\r\n", "\n")
+
+          lines = diff.splitlines(keepends=True)
+          out = []
+          i = 0
+          skipped = 0
+          while i < len(lines):
+              if lines[i].startswith("@@ "):
+                  j = i + 1
+                  while j < len(lines) and not lines[j].startswith("@@ ") and not lines[j].startswith("diff --git "):
+                      j += 1
+                  hunk = "".join(lines[i:j])
+                  if "jobs_(worker_threads, true)" in hunk:
+                      skipped += 1
+                  else:
+                      out.extend(lines[i:j])
+                  i = j
+              else:
+                  out.append(lines[i])
+                  i += 1
+
+          assert skipped == 1, f"Expected to skip exactly 1 hunk for low_priority_workers, skipped {skipped}"
+          filtered = "".join(out).encode("utf-8")
+
+          p = subprocess.run(["git", "apply", "-R", "-"], input=filtered, capture_output=True)
+          if p.returncode != 0:
+              sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+              sys.exit(p.returncode)
+
+          planning = pathlib.Path("libs/L8_runtime/src/infinite_world_planning.cpp").read_text(encoding="utf-8")
+          assert "jobs_(worker_threads, true)" in planning, "low_priority_workers must remain enabled"
+
+          header = pathlib.Path("libs/L8_runtime/include/infinite_world.hpp").read_text(encoding="utf-8")
+          for sym in ("ready_mtx_", "cert_mtx_", "plan_access_seqs_"):
+              assert sym not in header, f"{sym} must be removed from infinite_world.hpp"
+
+          print("REVERT_OK skipped_hunks=1 low_priority_workers=kept")
+          PY
+          git diff --stat
+          cmake --build build/determinism --target islwe_game
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_without_split
+
+      - name: Record build metadata and verify binaries differ
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+
+          def sha256(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          with_sha = sha256("out_bins/islwe_game_with_split")
+          without_sha = sha256("out_bins/islwe_game_without_split")
+          assert with_sha != without_sha, "with_split and without_split binaries are identical!"
+
+          meta = {
+              "head_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "parent_main_sha": subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip(),
+              "with_split_sha256": with_sha,
+              "without_split_sha256": without_sha,
+              "revert_diff_stat": subprocess.check_output(["git", "diff", "--stat"], text=True).strip(),
+              "uname": subprocess.check_output(["uname", "-a"], text=True).strip(),
+              "gcc_version": subprocess.check_output(["g++-14", "--version"], text=True).splitlines()[0].strip(),
+          }
+          pathlib.Path("out_bins/build_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          PY
+
+      - name: Upload both ARM64 islwe_game binaries and metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item4-arm64-lock-split-bins
+          retention-days: 1
+          path: out_bins/
+
+  trial:
+    name: ARM64 Lock-Split Shard ${{ matrix.shard }} (10 interleaved pairs)
+    needs: build-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Install runtime libs (Lavapipe + Wayland/XCB/ALSA)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download ARM64 islwe_game binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: item4-arm64-lock-split-bins
+          path: bin
+
+      - name: Run 10 interleaved pairs (without_split vs with_split)
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          chmod +x bin/islwe_game_with_split bin/islwe_game_without_split
+          echo "SHARD=${{ matrix.shard }} RUNNER=$RUNNER_NAME NPROC=$(nproc) LOAD=$(cat /proc/loadavg)"
+          lscpu | grep -E 'Model name|CPU\(s\)|Architecture' || true
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+
+          shard = int("${{ matrix.shard }}")
+          runner = os.environ.get("RUNNER_NAME", "unknown")
+          out_path = pathlib.Path(f"shard_{shard}.jsonl")
+          records = []
+
+          for pair in range(1, 11):
+              order = ("without_split", "with_split") if (shard + pair) % 2 == 0 else ("with_split", "without_split")
+              for pos, variant in enumerate(order, start=1):
+                  cmd = [
+                      f"bin/islwe_game_{variant}",
+                      "--verify-budgets", "--runs", "3", "--frames", "20",
+                      "--threads", "4", "--offscreen-render",
+                  ]
+                  proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  rc = proc.returncode
+                  data = None
+                  for line in proc.stdout.splitlines():
+                      s = line.strip()
+                      if s.startswith("{") and s.endswith("}"):
+                          try:
+                              cand = json.loads(s)
+                          except json.JSONDecodeError:
+                              continue
+                          if isinstance(cand, dict) and "ok" in cand:
+                              data = cand
+                              break
+                  ok_flag = data.get("ok") if data is not None else None
+                  passed = (rc == 0 and data is not None and ok_flag is True)
+                  rec = {
+                      "shard": shard,
+                      "pair": pair,
+                      "order_pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "ok": ok_flag,
+                      "passed": passed,
+                      "sim_tick_avg_us": data.get("sim_tick_avg_us") if data else None,
+                      "sim_tick_max_us": data.get("sim_tick_max_us") if data else None,
+                      "commit_barrier_p99_us": data.get("commit_barrier_p99_us") if data else None,
+                      "commit_barrier_max_us": data.get("commit_barrier_max_us") if data else None,
+                      "data": data,
+                  }
+                  if data is None:
+                      rec["raw_output_tail"] = proc.stdout[-500:]
+                  records.append(rec)
+                  print(
+                      f"shard={shard} pair={pair:02d} pos={pos} {variant:13s} "
+                      f"rc={rc} ok={ok_flag} passed={passed} "
+                      f"tick_avg={rec['sim_tick_avg_us']} tick_max={rec['sim_tick_max_us']} "
+                      f"cb_p99={rec['commit_barrier_p99_us']} cb_max={rec['commit_barrier_max_us']}",
+                      flush=True,
+                  )
+
+          with out_path.open("w", encoding="utf-8", newline="\n") as f:
+              for rec in records:
+                  f.write(json.dumps(rec) + "\n")
+
+          n_without = sum(1 for r in records if r["variant"] == "without_split")
+          n_with = sum(1 for r in records if r["variant"] == "with_split")
+          n_valid = sum(1 for r in records if r["data"] is not None)
+          assert len(records) == 20, f"Expected 20 records, got {len(records)}"
+          assert n_without == 10 and n_with == 10, f"Expected 10/10, got {n_without}/{n_with}"
+          assert n_valid == 20, f"Expected 20 valid JSON outputs, got {n_valid}"
+          print(f"SHARD_DONE shard={shard} without={n_without} with={n_with} valid_json={n_valid}")
+          PY
+
+      - name: Upload shard JSONL
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item4-arm64-shard-${{ matrix.shard }}
+          retention-days: 7
+          path: shard_${{ matrix.shard }}.jsonl
+
+  summarize:
+    name: Summarize ARM64 60 vs 60 Results
+    needs: [build-arm64, trial]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download build metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: item4-arm64-lock-split-bins
+          path: meta
+
+      - name: Download all 6 shard JSONLs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: item4-arm64-shard-*
+          merge-multiple: true
+          path: shards
+
+      - name: Compute statistics, Fisher exact test, and Mann-Whitney U
+        run: |
+          python3 - <<'PY'
+          import json, math, os, pathlib, statistics
+
+          meta = json.loads(pathlib.Path("meta/build_meta.json").read_text(encoding="utf-8"))
+          records = []
+          for p in sorted(pathlib.Path("shards").glob("shard_*.jsonl")):
+              for line in p.read_text(encoding="utf-8").splitlines():
+                  if line.strip():
+                      records.append(json.loads(line))
+
+          records.sort(key=lambda r: (r["shard"], r["pair"], r["order_pos"]))
+          without = [r for r in records if r["variant"] == "without_split"]
+          with_sp = [r for r in records if r["variant"] == "with_split"]
+
+          assert len(without) == 60, f"Expected 60 without_split, got {len(without)}"
+          assert len(with_sp) == 60, f"Expected 60 with_split, got {len(with_sp)}"
+          assert all(r["data"] is not None for r in records), "Some records lack valid JSON data"
+
+          def metric_stats(rows, key):
+              vals = sorted(r[key] for r in rows if r[key] is not None)
+              if not vals:
+                  return {"n": 0, "min": None, "median": None, "p95": None, "max": None}
+              p95_idx = min(len(vals) - 1, math.ceil(0.95 * len(vals)) - 1)
+              return {
+                  "n": len(vals),
+                  "min": vals[0],
+                  "median": statistics.median(vals),
+                  "p95": vals[p95_idx],
+                  "max": vals[-1],
+              }
+
+          def fisher_two_sided(a, b, c, d):
+              # [[a, b], [c, d]]
+              n = a + b + c + d
+              r1 = a + b
+              r2 = c + d
+              c1 = a + c
+              def hyper(k):
+                  return math.comb(r1, k) * math.comb(r2, c1 - k) / math.comb(n, c1)
+              lo = max(0, c1 - r2)
+              hi = min(r1, c1)
+              p_obs = hyper(a)
+              return min(1.0, sum(hyper(k) for k in range(lo, hi + 1) if hyper(k) <= p_obs + 1e-12))
+
+          def mann_whitney_u(xs, ys):
+              n1, n2 = len(xs), len(ys)
+              combined = sorted([(v, 0) for v in xs] + [(v, 1) for v in ys], key=lambda t: t[0])
+              ranks = [0.0] * len(combined)
+              tie_sum = 0.0
+              i = 0
+              while i < len(combined):
+                  j = i
+                  while j < len(combined) and combined[j][0] == combined[i][0]:
+                      j += 1
+                  avg_rank = (i + 1 + j) / 2.0
+                  for k in range(i, j):
+                      ranks[k] = avg_rank
+                  t = j - i
+                  if t > 1:
+                      tie_sum += (t ** 3 - t)
+                  i = j
+              r1 = sum(ranks[k] for k in range(len(combined)) if combined[k][1] == 0)
+              u1 = r1 - n1 * (n1 + 1) / 2.0
+              u2 = n1 * n2 - u1
+              mu = n1 * n2 / 2.0
+              n = n1 + n2
+              var = (n1 * n2 / 12.0) * ((n + 1) - tie_sum / (n * (n - 1)))
+              if var <= 0:
+                  return {"u_without": u1, "u_with": u2, "z": 0.0, "p_two_sided": 1.0}
+              z = (u1 - mu) / math.sqrt(var)
+              p = math.erfc(abs(z) / math.sqrt(2.0))
+              return {"u_without": u1, "u_with": u2, "z": round(z, 4), "p_two_sided": p}
+
+          wout_pass = sum(1 for r in without if r["passed"])
+          wout_miss = len(without) - wout_pass
+          with_pass = sum(1 for r in with_sp if r["passed"])
+          with_miss = len(with_sp) - with_pass
+
+          fisher_p = fisher_two_sided(wout_miss, wout_pass, with_miss, with_pass)
+          mw_cb_p99 = mann_whitney_u(
+              [r["commit_barrier_p99_us"] for r in without if r["commit_barrier_p99_us"] is not None],
+              [r["commit_barrier_p99_us"] for r in with_sp if r["commit_barrier_p99_us"] is not None],
+          )
+          mw_cb_max = mann_whitney_u(
+              [r["commit_barrier_max_us"] for r in without if r["commit_barrier_max_us"] is not None],
+              [r["commit_barrier_max_us"] for r in with_sp if r["commit_barrier_max_us"] is not None],
+          )
+          mw_tick_avg = mann_whitney_u(
+              [r["sim_tick_avg_us"] for r in without if r["sim_tick_avg_us"] is not None],
+              [r["sim_tick_avg_us"] for r in with_sp if r["sim_tick_avg_us"] is not None],
+          )
+
+          metrics = ["commit_barrier_p99_us", "commit_barrier_max_us", "sim_tick_avg_us", "sim_tick_max_us"]
+          summary = {
+              "build_meta": meta,
+              "counts": {
+                  "without_split": {"total": len(without), "passed": wout_pass, "missed": wout_miss},
+                  "with_split": {"total": len(with_sp), "passed": with_pass, "missed": with_miss},
+              },
+              "fisher_exact_two_sided_p": fisher_p,
+              "mann_whitney_u": {
+                  "commit_barrier_p99_us": mw_cb_p99,
+                  "commit_barrier_max_us": mw_cb_max,
+                  "sim_tick_avg_us": mw_tick_avg,
+              },
+              "stats": {
+                  "without_split": {m: metric_stats(without, m) for m in metrics},
+                  "with_split": {m: metric_stats(with_sp, m) for m in metrics},
+              },
+              "misses": [
+                  {k: r[k] for k in ("shard", "pair", "order_pos", "variant", "runner", "rc", "ok", "sim_tick_avg_us", "sim_tick_max_us", "commit_barrier_p99_us", "commit_barrier_max_us")}
+                  for r in records if not r["passed"]
+              ],
+              "records": records,
+          }
+          pathlib.Path("item4_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+          md = []
+          md.append("# Item 4: ARM64 Cache-Lock Split 60 vs 60 Measurement")
+          md.append("")
+          md.append(f"- **Parent `main` commit:** `{meta['parent_main_sha']}`")
+          md.append(f"- **Probe commit:** `{meta['head_sha']}`")
+          md.append(f"- **with_split SHA-256:** `{meta['with_split_sha256']}`")
+          md.append(f"- **without_split SHA-256:** `{meta['without_split_sha256']}`")
+          md.append(f"- **Compiler:** `{meta['gcc_version']}`")
+          md.append(f"- **Command:** `islwe_game --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render` (`LP_NUM_THREADS=2`)")
+          md.append(f"- **Isolation:** Reverted ONLY PR #87 (`3ca653b`) `ready_mtx_`, `cert_mtx_`, and `plan_access_seqs_`; kept `JobSystem(..., low_priority_workers = true)` enabled.")
+          md.append("")
+          md.append("## Pass / Miss Counts")
+          md.append("")
+          md.append("| Variant | Total | Passed (`rc==0 && ok==true`) | Missed |")
+          md.append("|---|---:|---:|---:|")
+          md.append(f"| `without_split` | 60 | {wout_pass} | {wout_miss} |")
+          md.append(f"| `with_split` | 60 | {with_pass} | {with_miss} |")
+          md.append("")
+          md.append(f"- **Two-sided Fisher's exact test p-value (misses):** `{fisher_p:.6g}`")
+          md.append(f"- **Mann-Whitney U (`commit_barrier_p99_us`):** `U_without={mw_cb_p99['u_without']}`, `z={mw_cb_p99['z']}`, `p={mw_cb_p99['p_two_sided']:.6g}`")
+          md.append(f"- **Mann-Whitney U (`commit_barrier_max_us`):** `U_without={mw_cb_max['u_without']}`, `z={mw_cb_max['z']}`, `p={mw_cb_max['p_two_sided']:.6g}`")
+          md.append(f"- **Mann-Whitney U (`sim_tick_avg_us`):** `U_without={mw_tick_avg['u_without']}`, `z={mw_tick_avg['z']}`, `p={mw_tick_avg['p_two_sided']:.6g}`")
+          md.append("")
+          md.append("## Timing Summary (us)")
+          md.append("")
+          md.append("| Metric | Variant | Min | Median | P95 | Max |")
+          md.append("|---|---|---:|---:|---:|---:|")
+          for m in metrics:
+              for v in ("without_split", "with_split"):
+                  st = summary["stats"][v][m]
+                  md.append(f"| `{m}` | `{v}` | {st['min']} | {st['median']} | {st['p95']} | {st['max']} |")
+          md.append("")
+          if summary["misses"]:
+              md.append("## Budget Misses")
+              md.append("")
+              md.append("| Shard | Pair | Pos | Variant | Runner | `rc` | `ok` | `sim_tick_avg_us` | `sim_tick_max_us` | `cb_p99` | `cb_max` |")
+              md.append("|---:|---:|---:|---|---|---:|---|---:|---:|---:|---:|")
+              for r in summary["misses"]:
+                  md.append(f"| {r['shard']} | {r['pair']} | {r['order_pos']} | `{r['variant']}` | `{r['runner']}` | {r['rc']} | `{r['ok']}` | {r['sim_tick_avg_us']} | {r['sim_tick_max_us']} | {r['commit_barrier_p99_us']} | {r['commit_barrier_max_us']} |")
+              md.append("")
+          md.append("## All 120 Trials")
+          md.append("")
+          md.append("| Shard | Pair | Pos | Variant | Runner | `rc` | `ok` | `passed` | `sim_tick_avg_us` | `sim_tick_max_us` | `cb_p99` | `cb_max` |")
+          md.append("|---:|---:|---:|---|---|---:|---|---|---:|---:|---:|---:|")
+          for r in records:
+              md.append(f"| {r['shard']} | {r['pair']} | {r['order_pos']} | `{r['variant']}` | `{r['runner']}` | {r['rc']} | `{r['ok']}` | `{r['passed']}` | {r['sim_tick_avg_us']} | {r['sim_tick_max_us']} | {r['commit_barrier_p99_us']} | {r['commit_barrier_max_us']} |")
+
+          md_text = "\n".join(md) + "\n"
+          pathlib.Path("item4_summary.md").write_text(md_text, encoding="utf-8")
+          print(md_text[:8000])
+          summary_path = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]) if "GITHUB_STEP_SUMMARY" in os.environ else None
+          if summary_path:
+              with summary_path.open("a", encoding="utf-8") as sf:
+                  sf.write(md_text)
+          PY
+
+      - name: Upload 60 vs 60 summary artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item4-lock-split-60v60-summary
+          retention-days: 7
+          path: |
+            item4_summary.json
+            item4_summary.md
