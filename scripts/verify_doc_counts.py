@@ -542,8 +542,54 @@ def verify_banned_phrases(repo_root: Path) -> list[str]:
     return errors
 
 
+def verify_architecture_vendored_list(repo_root: Path) -> list[str]:
+    """Verify docs/ARCHITECTURE.md's Ring-1 vendored library list matches third_party.lock.toml exactly."""
+    lock_path = repo_root / "third_party" / "third_party.lock.toml"
+    arch_path = repo_root / "docs" / "ARCHITECTURE.md"
+    if not lock_path.is_file():
+        return ["third_party/third_party.lock.toml is missing"]
+    if not arch_path.is_file():
+        return ["docs/ARCHITECTURE.md is missing"]
+
+    data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    deps = data.get("dependency", [])
+    expected = {
+        (str(d.get("name", "")).lower(), str(d.get("upstream_version", "")).lstrip("v").lower())
+        for d in deps
+    }
+    text = arch_path.read_text(encoding="utf-8")
+    m = re.search(r"surgical Ring-1 libraries\s*\(([^)]+)\)", text)
+    if not m:
+        return ["docs/ARCHITECTURE.md missing 'surgical Ring-1 libraries (...)' clause"]
+
+    errors: list[str] = []
+    found: set[tuple[str, str]] = set()
+    tag_re = re.compile(r"^v\d+\.\d+\.\d+$")
+    dep_re = re.compile(r"^([A-Za-z0-9_.-]+)\s+v?(\d+(?:\.\d+)+)$")
+    for span in re.findall(r"`([^`]+)`", m.group(1)):
+        s = span.strip()
+        if tag_re.match(s):
+            continue
+        dm = dep_re.match(s)
+        if not dm:
+            errors.append(f"docs/ARCHITECTURE.md: unrecognized entry {s!r} in surgical Ring-1 libraries list")
+            continue
+        entry = (dm.group(1).lower(), dm.group(2).lower())
+        if entry in found:
+            errors.append(f"docs/ARCHITECTURE.md: duplicate entry {entry[0]} {entry[1]} in surgical Ring-1 libraries list")
+        found.add(entry)
+
+    missing = sorted(expected - found)
+    extra = sorted(found - expected)
+    for name, ver in missing:
+        errors.append(f"docs/ARCHITECTURE.md missing vendored Ring-1 dependency '{name} {ver}' from third_party.lock.toml")
+    for name, ver in extra:
+        errors.append(f"docs/ARCHITECTURE.md lists unexpected/mismatched vendored Ring-1 dependency '{name} {ver}'")
+    return errors
+
+
 def verify_lockfile_disclosures(repo_root: Path) -> list[str]:
-    """Verify every active Ring-1 [[dependency]] in third_party.lock.toml is disclosed in README/CONTRIBUTING/CHANGELOG (§1.4)."""
+    """Verify every active Ring-1 [[dependency]] in third_party.lock.toml is disclosed in README/CONTRIBUTING/CHANGELOG and ARCHITECTURE (§1.4)."""
     lock_path = repo_root / "third_party" / "third_party.lock.toml"
     if not lock_path.is_file():
         return ["third_party/third_party.lock.toml is missing"]
@@ -561,6 +607,7 @@ def verify_lockfile_disclosures(repo_root: Path) -> list[str]:
             ver = str(dep.get("upstream_version", ""))
             if name.lower() not in text_low or (ver and ver.lower() not in text_low):
                 errors.append(f"{doc_name} must disclose vendored Ring-1 dependency '{name}' version '{ver}' (§1.4)")
+    errors.extend(verify_architecture_vendored_list(repo_root))
     return errors
 
 
@@ -636,7 +683,59 @@ def run_self_test() -> int:
         errs = verify_no_laptop_figures(root)
         assert any("Iris Xe" in e for e in errs), errs
 
-    print("OK: verify_doc_counts.py --self-test passed (no-laptop-figures positive + 2 negative checks).")
+        # Architecture vendored-library list checks (exact match + 4 negative cases)
+        (root / "third_party").mkdir(parents=True)
+        (root / "third_party" / "third_party.lock.toml").write_text(
+            '[[dependency]]\nname = "zstd"\nupstream_version = "1.5.7"\n'
+            '[[dependency]]\nname = "meshoptimizer"\nupstream_version = "1.3"\n'
+            '[[dependency]]\nname = "manifold"\nupstream_version = "4.0.0"\n'
+            '[[dependency]]\nname = "joltphysics"\nupstream_version = "5.7.0"\n',
+            encoding="utf-8",
+        )
+        arch_path = root / "docs" / "ARCHITECTURE.md"
+        arch_path.write_text(
+            "while surgical Ring-1 libraries (`zstd 1.5.7` in `v3.0.0`, `meshoptimizer 1.3` in `v3.1.0`, "
+            "`manifold 4.0.0` and `joltphysics 5.7.0` in `v3.3.0`) are vendored.\n",
+            encoding="utf-8",
+        )
+        assert verify_architecture_vendored_list(root) == []
+
+        # Missing dependency must fail
+        arch_path.write_text(
+            "while surgical Ring-1 libraries (`zstd 1.5.7` in `v3.0.0`, `meshoptimizer 1.3` in `v3.1.0`, "
+            "`manifold 4.0.0` in `v3.3.0`) are vendored.\n",
+            encoding="utf-8",
+        )
+        errs = verify_architecture_vendored_list(root)
+        assert any("joltphysics 5.7.0" in e for e in errs), errs
+
+        # Extra dependency must fail
+        arch_path.write_text(
+            "while surgical Ring-1 libraries (`zstd 1.5.7` in `v3.0.0`, `meshoptimizer 1.3` in `v3.1.0`, "
+            "`manifold 4.0.0`, `joltphysics 5.7.0`, and `fakelib 9.9.9` in `v3.3.0`) are vendored.\n",
+            encoding="utf-8",
+        )
+        errs = verify_architecture_vendored_list(root)
+        assert any("fakelib 9.9.9" in e for e in errs), errs
+
+        # Wrong version must fail
+        arch_path.write_text(
+            "while surgical Ring-1 libraries (`zstd 1.5.7` in `v3.0.0`, `meshoptimizer 1.3` in `v3.1.0`, "
+            "`manifold 3.9.0` and `joltphysics 5.7.0` in `v3.3.0`) are vendored.\n",
+            encoding="utf-8",
+        )
+        errs = verify_architecture_vendored_list(root)
+        assert any("manifold 4.0.0" in e for e in errs) and any("manifold 3.9.0" in e for e in errs), errs
+
+        # Missing clause must fail
+        arch_path.write_text("# Architecture without Ring-1 list\n", encoding="utf-8")
+        errs = verify_architecture_vendored_list(root)
+        assert any("missing 'surgical Ring-1 libraries" in e for e in errs), errs
+
+    print(
+        "OK: verify_doc_counts.py --self-test passed "
+        "(no-laptop-figures positive + 2 negative checks; architecture-vendored-list positive + 4 negative checks)."
+    )
     return 0
 
 
