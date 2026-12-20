@@ -2215,6 +2215,7 @@ int main(int argc, char** argv) {
             try {
                 (void)islwe::platform::show_fatal_error_dialog("Procedural Dungeons — Fatal Error", e.what(), false);
             } catch (...) {
+                std::fputs("fatal: failed to display error dialog\n", stderr);
             }
         }
         return 1;
@@ -2225,6 +2226,7 @@ int main(int argc, char** argv) {
                 (void)islwe::platform::show_fatal_error_dialog("Procedural Dungeons — Fatal Error",
                                                                "Unknown fatal exception.", false);
             } catch (...) {
+                std::fputs("fatal: failed to display error dialog\n", stderr);
             }
         }
         return 1;
