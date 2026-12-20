@@ -364,7 +364,6 @@ std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float c
                                                            float dir_y, float dir_z) {
     const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx, cam_ly, cam_lz);
 
-    constexpr float kMeleeReachM = 3.50f;
     struct PromptCandidate {
         float score{0.0f};
         InteractiveKind kind{InteractiveKind::NpcExplorer};
@@ -383,7 +382,7 @@ std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float c
             const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
             const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            const float max_dist = (e.kind == InteractiveKind::HostilePredator) ? kMeleeReachM : 3.8f;
+            const float max_dist = 3.8f;
             if (dist > max_dist || dist < 1e-3f) continue;
             const float cos_a = (dx * dir_x + dy * dir_y + dz * dir_z) / dist;
             if (cos_a < 0.55f) continue;
