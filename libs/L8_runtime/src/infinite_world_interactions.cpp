@@ -1202,18 +1202,6 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // Unconditional melee intent on Idle -> Windup for !excavate_rock so walk-in/turn-on-target swings connect
-    // without double-hitting LivePhysicsProps handled in 1b above.
-    if (!excavate_rock && ctrl.hammer_combat_state.phase == physics::CombatPhase::Windup &&
-        !ctrl.pending_melee_strike) {
-        ctrl.pending_melee_strike = true;
-        ctrl.pending_strike_hit_delivered = false;
-        ctrl.pending_strike_had_target = false;
-        ctrl.pending_strike_dx = ux;
-        ctrl.pending_strike_dy = uy;
-        ctrl.pending_strike_dz = uz;
-    }
-
     if (first_hit_t < 0.0f) {
         out.echo_distance_m = 34.0f;
         out.report = "[ECHO] Deep abyssal void ahead (>34 m echo)";
