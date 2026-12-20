@@ -51,6 +51,7 @@ inline constexpr std::uint32_t kWld4Magic = 0x574C4434u;    // ASCII "WLD4" (v2.
 inline constexpr std::uint32_t kWld5Magic = 0x574C4435u;    // ASCII "WLD5" (v3.0.0+ 23-channel native)
 inline constexpr std::uint32_t kWld5ExtMagic = 0x58453557u; // ASCII "W5EX" (optional WLD5 tagged extension tail)
 inline constexpr std::uint16_t kW5ExtSurgeMomentum = 1u;
+inline constexpr std::uint16_t kW5ExtChamberChemIce = 2u;
 inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u; // ASCII "PLS1" (legacy read)
 inline constexpr std::uint32_t kPlayerStateV2Magic =
     0x32534C50u; // ASCII "PLS2" (v2.3.0 read: macro_shift + breadcrumb)
@@ -2394,22 +2395,46 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_u64_le(b, w.Omega.snapshot.env_epoch);
     append_u64_le(b, w.next_flux_tx_ordinal);
 
-    // Optional tagged WLD5 extension block ("W5EX"): backward-compatible with pre-5B WLD5 saves
-    if (!w.Hcal.surge_grids.empty()) {
+    // Optional tagged WLD5 extension block ("W5EX"): backward-compatible with pre-5B/5C WLD5 saves
+    const bool has_surge_ext = !w.Hcal.surge_grids.empty();
+    bool has_chem_ice_ext = false;
+    for (const auto& ch : w.Hcal.chambers) {
+        if (ch.dissolved_mass_mg != 0LL || ch.ice_mass_mg != 0LL || ch.freeze_thaw_cycles != 0 ||
+            ch.freeze_thaw_was_frozen) {
+            has_chem_ice_ext = true;
+            break;
+        }
+    }
+    const std::uint32_t ext_count = (has_surge_ext ? 1u : 0u) + (has_chem_ice_ext ? 1u : 0u);
+    if (ext_count > 0u) {
         append_u32_le(b, kWld5ExtMagic);
-        append_u32_le(b, 1u); // section_count
-        const std::uint32_t sec_bytes =
-            static_cast<std::uint32_t>(8u + w.Hcal.surge_grids.size() * (24u + 1024u * 16u));
-        append_u16_le(b, kW5ExtSurgeMomentum);
-        append_u32_le(b, sec_bytes);
-        append_u64_le(b, w.Hcal.surge_grids.size());
-        for (const auto& [cc, sg] : w.Hcal.surge_grids) {
-            append_i64_le(b, cc.x);
-            append_i64_le(b, cc.y);
-            append_i64_le(b, cc.z);
-            for (std::size_t i = 0u; i < 32u * 32u; ++i) {
-                append_i64_le(b, sg.hu_mm2_s[i]);
-                append_i64_le(b, sg.hv_mm2_s[i]);
+        append_u32_le(b, ext_count); // section_count
+        if (has_surge_ext) {
+            const std::uint32_t sec_bytes =
+                static_cast<std::uint32_t>(8u + w.Hcal.surge_grids.size() * (24u + 1024u * 16u));
+            append_u16_le(b, kW5ExtSurgeMomentum);
+            append_u32_le(b, sec_bytes);
+            append_u64_le(b, w.Hcal.surge_grids.size());
+            for (const auto& [cc, sg] : w.Hcal.surge_grids) {
+                append_i64_le(b, cc.x);
+                append_i64_le(b, cc.y);
+                append_i64_le(b, cc.z);
+                for (std::size_t i = 0u; i < 32u * 32u; ++i) {
+                    append_i64_le(b, sg.hu_mm2_s[i]);
+                    append_i64_le(b, sg.hv_mm2_s[i]);
+                }
+            }
+        }
+        if (has_chem_ice_ext) {
+            const std::uint32_t sec_bytes = static_cast<std::uint32_t>(8u + w.Hcal.chambers.size() * 21u);
+            append_u16_le(b, kW5ExtChamberChemIce);
+            append_u32_le(b, sec_bytes);
+            append_u64_le(b, w.Hcal.chambers.size());
+            for (const auto& ch : w.Hcal.chambers) {
+                append_i64_le(b, ch.dissolved_mass_mg);
+                append_i64_le(b, ch.ice_mass_mg);
+                append_i32_le(b, ch.freeze_thaw_cycles);
+                b.push_back(ch.freeze_thaw_was_frozen ? 1u : 0u);
             }
         }
     }
@@ -3150,6 +3175,8 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                     ext_sections > 64u) {
                     return fail("invalid W5EX extension header in WLD5");
                 }
+                bool seen_surge = false;
+                bool seen_chem_ice = false;
                 for (std::uint32_t si = 0u; si < ext_sections; ++si) {
                     std::uint16_t tag = 0u;
                     std::uint32_t byte_len = 0u;
@@ -3158,6 +3185,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                     }
                     const std::size_t sec_end = rd.pos + byte_len;
                     if (tag == kW5ExtSurgeMomentum) {
+                        if (seen_surge) {
+                            return fail("duplicate W5EX surge momentum section in WLD5");
+                        }
+                        seen_surge = true;
                         std::uint64_t gn = 0u;
                         if (!rd.read_u64(gn) || gn > 4096ull || gn != w.Hcal.surge_grids.size()) {
                             return fail("corrupt W5EX surge momentum count in WLD5");
@@ -3179,6 +3210,36 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                         }
                         if (rd.pos != sec_end) {
                             return fail("W5EX surge momentum section length mismatch in WLD5");
+                        }
+                    } else if (tag == kW5ExtChamberChemIce) {
+                        if (seen_chem_ice) {
+                            return fail("duplicate W5EX chamber chem/ice section in WLD5");
+                        }
+                        seen_chem_ice = true;
+                        std::uint64_t cn = 0u;
+                        if (!rd.read_u64(cn) || cn > 65536ull || cn != w.Hcal.chambers.size()) {
+                            return fail("corrupt W5EX chamber chem/ice count in WLD5");
+                        }
+                        for (std::uint64_t ci = 0u; ci < cn; ++ci) {
+                            std::int64_t dissolved_mg = 0LL;
+                            std::int64_t ice_mg = 0LL;
+                            std::int32_t cycles = 0;
+                            std::uint8_t was_frozen = 0u;
+                            if (!rd.read_i64(dissolved_mg) || !rd.read_i64(ice_mg) || !rd.read_i32(cycles) ||
+                                !rd.read_u8(was_frozen)) {
+                                return fail("truncated W5EX chamber chem/ice payload in WLD5");
+                            }
+                            if (dissolved_mg < 0LL || ice_mg < 0LL || cycles < 0 || was_frozen > 1u) {
+                                return fail("invalid W5EX chamber chem/ice field in WLD5");
+                            }
+                            auto& ch = w.Hcal.chambers[static_cast<std::size_t>(ci)];
+                            ch.dissolved_mass_mg = dissolved_mg;
+                            ch.ice_mass_mg = ice_mg;
+                            ch.freeze_thaw_cycles = cycles;
+                            ch.freeze_thaw_was_frozen = (was_frozen != 0u);
+                        }
+                        if (rd.pos != sec_end) {
+                            return fail("W5EX chamber chem/ice section length mismatch in WLD5");
                         }
                     } else {
                         return std::unexpected(

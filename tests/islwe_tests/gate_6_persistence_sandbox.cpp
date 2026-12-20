@@ -2440,6 +2440,11 @@ void gate_6_persistence_crash_recovery_sandbox() {
             sg.hu_mm2_s[5u * 32u + 7u] = 1'234'567LL;
             sg.hv_mm2_s[5u * 32u + 7u] = -765'432LL;
             hw.Hcal.surge_grids[sg.chunk] = sg;
+            // Also populate Phase 5C chem/ice fields so W5EX tag 1 and tag 2 co-exist in the same checkpoint
+            hw.Hcal.chambers[0].dissolved_mass_mg = 12'345LL;
+            hw.Hcal.chambers[0].ice_mass_mg = 9'876'000LL;
+            hw.Hcal.chambers[0].freeze_thaw_cycles = 4;
+            hw.Hcal.chambers[0].freeze_thaw_was_frozen = true;
 
             const auto hw_path = tmp_dir / "phase5b_w5ex.v3.islwe";
             {
@@ -2461,6 +2466,11 @@ void gate_6_persistence_crash_recovery_sandbox() {
                         CHECK(sit != loaded->Hcal.surge_grids.end() &&
                               sit->second.hu_mm2_s[5u * 32u + 7u] == 1'234'567LL &&
                               sit->second.hv_mm2_s[5u * 32u + 7u] == -765'432LL);
+                        CHECK(loaded->Hcal.chambers.size() == 2u &&
+                              loaded->Hcal.chambers[0].dissolved_mass_mg == 12'345LL &&
+                              loaded->Hcal.chambers[0].ice_mass_mg == 9'876'000LL &&
+                              loaded->Hcal.chambers[0].freeze_thaw_cycles == 4 &&
+                              loaded->Hcal.chambers[0].freeze_thaw_was_frozen);
                         CHECK(loaded->compute_authoritative_hash() == hw.compute_authoritative_hash());
                     }
 
@@ -2505,6 +2515,47 @@ void gate_6_persistence_crash_recovery_sandbox() {
                                 if (topen) {
                                     const auto tload = topen->load_world_snapshot();
                                     CHECK(!tload.has_value() && tload.error().kind == FailureKind::SchemaMismatch);
+                                }
+                            }
+
+                            // Corrupt W5EX tag 2 (chamber chem/ice): negative ice_mass_mg & was_frozen=2 ->
+                            // SchemaMismatch
+                            const std::size_t ext_base = static_cast<std::size_t>(wit - ck->begin());
+                            const std::uint32_t sec1_len = decode_u32_le(ck->data() + ext_base + 10u);
+                            const std::size_t sec2_base = ext_base + 8u + 6u + sec1_len;
+                            if (sec2_base + 6u + 8u + 21u <= ck->size()) {
+                                const std::size_t ice_off = sec2_base + 6u + 8u + 8u;
+                                const std::size_t wf_off = sec2_base + 6u + 8u + 20u;
+                                auto bad_ice = *ck;
+                                bad_ice[ice_off + 7u] = 0xFFu; // negative ice_mass_mg
+                                persistence::SegmentWriteSpec iseg = bseg;
+                                iseg.raw_payload = std::move(bad_ice);
+                                const auto ipath = tmp_dir / "phase5c_bad_w5ex_ice.v3.islwe";
+                                auto isc = persistence::SaveContainer::create_new(ipath, hw.Omega.world_id, h_seed);
+                                CHECK(isc.has_value());
+                                if (isc && isc->commit_transaction({iseg}).has_value()) {
+                                    auto iopen = persistence::SaveContainer::open_existing(ipath);
+                                    CHECK(iopen.has_value());
+                                    if (iopen) {
+                                        const auto iload = iopen->load_world_snapshot();
+                                        CHECK(!iload.has_value() && iload.error().kind == FailureKind::SchemaMismatch);
+                                    }
+                                }
+
+                                auto bad_wf = *ck;
+                                bad_wf[wf_off] = 2u; // invalid bool byte (> 1)
+                                persistence::SegmentWriteSpec wseg = bseg;
+                                wseg.raw_payload = std::move(bad_wf);
+                                const auto wpath = tmp_dir / "phase5c_bad_w5ex_wf.v3.islwe";
+                                auto wsc = persistence::SaveContainer::create_new(wpath, hw.Omega.world_id, h_seed);
+                                CHECK(wsc.has_value());
+                                if (wsc && wsc->commit_transaction({wseg}).has_value()) {
+                                    auto wopen = persistence::SaveContainer::open_existing(wpath);
+                                    CHECK(wopen.has_value());
+                                    if (wopen) {
+                                        const auto wload = wopen->load_world_snapshot();
+                                        CHECK(!wload.has_value() && wload.error().kind == FailureKind::SchemaMismatch);
+                                    }
                                 }
                             }
                         }

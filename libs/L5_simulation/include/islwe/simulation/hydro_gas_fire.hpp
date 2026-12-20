@@ -26,8 +26,19 @@ struct FireStepReport {
     std::uint32_t firedamp_deflagrations{0};
 };
 
+// FluxReceipt subtype identifiers for §8.2 AMD & glacial freeze-thaw phase coupling
+inline constexpr std::uint32_t kMassSubtypeDissolvedAmd = 1u;
+inline constexpr std::uint32_t kMassSubtypeGlacialIce = 2u;
+inline constexpr std::uint32_t kEnergySubtypeAmdExotherm = 1u;
+inline constexpr std::uint32_t kEnergySubtypeLatentFusion = 2u;
+
 // Total conserved liquid water across all HydroGraph chambers + active FlashFloodGrids (exact mL)
 [[nodiscard]] std::int64_t total_hydro_water_mL(const world::World& w) noexcept;
+// Total conserved dissolved/suspended AMD contaminant mass across all HydroGraph chambers (exact mg)
+[[nodiscard]] std::int64_t total_hydro_dissolved_mass_mg(const world::World& w) noexcept;
+// Total conserved water + glacial/cave ice mass across all HydroGraph chambers + FlashFloodGrids (exact mg; 1 mL =
+// 1,000 mg)
+[[nodiscard]] std::int64_t total_hydro_water_and_ice_mass_mg(const world::World& w) noexcept;
 [[nodiscard]] StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexcept;
 [[nodiscard]] StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept;
 
@@ -102,8 +113,13 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
 [[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m,
                                                         std::uint8_t gas_zone, float local_z_m) noexcept;
 
-// Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
+// Exothermic pyrite Acid Mine Drainage: O2 consumption, pH -> 563, dissolved mg, yellowboy, 6x corrosion (§8.2)
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
+
+// Ice-cave freeze-thaw phase coupling: 334 kJ/kg (334,000 mJ/mL) across 273,150 mK + cyclic GSI damage (§8.2)
+void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                                     std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
 // (§9.1)

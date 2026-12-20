@@ -7958,6 +7958,270 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                           std::to_string(dry_pos.x) + " wet_x=" + std::to_string(wet_pos1.x));
         }
     }
+
+    // 4.35 Phase 5C (§8.2): Stoichiometric AMD (pH -> 563, O2, mg advection) & 334 kJ/kg Freeze-Thaw Phase Coupling
+    {
+        const Seed128 s5c = seed128_from_u64(0x5C820001ull, 503ull);
+        const auto r5c = *config::resolve_rule_stack("determinism_reference", s5c);
+
+        // (a) Stoichiometric pyrite AMD reaches pH_q8 == 563, consumes O2, emits MassMg+EnergyMilliJ FluxReceipts,
+        //     halts on O2 exhaustion, and keeps exact 20x6,000 == 1x120,000 step-size invariance.
+        {
+            world::World wa = world::World::create(s5c, r5c);
+            world::HydroChamberNode ch{};
+            ch.id = StableId{0xA4D00001ull, 1u};
+            ch.chunk = ChunkCoord3D{0, 0, 0};
+            ch.capacity_mL = 1'000'000LL;
+            ch.water_mL = 500'000LL;
+            ch.pH_q8 = 1894;
+            ch.temperature_mK = 286'000;
+            ch.exposes_sulfide = true;
+            ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] = 500'000LL;
+            wa.Hcal.chambers.push_back(ch);
+
+            for (int i = 0; i < 40; ++i) {
+                simulation::step_acid_mine_drainage(wa, 120'000);
+            }
+            CHECK_MSG(wa.Hcal.chambers[0].pH_q8 == 563, "§8.2 pyrite AMD must floor pH_q8 at 563 (pH 2.20), got " +
+                                                            std::to_string(wa.Hcal.chambers[0].pH_q8));
+            CHECK_MSG(wa.Hcal.chambers[0].dissolved_mass_mg == 40LL * 20LL * 12LL &&
+                          wa.Hcal.chambers[0].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] ==
+                              500'000LL - 40LL * 20LL * 15LL &&
+                          wa.Hcal.chambers[0].temperature_mK == 286'000 + 800,
+                      "§8.2 pyrite AMD stoichiometry mismatch for dissolved_mass_mg / O2 / temperature_mK");
+            bool saw_amd_mass_rc = false;
+            bool saw_amd_energy_rc = false;
+            for (const auto& rc : wa.flux_gate.committed_receipts()) {
+                if (rc.quantity == tx::ConservedQuantity::MassMg &&
+                    rc.subtype_id == simulation::kMassSubtypeDissolvedAmd && rc.amount > 0LL) {
+                    saw_amd_mass_rc = true;
+                }
+                if (rc.quantity == tx::ConservedQuantity::EnergyMilliJ &&
+                    rc.subtype_id == simulation::kEnergySubtypeAmdExotherm && rc.amount > 0LL) {
+                    saw_amd_energy_rc = true;
+                }
+            }
+            CHECK_MSG(saw_amd_mass_rc && saw_amd_energy_rc,
+                      "§8.2 AMD must emit MassMg(1) and EnergyMilliJ(1) FluxReceipts");
+
+            // O2-starved chamber executes exactly 2 units (30 umol O2) then halts cleanly
+            world::World w_starved = world::World::create(s5c, r5c);
+            world::HydroChamberNode chs = ch;
+            chs.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] = 30LL;
+            w_starved.Hcal.chambers.push_back(chs);
+            simulation::step_acid_mine_drainage(w_starved, 120'000);
+            const std::int32_t ph_after_1 = w_starved.Hcal.chambers[0].pH_q8;
+            const std::int64_t mg_after_1 = w_starved.Hcal.chambers[0].dissolved_mass_mg;
+            simulation::step_acid_mine_drainage(w_starved, 120'000);
+            CHECK_MSG(w_starved.Hcal.chambers[0].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] == 0LL &&
+                          ph_after_1 == 1890 && mg_after_1 == 24LL && w_starved.Hcal.chambers[0].pH_q8 == ph_after_1 &&
+                          w_starved.Hcal.chambers[0].dissolved_mass_mg == mg_after_1,
+                      "§8.2 AMD must stop strictly when Zone-0 O2 is exhausted");
+
+            // Exact 20x6,000 == 1x120,000 step-size invariance for pH, temp, O2, dissolved mg, and ochre
+            world::World ws = world::World::create(s5c, r5c);
+            world::World wl = world::World::create(s5c, r5c);
+            ws.Hcal.chambers.push_back(ch);
+            wl.Hcal.chambers.push_back(ch);
+            for (int k = 0; k < 20; ++k)
+                simulation::step_acid_mine_drainage(ws, 6'000);
+            simulation::step_acid_mine_drainage(wl, 120'000);
+            const ChunkCoord3D c0{0, 0, 0};
+            CHECK_MSG(ws.Hcal.chambers[0].pH_q8 == wl.Hcal.chambers[0].pH_q8 &&
+                          ws.Hcal.chambers[0].temperature_mK == wl.Hcal.chambers[0].temperature_mK &&
+                          ws.Hcal.chambers[0].dissolved_mass_mg == wl.Hcal.chambers[0].dissolved_mass_mg &&
+                          ws.Hcal.chambers[0].gas_umol[0][1] == wl.Hcal.chambers[0].gas_umol[0][1] &&
+                          ws.M.chunks[c0].yellowboy_ochre_u16 == wl.M.chunks[c0].yellowboy_ochre_u16,
+                      "§8.2 AMD failed exact 20x6,000 vs 1x120,000 step-size invariance");
+        }
+
+        // (b) Proportional dissolved mg advection across unequal conduits (0 mg drift + MassMg FluxReceipts + pH drop)
+        {
+            world::World wadv = world::World::create(s5c, r5c);
+            world::HydroChamberNode d{};
+            d.id = StableId{0xAD700001ull, 1u};
+            d.chunk = ChunkCoord3D{0, 0, 0};
+            d.floor_y_mm = 10'000LL;
+            d.ceil_y_mm = 20'000LL;
+            d.capacity_mL = 1'000'000LL;
+            d.water_mL = 200'000LL;
+            d.dissolved_mass_mg = 100'000LL;
+            d.pH_q8 = 563;
+            world::HydroChamberNode r1{};
+            r1.id = StableId{0xAD700002ull, 1u};
+            r1.chunk = ChunkCoord3D{1, 0, 0};
+            r1.floor_y_mm = 0LL;
+            r1.ceil_y_mm = 10'000LL;
+            r1.capacity_mL = 1'000'000LL;
+            r1.water_mL = 10'000LL;
+            r1.pH_q8 = 1894;
+            world::HydroChamberNode r2 = r1;
+            r2.id = StableId{0xAD700003ull, 1u};
+            r2.chunk = ChunkCoord3D{2, 0, 0};
+            wadv.Hcal.chambers = {d, r1, r2};
+            wadv.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0u, 1u, world::HydraulicEdgeModelId::DarcySeepage, 0LL, 200LL, 65535u, 0LL});
+            wadv.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0u, 2u, world::HydraulicEdgeModelId::DarcySeepage, 0LL, 600LL, 65535u, 0LL});
+
+            const std::int64_t mg_before = simulation::total_hydro_dissolved_mass_mg(wadv);
+            simulation::step_hydrology(wadv, 120'000);
+            const std::int64_t f1 = wadv.Hcal.conduits[0].last_water_flux_mL;
+            const std::int64_t f2 = wadv.Hcal.conduits[1].last_water_flux_mL;
+            const std::int64_t exp_mg1 = (100'000LL * f1) / 200'000LL;
+            const std::int64_t exp_mg2 = (100'000LL * f2) / 200'000LL;
+            std::int64_t adv_rc_sum = 0LL;
+            for (const auto& rc : wadv.flux_gate.committed_receipts()) {
+                if (rc.quantity == tx::ConservedQuantity::MassMg &&
+                    rc.subtype_id == simulation::kMassSubtypeDissolvedAmd) {
+                    adv_rc_sum += rc.amount;
+                }
+            }
+            CHECK_MSG(
+                f1 > 0LL && f2 > f1 && wadv.Hcal.chambers[1].dissolved_mass_mg == exp_mg1 &&
+                    wadv.Hcal.chambers[2].dissolved_mass_mg == exp_mg2 &&
+                    simulation::total_hydro_dissolved_mass_mg(wadv) == mg_before && adv_rc_sum == exp_mg1 + exp_mg2 &&
+                    wadv.Hcal.chambers[2].pH_q8 < wadv.Hcal.chambers[1].pH_q8 && wadv.Hcal.chambers[1].pH_q8 < 1894,
+                "§8.2 proportional dissolved mg advection/pH mixing failed exact conservation or flux split");
+        }
+
+        // (c) 334 kJ/kg (334,000 mJ/mL) freeze-thaw phase coupling + make_hydro_chamber + Stage-8 step_world_tick
+        {
+            generation::geology::GeologySample cryo_geo{};
+            cryo_geo.province.lithology = generation::geology::LithologyClass::CryoGlacialShelf;
+            cryo_geo.regime = generation::geology::DepthRegime::EpikarstVadose;
+            cryo_geo.temperature_mK = 268'150;
+            const auto cryo_ch = generation::hydrology::make_hydro_chamber(
+                derive_world_key(s5c), ChunkCoord3D{0, 0, 0}, 0LL, 10'000LL, 5'000LL, 32'768LL, false, cryo_geo);
+            const std::int64_t cryo_total_mg = cryo_ch.water_mL * 1'000LL + cryo_ch.ice_mass_mg;
+            CHECK_MSG(cryo_ch.ice_mass_mg > 0LL && cryo_ch.freeze_thaw_was_frozen &&
+                          cryo_total_mg == (cryo_ch.water_mL + cryo_ch.ice_mass_mg / 1'000LL) * 1'000LL,
+                      "§8.2 make_hydro_chamber must initialize conserved ice_mass_mg for CryoGlacialShelf IceCave");
+
+            // Freeze test (exact 1 mL <-> 1,000 mg and 334,000 mJ/mL latent heat)
+            world::World wfr = world::World::create(s5c, r5c);
+            world::HydroChamberNode chf{};
+            chf.id = StableId{0x1CE00001ull, 1u};
+            chf.chunk = ChunkCoord3D{0, 0, 0};
+            chf.capacity_mL = 1'000'000LL;
+            chf.water_mL = 100'000LL;
+            chf.ice_mass_mg = 0LL;
+            chf.temperature_mK = 265'150; // -8.0 C
+            wfr.Hcal.chambers.push_back(chf);
+            const std::int64_t mass_f0 = simulation::total_hydro_water_and_ice_mass_mg(wfr);
+            simulation::step_freeze_thaw_phase_coupling(wfr, 120'000);
+            const std::int64_t dm_fr = 100'000LL - wfr.Hcal.chambers[0].water_mL;
+            std::int64_t rc_w_fr = 0LL, rc_i_fr = 0LL, rc_q_fr = 0LL;
+            for (const auto& rc : wfr.flux_gate.committed_receipts()) {
+                if (rc.quantity == tx::ConservedQuantity::WaterMilliliters) rc_w_fr += rc.amount;
+                if (rc.quantity == tx::ConservedQuantity::MassMg && rc.subtype_id == simulation::kMassSubtypeGlacialIce)
+                    rc_i_fr += rc.amount;
+                if (rc.quantity == tx::ConservedQuantity::EnergyMilliJ &&
+                    rc.subtype_id == simulation::kEnergySubtypeLatentFusion)
+                    rc_q_fr += rc.amount;
+            }
+            CHECK_MSG(dm_fr > 0LL && wfr.Hcal.chambers[0].ice_mass_mg == dm_fr * 1'000LL &&
+                          simulation::total_hydro_water_and_ice_mass_mg(wfr) == mass_f0 &&
+                          wfr.Hcal.chambers[0].temperature_mK > 265'150 &&
+                          wfr.Hcal.chambers[0].temperature_mK <= 273'150 && rc_w_fr == dm_fr &&
+                          rc_i_fr == dm_fr * 1'000LL && rc_q_fr == dm_fr * 334'000LL,
+                      "§8.2 freezing violated exact 1 mL <-> 1,000 mg or 334,000 mJ/mL latent heat conservation");
+
+            // Thaw test (exact reverse 1,000 mg -> 1 mL and cooling toward 273,150 mK)
+            world::World wth = world::World::create(s5c, r5c);
+            world::HydroChamberNode cht{};
+            cht.id = StableId{0x1CE00002ull, 1u};
+            cht.chunk = ChunkCoord3D{0, 0, 0};
+            cht.capacity_mL = 1'000'000LL;
+            cht.water_mL = 0LL;
+            cht.ice_mass_mg = 50'000'000LL;
+            cht.temperature_mK = 281'150; // +8.0 C
+            cht.freeze_thaw_was_frozen = true;
+            wth.Hcal.chambers.push_back(cht);
+            const std::int64_t mass_t0 = simulation::total_hydro_water_and_ice_mass_mg(wth);
+            simulation::step_freeze_thaw_phase_coupling(wth, 120'000);
+            const std::int64_t dm_th = wth.Hcal.chambers[0].water_mL;
+            std::int64_t rc_w_th = 0LL, rc_i_th = 0LL, rc_q_th = 0LL;
+            for (const auto& rc : wth.flux_gate.committed_receipts()) {
+                if (rc.quantity == tx::ConservedQuantity::WaterMilliliters) rc_w_th += rc.amount;
+                if (rc.quantity == tx::ConservedQuantity::MassMg && rc.subtype_id == simulation::kMassSubtypeGlacialIce)
+                    rc_i_th += rc.amount;
+                if (rc.quantity == tx::ConservedQuantity::EnergyMilliJ &&
+                    rc.subtype_id == simulation::kEnergySubtypeLatentFusion)
+                    rc_q_th += rc.amount;
+            }
+            CHECK_MSG(dm_th > 0LL && wth.Hcal.chambers[0].ice_mass_mg == 50'000'000LL - dm_th * 1'000LL &&
+                          simulation::total_hydro_water_and_ice_mass_mg(wth) == mass_t0 &&
+                          wth.Hcal.chambers[0].temperature_mK < 281'150 &&
+                          wth.Hcal.chambers[0].temperature_mK >= 273'150 && rc_w_th == dm_th &&
+                          rc_i_th == dm_th * 1'000LL && rc_q_th == dm_th * 334'000LL,
+                      "§8.2 thawing violated exact 1,000 mg -> 1 mL or 334,000 mJ/mL latent heat conservation");
+
+            // End-to-end Stage-6 + Stage-8 step_world_tick integration with sub-freezing chamber
+            world::World wtick = world::World::create(s5c, r5c);
+            simulation::run_world_genesis(wtick, 40u);
+            wtick.Hcal.chambers[0].temperature_mK = 265'150;
+            wtick.Hcal.chambers[0].water_mL = std::max<std::int64_t>(wtick.Hcal.chambers[0].water_mL, 200'000LL);
+            CHECK(wtick.flux_gate
+                      .set_balance(simulation::hydro_chamber_flux_owner(wtick, 0u),
+                                   tx::ConservedQuantity::WaterMilliliters, 0u, wtick.Hcal.chambers[0].water_mL)
+                      .has_value());
+            const std::int64_t tick_mass0 = simulation::total_hydro_water_and_ice_mass_mg(wtick);
+            simulation::step_world_tick(wtick, 6'000);
+            CHECK_MSG(wtick.Hcal.chambers[0].ice_mass_mg > 0LL &&
+                          simulation::total_hydro_water_and_ice_mass_mg(wtick) == tick_mass0,
+                      "§8.2 step_world_tick must conserve water+ice mass across Stage 6 & Stage 8");
+        }
+
+        // (d) Cyclic freeze-thaw degrades Rho joint GSI (-2 per cycle), lowering SF_q16 and clamping at GSI >= 15
+        {
+            world::World wcyc = world::World::create(s5c, r5c);
+            world::HydroChamberNode chc{};
+            chc.id = StableId{0x1CE00003ull, 1u};
+            chc.chunk = ChunkCoord3D{3, 0, 0};
+            chc.capacity_mL = 1'000'000LL;
+            chc.water_mL = 100'000LL;
+            chc.temperature_mK = 265'150;
+            wcyc.Hcal.chambers.push_back(chc);
+            world::StructuralSpan sp{};
+            sp.id = StableId{0x5A1C0001ull, 1u};
+            sp.chunk = ChunkCoord3D{3, 0, 0};
+            sp.span_mm = 8'000;
+            sp.arch_thickness_mm = 1'200;
+            sp.gsi = 60;
+            sp.sigma_ci_mpa = 80;
+            sp.density_kg_m3 = 2'600;
+            sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            const std::int64_t sf0 = sp.safety_factor_q16;
+            wcyc.Rho.spans.push_back(sp);
+
+            for (int cyc = 0; cyc < 3; ++cyc) {
+                wcyc.Hcal.chambers[0].temperature_mK = 265'150;
+                simulation::step_freeze_thaw_phase_coupling(wcyc, 120'000);
+                wcyc.Hcal.chambers[0].temperature_mK = 283'150;
+                simulation::step_freeze_thaw_phase_coupling(wcyc, 120'000);
+            }
+            CHECK_MSG(wcyc.Hcal.chambers[0].freeze_thaw_cycles == 3 && wcyc.Rho.spans[0].gsi == 54 &&
+                          wcyc.Rho.spans[0].safety_factor_q16 < sf0,
+                      "§8.2 3 freeze-thaw cycles must drop GSI 60->54 and reduce Hoek-Brown SF_q16");
+
+            wcyc.Rho.spans[0].gsi = 16;
+            wcyc.Hcal.chambers[0].water_mL = 100'000LL;
+            wcyc.Hcal.chambers[0].ice_mass_mg = 0LL;
+            CHECK(wcyc.flux_gate
+                      .set_balance(wcyc.Hcal.chambers[0].id, tx::ConservedQuantity::WaterMilliliters, 0u, 100'000LL)
+                      .has_value());
+            CHECK(wcyc.flux_gate
+                      .set_balance(wcyc.Hcal.chambers[0].id, tx::ConservedQuantity::MassMg,
+                                   simulation::kMassSubtypeGlacialIce, 0LL)
+                      .has_value());
+            wcyc.Hcal.chambers[0].temperature_mK = 265'150;
+            simulation::step_freeze_thaw_phase_coupling(wcyc, 120'000);
+            wcyc.Hcal.chambers[0].temperature_mK = 283'150;
+            simulation::step_freeze_thaw_phase_coupling(wcyc, 120'000);
+            CHECK_MSG(wcyc.Rho.spans[0].gsi == 15, "§8.2 cyclic freeze-thaw must clamp GSI >= 15");
+        }
+    }
 }
 
 } // namespace islwe::tests
