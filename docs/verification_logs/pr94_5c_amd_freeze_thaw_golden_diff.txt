@@ -1,0 +1,30 @@
+# Phase 5C (PR #94) — §8.2 AMD Mass Advection & 334 kJ/kg Freeze-Thaw Golden Hash Diff
+
+Commit 1: b706706 (feat/3.3.0-5c-amd-freeze-thaw)
+Baseline: b79df8c (main, PR #93 / CI-93m)
+
+Expected shifts (15/70 keys): genesis_hash, simulate_200_hash, and simulate_heavy_80_hash across all 5 canonical seeds.
+Reason:
+  - HydroChamberNode added authoritative dissolved_mass_mg, ice_mass_mg, freeze_thaw_cycles, and freeze_thaw_was_frozen fields hashed into World::compute_authoritative_hash().
+  - step_acid_mine_drainage() now consumes Zone-0 O2 (15 umol/unit), floors pH_q8 at 563, and generates conserved dissolved_mass_mg with MassMg(1)/EnergyMilliJ(1) FluxReceipts.
+  - step_hydrology() now proportionally advects dissolved_mass_mg and volume-weights pH_q8 mixing.
+  - islwe_headless simulate-heavy seeds chamber 17 as a sub-freezing IceCave chamber exercising step_freeze_thaw_phase_coupling() (334,000 mJ/mL, exact 1 mL <-> 1,000 mg).
+Unchanged: 55/70 keys (ALL geometry, SDF, audio, identity_hash, and gameplay_hash keys unchanged).
+
+seed | key | before (b79df8c) | after (b706706)
+---|---|---|---
+42 | genesis_hash | 9241a41db226778a94ca9e7f02c8789fc3d24830ff34bd7a91ed9d2a166b944a | 08eefd87f43f34964d5404e04b37c45333680ecb0b89a7c3fd1d1cf03d633448
+42 | simulate_200_hash | 7c57157771c80ba7e33bbff069dc967b7ee397871e96e5d483fa5987ae9c4b53 | bcfcfd4afb564ae4a7d9a97581a64ca76722ebfef3ab5b8af5cb60fab9476547
+42 | simulate_heavy_80_hash | 3c0b0250f261d1a4d6935f7b0822540890da82b4301ce99abc9b6f38684a19b9 | 385aba10a8f34a8bb94f45be8f4f3df418a46410e26dbfa4b7e81433af971cef
+108 | genesis_hash | 43a0298fde4ac3aad5de0649c1d21111fe89c91eb344bce81d23b0602983cfd5 | f24fc619bed7db9c5169cdbb210f30ced88c54a7adff4d7699fdb1fb4b9143eb
+108 | simulate_200_hash | a24531e5c59664764674b9e942676731044a2258d46fa42ad0f943e28f377912 | 691af5f9b18e75f9036bee2bb0fdf53cc3c40f92724eb4e306f8cf9384a8f2be
+108 | simulate_heavy_80_hash | 14e373f93a1de47eceefb7b50fff41953e64f955425cdcc16106b156568690a7 | 125151ccefb510bf8d2d0324fa580996ecfeaf005c2f4a20b58fcb252583f298
+777 | genesis_hash | 329f2e2a8ee3118b9282c99c21777c18cd84851286d5fdcff70ad8e3e8bdeb37 | 719e51b7b310856981a9eab16b46cc1f8c4b85144a0d4df9d45dea03fbd596fe
+777 | simulate_200_hash | 96d3b55c993262c339138284d17062adfde5db4c6fa70e802a1decb245480b29 | d2218ff9154c32ac1f3d282832178a7fd023227efeac5f58d24cd6da8f2a58bb
+777 | simulate_heavy_80_hash | b073cd5e9e17a70c52fba7735b1c1bb96df0beb170dce902d77a231fd95f37e7 | 3a116da4a71e5279f05325a45b6655262170effecafa041c89e1b87b72f508ba
+2026 | genesis_hash | 32da332a55245d842e6ce7509153d7ca98ad0ee675c8bc9bb6c64b4868fde89e | 3a57ce55eaef4d41f7df67c646266555be1b641519f8adc4b1503a42646d0290
+2026 | simulate_200_hash | 4a5fca2e92e5ee5d27e9d9348fa94ab16be0637aa78517717ce5113731ed41a1 | 84d0daa7756efbf1b7166a7b7832146571363e4fb98d8c3416fc04e78b5dc19a
+2026 | simulate_heavy_80_hash | 83f17008df380c08c7536791dd7a9c869f1b6ce6664959f7a6682a7e4d84fc41 | e03cfe3fdc7a24a6b8ffbcf8f286cb7b4fb1cebe395be3ff91b8b9e9af2884ce
+99999 | genesis_hash | 05bd0696763e9371c5f69b115157f8c2e113983e4f32c70d7e35b005d481ac7b | 1f6947c2d241a37d39a09a2b71747d647ac5ad2201b83c874ca7055afa3774c2
+99999 | simulate_200_hash | 3e9bd2f94e3420c2d693821d8a60c1b3b5b35936d025e9858fbacbd4e050d05a | 3ca9566271443fd2a174a918b3ff65b9dffc647b157ff990bf8a6ba5579b5429
+99999 | simulate_heavy_80_hash | e34d90419c290ba024ca0da82b6cfa699c2805ce63b3abb6729fdd44e59eb1d2 | 86697e281a3e72a71ef3633078aaad54614b9617f5495643dabef216c1298c6a
