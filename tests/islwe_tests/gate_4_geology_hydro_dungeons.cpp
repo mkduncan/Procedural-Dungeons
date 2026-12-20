@@ -8977,7 +8977,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             target.id = StableId{0x5E050001ull, 1u};
             target.health_hp = 20;
             target.pos = QuantizedWorldPoint{16'384, 10'000, 16'384};
-            (void)wsem.E.spawn(target);
+            CHECK(wsem.E.spawn(target).has_value());
             wsem.Gamma.nodes.push_back(world::TopologyNode{StableId{0x5E050010ull, 1u}, ChunkCoord3D{0, 0, 0}});
             wsem.Gamma.nodes.push_back(world::TopologyNode{StableId{0x5E050011ull, 2u}, ChunkCoord3D{1, 0, 0}});
             world::TopologyEdge ge{};
