@@ -101,6 +101,11 @@ if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_islwe_gate3_timeout 2400)
     set(_islwe_gate8_timeout 600)
 endif()
+if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
+    # Work Item 3: measured across 5 ubuntu-24.04 TSan runs on main @ 50f384a (PROBE-110b run 50678537205:
+    # 251.79 s, 295.54 s, 296.03 s, 299.62 s, 442.60 s; slowest = 442.60 s; 1.5x = 663.90 s -> 664 s).
+    set(_islwe_gate3_timeout 664)
+endif()
 set_tests_properties(
     gate_1_crypto_math_config
     gate_2_spatial_and_predicates
