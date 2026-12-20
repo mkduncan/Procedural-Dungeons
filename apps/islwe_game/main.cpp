@@ -1370,13 +1370,38 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.geology_timer_s -= fixed_dt_s;
         if (st.geology_timer_s <= 0.0f) {
             const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.9f;
-            const bool shaft_event = (st.next_nhpp_u01() > 0.55f);
-            mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient,
-                            shaft_event ? sfx.shaft_moan : sfx.rock_pop, 0.16f, az, 4800.0f);
-            if (!shaft_event && env.safety_factor < 1.35f) {
-                st.push_caption("[ROCK-STRESS] Subtle overhead rock creak in low-SF span.");
+            float whistle_gain = 0.0f;
+            float whistle_hz = 0.0f;
+            if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end() && pit->second.wind_whistle_gain > 0.05f) {
+                whistle_gain = pit->second.wind_whistle_gain;
+                whistle_hz = pit->second.wind_whistle_hz;
             }
-            st.geology_timer_s = (env.safety_factor < 1.35f ? 3.5f : 8.5f) + st.next_nhpp_u01() * 9.0f;
+            if (whistle_gain > 0.05f) {
+                mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.shaft_moan,
+                                0.12f + 0.25f * whistle_gain, az, std::clamp(whistle_hz * 4.0f, 900.0f, 4800.0f));
+                st.push_caption("[WIND] Helmholtz draft whistling through narrow cave throat.");
+                st.geology_timer_s = 3.2f + st.next_nhpp_u01() * 3.5f;
+            } else {
+                const bool shaft_event = (st.next_nhpp_u01() > 0.55f);
+                mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient,
+                                shaft_event ? sfx.shaft_moan : sfx.rock_pop, 0.16f, az, 4800.0f);
+                if (!shaft_event && env.safety_factor < 1.35f) {
+                    st.push_caption("[ROCK-STRESS] Subtle overhead rock creak in low-SF span.");
+                }
+                st.geology_timer_s = (env.safety_factor < 1.35f ? 3.5f : 8.5f) + st.next_nhpp_u01() * 9.0f;
+            }
+            simulation::SafetyLampReading cur_lamp{};
+            if (auto git = w.Hcal.gas_grids.find(cur_c); git != w.Hcal.gas_grids.end()) {
+                cur_lamp =
+                    simulation::sample_spatial_gas_lamp(git->second, st.lx, streamer.last_breathing_gas_zone(), st.lz);
+            } else if (!w.Hcal.chambers.empty()) {
+                cur_lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
+            }
+            if (cur_lamp.audible_hiss && st.fps_ctrl.lantern_lit) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.flare_hiss, 0.42f, 0.0f,
+                                std::min(lp_cut, 6200.0f));
+                st.push_caption("[DAVY LAMP] Gauze blue flame hiss - FIREDAMP >= 5.0% CH4!");
+            }
         }
         if (env.near_waterfall) {
             st.waterfall_timer_s -= fixed_dt_s;

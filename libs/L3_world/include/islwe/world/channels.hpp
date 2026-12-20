@@ -174,9 +174,7 @@ enum class GasSpecies : std::uint8_t {
     CH4 = 3,
     CO = 4,
     H2S = 5,
-    RadonTrace = 6,
     H2O_vapor = 6,
-    SmokeSpores = 7,
     Radon_Spores = 7,
     Count = 8,
 };
@@ -198,6 +196,9 @@ struct HydroChamberNode {
     std::int64_t water_mL{0};
     std::int32_t pH_q8{1894};            // 7.40 * 256 = 1894
     std::int32_t temperature_mK{286000}; // 286 K
+    std::int32_t wall_temperature_mK{286000}; // Rock/ice wall shell temperature in mK (§9.2)
+    std::int64_t gas_heat_rem_mJ{0};     // Exact sub-mK gas thermal residual in [0, C_gas - 1] (§9.2.1)
+    std::int64_t wall_heat_rem_mJ{0};    // Exact sub-mK wall thermal residual in [0, C_wall - 1] (§9.2.1)
     std::int32_t pressure_Pa{101325};
     bool sealed{false};
     bool vented{true};
@@ -254,6 +255,7 @@ struct SpatialGasGrid {
     std::int32_t draft_vx_mm_s{0};
     std::int32_t draft_vz_mm_s{0};
     std::array<std::array<std::int64_t, 8>, kCellCount> gas_umol{};
+    std::array<std::int64_t, kCellCount> thermal_mJ{}; // Exact per-cell conserved gas thermal energy (mJ, §9.1/§9.2)
     bool active{false};
 
     [[nodiscard]] static constexpr std::size_t cell_index(int x, int y, int z) noexcept {
@@ -766,6 +768,11 @@ struct ChamberAcoustics {
     bool precursor_pop_this_tick{false};
     bool rockburst_this_tick{false};
     bool steam_hiss_this_tick{false};
+    float wind_speed_mps{0.0f};
+    float wind_whistle_hz{0.0f};
+    float wind_whistle_gain{0.0f};
+    bool blast_shockwave_this_tick{false};
+    std::int32_t blast_overpressure_Pa{0};
 };
 struct AcousticsChannel {
     std::map<ChunkCoord3D, ChamberAcoustics> chunks;

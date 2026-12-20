@@ -301,7 +301,14 @@ int main(int argc, char** argv) try {
         JobSystem sim_jobs(threads);
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
         for (std::int64_t i = 0; i < ticks; ++i) {
+            const std::size_t prev_events = w.Theta.events.size();
             simulation::step_world_tick(w, kEnvStepTicks20Hz, sim_pool);
+            for (std::size_t ei = prev_events; ei < w.Theta.events.size(); ++ei) {
+                const auto& ev = w.Theta.events[ei];
+                if (ev.type == world::WorldEventType::FiredampBlast) {
+                    jolt_debris.apply_blast_impulse_mm(ev.location_mm, 16'000LL, 250'000LL);
+                }
+            }
             (void)simulation::apply_surge_drag_to_jolt_bodies(w, jolt_debris, kEnvStepTicks20Hz);
             jolt_debris.step(w.Omega.now, 2u, kEnvStepTicks20Hz, jolt_commits);
             physics::PhysicsWorld::step_rigid_bodies_and_constraints(bodies, tethers, flat_floor_sdf, 50,

@@ -12,16 +12,16 @@ namespace islwe::simulation {
 
 namespace {
 
-// Molar masses (g/mol * 100) for buoyancy sorting against standard air (28.97 g/mol = 2897)
+// Molar masses (g/mol * 100) for buoyancy sorting against standard air (28.97 g/mol = 2897) (§9.1, 3.0.7)
 inline constexpr std::array<std::int32_t, 8> kMolarMassCenti = {
-    2801,  // N2
-    3200,  // O2
+    2801,  // N2 (exempt bulk air)
+    3200,  // O2 (exempt bulk air)
     4401,  // CO2 (heavy -> Zone 0)
     1604,  // CH4 (light -> Zone 2)
     2801,  // CO (slightly buoyant warm -> Zone 2)
     3408,  // H2S (heavy -> Zone 0)
-    22200, // RadonTrace (very heavy -> Zone 0)
-    2400   // SmokeSpores (warm buoyant smoke/spores -> Zone 2, §9.1, 2.17)
+    1802,  // H2O_vapor (light -> Zone 2, §9.1)
+    22200, // Radon_Spores (heavy -> Zone 0, §9.1)
 };
 
 inline constexpr std::uint32_t icbrt64(std::uint64_t x) noexcept {
@@ -45,11 +45,18 @@ inline constexpr std::int64_t signed_div_trunc_128(WideInt128 num, std::uint64_t
     if (den == 0ull) return 0LL;
     const bool neg = wide_is_neg(num);
     const WideInt128 mag = neg ? wide_neg(num) : num;
-    const WideInt128 q = wide_div_u(mag, wide_from_u64(den));
-    if (q.hi != 0ull || q.lo > 0x7FFFFFFFFFFFFFFFull) {
+    std::uint64_t qlo = 0ull;
+    if (mag.hi == 0ull) {
+        qlo = (den == 1ull) ? mag.lo : (mag.lo / den);
+    } else {
+        const WideInt128 q = wide_div_u(mag, wide_from_u64(den));
+        if (q.hi != 0ull) return neg ? (-0x7FFFFFFFFFFFFFFFLL - 1LL) : 0x7FFFFFFFFFFFFFFFLL;
+        qlo = q.lo;
+    }
+    if (qlo > 0x7FFFFFFFFFFFFFFFull) {
         return neg ? (-0x7FFFFFFFFFFFFFFFLL - 1LL) : 0x7FFFFFFFFFFFFFFFLL;
     }
-    const std::int64_t sq = static_cast<std::int64_t>(q.lo);
+    const std::int64_t sq = static_cast<std::int64_t>(qlo);
     return neg ? -sq : sq;
 }
 
@@ -186,18 +193,6 @@ inline std::int64_t add_umol_to_grid_layer(world::SpatialGasGrid& g, int y, std:
     return -removed;
 }
 
-inline void flush_chamber_gas_to_grid(world::HydroChamberNode& ch, world::SpatialGasGrid& g) noexcept {
-    for (int y = 0; y < 3; ++y) {
-        for (std::size_t s = 0; s < 8u; ++s) {
-            const std::int64_t v = ch.gas_umol[static_cast<std::size_t>(y)][s];
-            if (v > 0) {
-                (void)add_umol_to_grid_layer(g, y, s, v);
-                ch.gas_umol[static_cast<std::size_t>(y)][s] = 0;
-            }
-        }
-    }
-}
-
 inline std::int64_t chamber_gas_total_umol(const world::World& w, std::uint32_t ci,
                                            const world::HydroChamberNode& c) noexcept {
     std::int64_t n_tot_umol = 0;
@@ -291,6 +286,207 @@ inline StableId ice_melt_heat_sink_owner(StableId ch_oid) noexcept {
     return StableId{0x4D454C54ull, (ch_oid.lo ^ ch_oid.hi) | 1ull};
 }
 
+inline std::int64_t sum_grid_thermal_mJ(const world::SpatialGasGrid& g) noexcept {
+    std::int64_t sum = 0LL;
+    for (std::int64_t q : g.thermal_mJ) {
+        if (q > 0LL) sum += q;
+    }
+    return sum;
+}
+
+inline std::int64_t add_energy_to_grid_cells(world::SpatialGasGrid& g, int only_layer_y, std::int64_t delta) noexcept {
+    if (delta == 0LL) return 0LL;
+    constexpr std::size_t kLayerCount =
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
+    const std::size_t begin = (only_layer_y >= 0 && only_layer_y < world::SpatialGasGrid::kDimY)
+                                  ? static_cast<std::size_t>(only_layer_y) * kLayerCount
+                                  : 0u;
+    const std::size_t count = (only_layer_y >= 0 && only_layer_y < world::SpatialGasGrid::kDimY)
+                                  ? kLayerCount
+                                  : world::SpatialGasGrid::kCellCount;
+    if (delta > 0LL) {
+        const std::int64_t icount = static_cast<std::int64_t>(count);
+        const std::int64_t per = delta / icount;
+        const std::int64_t rem = delta - per * icount;
+        if (per > 0LL) {
+            for (std::size_t i = 0u; i < count; ++i)
+                g.thermal_mJ[begin + i] += per;
+        }
+        g.thermal_mJ[begin] += rem;
+        return delta;
+    }
+    const std::int64_t want = -delta;
+    std::int64_t avail = 0LL;
+    for (std::size_t i = 0u; i < count; ++i) {
+        if (g.thermal_mJ[begin + i] > 0LL) avail += g.thermal_mJ[begin + i];
+    }
+    const std::int64_t take = std::min<std::int64_t>(want, avail);
+    if (take <= 0LL) return 0LL;
+    const std::uint64_t u_take = static_cast<std::uint64_t>(take);
+    const WideInt128 w_avail = wide_from_u64(static_cast<std::uint64_t>(avail));
+    std::int64_t removed = 0LL;
+    for (std::size_t i = 0u; i < count; ++i) {
+        auto& cv = g.thermal_mJ[begin + i];
+        if (cv <= 0LL) continue;
+        const WideInt128 prod = wide_mul_u64(static_cast<std::uint64_t>(cv), u_take);
+        const std::uint64_t q = (prod.hi == 0ull) ? (prod.lo / w_avail.lo) : wide_div_u(prod, w_avail).lo;
+        const std::int64_t step = std::min<std::int64_t>(cv, static_cast<std::int64_t>(q));
+        cv -= step;
+        removed += step;
+    }
+    std::int64_t rem = take - removed;
+    for (std::size_t i = 0u; i < count && rem > 0LL; ++i) {
+        auto& cv = g.thermal_mJ[begin + i];
+        if (cv <= 0LL) continue;
+        const std::int64_t step = std::min<std::int64_t>(cv, rem);
+        cv -= step;
+        rem -= step;
+        removed += step;
+    }
+    return -removed;
+}
+
+inline std::int64_t chamber_energy_exact(std::int64_t cap, std::int32_t raw_t_mK, std::int64_t raw_rem_mJ) noexcept {
+    const std::int64_t t_mK = std::clamp<std::int64_t>(raw_t_mK, 1'000LL, 5'000'000LL);
+    const std::int64_t rem = std::clamp<std::int64_t>(raw_rem_mJ, 0LL, cap - 1LL);
+    return cap * t_mK + rem;
+}
+
+inline std::int64_t chamber_gas_energy_mJ_exact(const world::HydroChamberNode& c) noexcept {
+    return chamber_energy_exact(chamber_gas_heat_capacity_mJ_per_mK(c), c.temperature_mK, c.gas_heat_rem_mJ);
+}
+
+inline std::int64_t chamber_wall_energy_mJ_exact(const world::HydroChamberNode& c) noexcept {
+    return chamber_energy_exact(chamber_wall_heat_capacity_mJ_per_mK(c), c.wall_temperature_mK, c.wall_heat_rem_mJ);
+}
+
+inline std::int64_t apply_chamber_heat_delta(std::int64_t cap, std::int32_t& t_mK_out, std::int64_t& rem_out,
+                                             std::int64_t dQ_mJ) noexcept {
+    const std::int64_t cur = chamber_energy_exact(cap, t_mK_out, rem_out);
+    const std::int64_t next = std::clamp<std::int64_t>(cur + dQ_mJ, cap * 1'000LL, cap * 5'000'000LL);
+    t_mK_out = static_cast<std::int32_t>(floor_div(next, cap));
+    rem_out = floor_mod(next, cap);
+    return next - cur;
+}
+
+inline std::int64_t apply_chamber_gas_heat_delta_mJ(world::HydroChamberNode& c, std::int64_t dQ_mJ) noexcept {
+    return apply_chamber_heat_delta(chamber_gas_heat_capacity_mJ_per_mK(c), c.temperature_mK, c.gas_heat_rem_mJ,
+                                    dQ_mJ);
+}
+
+inline std::int64_t apply_chamber_wall_heat_delta_mJ(world::HydroChamberNode& c, std::int64_t dQ_mJ) noexcept {
+    return apply_chamber_heat_delta(chamber_wall_heat_capacity_mJ_per_mK(c), c.wall_temperature_mK, c.wall_heat_rem_mJ,
+                                    dQ_mJ);
+}
+
+inline std::int64_t heat_transfer_toward_eq_mJ(std::int64_t e_a, std::int64_t c_a, std::int64_t e_b, std::int64_t c_b,
+                                               std::int64_t alpha_bp) noexcept {
+    if (alpha_bp <= 0LL || c_a <= 0LL || c_b <= 0LL) return 0LL;
+    const std::uint64_t sum_c = static_cast<std::uint64_t>(c_a) + static_cast<std::uint64_t>(c_b);
+    const WideInt128 sum_e = wide_from_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, e_a)) +
+                                           static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, e_b)));
+    const WideInt128 eq_a_w = wide_div_u(wide_mul(sum_e, wide_from_u64(static_cast<std::uint64_t>(c_a))),
+                                         wide_from_u64(sum_c));
+    const std::int64_t eq_a = static_cast<std::int64_t>(eq_a_w.lo);
+    const std::int64_t gap = e_a - eq_a; // > 0 means a is hotter -> transfer a -> b
+    if (gap == 0LL) return 0LL;
+    const bool neg = (gap < 0LL);
+    const std::int64_t abs_gap = neg ? -gap : gap;
+    std::int64_t mag = static_cast<std::int64_t>(
+        wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(abs_gap), static_cast<std::uint64_t>(alpha_bp)),
+                   wide_from_u64(10'000ull))
+            .lo);
+    if (mag == 0LL && abs_gap > 0LL) mag = 1LL;
+    mag = std::min(mag, abs_gap);
+    return neg ? -mag : mag;
+}
+
+inline void sync_chamber_temp_from_grids(world::World& w, std::uint32_t ci) noexcept {
+    if (ci >= w.Hcal.chambers.size()) return;
+    std::int64_t sum_q = 0LL;
+    bool found_any = false;
+    for (const auto& [cc, grid] : w.Hcal.gas_grids) {
+        (void)cc;
+        if (!grid.active || grid.parent_chamber_idx != ci) continue;
+        found_any = true;
+        sum_q += sum_grid_thermal_mJ(grid);
+    }
+    if (!found_any || sum_q <= 0LL) return;
+    auto& ch = w.Hcal.chambers[ci];
+    const std::int64_t cap = chamber_gas_heat_capacity_mJ_per_mK(ch);
+    ch.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(floor_div(sum_q, cap), 1'000LL, 5'000'000LL));
+    ch.gas_heat_rem_mJ = floor_mod(sum_q, cap);
+}
+
+inline void emit_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
+                              std::uint32_t scope_ci, StableId from_oid, StableId to_oid, tx::ConservedQuantity qty,
+                              std::uint32_t subtype_id, std::int64_t amount) {
+    if (amount <= 0LL || (from_oid.is_null() && to_oid.is_null()) || from_oid == to_oid) return;
+    flux_vec.push_back(tx::FluxReceipt{make_hydro_flux_tx(w, tag, scope_ci), to_oid.is_null() ? from_oid : to_oid,
+                                       from_oid, to_oid, w.Omega.now.ticks, qty, subtype_id, amount});
+}
+
+inline void emit_gas_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
+                                  std::uint32_t scope_ci, StableId from_oid, StableId to_oid, world::GasSpecies sp,
+                                  std::int64_t amount) {
+    emit_flux_checked(w, flux_vec, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::GasMicromoles,
+                      static_cast<std::uint32_t>(sp), amount);
+}
+
+inline void emit_heat_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
+                                   std::uint32_t scope_ci, StableId from_oid, StableId to_oid, std::int64_t amount) {
+    emit_flux_checked(w, flux_vec, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::EnergyMilliJ,
+                      kEnergySubtypeThermal, amount);
+}
+
+inline std::int64_t total_ch_sp(const world::HydroChamberNode& ch, std::size_t s) noexcept {
+    return std::max<std::int64_t>(0LL, ch.gas_umol[0][s]) + std::max<std::int64_t>(0LL, ch.gas_umol[1][s]) +
+           std::max<std::int64_t>(0LL, ch.gas_umol[2][s]);
+}
+
+inline std::int64_t total_gg_sp(const world::SpatialGasGrid& g, std::size_t s) noexcept {
+    std::int64_t sum = 0LL;
+    for (const auto& cell : g.gas_umol) {
+        if (cell[s] > 0LL) sum += cell[s];
+    }
+    return sum;
+}
+
+inline void flush_chamber_gas_with_flux(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::uint32_t ci,
+                                        world::HydroChamberNode& ch, world::SpatialGasGrid& g) {
+    const StableId ch_oid = hydro_chamber_flux_owner(w, ci);
+    const StableId gg_oid = gas_grid_flux_owner(g.chunk);
+    for (std::size_t s = 0u; s < 8u; ++s) {
+        const std::int64_t ch_tot = total_ch_sp(ch, s);
+        if (ch_tot <= 0LL) continue;
+        (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(s),
+                                       ch_tot);
+        (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(s),
+                                       total_gg_sp(g, s));
+        std::int64_t moved = 0LL;
+        for (int y = 0; y < 3; ++y) {
+            const std::int64_t v = ch.gas_umol[static_cast<std::size_t>(y)][s];
+            if (v > 0LL) {
+                (void)add_umol_to_grid_layer(g, y, s, v);
+                ch.gas_umol[static_cast<std::size_t>(y)][s] = 0LL;
+                moved += v;
+            }
+        }
+        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-FLUSH", ci, ch_oid, gg_oid,
+                              static_cast<world::GasSpecies>(s), moved);
+    }
+}
+
+inline void commit_local_flux_if_needed(world::World& w, const std::vector<tx::FluxReceipt>* out_flux,
+                                        const std::vector<tx::FluxReceipt>& local_flux) {
+    if (out_flux != nullptr || local_flux.empty()) return;
+    if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+        if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+            w.last_upgx_batch = std::move(*upgx);
+        }
+    }
+}
+
 } // namespace
 
 StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexcept {
@@ -305,6 +501,49 @@ StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept {
                             (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
                             (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
     return StableId{0x53475244ull, h | 1ull};
+}
+
+StableId gas_grid_flux_owner(ChunkCoord3D cc) noexcept {
+    const std::uint64_t h = (static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^
+                            (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
+                            (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
+    return StableId{0x47475244ull, h | 1ull};
+}
+
+StableId chamber_wall_flux_owner(const world::World& w, std::uint32_t ci) noexcept {
+    const StableId ch_oid = hydro_chamber_flux_owner(w, ci);
+    return StableId{0x57414C4Cull, (ch_oid.lo ^ (ch_oid.hi * 0x9E3779B97F4A7C15ull)) | 1ull};
+}
+
+std::int64_t chamber_gas_heat_capacity_mJ_per_mK(const world::HydroChamberNode& c) noexcept {
+    const std::uint64_t cap_mL = static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, c.capacity_mL));
+    const WideInt128 q = wide_div_u(wide_mul_u64(cap_mL, 1'206ull), wide_from_u64(1'000'000ull));
+    return std::max<std::int64_t>(1'000LL, static_cast<std::int64_t>(q.lo));
+}
+
+std::int64_t chamber_wall_heat_capacity_mJ_per_mK(const world::HydroChamberNode& c) noexcept {
+    return 10LL * chamber_gas_heat_capacity_mJ_per_mK(c);
+}
+
+std::int64_t total_hydro_thermal_energy_mJ(const world::World& w) noexcept {
+    std::int64_t total = 0LL;
+    std::vector<std::uint8_t> has_grid(w.Hcal.chambers.size(), 0u);
+    for (const auto& [cc, grid] : w.Hcal.gas_grids) {
+        (void)cc;
+        if (!grid.active) continue;
+        total += sum_grid_thermal_mJ(grid);
+        if (grid.parent_chamber_idx < has_grid.size()) {
+            has_grid[grid.parent_chamber_idx] = 1u;
+        }
+    }
+    for (std::size_t ci = 0u; ci < w.Hcal.chambers.size(); ++ci) {
+        const auto& ch = w.Hcal.chambers[ci];
+        total += chamber_wall_energy_mJ_exact(ch);
+        if (has_grid[ci] == 0u) {
+            total += chamber_gas_energy_mJ_exact(ch);
+        }
+    }
+    return total;
 }
 
 std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
@@ -894,6 +1133,7 @@ inline std::int64_t hll_pressure_mm3_s2(std::int64_t h_um) noexcept {
     const std::uint64_t uh = static_cast<std::uint64_t>(std::min<std::int64_t>(h_um, kMaxHllDepthUm));
     const WideInt128 h2 = wide_mul_u64(uh, uh);
     const WideInt128 p = wide_mul(wide_from_u64(static_cast<std::uint64_t>(kHllHalfGravityMmS2)), h2);
+    if (p.hi == 0ull) return static_cast<std::int64_t>(p.lo / 1'000'000ull);
     return static_cast<std::int64_t>(wide_div_u(p, wide_from_u64(1'000'000ull)).lo);
 }
 
@@ -906,7 +1146,7 @@ inline std::int64_t hll_wave_speed_mm_s(std::int64_t h_um) noexcept {
 }
 
 inline std::int64_t hll_vel_mm_s(std::int64_t h_um, std::int64_t q_mm2_s) noexcept {
-    if (h_um < 1'000LL) return 0LL; // Dry-cell desingularization (<= 1 mm)
+    if (h_um < 1'000LL || q_mm2_s == 0LL) return 0LL; // Dry-cell desingularization (<= 1 mm) & zero fast path
     return std::clamp<std::int64_t>(
         signed_div_trunc_128(wide_mul_i64(q_mm2_s, 1'000LL), static_cast<std::uint64_t>(h_um)), -kMaxHllVelMmS,
         kMaxHllVelMmS);
@@ -1061,7 +1301,9 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         std::vector<SpillDelta> external_spills;
     };
     std::vector<GridScratch> scratches(grids.size());
-    std::vector<std::map<ChunkCoord3D, std::int64_t>> total_spills(grids.size());
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+    std::vector<std::map<ChunkCoord3D, std::int64_t>> sub_spills(grids.size());
 
     // Clear per-grid flux accumulators once for the full step
     for (std::size_t gi = 0; gi < grids.size(); ++gi) {
@@ -1072,6 +1314,24 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         grids[gi]->flux_w_mL.fill(0);
     }
 
+    // Pre-fetch 4 horizontal neighbor surge grids (+X, -X, +Z, -Z) once per grid (eliminates map::find in cell loop)
+    struct SurgeNeighbors {
+        std::array<const world::FlashFloodGrid*, 4> gptr{};
+    };
+    std::vector<SurgeNeighbors> surge_nbs(grids.size());
+    for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+        const ChunkCoord3D cc = keys[gi];
+        const std::array<ChunkCoord3D, 4> tccs = {{ChunkCoord3D{cc.x + 1, cc.y, cc.z},
+                                                   ChunkCoord3D{cc.x - 1, cc.y, cc.z},
+                                                   ChunkCoord3D{cc.x, cc.y, cc.z + 1},
+                                                   ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
+        for (std::size_t d = 0u; d < 4u; ++d) {
+            if (auto it = w.Hcal.surge_grids.find(tccs[d]); it != w.Hcal.surge_grids.end()) {
+                surge_nbs[gi].gptr[d] = &it->second;
+            }
+        }
+    }
+
     for (int sub = 0; sub < substeps; ++sub) {
         const std::int64_t dt_sub_ticks = dt_base + ((sub < dt_rem) ? 1LL : 0LL);
         if (dt_sub_ticks <= 0) continue;
@@ -1079,6 +1339,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         auto eval_grid = [&](std::size_t gi) {
             const ChunkCoord3D cc = keys[gi];
             const auto& grid = *grids[gi];
+            const auto& snb = surge_nbs[gi];
             auto& sc = scratches[gi];
             sc.self_delta.fill(0LL);
             sc.external_spills.clear();
@@ -1095,35 +1356,34 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                 ChunkCoord3D ncc = cc;
                 int tx = nx;
                 int tz = nz;
+                const world::FlashFloodGrid* ngrid = &grid;
                 if (tx < 0) {
                     --ncc.x;
                     tx = 31;
+                    ngrid = snb.gptr[1];
                 } else if (tx > 31) {
                     ++ncc.x;
                     tx = 0;
-                }
-                if (tz < 0) {
+                    ngrid = snb.gptr[0];
+                } else if (tz < 0) {
                     --ncc.z;
                     tz = 31;
+                    ngrid = snb.gptr[3];
                 } else if (tz > 31) {
                     ++ncc.z;
                     tz = 0;
+                    ngrid = snb.gptr[2];
                 }
-                const world::FlashFloodGrid* ngrid = &grid;
-                if (!(ncc == cc)) {
-                    auto it = w.Hcal.surge_grids.find(ncc);
-                    if (it == w.Hcal.surge_grids.end()) {
-                        // Reflective closed wall boundary when no neighbor chunk surge grid is resident
-                        out_valid = false;
-                        out_cc = cc;
-                        out_idx = 0u;
-                        out_z_um = z_self_um;
-                        out_h_um = h_self_um;
-                        out_un = -un_self;
-                        out_ut = ut_self;
-                        return;
-                    }
-                    ngrid = &it->second;
+                if (ngrid == nullptr) {
+                    // Reflective closed wall boundary when no neighbor chunk surge grid is resident
+                    out_valid = false;
+                    out_cc = cc;
+                    out_idx = 0u;
+                    out_z_um = z_self_um;
+                    out_h_um = h_self_um;
+                    out_un = -un_self;
+                    out_ut = ut_self;
+                    return;
                 }
                 const std::size_t ni = static_cast<std::size_t>(tz) * 32u + static_cast<std::size_t>(tx);
                 out_valid = true;
@@ -1251,16 +1511,33 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
 
         // Canonical deterministic merge in sorted ChunkCoord3D order
         for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+            sub_spills[gi].clear();
+        }
+        for (std::size_t gi = 0; gi < grids.size(); ++gi) {
             auto& grid = *grids[gi];
             const auto& sc = scratches[gi];
             for (std::size_t idx = 0; idx < 32u * 32u; ++idx) {
                 grid.water_mL[idx] += sc.self_delta[idx];
             }
             for (const auto& sp : sc.external_spills) {
-                w.Hcal.surge_grids[sp.target_cc].water_mL[sp.target_idx] += sp.amount_mL;
+                auto& dst_grid = w.Hcal.surge_grids[sp.target_cc];
+                dst_grid.water_mL[sp.target_idx] += sp.amount_mL;
                 if (sp.amount_mL > 0) {
-                    total_spills[gi][sp.target_cc] += sp.amount_mL;
+                    dst_grid.active = true;
+                    sub_spills[gi][sp.target_cc] += sp.amount_mL;
                 }
+            }
+        }
+        // Emit per-substep cross-chunk F2-SPILL FluxReceipts so multi-substep pass-through stays non-negative in
+        // ConservationGate
+        for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+            const StableId src_sg = surge_grid_flux_owner(keys[gi]);
+            for (const auto& [tcc, amt] : sub_spills[gi]) {
+                if (amt <= 0) continue;
+                const StableId dst_sg = surge_grid_flux_owner(tcc);
+                flux_vec.push_back(tx::FluxReceipt{
+                    make_hydro_flux_tx(w, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi)), dst_sg, src_sg,
+                    dst_sg, w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, amt});
             }
         }
 
@@ -1330,20 +1607,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         }
     }
 
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
-
-    // Emit consolidated cross-chunk F2-SPILL FluxReceipts
-    for (std::size_t gi = 0; gi < grids.size(); ++gi) {
-        const StableId src_sg = surge_grid_flux_owner(keys[gi]);
-        for (const auto& [tcc, amt] : total_spills[gi]) {
-            if (amt <= 0) continue;
-            const StableId dst_sg = surge_grid_flux_owner(tcc);
-            flux_vec.push_back(
-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi)), dst_sg,
-                                src_sg, dst_sg, w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, amt});
-        }
-    }
+    // All per-substep F2-SPILL receipts were already emitted in canonical sorted (gi, tcc) order.
 
     for (auto& [cc, grid] : w.Hcal.surge_grids) {
         auto& nw = grid.water_mL;
@@ -1425,6 +1689,15 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
         it->second.draft_vz_mm_s = draft_vz_mm_s;
         return it->second;
     }
+    bool parent_already_has_grid = false;
+    for (const auto& [cc, existing] : w.Hcal.gas_grids) {
+        if (cc == chunk) continue;
+        if (existing.active && existing.parent_chamber_idx == parent_chamber_idx) {
+            parent_already_has_grid = true;
+            break;
+        }
+    }
+
     auto& grid = w.Hcal.gas_grids[chunk];
     grid.chunk = chunk;
     grid.parent_chamber_idx = parent_chamber_idx;
@@ -1437,10 +1710,24 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
         // Move parent chamber gas into the R4 spatial grid without duplicating moles (exact 1 umol conservation).
         base_zones = w.Hcal.chambers[parent_chamber_idx].gas_umol;
         w.Hcal.chambers[parent_chamber_idx].gas_umol = {};
+        if (!parent_already_has_grid) {
+            const std::int64_t e_gas = chamber_gas_energy_mJ_exact(w.Hcal.chambers[parent_chamber_idx]);
+            const std::int64_t per = e_gas / static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+            const std::int64_t rem = e_gas - per * static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+            grid.thermal_mJ.fill(per);
+            grid.thermal_mJ[0] += rem;
+        } else {
+            grid.thermal_mJ.fill(0LL);
+        }
     } else {
         for (int y = 0; y < 3; ++y) {
             base_zones[static_cast<std::size_t>(y)] = {780'000, 209'000, 10'000, 1'000, 0, 0, 0, 0};
         }
+        constexpr std::int64_t kStandaloneE = 1'206LL * 286'000LL;
+        constexpr std::int64_t kPer = kStandaloneE / static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+        constexpr std::int64_t kRem = kStandaloneE - kPer * static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+        grid.thermal_mJ.fill(kPer);
+        grid.thermal_mJ[0] += kRem;
     }
 
     for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
@@ -1478,7 +1765,8 @@ std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) n
     return tot + total_spatial_gas_umol(w, sp);
 }
 
-void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                            std::vector<tx::FluxReceipt>* out_flux) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.gas_grids.empty()) return;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
@@ -1498,11 +1786,18 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         std::uint8_t species{0};
         std::int64_t amount_umol{0};
     };
+    struct HeatBoundarySpill {
+        ChunkCoord3D target_cc{};
+        std::size_t target_idx{0};
+        std::int64_t amount_mJ{0};
+    };
     struct GasGridScratch {
         std::array<std::array<std::int64_t, 8>, world::SpatialGasGrid::kCellCount> self_delta{};
+        std::array<std::int64_t, world::SpatialGasGrid::kCellCount> heat_delta{};
         std::vector<GasBoundarySpill> external_spills;
+        std::vector<HeatBoundarySpill> external_heat_spills;
     };
-    // Stack-allocate scratch when only one grid is resident (avoids a 49 KiB heap alloc/free every tick).
+    // Stack-allocate scratch when only one grid is resident (avoids a ~55 KiB heap alloc/free every tick).
     GasGridScratch single_scratch{};
     std::vector<GasGridScratch> multi_scratches;
     GasGridScratch* scratches_ptr = &single_scratch;
@@ -1536,10 +1831,10 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         return (it != w.Hcal.gas_grids.end() && it->second.active) ? &it->second : nullptr;
     };
 
-    // Pre-fetch the 4 horizontal chunk neighbors once per grid (avoids per-cell std::map lookups).
+    // Pre-fetch all 6 chunk face neighbors (+X, -X, +Z, -Z, +Y, -Y) once per grid.
     struct GridNeighbors {
-        std::array<ChunkCoord3D, 4> tcc{};
-        std::array<const world::SpatialGasGrid*, 4> gptr{};
+        std::array<ChunkCoord3D, 6> tcc{};
+        std::array<const world::SpatialGasGrid*, 6> gptr{};
     };
     GridNeighbors single_nb{};
     std::vector<GridNeighbors> multi_nbs;
@@ -1550,15 +1845,17 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         for (std::size_t gi = 0; gi < grids.size(); ++gi) {
             const ChunkCoord3D cc = keys[gi];
             nbs_ptr[gi].tcc = {{ChunkCoord3D{cc.x + 1, cc.y, cc.z}, ChunkCoord3D{cc.x - 1, cc.y, cc.z},
-                                ChunkCoord3D{cc.x, cc.y, cc.z + 1}, ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
-            for (std::size_t d = 0; d < 4u; ++d) {
+                                ChunkCoord3D{cc.x, cc.y, cc.z + 1}, ChunkCoord3D{cc.x, cc.y, cc.z - 1},
+                                ChunkCoord3D{cc.x, cc.y + 1, cc.z}, ChunkCoord3D{cc.x, cc.y - 1, cc.z}}};
+            for (std::size_t d = 0; d < 6u; ++d) {
                 nbs_ptr[gi].gptr[d] = find_active_nb(nbs_ptr[gi].tcc[d]);
             }
         }
     } else {
         const ChunkCoord3D cc = keys[0];
         single_nb.tcc = {{ChunkCoord3D{cc.x + 1, cc.y, cc.z}, ChunkCoord3D{cc.x - 1, cc.y, cc.z},
-                          ChunkCoord3D{cc.x, cc.y, cc.z + 1}, ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
+                          ChunkCoord3D{cc.x, cc.y, cc.z + 1}, ChunkCoord3D{cc.x, cc.y, cc.z - 1},
+                          ChunkCoord3D{cc.x, cc.y + 1, cc.z}, ChunkCoord3D{cc.x, cc.y - 1, cc.z}}};
     }
 
     auto eval_gas_grid = [&](std::size_t gi) {
@@ -1583,17 +1880,22 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         const bool has_adv = (adv_x_bp != 0LL || adv_z_bp != 0LL);
 
         for (int y = 0; y < kDY; ++y) {
+            const bool y_ext_up = (y + 1 == kDY && gnb.gptr[4] != nullptr);
+            const bool y_ext_dn = (y == 0 && gnb.gptr[5] != nullptr);
             std::array<std::int64_t, 8> v_bp_y{};
             for (std::size_t si = 0; si < 8u; ++si) {
                 const int dy = buoy_dy_tbl[si];
-                if ((dy < 0 && y > 0) || (dy > 0 && y + 1 < kDY)) v_bp_y[si] = buoy_bp_tbl[si];
+                if ((dy < 0 && (y > 0 || y_ext_dn)) || (dy > 0 && (y + 1 < kDY || y_ext_up))) {
+                    v_bp_y[si] = buoy_bp_tbl[si];
+                }
             }
             for (int z = 0; z < kDZ; ++z) {
                 const bool z_int = (z > 0 && z + 1 < kDZ);
                 for (int x = 0; x < kDX; ++x) {
                     const std::size_t ci = world::SpatialGasGrid::cell_index(x, y, z);
                     const auto& cell_gas = grid.gas_umol[ci];
-                    if (z_int && x > 0 && x + 1 < kDX && !has_adv) {
+                    const std::int64_t cur_q = grid.thermal_mJ[ci];
+                    if (z_int && x > 0 && x + 1 < kDX && !has_adv && !y_ext_up && !y_ext_dn) {
                         const auto& c_px = grid.gas_umol[ci + 1u];
                         const auto& c_nx = grid.gas_umol[ci - 1u];
                         const auto& c_pz = grid.gas_umol[ci + static_cast<std::size_t>(kDX)];
@@ -1651,44 +1953,65 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                             }
                             if (sum_out > 0) sc.self_delta[ci][si] -= sum_out;
                         }
+                        if (cur_q > 0LL) {
+                            const std::int64_t q_px = grid.thermal_mJ[ci + 1u];
+                            const std::int64_t q_nx = grid.thermal_mJ[ci - 1u];
+                            const std::int64_t q_pz = grid.thermal_mJ[ci + static_cast<std::size_t>(kDX)];
+                            const std::int64_t q_nz = grid.thermal_mJ[ci - static_cast<std::size_t>(kDX)];
+                            const std::int64_t q_py = (y + 1 < kDY) ? grid.thermal_mJ[ci + kLayerStride] : cur_q;
+                            const std::int64_t q_ny = (y > 0) ? grid.thermal_mJ[ci - kLayerStride] : cur_q;
+                            const bool q_uniform = (((cur_q ^ q_px) | (cur_q ^ q_nx) | (cur_q ^ q_pz) |
+                                                     (cur_q ^ q_nz) | (cur_q ^ q_py) | (cur_q ^ q_ny)) == 0LL);
+                            if (!q_uniform) {
+                                std::int64_t q_out = 0LL;
+                                auto push_q = [&](std::size_t tidx, std::int64_t nq) {
+                                    if (cur_q > nq) {
+                                        const std::int64_t r = ((cur_q - nq) * diff_bp) / 10000LL;
+                                        if (r > 0LL) {
+                                            sc.heat_delta[tidx] += r;
+                                            q_out += r;
+                                        }
+                                    }
+                                };
+                                push_q(ci + 1u, q_px);
+                                push_q(ci - 1u, q_nx);
+                                push_q(ci + static_cast<std::size_t>(kDX), q_pz);
+                                push_q(ci - static_cast<std::size_t>(kDX), q_nz);
+                                if (y + 1 < kDY) push_q(ci + kLayerStride, q_py);
+                                if (y > 0) push_q(ci - kLayerStride, q_ny);
+                                if (q_out > 0LL) sc.heat_delta[ci] -= q_out;
+                            }
+                        }
                         continue;
                     }
-                    std::array<const std::array<std::int64_t, 8>*, 4> nb_cells{};
-                    std::array<std::size_t, 4> nb_tidx{};
-                    std::array<bool, 4> nb_local{};
+                    std::array<const std::array<std::int64_t, 8>*, 6> nb_cells{};
+                    std::array<std::int64_t, 6> nb_q{};
+                    std::array<bool, 6> nb_has_q{};
+                    std::array<std::size_t, 6> nb_tidx{};
+                    std::array<bool, 6> nb_local{};
 
-                    if (x + 1 < kDX) {
-                        nb_local[0] = true;
-                        nb_tidx[0] = ci + 1u;
-                        nb_cells[0] = &grid.gas_umol[ci + 1u];
-                    } else if (gnb.gptr[0]) {
-                        nb_tidx[0] = world::SpatialGasGrid::cell_index(0, y, z);
-                        nb_cells[0] = &gnb.gptr[0]->gas_umol[nb_tidx[0]];
-                    }
-                    if (x > 0) {
-                        nb_local[1] = true;
-                        nb_tidx[1] = ci - 1u;
-                        nb_cells[1] = &grid.gas_umol[ci - 1u];
-                    } else if (gnb.gptr[1]) {
-                        nb_tidx[1] = world::SpatialGasGrid::cell_index(kDX - 1, y, z);
-                        nb_cells[1] = &gnb.gptr[1]->gas_umol[nb_tidx[1]];
-                    }
-                    if (z + 1 < kDZ) {
-                        nb_local[2] = true;
-                        nb_tidx[2] = ci + static_cast<std::size_t>(kDX);
-                        nb_cells[2] = &grid.gas_umol[nb_tidx[2]];
-                    } else if (gnb.gptr[2]) {
-                        nb_tidx[2] = world::SpatialGasGrid::cell_index(x, y, 0);
-                        nb_cells[2] = &gnb.gptr[2]->gas_umol[nb_tidx[2]];
-                    }
-                    if (z > 0) {
-                        nb_local[3] = true;
-                        nb_tidx[3] = ci - static_cast<std::size_t>(kDX);
-                        nb_cells[3] = &grid.gas_umol[nb_tidx[3]];
-                    } else if (gnb.gptr[3]) {
-                        nb_tidx[3] = world::SpatialGasGrid::cell_index(x, y, kDZ - 1);
-                        nb_cells[3] = &gnb.gptr[3]->gas_umol[nb_tidx[3]];
-                    }
+                    auto set_nb = [&](std::size_t d, bool local_ok, std::size_t local_idx, std::size_t ext_idx) {
+                        if (local_ok) {
+                            nb_local[d] = true;
+                            nb_tidx[d] = local_idx;
+                            nb_cells[d] = &grid.gas_umol[local_idx];
+                            nb_q[d] = grid.thermal_mJ[local_idx];
+                            nb_has_q[d] = true;
+                        } else if (gnb.gptr[d]) {
+                            nb_tidx[d] = ext_idx;
+                            nb_cells[d] = &gnb.gptr[d]->gas_umol[ext_idx];
+                            nb_q[d] = gnb.gptr[d]->thermal_mJ[ext_idx];
+                            nb_has_q[d] = true;
+                        }
+                    };
+                    set_nb(0u, x + 1 < kDX, ci + 1u, world::SpatialGasGrid::cell_index(0, y, z));
+                    set_nb(1u, x > 0, ci - 1u, world::SpatialGasGrid::cell_index(kDX - 1, y, z));
+                    set_nb(2u, z + 1 < kDZ, ci + static_cast<std::size_t>(kDX),
+                           world::SpatialGasGrid::cell_index(x, y, 0));
+                    set_nb(3u, z > 0, ci - static_cast<std::size_t>(kDX),
+                           world::SpatialGasGrid::cell_index(x, y, kDZ - 1));
+                    set_nb(4u, y + 1 < kDY, ci + kLayerStride, world::SpatialGasGrid::cell_index(x, 0, z));
+                    set_nb(5u, y > 0, ci - kLayerStride, world::SpatialGasGrid::cell_index(x, kDY - 1, z));
 
                     for (std::size_t si = 0; si < 8u; ++si) {
                         const std::int64_t cur = cell_gas[si];
@@ -1706,14 +2029,14 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                         }
 
                         std::int64_t raw_v = 0;
-                        int vy = y;
+                        std::size_t vd = 6u;
                         const int dy = buoy_dy_tbl[si];
-                        if (dy < 0 && y > 0) {
-                            vy = y - 1;
+                        if (dy < 0 && nb_cells[5]) {
+                            vd = 5u;
                             raw_v = (cur * buoy_bp_tbl[si]) / 10000LL;
                             sum_out += raw_v;
-                        } else if (dy > 0 && y + 1 < kDY) {
-                            vy = y + 1;
+                        } else if (dy > 0 && nb_cells[4]) {
+                            vd = 4u;
                             raw_v = (cur * buoy_bp_tbl[si]) / 10000LL;
                             sum_out += raw_v;
                         }
@@ -1733,15 +2056,55 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                                     GasBoundarySpill{gnb.tcc[d], nb_tidx[d], static_cast<std::uint8_t>(si), amt});
                             }
                         }
-                        if (raw_v > 0 && vy != y) {
+                        if (raw_v > 0 && vd < 6u) {
                             const std::int64_t vamt = exact_unscaled ? raw_v : ((raw_v * cur) / sum_out);
                             if (vamt > 0) {
                                 sent += vamt;
-                                const std::size_t vidx = (dy < 0) ? (ci - kLayerStride) : (ci + kLayerStride);
-                                sc.self_delta[vidx][si] += vamt;
+                                if (nb_local[vd]) {
+                                    sc.self_delta[nb_tidx[vd]][si] += vamt;
+                                } else {
+                                    sc.external_spills.push_back(
+                                        GasBoundarySpill{gnb.tcc[vd], nb_tidx[vd], static_cast<std::uint8_t>(si), vamt});
+                                }
                             }
                         }
                         sc.self_delta[ci][si] -= sent;
+                    }
+
+                    if (cur_q > 0LL) {
+                        std::array<std::int64_t, 6> raw_q{};
+                        std::int64_t sum_q_out = 0LL;
+                        for (std::size_t d = 0u; d < 6u; ++d) {
+                            if (!nb_has_q[d]) continue;
+                            const std::int64_t diff_q =
+                                (cur_q > nb_q[d]) ? (((cur_q - nb_q[d]) * diff_bp) / 10000LL) : 0LL;
+                            const std::int64_t adv_q =
+                                (d < 4u && adv_bp[d] > 0LL) ? ((cur_q * adv_bp[d]) / 10000LL) : 0LL;
+                            raw_q[d] = diff_q + adv_q;
+                            sum_q_out += raw_q[d];
+                        }
+                        if (sum_q_out > 0LL) {
+                            const bool exact_q = (sum_q_out <= cur_q);
+                            std::int64_t sent_q = 0LL;
+                            for (std::size_t d = 0u; d < 6u; ++d) {
+                                if (raw_q[d] <= 0LL || !nb_has_q[d]) continue;
+                                const std::int64_t qamt =
+                                    exact_q ? raw_q[d]
+                                            : static_cast<std::int64_t>(
+                                                  wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(raw_q[d]),
+                                                                          static_cast<std::uint64_t>(cur_q)),
+                                                             wide_from_u64(static_cast<std::uint64_t>(sum_q_out)))
+                                                      .lo);
+                                if (qamt <= 0LL) continue;
+                                sent_q += qamt;
+                                if (nb_local[d]) {
+                                    sc.heat_delta[nb_tidx[d]] += qamt;
+                                } else {
+                                    sc.external_heat_spills.push_back(HeatBoundarySpill{gnb.tcc[d], nb_tidx[d], qamt});
+                                }
+                            }
+                            sc.heat_delta[ci] -= sent_q;
+                        }
                     }
                 }
             }
@@ -1755,18 +2118,83 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             eval_gas_grid(gi);
     }
 
+    // Check if any cross-chunk spills occurred before seeding ConservationGate
+    bool any_spill = false;
+    for (std::size_t gi = 0; gi < grids.size() && !any_spill; ++gi) {
+        const auto& sc = scratches_ptr[gi];
+        if (!sc.external_spills.empty() || !sc.external_heat_spills.empty()) any_spill = true;
+    }
+
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
+    if (any_spill) {
+        // Seed pre-step grid balances ONCE before applying spills
+        for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+            const auto& grid = *grids[gi];
+            const StableId gg_oid = gas_grid_flux_owner(keys[gi]);
+            std::array<std::int64_t, 8> pre_sp{};
+            for (const auto& cell : grid.gas_umol) {
+                for (std::size_t s = 0; s < 8u; ++s) {
+                    if (cell[s] > 0LL) pre_sp[s] += cell[s];
+                }
+            }
+            for (std::size_t s = 0; s < 8u; ++s) {
+                (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
+                                               static_cast<std::uint32_t>(s), pre_sp[s]);
+            }
+            (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                           sum_grid_thermal_mJ(grid));
+        }
+    }
+
+    std::vector<std::uint8_t> touched_parents(w.Hcal.chambers.size(), 0u);
     for (std::size_t gi = 0; gi < grids.size(); ++gi) {
         auto& grid = *grids[gi];
         const auto& sc = scratches_ptr[gi];
+        if (grid.active && grid.parent_chamber_idx < touched_parents.size()) {
+            touched_parents[grid.parent_chamber_idx] = 1u;
+        }
         for (std::size_t ci = 0; ci < world::SpatialGasGrid::kCellCount; ++ci) {
             for (std::size_t s = 0; s < 8u; ++s) {
                 grid.gas_umol[ci][s] += sc.self_delta[ci][s];
             }
+            grid.thermal_mJ[ci] += sc.heat_delta[ci];
         }
+        std::map<std::pair<ChunkCoord3D, std::uint8_t>, std::int64_t> gas_spill_agg;
         for (const auto& sp : sc.external_spills) {
-            w.Hcal.gas_grids[sp.target_cc].gas_umol[sp.target_idx][sp.species] += sp.amount_umol;
+            auto& dst_g = w.Hcal.gas_grids[sp.target_cc];
+            dst_g.gas_umol[sp.target_idx][sp.species] += sp.amount_umol;
+            if (sp.amount_umol > 0LL) {
+                gas_spill_agg[{sp.target_cc, sp.species}] += sp.amount_umol;
+            }
+        }
+        std::map<ChunkCoord3D, std::int64_t> heat_spill_agg;
+        for (const auto& hs : sc.external_heat_spills) {
+            auto& dst_g = w.Hcal.gas_grids[hs.target_cc];
+            dst_g.thermal_mJ[hs.target_idx] += hs.amount_mJ;
+            if (hs.amount_mJ > 0LL) {
+                heat_spill_agg[hs.target_cc] += hs.amount_mJ;
+            }
+        }
+        if (any_spill) {
+            const StableId src_oid = gas_grid_flux_owner(keys[gi]);
+            for (const auto& [key, amt] : gas_spill_agg) {
+                emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-SPILL", static_cast<std::uint32_t>(gi), src_oid,
+                                      gas_grid_flux_owner(key.first), static_cast<world::GasSpecies>(key.second), amt);
+            }
+            for (const auto& [tcc, amt] : heat_spill_agg) {
+                emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/HEAT-SPILL", static_cast<std::uint32_t>(gi), src_oid,
+                                       gas_grid_flux_owner(tcc), amt);
+            }
         }
     }
+
+    for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(touched_parents.size()); ++ci) {
+        if (touched_parents[ci] != 0u) sync_chamber_temp_from_grids(w, ci);
+    }
+
+    commit_local_flux_if_needed(w, out_flux, local_flux);
 }
 
 SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m, std::uint8_t gas_zone,
@@ -1793,6 +2221,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         bool acidic{false};
         ChunkCoord3D chunk{};
         std::int64_t grid_o2_debit{0};
+        std::int64_t pre_ch_o2{0};
+        std::int64_t ch_o2_debit{0};
         std::int64_t pre_dissolved_mg{0};
         std::int64_t dissolved_add_mg{0};
         std::int64_t exotherm_mJ{0};
@@ -1838,7 +2268,11 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         // Stoichiometric pyrite oxidation: FeS2 + 15/4 O2 + 7/2 H2O -> Fe(OH)3 + 2 H2SO4 + dH (§8.2)
         // Exact step-size invariance: 20x6000 == 1x120000 (AP4-E9, 2.19)
         const std::int64_t o2_need = eff_units * kO2UmolPerUnit;
-        const std::int64_t from_ch_o2 = std::min<std::int64_t>(std::max<std::int64_t>(0LL, ch_o2), o2_need);
+        const std::int64_t pre_ch_o2_z0 = std::max<std::int64_t>(0LL, ch_o2);
+        const std::int64_t pre_ch_o2 =
+            pre_ch_o2_z0 + std::max<std::int64_t>(0LL, ch.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::O2)]) +
+            std::max<std::int64_t>(0LL, ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::O2)]);
+        const std::int64_t from_ch_o2 = std::min<std::int64_t>(pre_ch_o2_z0, o2_need);
         ch_o2 -= from_ch_o2;
         const std::int64_t grid_o2_debit = o2_need - from_ch_o2;
 
@@ -1859,6 +2293,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         mk.acidic = (ch.pH_q8 < 1152);
         mk.chunk = ch.chunk;
         mk.grid_o2_debit = grid_o2_debit;
+        mk.pre_ch_o2 = pre_ch_o2;
+        mk.ch_o2_debit = from_ch_o2;
         mk.pre_dissolved_mg = pre_mg;
         mk.dissolved_add_mg = add_mg;
         mk.exotherm_mJ = eff_units * kExothermMjPerUnit;
@@ -1877,23 +2313,37 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
     for (std::size_t i = 0; i < n; ++i) {
+        const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
+        if (marks[i].ch_o2_debit > 0) {
+            (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
+                                           static_cast<std::uint32_t>(world::GasSpecies::O2), marks[i].pre_ch_o2);
+            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), ch_oid, StableId{},
+                                  world::GasSpecies::O2, marks[i].ch_o2_debit);
+        }
         if (marks[i].grid_o2_debit > 0) {
             std::int64_t rem = marks[i].grid_o2_debit;
             for (auto& [cc, grid] : w.Hcal.gas_grids) {
-                (void)cc;
                 if (rem <= 0) break;
                 if (!grid.active || grid.parent_chamber_idx != i) continue;
                 const std::int64_t avail =
                     sum_grid_layer_umol(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2));
                 const std::int64_t take = std::min<std::int64_t>(avail, rem);
                 if (take > 0) {
+                    const StableId gg_oid = gas_grid_flux_owner(cc);
+                    std::int64_t pre_tot = 0LL;
+                    for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
+                        pre_tot += sum_grid_layer_umol(grid, y, static_cast<std::size_t>(world::GasSpecies::O2));
+                    }
+                    (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
+                                                   static_cast<std::uint32_t>(world::GasSpecies::O2), pre_tot);
                     (void)add_umol_to_grid_layer(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2), -take);
+                    emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), gg_oid,
+                                          StableId{}, world::GasSpecies::O2, take);
                     rem -= take;
                 }
             }
         }
         if (marks[i].reacted) {
-            const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
             if (marks[i].dissolved_add_mg > 0) {
                 (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
                                                marks[i].pre_dissolved_mg);
@@ -2149,11 +2599,23 @@ std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D obser
     return 0;
 }
 
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                                    std::vector<tx::FluxReceipt>* out_flux) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
     w.Hcal.barometric_phase_ticks += dt_ticks;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
+
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
+    // Clear per-tick Helmholtz wind whistle fields on resident Psi entries (§9.1)
+    for (auto& [cc, psi] : w.Psi.chunks) {
+        (void)cc;
+        psi.wind_speed_mps = 0.0f;
+        psi.wind_whistle_hz = 0.0f;
+        psi.wind_whistle_gain = 0.0f;
+    }
 
     // 0. Ensure any residual gas in R4-promoted chambers is flushed into their active SpatialGasGrid
     // so chamber gas and spatial grid gas never split into separate pools.
@@ -2162,13 +2624,16 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
     for (std::size_t ci = 0; ci < nc; ++ci) {
         chamber_grids[ci] = find_active_gas_grid_for_chamber(w, static_cast<std::uint32_t>(ci));
         if (chamber_grids[ci] != nullptr) {
-            flush_chamber_gas_to_grid(w.Hcal.chambers[ci], *chamber_grids[ci]);
+            flush_chamber_gas_with_flux(w, flux_vec, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
+                                        *chamber_grids[ci]);
         }
     }
 
     // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§9.1)
     // Conserves exact total umol per species. Each chamber is strictly independent -> data-parallel.
     const std::int64_t gas_scale = static_cast<std::int64_t>(w.Omega.rules.gameplay.gas_emission_scale_u16);
+    std::vector<std::int64_t> coal_emits(nc, 0LL);
+    std::vector<std::int64_t> coal_pre_ch4(nc, 0LL);
     auto stratify_ch = [&, gas_scale](std::size_t ci) {
         auto& ch = w.Hcal.chambers[ci];
         // Desorb CH4 firedamp in coal-measure chambers into Zone 2, scaled by gameplay.gas_emission_scale_u16 (AP1-C3)
@@ -2176,7 +2641,9 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             const std::int64_t emit =
                 (static_cast<std::int64_t>(dt_ticks) * 8LL * gas_scale) / (32768LL * kTicksPerMillisecond);
             if (emit > 0) {
+                coal_pre_ch4[ci] = total_ch_sp(ch, static_cast<std::size_t>(world::GasSpecies::CH4));
                 ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += emit;
+                coal_emits[ci] = emit;
             }
         }
         // Gentle scent decay over time
@@ -2204,14 +2671,14 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
 
             const auto us = static_cast<std::size_t>(s);
             if (dm > 0) {
-                // Heavy gas (CO2, H2S, Radon): sinks Zone 2 -> Zone 1 -> Zone 0
+                // Heavy gas (CO2, H2S, Radon_Spores): sinks Zone 2 -> Zone 1 -> Zone 0
                 const std::int64_t d21 = (ch.gas_umol[2][us] * rate_bp) / 10000LL;
                 const std::int64_t d10 = (ch.gas_umol[1][us] * rate_bp) / 10000LL;
                 ch.gas_umol[2][us] -= d21;
                 ch.gas_umol[1][us] += d21 - d10;
                 ch.gas_umol[0][us] += d10;
             } else {
-                // Light gas (CH4, CO): rises Zone 0 -> Zone 1 -> Zone 2
+                // Light gas (CH4, CO, H2O_vapor): rises Zone 0 -> Zone 1 -> Zone 2
                 const std::int64_t d01 = (ch.gas_umol[0][us] * rate_bp) / 10000LL;
                 const std::int64_t d12 = (ch.gas_umol[1][us] * rate_bp) / 10000LL;
                 ch.gas_umol[0][us] -= d01;
@@ -2228,10 +2695,18 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             stratify_ch(ci);
     }
 
-    // Flush any coal-seam CH4 emitted into R4-promoted chambers directly into their active SpatialGasGrid.
+    // Emit COAL-CH4 source receipts & flush emitted CH4 into active SpatialGasGrids.
     for (std::size_t ci = 0; ci < nc; ++ci) {
+        if (coal_emits[ci] > 0LL) {
+            const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(ci));
+            (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
+                                           static_cast<std::uint32_t>(world::GasSpecies::CH4), coal_pre_ch4[ci]);
+            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/COAL-CH4", static_cast<std::uint32_t>(ci), StableId{},
+                                  ch_oid, world::GasSpecies::CH4, coal_emits[ci]);
+        }
         if (chamber_grids[ci] != nullptr) {
-            flush_chamber_gas_to_grid(w.Hcal.chambers[ci], *chamber_grids[ci]);
+            flush_chamber_gas_with_flux(w, flux_vec, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
+                                        *chamber_grids[ci]);
         }
     }
 
@@ -2240,7 +2715,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
         math::sin_q16(floor_mod(floor_div(w.Hcal.barometric_phase_ticks, 12'000LL), math::kTwoPiQ16));
     const std::int64_t baro_Pa = math::mul_q16(baro_sin, 180LL);
 
-    for (auto& edge : w.Hcal.conduits) {
+    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+        auto& edge = w.Hcal.conduits[ei];
         if (edge.node_a >= w.Hcal.chambers.size() || edge.node_b >= w.Hcal.chambers.size()) continue;
         auto& a = w.Hcal.chambers[edge.node_a];
         auto& b = w.Hcal.chambers[edge.node_b];
@@ -2266,14 +2742,20 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
         edge.last_air_flux_mL = q_air;
 
         // Multi-chamber wind gas & spore/smoke advection across conduits (§9.1):
-        // Conserves exact integer umol across connected chambers and active R4 SpatialGasGrids.
+        // Conserves exact integer umol and thermal energy (mJ) across connected chambers and active R4 SpatialGasGrids.
         world::SpatialGasGrid* ga = chamber_grids[edge.node_a];
         world::SpatialGasGrid* gb = chamber_grids[edge.node_b];
-        if (q_air != 0) {
-            auto& donor = (q_air > 0) ? a : b;
-            auto& recv = (q_air > 0) ? b : a;
+        if (q_air != 0 && edge.node_a != edge.node_b && !(ga != nullptr && ga == gb)) {
+            const std::uint32_t donor_ci = (q_air > 0) ? edge.node_a : edge.node_b;
+            const std::uint32_t recv_ci = (q_air > 0) ? edge.node_b : edge.node_a;
+            auto& donor = w.Hcal.chambers[donor_ci];
+            auto& recv = w.Hcal.chambers[recv_ci];
             world::SpatialGasGrid* g_donor = (q_air > 0) ? ga : gb;
             world::SpatialGasGrid* g_recv = (q_air > 0) ? gb : ga;
+            const StableId donor_oid =
+                (g_donor != nullptr) ? gas_grid_flux_owner(g_donor->chunk) : hydro_chamber_flux_owner(w, donor_ci);
+            const StableId recv_oid =
+                (g_recv != nullptr) ? gas_grid_flux_owner(g_recv->chunk) : hydro_chamber_flux_owner(w, recv_ci);
             const std::int64_t abs_q = (q_air > 0) ? q_air : -q_air;
             const std::int64_t air_vol_mL = (abs_q * static_cast<std::int64_t>(dt_ticks)) / kWorldTicksPerSecond;
             const std::int64_t donor_gas_vol_mL = std::max<std::int64_t>(10'000LL, donor.capacity_mL - donor.water_mL);
@@ -2287,6 +2769,10 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                         (g_donor != nullptr) ? donor_sums[s] : std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
                     const std::int64_t adv_umol = (avail * adv_ppm) / 1'000'000LL;
                     if (adv_umol <= 0) continue;
+                    const std::int64_t pre_d_tot =
+                        (g_donor != nullptr) ? total_gg_sp(*g_donor, s) : total_ch_sp(donor, s);
+                    const std::int64_t pre_r_tot =
+                        (g_recv != nullptr) ? total_gg_sp(*g_recv, s) : total_ch_sp(recv, s);
                     std::int64_t moved = 0;
                     if (g_donor != nullptr) {
                         moved = -add_umol_to_grid_layer(*g_donor, 1, s, -adv_umol, avail);
@@ -2300,6 +2786,56 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                         } else {
                             recv.gas_umol[1][s] += moved;
                         }
+                        (void)ensure_flux_owner_seeded(w, donor_oid, tx::ConservedQuantity::GasMicromoles,
+                                                       static_cast<std::uint32_t>(s), pre_d_tot);
+                        (void)ensure_flux_owner_seeded(w, recv_oid, tx::ConservedQuantity::GasMicromoles,
+                                                       static_cast<std::uint32_t>(s), pre_r_tot);
+                        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-WIND", static_cast<std::uint32_t>(ei),
+                                              donor_oid, recv_oid, static_cast<world::GasSpecies>(s), moved);
+                    }
+                }
+                // Advective sensible heat transport across conduit (equilibrium-clamped, exact 0 mJ drift)
+                const std::int64_t c_d = chamber_gas_heat_capacity_mJ_per_mK(donor);
+                const std::int64_t c_r = chamber_gas_heat_capacity_mJ_per_mK(recv);
+                const std::int64_t e_d =
+                    (g_donor != nullptr) ? sum_grid_thermal_mJ(*g_donor) : chamber_gas_energy_mJ_exact(donor);
+                const std::int64_t e_r =
+                    (g_recv != nullptr) ? sum_grid_thermal_mJ(*g_recv) : chamber_gas_energy_mJ_exact(recv);
+                const std::int64_t dQ_signed = heat_transfer_toward_eq_mJ(e_d, c_d, e_r, c_r, (adv_ppm * 10'000LL) / 1'000'000LL);
+                if (dQ_signed != 0LL) {
+                    const bool d_to_r = (dQ_signed > 0LL);
+                    const std::int64_t dQ = d_to_r ? dQ_signed : -dQ_signed;
+                    world::SpatialGasGrid* g_hot = d_to_r ? g_donor : g_recv;
+                    world::SpatialGasGrid* g_cold = d_to_r ? g_recv : g_donor;
+                    auto& ch_hot = d_to_r ? donor : recv;
+                    auto& ch_cold = d_to_r ? recv : donor;
+                    const StableId hot_oid = d_to_r ? donor_oid : recv_oid;
+                    const StableId cold_oid = d_to_r ? recv_oid : donor_oid;
+                    const std::int64_t pre_hot_e = d_to_r ? e_d : e_r;
+                    const std::int64_t pre_cold_e = d_to_r ? e_r : e_d;
+                    std::int64_t applied = 0LL;
+                    if (g_hot != nullptr) {
+                        applied = -add_energy_to_grid_cells(*g_hot, 1, -dQ);
+                        if (applied < dQ) {
+                            applied += -add_energy_to_grid_cells(*g_hot, -1, -(dQ - applied));
+                        }
+                    } else {
+                        applied = -apply_chamber_gas_heat_delta_mJ(ch_hot, -dQ);
+                    }
+                    if (applied > 0LL) {
+                        if (g_cold != nullptr) {
+                            (void)add_energy_to_grid_cells(*g_cold, 1, applied);
+                        } else {
+                            (void)apply_chamber_gas_heat_delta_mJ(ch_cold, applied);
+                        }
+                        if (g_hot != nullptr) sync_chamber_temp_from_grids(w, d_to_r ? donor_ci : recv_ci);
+                        if (g_cold != nullptr) sync_chamber_temp_from_grids(w, d_to_r ? recv_ci : donor_ci);
+                        (void)ensure_flux_owner_seeded(w, hot_oid, tx::ConservedQuantity::EnergyMilliJ,
+                                                       kEnergySubtypeThermal, pre_hot_e);
+                        (void)ensure_flux_owner_seeded(w, cold_oid, tx::ConservedQuantity::EnergyMilliJ,
+                                                       kEnergySubtypeThermal, pre_cold_e);
+                        emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/HEAT-WIND", static_cast<std::uint32_t>(ei),
+                                               hot_oid, cold_oid, applied);
                     }
                 }
             }
@@ -2324,6 +2860,27 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
         // and scales inversely with buoyancy Richardson stability number Ri = g*H*(delta_rho/rho) / v^2.
         const std::int64_t abs_q_air = (q_air >= 0) ? q_air : -q_air;
         const std::int64_t v_air_mm_s = std::min<std::int64_t>(20'000LL, abs_q_air * 2LL);
+
+        // Excite Psi Helmholtz / waveguide cave-throat wind whistle (§9.1)
+        if (v_air_mm_s >= 1'500LL) {
+            const float v_mps = static_cast<float>(v_air_mm_s) * 0.001f;
+            const float d_throat_m =
+                std::clamp(2.0f * (static_cast<float>(edge.aperture_u16) / 65535.0f), 0.15f, 2.0f);
+            const float whistle_hz = std::clamp(0.20f * v_mps / d_throat_m, 60.0f, 1200.0f);
+            const float whistle_gain = std::clamp((v_mps - 1.5f) / 10.0f, 0.0f, 1.0f);
+            auto excite_psi = [&](ChunkCoord3D cc) {
+                auto& psi = w.Psi.chunks[cc];
+                psi.chunk = cc;
+                if (v_mps > psi.wind_speed_mps) psi.wind_speed_mps = v_mps;
+                if (whistle_gain >= psi.wind_whistle_gain) {
+                    psi.wind_whistle_gain = whistle_gain;
+                    psi.wind_whistle_hz = whistle_hz;
+                }
+            };
+            excite_psi(a.chunk);
+            excite_psi(b.chunk);
+        }
+
         const std::int64_t reynolds = (v_air_mm_s * 2'000LL) / 15LL;
         if (reynolds > 2'300LL) {
             const std::int64_t re_ratio_q16 = std::min<std::int64_t>((reynolds * 65536LL) / 2'300LL, 65536LL * 256LL);
@@ -2388,6 +2945,135 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             mix_chamber(b, gb);
         }
     }
+
+    commit_local_flux_if_needed(w, out_flux, local_flux);
+}
+
+void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                             std::vector<tx::FluxReceipt>* out_flux) {
+    ScopedDeterministicFp fp_guard;
+    if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
+    const std::size_t n = w.Hcal.chambers.size();
+    std::vector<world::SpatialGasGrid*> ch_grids(n, nullptr);
+    for (std::size_t i = 0u; i < n; ++i) {
+        ch_grids[i] = find_active_gas_grid_for_chamber(w, static_cast<std::uint32_t>(i));
+    }
+
+    struct CondDelta {
+        std::int64_t dQ_gas_to_wall{0LL};
+        std::int64_t pre_gas_e{0LL};
+        std::int64_t pre_wall_e{0LL};
+    };
+    std::vector<CondDelta> deltas(n);
+
+    // Pass 1: Per-chamber gas <-> rock/ice wall Fourier heat conduction (data-parallel when n >= 64)
+    auto eval_wall_gas = [&](std::size_t i) {
+        auto& ch = w.Hcal.chambers[i];
+        auto* g = ch_grids[i];
+        const std::int64_t c_gas = chamber_gas_heat_capacity_mJ_per_mK(ch);
+        const std::int64_t c_wall = chamber_wall_heat_capacity_mJ_per_mK(ch);
+        const std::int64_t e_gas = (g != nullptr) ? sum_grid_thermal_mJ(*g) : chamber_gas_energy_mJ_exact(ch);
+        const std::int64_t e_wall = chamber_wall_energy_mJ_exact(ch);
+        const std::int64_t t_gas = floor_div(e_gas, c_gas);
+        if (g == nullptr && t_gas == static_cast<std::int64_t>(ch.wall_temperature_mK) && ch.gas_heat_rem_mJ == 0LL &&
+            ch.wall_heat_rem_mJ == 0LL) {
+            return;
+        }
+
+        const bool is_ice = (ch.ice_mass_mg > 0LL || t_gas <= 273'150LL || ch.wall_temperature_mK <= 273'150);
+        const std::int64_t k_mW_mK = is_ice ? 2'200LL : 2'800LL;
+        const std::int64_t alpha_bp = std::clamp<std::int64_t>(
+            (k_mW_mK * static_cast<std::int64_t>(dt_ticks)) / (120'000LL * 40LL), 1LL, 2'500LL);
+        const std::int64_t dQ = heat_transfer_toward_eq_mJ(e_gas, c_gas, e_wall, c_wall, alpha_bp);
+        if (dQ == 0LL) return;
+
+        deltas[i] = CondDelta{dQ, e_gas, e_wall};
+        if (dQ > 0LL) {
+            const std::int64_t actual =
+                (g != nullptr) ? -add_energy_to_grid_cells(*g, -1, -dQ) : -apply_chamber_gas_heat_delta_mJ(ch, -dQ);
+            (void)apply_chamber_wall_heat_delta_mJ(ch, actual);
+            deltas[i].dQ_gas_to_wall = actual;
+        } else {
+            const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(ch, dQ);
+            if (g != nullptr) {
+                (void)add_energy_to_grid_cells(*g, -1, actual);
+            } else {
+                (void)apply_chamber_gas_heat_delta_mJ(ch, actual);
+            }
+            deltas[i].dQ_gas_to_wall = -actual;
+        }
+    };
+
+    if (jobs && jobs->worker_count() > 1u && n >= 64u) {
+        jobs->parallel_for_deterministic(n, eval_wall_gas);
+    } else {
+        for (std::size_t i = 0u; i < n; ++i)
+            eval_wall_gas(i);
+    }
+
+    for (std::size_t i = 0u; i < n; ++i) {
+        const auto& d = deltas[i];
+        if (d.dQ_gas_to_wall == 0LL) continue;
+        if (ch_grids[i] != nullptr) sync_chamber_temp_from_grids(w, static_cast<std::uint32_t>(i));
+        const StableId gas_oid =
+            (ch_grids[i] != nullptr) ? gas_grid_flux_owner(ch_grids[i]->chunk)
+                                     : hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
+        const StableId wall_oid = chamber_wall_flux_owner(w, static_cast<std::uint32_t>(i));
+        (void)ensure_flux_owner_seeded(w, gas_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                       d.pre_gas_e);
+        (void)ensure_flux_owner_seeded(w, wall_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                       d.pre_wall_e);
+        if (d.dQ_gas_to_wall > 0LL) {
+            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), gas_oid,
+                                   wall_oid, d.dQ_gas_to_wall);
+        } else {
+            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), wall_oid,
+                                   gas_oid, -d.dQ_gas_to_wall);
+        }
+    }
+
+    // Pass 2: Cross-chunk / cross-chamber wall <-> wall rock/ice Fourier heat conduction in canonical conduit order
+    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+        const auto& edge = w.Hcal.conduits[ei];
+        if (edge.node_a >= n || edge.node_b >= n || edge.node_a == edge.node_b) continue;
+        auto& a = w.Hcal.chambers[edge.node_a];
+        auto& b = w.Hcal.chambers[edge.node_b];
+        if (a.wall_temperature_mK == b.wall_temperature_mK && a.wall_heat_rem_mJ == b.wall_heat_rem_mJ) continue;
+
+        const std::int64_t c_wa = chamber_wall_heat_capacity_mJ_per_mK(a);
+        const std::int64_t c_wb = chamber_wall_heat_capacity_mJ_per_mK(b);
+        const std::int64_t e_wa = chamber_wall_energy_mJ_exact(a);
+        const std::int64_t e_wb = chamber_wall_energy_mJ_exact(b);
+        const bool is_ice = (a.ice_mass_mg > 0LL || b.ice_mass_mg > 0LL || a.wall_temperature_mK <= 273'150 ||
+                             b.wall_temperature_mK <= 273'150);
+        const std::int64_t k_mW_mK = is_ice ? 2'200LL : 2'800LL;
+        const std::int64_t alpha_bp = std::clamp<std::int64_t>(
+            (k_mW_mK * static_cast<std::int64_t>(dt_ticks)) / (120'000LL * 100LL), 1LL, 1'000LL);
+        const std::int64_t dQ = heat_transfer_toward_eq_mJ(e_wa, c_wa, e_wb, c_wb, alpha_bp);
+        if (dQ == 0LL) continue;
+
+        const StableId wa_oid = chamber_wall_flux_owner(w, edge.node_a);
+        const StableId wb_oid = chamber_wall_flux_owner(w, edge.node_b);
+        (void)ensure_flux_owner_seeded(w, wa_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, e_wa);
+        (void)ensure_flux_owner_seeded(w, wb_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, e_wb);
+        if (dQ > 0LL) {
+            const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(a, -dQ);
+            (void)apply_chamber_wall_heat_delta_mJ(b, actual);
+            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wa_oid, wb_oid,
+                                   actual);
+        } else {
+            const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(b, dQ);
+            (void)apply_chamber_wall_heat_delta_mJ(a, actual);
+            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wb_oid, wa_oid,
+                                   actual);
+        }
+    }
+
+    commit_local_flux_if_needed(w, out_flux, local_flux);
 }
 
 SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, std::uint8_t gas_zone) noexcept {
@@ -2398,6 +3084,7 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
         r.o2_permille = 0;
         r.flame_dim_red = true;
         r.flame_extinguished = true;
+        r.flame_state = SafetyLampFlameState::Extinguished;
         return r;
     }
 
@@ -2409,16 +3096,27 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
     r.ch4_permille = static_cast<std::int32_t>((ch4 * 1000LL) / tot);
     r.co2_permille = static_cast<std::int32_t>((co2 * 1000LL) / tot);
 
-    // §9.1 exact thresholds:
+    // §9.2 exact thresholds:
     // X_O2 < 0.165 -> dim/redden; X_O2 < 0.125 -> extinguished
     r.flame_dim_red = (r.o2_permille < 165);
     r.flame_extinguished = (r.o2_permille < 125);
 
-    // X_CH4 in [0.010, 0.049] -> pale-blue methane aureole cap
+    // X_CH4 in [0.010, 0.049] -> pale cyan-blue methane aureole cap proportional to CH4;
+    // X_CH4 >= 0.050 (while !extinguished) -> gauze fills with blue flame and hisses audible warning.
     if (!r.flame_extinguished && r.ch4_permille >= 10 && r.ch4_permille <= 49) {
         r.methane_halo_q16 = static_cast<std::int32_t>(((r.ch4_permille - 9) * 65536LL) / 40LL);
-    } else if (!r.flame_extinguished && r.ch4_permille >= 50 && r.ch4_permille <= 150) {
+        r.flame_state = SafetyLampFlameState::CyanHalo;
+    } else if (!r.flame_extinguished && r.ch4_permille >= 50) {
         r.methane_halo_q16 = 65536;
+        r.gauze_blue_flame = true;
+        r.audible_hiss = true;
+        r.flame_state = SafetyLampFlameState::GauzeBlueFlameHiss;
+    } else if (r.flame_extinguished) {
+        r.flame_state = SafetyLampFlameState::Extinguished;
+    } else if (r.flame_dim_red) {
+        r.flame_state = SafetyLampFlameState::DimRed;
+    } else {
+        r.flame_state = SafetyLampFlameState::Normal;
     }
 
     // Explosive firedamp envelope: CH4 in [5.0%, 15.0%] and O2 >= 12.0%
@@ -2426,17 +3124,30 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
     return r;
 }
 
-FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks) {
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
+                                          std::vector<tx::FluxReceipt>* out_flux,
+                                          physics::JoltDebrisWorld* debris) {
     ScopedDeterministicFp fp_guard;
     FireStepReport rep{};
     if (dt_ticks <= 0) return rep;
+
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
+    for (auto& [cc, psi] : w.Psi.chunks) {
+        (void)cc;
+        psi.blast_shockwave_this_tick = false;
+        psi.blast_overpressure_Pa = 0;
+    }
 
     for (auto& fire : w.Rho.fires) {
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
         auto& ch = w.Hcal.chambers[fire.chamber_index];
         world::SpatialGasGrid* fg = find_active_gas_grid_for_chamber(w, fire.chamber_index);
+        const StableId ch_oid = hydro_chamber_flux_owner(w, fire.chamber_index);
+        const StableId gas_oid = (fg != nullptr) ? gas_grid_flux_owner(fg->chunk) : ch_oid;
         if (fg != nullptr) {
-            flush_chamber_gas_to_grid(ch, *fg);
+            flush_chamber_gas_with_flux(w, flux_vec, fire.chamber_index, ch, *fg);
         }
         const std::uint8_t z = std::min<std::uint8_t>(fire.gas_zone, 2u);
         const std::int64_t tot = (fg != nullptr) ? sum_grid_zone_total(*fg, z) : zone_total_umol(ch, z);
@@ -2450,6 +3161,14 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             const std::size_t si = static_cast<std::size_t>(sp);
             return (fg != nullptr) ? sum_grid_layer_umol(*fg, z, si) : ch.gas_umol[z][si];
         };
+        auto get_owner_species = [&](world::GasSpecies sp) noexcept -> std::int64_t {
+            const std::size_t si = static_cast<std::size_t>(sp);
+            return (fg != nullptr) ? total_gg_sp(*fg, si) : total_ch_sp(ch, si);
+        };
+        auto seed_species = [&](world::GasSpecies sp) {
+            (void)ensure_flux_owner_seeded(w, gas_oid, tx::ConservedQuantity::GasMicromoles,
+                                           static_cast<std::uint32_t>(sp), get_owner_species(sp));
+        };
         auto add_zone_species = [&](world::GasSpecies sp, std::int64_t delta) noexcept {
             const std::size_t si = static_cast<std::size_t>(sp);
             if (fg != nullptr) {
@@ -2457,6 +3176,23 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             } else {
                 ch.gas_umol[z][si] = std::max<std::int64_t>(0LL, ch.gas_umol[z][si] + delta);
             }
+        };
+        auto add_fire_heat_mK = [&](std::int32_t heat_add_mK, std::int32_t cap_mK, std::string_view tag) {
+            if (heat_add_mK <= 0 || ch.temperature_mK >= cap_mK) return;
+            const std::int64_t c_gas = chamber_gas_heat_capacity_mJ_per_mK(ch);
+            const std::int64_t pre_e = (fg != nullptr) ? sum_grid_thermal_mJ(*fg) : chamber_gas_energy_mJ_exact(ch);
+            const std::int32_t actual_dT = std::min<std::int32_t>(heat_add_mK, cap_mK - ch.temperature_mK);
+            const std::int64_t dQ_mJ = static_cast<std::int64_t>(actual_dT) * c_gas;
+            if (dQ_mJ <= 0LL) return;
+            (void)ensure_flux_owner_seeded(w, gas_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                           pre_e);
+            if (fg != nullptr) {
+                (void)add_energy_to_grid_cells(*fg, z, dQ_mJ);
+                sync_chamber_temp_from_grids(w, fire.chamber_index);
+            } else {
+                (void)apply_chamber_gas_heat_delta_mJ(ch, dQ_mJ);
+            }
+            emit_heat_flux_checked(w, flux_vec, tag, fire.chamber_index, StableId{}, gas_oid, dQ_mJ);
         };
 
         const std::int64_t o2_avail = get_zone_species(world::GasSpecies::O2);
@@ -2472,17 +3208,30 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         }
 
         // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration.
-        // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§9.1).
+        // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§9.2, §9.2.1).
         if (!fire.shielded_safety_lamp && w.Omega.rules.gameplay.enable_firedamp_deflagration && ch4_permille >= 50 &&
             ch4_permille <= 150 && o2_permille >= 120) {
-            // CH4 + 2 O2 -> CO2 + 2 H2O
+            // Exact stoichiometric balance: CH4 + 2 O2 -> CO2 + 2 H2O_vapor (0 umol drift)
             const std::int64_t react_ch4 = std::min<std::int64_t>(ch4_avail, o2_avail / 2LL);
+            seed_species(world::GasSpecies::CH4);
+            seed_species(world::GasSpecies::O2);
+            seed_species(world::GasSpecies::CO2);
+            seed_species(world::GasSpecies::H2O_vapor);
             add_zone_species(world::GasSpecies::CH4, -react_ch4);
             add_zone_species(world::GasSpecies::O2, -(react_ch4 * 2LL));
             add_zone_species(world::GasSpecies::CO2, react_ch4);
-            add_zone_species(world::GasSpecies::SmokeSpores, react_ch4 / 4LL);
+            add_zone_species(world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
+            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CH4", fire.chamber_index, gas_oid, StableId{},
+                                  world::GasSpecies::CH4, react_ch4);
+            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-O2", fire.chamber_index, gas_oid, StableId{},
+                                  world::GasSpecies::O2, react_ch4 * 2LL);
+            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CO2", fire.chamber_index, StableId{}, gas_oid,
+                                  world::GasSpecies::CO2, react_ch4);
+            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-H2O", fire.chamber_index, StableId{}, gas_oid,
+                                  world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
+
             ch.pressure_Pa = std::min<std::int32_t>(650'000, ch.pressure_Pa + 240'000);
-            ch.temperature_mK = std::min<std::int32_t>(1'800'000, ch.temperature_mK + 850'000);
+            add_fire_heat_mK(850'000, 1'800'000, "ISLWE/FLUX/BLAST-Q");
 
             // Damage timber shoring in Rho spans inside that chunk
             for (auto& sp : w.Rho.spans) {
@@ -2498,9 +3247,15 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                 psi.chunk = ch.chunk;
                 psi.last_echo_delay_s = 0.045f;
                 psi.last_drumminess_ratio = 0.35f;
+                psi.blast_shockwave_this_tick = true;
+                psi.blast_overpressure_Pa = std::max<std::int32_t>(psi.blast_overpressure_Pa, 240'000);
             }
 
-            // Propagate attenuated blast overpressure & afterdamp smoke across open conduits (§9.1)
+            // Track chambers already pulsed by direct Hcal conduit propagation
+            std::vector<std::uint8_t> pulsed_ch(w.Hcal.chambers.size(), 0u);
+            pulsed_ch[fire.chamber_index] = 1u;
+
+            // Propagate attenuated blast overpressure & afterdamp H2O_vapor across open Hcal conduits (§9.2.1)
             for (const auto& edge : w.Hcal.conduits) {
                 const bool from_a = (edge.node_a == fire.chamber_index && edge.node_b < w.Hcal.chambers.size());
                 const bool from_b = (edge.node_b == fire.chamber_index && edge.node_a < w.Hcal.chambers.size());
@@ -2512,19 +3267,99 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                                                   ? static_cast<std::int32_t>((65'000LL * edge.aperture_u16) / 65535LL)
                                                   : 65'000;
                 adj.pressure_Pa = std::min<std::int32_t>(550'000, adj.pressure_Pa + pulse_Pa);
-                const std::int64_t smoke_push = get_zone_species(world::GasSpecies::SmokeSpores) / 8LL;
-                if (smoke_push > 0) {
-                    add_zone_species(world::GasSpecies::SmokeSpores, -smoke_push);
-                    if (world::SpatialGasGrid* adj_g = find_active_gas_grid_for_chamber(w, adj_idx)) {
-                        (void)add_umol_to_grid_layer(
-                            *adj_g, 1, static_cast<std::size_t>(world::GasSpecies::SmokeSpores), smoke_push);
+                pulsed_ch[adj_idx] = 1u;
+                const std::int64_t vapor_push = get_zone_species(world::GasSpecies::H2O_vapor) / 8LL;
+                if (vapor_push > 0) {
+                    world::SpatialGasGrid* adj_g = find_active_gas_grid_for_chamber(w, adj_idx);
+                    const StableId adj_oid =
+                        (adj_g != nullptr) ? gas_grid_flux_owner(adj_g->chunk) : hydro_chamber_flux_owner(w, adj_idx);
+                    const std::int64_t pre_adj_v =
+                        (adj_g != nullptr) ? total_gg_sp(*adj_g, static_cast<std::size_t>(world::GasSpecies::H2O_vapor))
+                                           : total_ch_sp(adj, static_cast<std::size_t>(world::GasSpecies::H2O_vapor));
+                    (void)ensure_flux_owner_seeded(w, adj_oid, tx::ConservedQuantity::GasMicromoles,
+                                                   static_cast<std::uint32_t>(world::GasSpecies::H2O_vapor), pre_adj_v);
+                    add_zone_species(world::GasSpecies::H2O_vapor, -vapor_push);
+                    if (adj_g != nullptr) {
+                        (void)add_umol_to_grid_layer(*adj_g, 1, static_cast<std::size_t>(world::GasSpecies::H2O_vapor),
+                                                     vapor_push);
                     } else {
-                        adj.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] += smoke_push;
+                        adj.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::H2O_vapor)] += vapor_push;
+                    }
+                    emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-PUSH", adj_idx, gas_oid, adj_oid,
+                                          world::GasSpecies::H2O_vapor, vapor_push);
+                }
+            }
+
+            // Multi-hop Gamma_G shockwave propagation (<= 4 hops, blocked by closed doors / blocked edges, §9.2)
+            if (!w.Gamma.nodes.empty() && !w.Gamma.edges.empty()) {
+                const std::size_t gnn = w.Gamma.nodes.size();
+                std::vector<std::int32_t> node_hop(gnn, -1);
+                std::vector<std::uint32_t> queue;
+                for (std::uint32_t ni = 0u; ni < static_cast<std::uint32_t>(gnn); ++ni) {
+                    if (w.Gamma.nodes[ni].chunk == ch.chunk) {
+                        node_hop[ni] = 0;
+                        queue.push_back(ni);
+                    }
+                }
+                for (std::size_t qhead = 0u; qhead < queue.size(); ++qhead) {
+                    const std::uint32_t cur_n = queue[qhead];
+                    const std::int32_t next_h = node_hop[cur_n] + 1;
+                    if (next_h > 4) continue;
+                    for (const auto& ge : w.Gamma.edges) {
+                        if (ge.blocked || (ge.has_door && !ge.door_open)) continue;
+                        std::uint32_t nb_n = static_cast<std::uint32_t>(gnn);
+                        if (ge.from == cur_n && ge.to < gnn) {
+                            nb_n = ge.to;
+                        } else if (ge.to == cur_n && ge.from < gnn) {
+                            nb_n = ge.from;
+                        } else {
+                            continue;
+                        }
+                        if (node_hop[nb_n] >= 0 && node_hop[nb_n] <= next_h) continue;
+                        node_hop[nb_n] = next_h;
+                        queue.push_back(nb_n);
+                    }
+                }
+                std::map<ChunkCoord3D, std::int32_t> reached_chunk_hop;
+                for (std::size_t ni = 0u; ni < gnn; ++ni) {
+                    if (node_hop[ni] <= 0) continue;
+                    const ChunkCoord3D rc = w.Gamma.nodes[ni].chunk;
+                    if (rc == ch.chunk) continue;
+                    auto it = reached_chunk_hop.find(rc);
+                    if (it == reached_chunk_hop.end() || node_hop[ni] < it->second) {
+                        reached_chunk_hop[rc] = node_hop[ni];
+                    }
+                }
+                for (const auto& [rc, hop] : reached_chunk_hop) {
+                    const std::int32_t dp_hop = 240'000 >> hop;
+                    auto& psi = w.Psi.chunks[rc];
+                    psi.chunk = rc;
+                    psi.blast_shockwave_this_tick = true;
+                    psi.blast_overpressure_Pa = std::max<std::int32_t>(psi.blast_overpressure_Pa, dp_hop);
+                    for (std::size_t ci = 0u; ci < w.Hcal.chambers.size(); ++ci) {
+                        if (w.Hcal.chambers[ci].chunk == rc && pulsed_ch[ci] == 0u) {
+                            w.Hcal.chambers[ci].pressure_Pa =
+                                std::min<std::int32_t>(550'000, w.Hcal.chambers[ci].pressure_Pa + dp_hop / 2);
+                            pulsed_ch[ci] = 1u;
+                        }
+                    }
+                    if (hop == 1) {
+                        for (auto& sp : w.Rho.spans) {
+                            if (sp.chunk == rc) {
+                                sp.shoring_support_mm = (sp.shoring_support_mm * 3) / 4;
+                                sp.gsi = std::max<std::int32_t>(15, sp.gsi - 3);
+                            }
+                        }
                     }
                 }
             }
+
             const Vec3Mm blast_pos{ch.chunk.x * kChunkExtentMm + 16'384LL, ch.floor_y_mm + 2'000LL,
                                    ch.chunk.z * kChunkExtentMm + 16'384LL};
+            rep.blast_impulses.push_back(BlastImpulseEvent{blast_pos, 16'000LL, 250'000LL, ch.chunk});
+            if (debris != nullptr) {
+                debris->apply_blast_impulse_mm(blast_pos, 16'000LL, 250'000LL);
+            }
             w.Theta.append_event(w.Omega.now, world::WorldEventType::FiredampBlast, fire.id, ch.id, ch.chunk, blast_pos,
                                  "Stoichiometric CH4 firedamp deflagration");
             ++rep.firedamp_deflagrations;
@@ -2544,12 +3379,33 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                                          : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ticks) * 1'500LL) /
                                                                            kEnvStepTicks20Hz));
         const std::int64_t o2_burn_umol = std::min<std::int64_t>(o2_avail, o2_demand_umol);
+        const std::int64_t co2_add = (o2_burn_umol * 90LL) / 100LL;
+        const std::int64_t co_add = (o2_burn_umol * 8LL) / 100LL;
+        const std::int64_t h2o_add = o2_burn_umol - co2_add - co_add; // Exact 0 umol balance!
+        seed_species(world::GasSpecies::O2);
+        seed_species(world::GasSpecies::CO2);
+        seed_species(world::GasSpecies::CO);
+        seed_species(world::GasSpecies::H2O_vapor);
         add_zone_species(world::GasSpecies::O2, -o2_burn_umol);
-        add_zone_species(world::GasSpecies::CO2, (o2_burn_umol * 90) / 100);
-        add_zone_species(world::GasSpecies::CO, (o2_burn_umol * 8) / 100);
-        add_zone_species(world::GasSpecies::SmokeSpores, (o2_burn_umol * 2) / 100);
+        add_zone_species(world::GasSpecies::CO2, co2_add);
+        add_zone_species(world::GasSpecies::CO, co_add);
+        add_zone_species(world::GasSpecies::H2O_vapor, h2o_add);
+        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-O2", fire.chamber_index, gas_oid, StableId{},
+                              world::GasSpecies::O2, o2_burn_umol);
+        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-CO2", fire.chamber_index, StableId{}, gas_oid,
+                              world::GasSpecies::CO2, co2_add);
+        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-CO", fire.chamber_index, StableId{}, gas_oid,
+                              world::GasSpecies::CO, co_add);
+        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-H2O", fire.chamber_index, StableId{}, gas_oid,
+                              world::GasSpecies::H2O_vapor, h2o_add);
+        {
+            auto& surf = w.M.chunks[ch.chunk];
+            surf.chunk = ch.chunk;
+            const std::uint32_t soot_inc = is_uncontrolled_blaze ? 512u : 32u;
+            surf.soot_u16 = static_cast<std::uint16_t>(std::min<std::uint32_t>(65535u, surf.soot_u16 + soot_inc));
+        }
         const std::int32_t heat_add = is_uncontrolled_blaze ? static_cast<std::int32_t>(burn_g * 80) : 2;
-        ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + heat_add);
+        add_fire_heat_mK(heat_add, 950'000, "ISLWE/FLUX/FIRE-Q");
         // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§9.2.1, AP4-A4, 2.7)
         if (is_uncontrolled_blaze) {
             const std::int32_t burn_shoring_mm =
@@ -2562,7 +3418,20 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         }
         ++rep.fires_burned;
     }
+
+    commit_local_flux_if_needed(w, out_flux, local_flux);
     return rep;
+}
+
+std::uint32_t apply_firedamp_blasts_to_jolt_bodies(const FireStepReport& rep, physics::JoltDebrisWorld& debris) {
+    ScopedDeterministicFp fp_guard;
+    if (rep.blast_impulses.empty() || debris.dynamic_shard_count() == 0u) return 0u;
+    std::uint32_t count = 0u;
+    for (const auto& b : rep.blast_impulses) {
+        debris.apply_blast_impulse_mm(b.origin_mm, b.radius_mm, b.peak_impulse_mNs);
+        ++count;
+    }
+    return count;
 }
 
 } // namespace islwe::simulation

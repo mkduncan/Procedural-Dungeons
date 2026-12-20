@@ -489,6 +489,9 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, ch.capacity_mL);
         append_i32_le(buf, ch.pH_q8);
         append_i32_le(buf, ch.temperature_mK);
+        append_i32_le(buf, ch.wall_temperature_mK);
+        append_i64_le(buf, ch.gas_heat_rem_mJ);
+        append_i64_le(buf, ch.wall_heat_rem_mJ);
         append_i32_le(buf, ch.pressure_Pa);
         append_i32_le(buf, ch.silt_turbidity_q16);
         append_i32_le(buf, ch.scent_intensity_q16);
@@ -553,11 +556,15 @@ Blake3Hash World::compute_authoritative_hash() const {
         if constexpr (std::endian::native == std::endian::little) {
             const auto* raw = reinterpret_cast<const std::uint8_t*>(gg.gas_umol.data());
             buf.insert(buf.end(), raw, raw + sizeof(gg.gas_umol));
+            const auto* raw_q = reinterpret_cast<const std::uint8_t*>(gg.thermal_mJ.data());
+            buf.insert(buf.end(), raw_q, raw_q + sizeof(gg.thermal_mJ));
         } else {
             for (const auto& cell : gg.gas_umol) {
                 for (std::int64_t m : cell)
                     append_i64_le(buf, m);
             }
+            for (std::int64_t q : gg.thermal_mJ)
+                append_i64_le(buf, q);
         }
     }
 
