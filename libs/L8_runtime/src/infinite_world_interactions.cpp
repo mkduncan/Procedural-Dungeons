@@ -342,24 +342,6 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
     return buf;
 }
 
-namespace {
-
-template <typename EvalFn> bool has_direct_los_5pt(EvalFn&& eval_sdf_mm, Vec3Mm player_mm, Vec3Mm target_mm) {
-    static constexpr std::array<double, 5> kLosSamples = {{0.20, 0.35, 0.50, 0.65, 0.80}};
-    for (double t : kLosSamples) {
-        const Vec3Mm p_mm{
-            player_mm.x + static_cast<std::int64_t>(std::llround(static_cast<double>(target_mm.x - player_mm.x) * t)),
-            player_mm.y + static_cast<std::int64_t>(std::llround(static_cast<double>(target_mm.y - player_mm.y) * t)),
-            player_mm.z + static_cast<std::int64_t>(std::llround(static_cast<double>(target_mm.z - player_mm.z) * t))};
-        if (eval_sdf_mm(p_mm) <= -0.05f) {
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
-
 std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                            float dir_y, float dir_z) {
     const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx, cam_ly, cam_lz);
@@ -397,14 +379,6 @@ std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float c
 
     const PromptCandidate* best = nullptr;
     for (const auto& cand : candidates) {
-        if (cand.kind == InteractiveKind::HostilePredator) {
-            const std::int64_t center_h_mm = std::max<std::int64_t>(cand.half_h_mm, 350LL);
-            const Vec3Mm enemy_center_mm{cand.pos_mm.x, cand.pos_mm.y + center_h_mm, cand.pos_mm.z};
-            if (!has_direct_los_5pt([this](Vec3Mm p) { return eval_world_sdf_global_mm(p); }, player_mm,
-                                    enemy_center_mm)) {
-                continue;
-            }
-        }
         best = &cand;
         break;
     }
@@ -973,13 +947,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         std::size_t best_cand_idx = candidates.size();
         for (std::size_t ci = 0; ci < candidates.size(); ++ci) {
             const auto& cand = candidates[ci];
-            const std::int64_t center_h_mm = std::max<std::int64_t>(cand.half_h_mm, cand.is_pred ? 350LL : 250LL);
-            const Vec3Mm enemy_center_mm{cand.pos_mm.x, cand.pos_mm.y + center_h_mm, cand.pos_mm.z};
-            if (has_direct_los_5pt([this](Vec3Mm p) { return eval_world_sdf_global_mm(p); }, player_mm,
-                                   enemy_center_mm)) {
-                best_cand_idx = ci;
-                break;
-            }
+            if (first_hit_t >= 0.0f && cand.eff_t > first_hit_t + (excavate_rock ? 0.15f : 0.40f)) continue;
+            best_cand_idx = ci;
+            break;
         }
 
         {
