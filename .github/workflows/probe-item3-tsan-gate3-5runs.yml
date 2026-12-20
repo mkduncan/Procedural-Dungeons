@@ -1,0 +1,226 @@
+name: "Probe: Work Item 3 — 5-Run TSan Gate 3 Timing (Temporary)"
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/probe-item3-tsan-gate3-5runs.yml"
+
+permissions:
+  contents: read
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  build:
+    name: Build TSan islwe_tests (once)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang 18, libc++ 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake \
+            curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+          clang++-18 --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Configure and build islwe_tests with exact ci.yml linux-tsan flags
+        run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
+          cmake -B build/tsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fsanitize=thread" \
+            -DISLWE_HEADLESS_ONLY=OFF \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/tsan --target islwe_tests
+          ldd build/tsan/tests/islwe_tests/islwe_tests
+          sha256sum build/tsan/tests/islwe_tests/islwe_tests > build/tsan/tests/islwe_tests/islwe_tests.sha256
+          cat build/tsan/tests/islwe_tests/islwe_tests.sha256
+
+      - name: Upload TSan islwe_tests binary and SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsan-islwe-tests
+          retention-days: 7
+          path: |
+            build/tsan/tests/islwe_tests/islwe_tests
+            build/tsan/tests/islwe_tests/islwe_tests.sha256
+
+  trial:
+    name: "TSan Gate 3 Trial ${{ matrix.trial }}/5"
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout repository (fixtures)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download TSan islwe_tests binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tsan-islwe-tests
+          path: build/tsan/tests/islwe_tests
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \
+            libvulkan1 libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Verify SHA-256 and time Gate 3 under TSan (no 420 s cutoff)
+        env:
+          TRIAL_NUM: "${{ matrix.trial }}"
+        run: |
+          chmod +x build/tsan/tests/islwe_tests/islwe_tests
+          (cd build/tsan/tests/islwe_tests && sha256sum -c islwe_tests.sha256)
+          ldd build/tsan/tests/islwe_tests/islwe_tests
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, time
+
+          trial = int(os.environ["TRIAL_NUM"])
+          bin_path = pathlib.Path("build/tsan/tests/islwe_tests/islwe_tests")
+          sha = hashlib.sha256(bin_path.read_bytes()).hexdigest()
+
+          cpu_model = "unknown"
+          try:
+              lscpu = subprocess.check_output(["lscpu"], text=True, stderr=subprocess.DEVNULL)
+              for line in lscpu.splitlines():
+                  if line.startswith("Model name:"):
+                      cpu_model = line.split(":", 1)[1].strip()
+                      break
+          except Exception:
+              pass
+
+          env = dict(os.environ)
+          env["TSAN_OPTIONS"] = "halt_on_error=1:second_deadlock_stack=1"
+          t0 = time.monotonic()
+          proc = subprocess.run(
+              [str(bin_path), "--gate", "3"],
+              env=env,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+              errors="replace",
+          )
+          elapsed_s = round(time.monotonic() - t0, 2)
+          print(proc.stdout)
+
+          gate3_line = ""
+          for line in proc.stdout.splitlines():
+              if "Gate 3" in line and "assertions" in line:
+                  gate3_line = line.strip()
+
+          rec = {
+              "trial": trial,
+              "runner_name": os.environ.get("RUNNER_NAME", "unknown"),
+              "cpu_model": cpu_model,
+              "sha256": sha,
+              "exit_code": proc.returncode,
+              "elapsed_s": elapsed_s,
+              "gate3_line": gate3_line,
+          }
+          out_path = pathlib.Path(f"trial-{trial}.json")
+          out_path.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          print("TRIAL_JSON:", json.dumps(rec))
+          if proc.returncode != 0:
+              raise SystemExit(proc.returncode)
+          PY
+
+      - name: Upload trial JSON
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsan-trial-${{ matrix.trial }}
+          retention-days: 7
+          path: trial-${{ matrix.trial }}.json
+
+  summarize:
+    name: Summarize 5 TSan Gate 3 timings
+    needs: [trial]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download all trial JSON artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tsan-trial-*
+          path: trials
+          merge-multiple: true
+
+      - name: Compute min, median, slowest, and 1.5x limit
+        run: |
+          python3 - <<'PY'
+          import json, math, os, pathlib, statistics
+
+          files = sorted(pathlib.Path("trials").glob("trial-*.json"))
+          recs = [json.loads(p.read_text(encoding="utf-8")) for p in files]
+          recs.sort(key=lambda r: r["trial"])
+
+          if len(recs) != 5:
+              raise SystemExit(f"ERROR: expected 5 trial JSON files, found {len(recs)}")
+          shas = {r["sha256"] for r in recs}
+          if len(shas) != 1:
+              raise SystemExit(f"ERROR: inconsistent binary SHA-256 across trials: {shas}")
+          if any(r["exit_code"] != 0 for r in recs):
+              raise SystemExit(f"ERROR: one or more trials failed: {[r for r in recs if r['exit_code'] != 0]}")
+
+          times = [r["elapsed_s"] for r in recs]
+          min_s = min(times)
+          med_s = statistics.median(times)
+          max_s = max(times)
+          limit_exact = 1.5 * max_s
+          limit_ceil = math.ceil(limit_exact)
+
+          lines = [
+              "## Work Item 3 — 5-Run TSan Gate 3 Timing Summary (`50f384a`)",
+              "",
+              f"- **Binary SHA-256:** `{next(iter(shas))}`",
+              f"- **Min:** `{min_s:.2f} s`",
+              f"- **Median:** `{med_s:.2f} s`",
+              f"- **Slowest (`max`):** `{max_s:.2f} s`",
+              f"- **1.5 × slowest:** `{limit_exact:.2f} s` -> **`ceil` limit = `{limit_ceil} s`**",
+              "",
+              "| Trial | Runner | CPU Model | Elapsed (s) | Exit | Gate 3 Summary |",
+              "|---:|---|---|---:|---:|---|",
+          ]
+          for r in recs:
+              lines.append(
+                  f"| {r['trial']} | `{r['runner_name']}` | `{r['cpu_model']}` | `{r['elapsed_s']:.2f}` | `{r['exit_code']}` | `{r['gate3_line']}` |"
+              )
+          report = "\n".join(lines) + "\n"
+          print(report)
+          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as f:
+              f.write(report)
+          PY
