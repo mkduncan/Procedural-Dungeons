@@ -457,23 +457,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
         float target_ly =
             static_cast<float>((home_p.coord.y - cur_origin.y) * kChunkExtentMm) * 0.001f + home_p.floor_ly;
-        // Require a genuine air -> solid (prev_d > 0 && cur_d <= 0) floor transition so walkers
-        // never snap UP into low ceilings, overhangs, or stalactites.
-        {
-            const float y_top = ly + 1.15f;
-            const float y_bot = ly - 1.55f;
-            float prev_d = fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_top, lz));
-            for (int step = 1; step <= 27; ++step) {
-                const float y_p = y_top - static_cast<float>(step) * 0.10f;
-                if (y_p < y_bot) break;
-                const float cur_d = fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_p, lz));
-                if (prev_d > 0.0f && cur_d <= 0.0f) {
-                    const float span = prev_d - cur_d;
-                    const float frac = (span > 0.0f) ? (-cur_d / span) : 0.5f;
-                    target_ly = y_p + frac * 0.10f;
-                    break;
-                }
-                prev_d = cur_d;
+        for (int step = 0; step < 20; ++step) {
+            const float y_p = (ly + 0.95f) - static_cast<float>(step) * 0.12f;
+            if (y_p < ly - 1.35f) break;
+            if (fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_p, lz)) <= 0.0f) {
+                target_ly = y_p;
+                break;
             }
         }
         if (home_p.has_water) {
