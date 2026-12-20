@@ -57,6 +57,7 @@ world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key, ChunkCoord
     n.exposes_coal = geo.ore.emits_ch4 || (geo.rock_id == 10);
     n.pH_q8 = n.exposes_sulfide ? 1280 : 1894;
     n.temperature_mK = geo.temperature_mK;
+    n.wall_temperature_mK = n.temperature_mK;
     n.pressure_Pa = 101'325;
 
     const auto ice_k = geology::glacial_ice_constants();
@@ -81,9 +82,9 @@ world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key, ChunkCoord
         n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] = n.exposes_coal ? ((zm * 18) / 1000) : 0;
         n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)] = 0;
         n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::H2S)] = geo.h2s_upwelling ? ((zm * 5) / 1000) : 0;
-        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::RadonTrace)] =
+        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::H2O_vapor)] = (zm * 1) / 1000;
+        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::Radon_Spores)] =
             (geo.regime >= geology::DepthRegime::CratonicRadiolytic) ? ((zm * 1) / 1000) : 0;
-        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] = (zm * 1) / 1000;
     }
     return n;
 }

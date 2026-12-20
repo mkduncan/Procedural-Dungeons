@@ -2115,12 +2115,13 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     st_t1 = stamp();
     record_stage(4u, st_t0, st_t1);
 
-    // Stage 6: Coupled AMD / freeze-thaw / 3-zone & SpatialGasGrid buoyancy / fire-deflagration -> Hcal / Rho / Theta
+    // Stage 6: Coupled AMD / freeze-thaw / 3-zone & SpatialGasGrid buoyancy / fire-deflagration / wall conduction
     step_acid_mine_drainage(w, step_i32, jobs, &tick_flux);
     step_freeze_thaw_phase_coupling(w, step_i32, jobs, &tick_flux);
-    step_three_zone_gases_and_wind(w, step_i32, jobs);
-    step_spatial_gas_grids(w, step_i32, jobs);
-    (void)step_fire_and_deflagration(w, step_i32);
+    step_three_zone_gases_and_wind(w, step_i32, jobs, &tick_flux);
+    step_spatial_gas_grids(w, step_i32, jobs, &tick_flux);
+    (void)step_fire_and_deflagration(w, step_i32, &tick_flux);
+    step_thermal_conduction(w, step_i32, jobs, &tick_flux);
     st_t0 = st_t1;
     st_t1 = stamp();
     record_stage(5u, st_t0, st_t1);

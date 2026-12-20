@@ -10,27 +10,47 @@
 
 namespace islwe::simulation {
 
+enum class SafetyLampFlameState : std::uint8_t {
+    Normal = 0,
+    DimRed = 1,
+    CyanHalo = 2,
+    GauzeBlueFlameHiss = 3,
+    Extinguished = 4,
+};
+
 struct SafetyLampReading {
     std::int32_t o2_permille{209}; // e.g., 209 == 20.9%
     std::int32_t ch4_permille{0};  // e.g., 25 == 2.5%
     std::int32_t co2_permille{8};
-    std::int32_t methane_halo_q16{0}; // Pale-blue aureole cap when CH4 in [1.0%, 4.9%]
+    std::int32_t methane_halo_q16{0}; // Pale-blue aureole cap when CH4 in [1.0%, 4.9%]; 65536 when >= 5.0%
     bool flame_dim_red{false};        // True when O2 < 16.5%
     bool flame_extinguished{false};   // True when O2 < 12.5%
     bool explosive_envelope{false};   // True when CH4 in [5.0%, 15.0%] and O2 >= 12.0%
+    bool gauze_blue_flame{false};     // True when O2 >= 12.5% and CH4 >= 5.0% (§9.2)
+    bool audible_hiss{false};         // True when O2 >= 12.5% and CH4 >= 5.0% (§9.2)
+    SafetyLampFlameState flame_state{SafetyLampFlameState::Normal};
+};
+
+struct BlastImpulseEvent {
+    Vec3Mm origin_mm{};
+    std::int64_t radius_mm{16'000};
+    std::int64_t peak_impulse_mNs{250'000};
+    ChunkCoord3D chunk{};
 };
 
 struct FireStepReport {
     std::uint32_t fires_burned{0};
     std::uint32_t fires_extinguished_low_o2{0};
     std::uint32_t firedamp_deflagrations{0};
+    std::vector<BlastImpulseEvent> blast_impulses;
 };
 
-// FluxReceipt subtype identifiers for §8.2 AMD & glacial freeze-thaw phase coupling
+// FluxReceipt subtype identifiers for §8.2 AMD, glacial freeze-thaw, & §9.2 thermal energy coupling
 inline constexpr std::uint32_t kMassSubtypeDissolvedAmd = 1u;
 inline constexpr std::uint32_t kMassSubtypeGlacialIce = 2u;
 inline constexpr std::uint32_t kEnergySubtypeAmdExotherm = 1u;
 inline constexpr std::uint32_t kEnergySubtypeLatentFusion = 2u;
+inline constexpr std::uint32_t kEnergySubtypeThermal = 3u;
 
 // Total conserved liquid water across all HydroGraph chambers + active FlashFloodGrids (exact mL)
 [[nodiscard]] std::int64_t total_hydro_water_mL(const world::World& w) noexcept;
@@ -41,6 +61,11 @@ inline constexpr std::uint32_t kEnergySubtypeLatentFusion = 2u;
 [[nodiscard]] std::int64_t total_hydro_water_and_ice_mass_mg(const world::World& w) noexcept;
 [[nodiscard]] StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexcept;
 [[nodiscard]] StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept;
+[[nodiscard]] StableId gas_grid_flux_owner(ChunkCoord3D cc) noexcept;
+[[nodiscard]] StableId chamber_wall_flux_owner(const world::World& w, std::uint32_t ci) noexcept;
+[[nodiscard]] std::int64_t chamber_gas_heat_capacity_mJ_per_mK(const world::HydroChamberNode& c) noexcept;
+[[nodiscard]] std::int64_t chamber_wall_heat_capacity_mJ_per_mK(const world::HydroChamberNode& c) noexcept;
+[[nodiscard]] std::int64_t total_hydro_thermal_energy_mJ(const world::World& w) noexcept;
 
 // Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1, 120 kHz ticks)
 void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux = nullptr);
@@ -106,8 +131,9 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
 // Exact conserved total micromoles of a gas species across all HydroGraph chambers + active SpatialGasGrids
 [[nodiscard]] std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) noexcept;
 
-// Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol conservation (§9.1)
-void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
+// Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol & 1 mJ conservation (§9.1)
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                            std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
 [[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m,
@@ -123,7 +149,12 @@ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, Job
 
 // 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
 // (§9.1)
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                                    std::vector<tx::FluxReceipt>* out_flux = nullptr);
+
+// Conservative Fourier heat conduction between chamber gas, rock/ice walls & cross-chunk conduits (§9.2, §9.2.1)
+void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // Injects an olfaction scent plume into a chamber for downwind conduit advection (§11.4, AP4-C6)
 void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16);
@@ -137,6 +168,11 @@ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t inte
                                                      std::uint8_t gas_zone) noexcept;
 
 // Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§9.1, §9.2.1, 120 kHz ticks)
-FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks);
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
+                                          std::vector<tx::FluxReceipt>* out_flux = nullptr,
+                                          physics::JoltDebrisWorld* debris = nullptr);
+
+// Applies firedamp deflagration blast impulses from FireStepReport to a JoltDebrisWorld (§9.2)
+std::uint32_t apply_firedamp_blasts_to_jolt_bodies(const FireStepReport& rep, physics::JoltDebrisWorld& debris);
 
 } // namespace islwe::simulation

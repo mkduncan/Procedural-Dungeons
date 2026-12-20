@@ -52,6 +52,7 @@ inline constexpr std::uint32_t kWld5Magic = 0x574C4435u;    // ASCII "WLD5" (v3.
 inline constexpr std::uint32_t kWld5ExtMagic = 0x58453557u; // ASCII "W5EX" (optional WLD5 tagged extension tail)
 inline constexpr std::uint16_t kW5ExtSurgeMomentum = 1u;
 inline constexpr std::uint16_t kW5ExtChamberChemIce = 2u;
+inline constexpr std::uint16_t kW5ExtThermalState = 3u;
 inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u; // ASCII "PLS1" (legacy read)
 inline constexpr std::uint32_t kPlayerStateV2Magic =
     0x32534C50u; // ASCII "PLS2" (v2.3.0 read: macro_shift + breadcrumb)
@@ -2405,7 +2406,29 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             break;
         }
     }
-    const std::uint32_t ext_count = (has_surge_ext ? 1u : 0u) + (has_chem_ice_ext ? 1u : 0u);
+    bool has_thermal_ext = false;
+    for (const auto& ch : w.Hcal.chambers) {
+        if (ch.wall_temperature_mK != ch.temperature_mK || ch.gas_heat_rem_mJ != 0LL || ch.wall_heat_rem_mJ != 0LL) {
+            has_thermal_ext = true;
+            break;
+        }
+    }
+    std::vector<ChunkCoord3D> thermal_grid_keys;
+    for (const auto& [cc, gg] : w.Hcal.gas_grids) {
+        bool any_q = false;
+        for (std::int64_t q : gg.thermal_mJ) {
+            if (q != 0LL) {
+                any_q = true;
+                break;
+            }
+        }
+        if (any_q) {
+            has_thermal_ext = true;
+            thermal_grid_keys.push_back(cc);
+        }
+    }
+    const std::uint32_t ext_count =
+        (has_surge_ext ? 1u : 0u) + (has_chem_ice_ext ? 1u : 0u) + (has_thermal_ext ? 1u : 0u);
     if (ext_count > 0u) {
         append_u32_le(b, kWld5ExtMagic);
         append_u32_le(b, ext_count); // section_count
@@ -2435,6 +2458,29 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
                 append_i64_le(b, ch.ice_mass_mg);
                 append_i32_le(b, ch.freeze_thaw_cycles);
                 b.push_back(ch.freeze_thaw_was_frozen ? 1u : 0u);
+            }
+        }
+        if (has_thermal_ext) {
+            const std::uint32_t sec_bytes =
+                static_cast<std::uint32_t>(8u + w.Hcal.chambers.size() * 20u + 8u +
+                                           thermal_grid_keys.size() * (24u + world::SpatialGasGrid::kCellCount * 8u));
+            append_u16_le(b, kW5ExtThermalState);
+            append_u32_le(b, sec_bytes);
+            append_u64_le(b, w.Hcal.chambers.size());
+            for (const auto& ch : w.Hcal.chambers) {
+                append_i32_le(b, ch.wall_temperature_mK);
+                append_i64_le(b, ch.gas_heat_rem_mJ);
+                append_i64_le(b, ch.wall_heat_rem_mJ);
+            }
+            append_u64_le(b, thermal_grid_keys.size());
+            for (const auto& cc : thermal_grid_keys) {
+                append_i64_le(b, cc.x);
+                append_i64_le(b, cc.y);
+                append_i64_le(b, cc.z);
+                const auto& gg = w.Hcal.gas_grids.at(cc);
+                for (std::int64_t q : gg.thermal_mJ) {
+                    append_i64_le(b, q);
+                }
             }
         }
     }
@@ -2552,6 +2598,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (!is_wld5 && !v2_mC_to_v3_mK(ch.temperature_mK, ch.temperature_mK)) {
             return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 chamber temp overflow"});
         }
+        ch.wall_temperature_mK = ch.temperature_mK;
+        ch.gas_heat_rem_mJ = 0LL;
+        ch.wall_heat_rem_mJ = 0LL;
         if (is_wld3) {
             if (!rd.read_i32(ch.scent_intensity_q16) || !rd.read_i64(ch.scent_source_chunk.x) ||
                 !rd.read_i64(ch.scent_source_chunk.y) || !rd.read_i64(ch.scent_source_chunk.z))
@@ -3177,6 +3226,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 }
                 bool seen_surge = false;
                 bool seen_chem_ice = false;
+                bool seen_thermal = false;
                 for (std::uint32_t si = 0u; si < ext_sections; ++si) {
                     std::uint16_t tag = 0u;
                     std::uint32_t byte_len = 0u;
@@ -3240,6 +3290,54 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                         }
                         if (rd.pos != sec_end) {
                             return fail("W5EX chamber chem/ice section length mismatch in WLD5");
+                        }
+                    } else if (tag == kW5ExtThermalState) {
+                        if (seen_thermal) {
+                            return fail("duplicate W5EX thermal state section in WLD5");
+                        }
+                        seen_thermal = true;
+                        std::uint64_t cn = 0u;
+                        if (!rd.read_u64(cn) || cn > 65536ull || cn != w.Hcal.chambers.size()) {
+                            return fail("corrupt W5EX thermal chamber count in WLD5");
+                        }
+                        for (std::uint64_t ci = 0u; ci < cn; ++ci) {
+                            std::int32_t wall_t = 0;
+                            std::int64_t gas_rem = 0LL;
+                            std::int64_t wall_rem = 0LL;
+                            if (!rd.read_i32(wall_t) || !rd.read_i64(gas_rem) || !rd.read_i64(wall_rem)) {
+                                return fail("truncated W5EX thermal chamber payload in WLD5");
+                            }
+                            if (wall_t < 1'000 || wall_t > 5'000'000 || gas_rem < 0LL || wall_rem < 0LL) {
+                                return fail("invalid W5EX thermal chamber field in WLD5");
+                            }
+                            auto& ch = w.Hcal.chambers[static_cast<std::size_t>(ci)];
+                            ch.wall_temperature_mK = wall_t;
+                            ch.gas_heat_rem_mJ = gas_rem;
+                            ch.wall_heat_rem_mJ = wall_rem;
+                        }
+                        std::uint64_t gn = 0u;
+                        if (!rd.read_u64(gn) || gn > 4096ull || gn > w.Hcal.gas_grids.size()) {
+                            return fail("corrupt W5EX thermal gas grid count in WLD5");
+                        }
+                        for (std::uint64_t gi = 0u; gi < gn; ++gi) {
+                            ChunkCoord3D cc{};
+                            if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) {
+                                return fail("truncated W5EX thermal gas grid chunk key in WLD5");
+                            }
+                            auto git = w.Hcal.gas_grids.find(cc);
+                            if (git == w.Hcal.gas_grids.end()) {
+                                return fail("orphan W5EX thermal gas grid chunk in WLD5");
+                            }
+                            for (std::size_t qi = 0u; qi < world::SpatialGasGrid::kCellCount; ++qi) {
+                                std::int64_t qv = 0LL;
+                                if (!rd.read_i64(qv) || qv < 0LL) {
+                                    return fail("invalid W5EX thermal gas grid payload in WLD5");
+                                }
+                                git->second.thermal_mJ[qi] = qv;
+                            }
+                        }
+                        if (rd.pos != sec_end) {
+                            return fail("W5EX thermal state section length mismatch in WLD5");
                         }
                     } else {
                         return std::unexpected(

@@ -2440,11 +2440,20 @@ void gate_6_persistence_crash_recovery_sandbox() {
             sg.hu_mm2_s[5u * 32u + 7u] = 1'234'567LL;
             sg.hv_mm2_s[5u * 32u + 7u] = -765'432LL;
             hw.Hcal.surge_grids[sg.chunk] = sg;
-            // Also populate Phase 5C chem/ice fields so W5EX tag 1 and tag 2 co-exist in the same checkpoint
+            // Also populate Phase 5C chem/ice fields & Phase 5D thermal fields so W5EX tags 1, 2, 3 co-exist
             hw.Hcal.chambers[0].dissolved_mass_mg = 12'345LL;
             hw.Hcal.chambers[0].ice_mass_mg = 9'876'000LL;
             hw.Hcal.chambers[0].freeze_thaw_cycles = 4;
             hw.Hcal.chambers[0].freeze_thaw_was_frozen = true;
+            hw.Hcal.chambers[0].wall_temperature_mK = 281'500;
+            hw.Hcal.chambers[0].gas_heat_rem_mJ = 777LL;
+            hw.Hcal.chambers[0].wall_heat_rem_mJ = 3'333LL;
+            world::SpatialGasGrid gg5d{};
+            gg5d.chunk = ChunkCoord3D{0, 0, 0};
+            gg5d.parent_chamber_idx = 0u;
+            gg5d.active = true;
+            gg5d.thermal_mJ[0] = 444'555LL;
+            hw.Hcal.gas_grids[gg5d.chunk] = gg5d;
 
             const auto hw_path = tmp_dir / "phase5b_w5ex.v3.islwe";
             {
@@ -2471,6 +2480,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
                               loaded->Hcal.chambers[0].ice_mass_mg == 9'876'000LL &&
                               loaded->Hcal.chambers[0].freeze_thaw_cycles == 4 &&
                               loaded->Hcal.chambers[0].freeze_thaw_was_frozen);
+                        CHECK(loaded->Hcal.chambers[0].wall_temperature_mK == 281'500 &&
+                              loaded->Hcal.chambers[0].gas_heat_rem_mJ == 777LL &&
+                              loaded->Hcal.chambers[0].wall_heat_rem_mJ == 3'333LL &&
+                              loaded->Hcal.gas_grids.at(ChunkCoord3D{0, 0, 0}).thermal_mJ[0] == 444'555LL);
                         CHECK(loaded->compute_authoritative_hash() == hw.compute_authoritative_hash());
                     }
 
@@ -2555,6 +2568,51 @@ void gate_6_persistence_crash_recovery_sandbox() {
                                     if (wopen) {
                                         const auto wload = wopen->load_world_snapshot();
                                         CHECK(!wload.has_value() && wload.error().kind == FailureKind::SchemaMismatch);
+                                    }
+                                }
+
+                                // Corrupt W5EX tag 3 (thermal state): negative gas_heat_rem_mJ & wall_temperature_mK=0
+                                const std::uint32_t sec2_len = decode_u32_le(ck->data() + sec2_base + 2u);
+                                const std::size_t sec3_base = sec2_base + 6u + sec2_len;
+                                if (sec3_base + 6u + 8u + 20u <= ck->size()) {
+                                    const std::size_t wall_t_off = sec3_base + 6u + 8u;
+                                    const std::size_t gas_rem_off = wall_t_off + 4u;
+                                    auto bad_grem = *ck;
+                                    bad_grem[gas_rem_off + 7u] = 0xFFu;
+                                    persistence::SegmentWriteSpec rseg = bseg;
+                                    rseg.raw_payload = std::move(bad_grem);
+                                    const auto rpath = tmp_dir / "phase5d_bad_w5ex_grem.v3.islwe";
+                                    auto rsc = persistence::SaveContainer::create_new(rpath, hw.Omega.world_id, h_seed);
+                                    CHECK(rsc.has_value());
+                                    if (rsc && rsc->commit_transaction({rseg}).has_value()) {
+                                        auto ropen = persistence::SaveContainer::open_existing(rpath);
+                                        CHECK(ropen.has_value());
+                                        if (ropen) {
+                                            const auto rload = ropen->load_world_snapshot();
+                                            CHECK(!rload.has_value() &&
+                                                  rload.error().kind == FailureKind::SchemaMismatch);
+                                        }
+                                    }
+
+                                    auto bad_wt = *ck;
+                                    bad_wt[wall_t_off + 0u] = 0u;
+                                    bad_wt[wall_t_off + 1u] = 0u;
+                                    bad_wt[wall_t_off + 2u] = 0u;
+                                    bad_wt[wall_t_off + 3u] = 0u;
+                                    persistence::SegmentWriteSpec wtseg = bseg;
+                                    wtseg.raw_payload = std::move(bad_wt);
+                                    const auto wtpath = tmp_dir / "phase5d_bad_w5ex_wt.v3.islwe";
+                                    auto wtsc =
+                                        persistence::SaveContainer::create_new(wtpath, hw.Omega.world_id, h_seed);
+                                    CHECK(wtsc.has_value());
+                                    if (wtsc && wtsc->commit_transaction({wtseg}).has_value()) {
+                                        auto wtopen = persistence::SaveContainer::open_existing(wtpath);
+                                        CHECK(wtopen.has_value());
+                                        if (wtopen) {
+                                            const auto wtload = wtopen->load_world_snapshot();
+                                            CHECK(!wtload.has_value() &&
+                                                  wtload.error().kind == FailureKind::SchemaMismatch);
+                                        }
                                     }
                                 }
                             }
