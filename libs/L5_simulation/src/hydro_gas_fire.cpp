@@ -527,21 +527,22 @@ std::int64_t chamber_wall_heat_capacity_mJ_per_mK(const world::HydroChamberNode&
 
 std::int64_t total_hydro_thermal_energy_mJ(const world::World& w) noexcept {
     std::int64_t total = 0LL;
-    std::vector<std::uint8_t> has_grid(w.Hcal.chambers.size(), 0u);
     for (const auto& [cc, grid] : w.Hcal.gas_grids) {
         (void)cc;
-        if (!grid.active) continue;
-        total += sum_grid_thermal_mJ(grid);
-        if (grid.parent_chamber_idx < has_grid.size()) {
-            has_grid[grid.parent_chamber_idx] = 1u;
-        }
+        if (grid.active) total += sum_grid_thermal_mJ(grid);
     }
     for (std::size_t ci = 0u; ci < w.Hcal.chambers.size(); ++ci) {
         const auto& ch = w.Hcal.chambers[ci];
         total += chamber_wall_energy_mJ_exact(ch);
-        if (has_grid[ci] == 0u) {
-            total += chamber_gas_energy_mJ_exact(ch);
+        bool has_grid = false;
+        for (const auto& [cc, grid] : w.Hcal.gas_grids) {
+            (void)cc;
+            if (grid.active && grid.parent_chamber_idx == ci) {
+                has_grid = true;
+                break;
+            }
         }
+        if (!has_grid) total += chamber_gas_energy_mJ_exact(ch);
     }
     return total;
 }
