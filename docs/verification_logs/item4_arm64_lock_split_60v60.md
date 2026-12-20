@@ -2,7 +2,7 @@
 
 - **Pull request:** Never-merged PR #105 (`probe/item4-arm64-lock-split`, head `dc84bdb`, closed unmerged; branch deleted, commits retained at `refs/pull/105/head`)
 - **Workflow run:** [`50598681301`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50598681301) (`completed`/`success`, `8/8` jobs: build `156128448011`, shards `1`–`6` `156129365364`, `156129365389`, `156129365404`, `156129365360`, `156129365357`, `156129365339`, summarize `156131147227`)
-- **Verdict:** **Unproven** — with `JobSystem(..., low_priority_workers = true)` kept active on both sides and only PR #87's `ready_mtx_`, `cert_mtx_`, and `plan_access_seqs_` reverted, `without_split` passed `60/60` (`0` misses) and `with_split` passed `60/60` (`0` misses), two-sided Fisher's exact `p = 1`, `commit_barrier_p99_us` Mann-Whitney U `p = 0.924579`.
+- **Measured result:** With `JobSystem(..., low_priority_workers = true)` kept active on both sides and only PR #87's `ready_mtx_`, `cert_mtx_`, and `plan_access_seqs_` reverted, `without_split` passed `60/60` (`0` misses) and `with_split` passed `60/60` (`0` misses), two-sided Fisher's exact `p = 1`; `commit_barrier_p99_us` median was `70.0 us` without split vs `70.5 us` with split (Mann-Whitney U `p = 0.924579`); and `commit_barrier_max_us` median was `183.0 us` without split vs `202.5 us` with split (**~10% higher per-check maximum with the split**, Mann-Whitney U `p = 1.0846e-05`).
 - **Parent `main` commit:** `ad6f6aa19894d802dc6509ffbc731cec5e4b4dd6`
 - **Probe commit:** `addd5ea8eb1049d6a5cf9b573741233171bdd481`
 - **with_split SHA-256:** `c12063b92b0a48d92077d950fc3fa0c8010e8569c4a0089a4c8a3f5f3fed3f97`

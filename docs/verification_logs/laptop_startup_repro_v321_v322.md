@@ -10,12 +10,14 @@
 
 Each published release zip was extracted to its own folder and launched as a user would — both directly (`bin\islwe_game.exe`, zero arguments) and via `play_game.cmd` — for 60 seconds with `VK_LAYER_KHRONOS_validation` and `VK_LAYER_LUNARG_monitor` enabled via `VK_LAYER_PATH`.
 
-| Run ID | Started (UTC) | Elapsed | Early Exit? | Exit Code | First Window | First Frame | Est. Frames | Mean FPS | Validation Errors | Unique VUID(s) |
+| Run ID | Started (UTC) | Elapsed | Early Exit? | Exit Code | First Window | First Frame | Est. Frames | Est. Mean FPS (val on) | Validation Errors | Unique VUID(s) |
 |---|---|---:|:---:|---:|---:|---:|---:|---:|---:|---|
 | `v3.2.1_noargs` | `2026-12-20T00:59:17Z` | `2,671 ms` | **Yes** | `0` | `2,667 ms` *(console only; no game window)* | `-1 ms` | `0` | `0` | `0` | — *(stdout ran JSON `{"mode":"smoke","ok":true,...}` and exited)* |
 | `v3.2.1_play_cmd` | `2026-12-20T00:59:20Z` | `61,149 ms` | No | `0` | `69 ms` | `2,861 ms` | `277` | `4.94` | `1` | `1x VUID-vkQueueSubmit2-semaphore-03868` |
 | `v3.2.2_noargs` | `2026-12-20T01:00:21Z` | `60,890 ms` | No | `0` | **`3,048 ms`** *(> 2 s)* | `3,673 ms` | `311` | `5.57` | `1` | `1x VUID-vkQueueSubmit2-semaphore-03868` |
 | `v3.2.2_play_cmd` | `2026-12-20T01:01:22Z` | `61,340 ms` | No | `0` | **`2,294 ms`** *(> 2 s)* | `2,982 ms` | `356` | `6.21` | `1` | `1x VUID-vkQueueSubmit2-semaphore-03868` |
+
+*Note: The frame counts (`277`, `311`, `356`) and frame rates (`4.94`–`6.21`, ~5–6 FPS) above are **estimates** gathered with Khronos validation layers enabled, **not** performance measurements.*
 
 Additional diagnostic checks on `v3.2.2`:
 - Non-validation screenshots (`v321_f1.bmp`, `v322_f1.bmp`, `v322_f120.bmp`, `v322_noplay_f1.bmp`): all `1440×900`, mean brightness `113–123`, visually verified 3D dungeon/settlement frames.
