@@ -1381,77 +1381,117 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         if (do_collapse) {
             const auto hit_hlp = mm_to_chunk_local_f(g_mm, hc);
             const float fl_ly = eval_chamber_floor_ly(*hplan, hit_hlp[0], hit_hlp[2]);
+            const std::int64_t fl_ly_mm =
+                std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(static_cast<double>(fl_ly) * 1000.0)),
+                                         1'000LL, kChunkExtentMm - 2'400LL);
             const std::int64_t ceil_arch_loc_y_mm = static_cast<std::int64_t>(
                 std::llround(static_cast<double>(fl_ly + std::max(4.2f, hplan->hub_ry * 1.9f)) * 1000.0));
             const std::int64_t breakout_loc_y_mm =
                 is_ceiling_strike
-                    ? std::min<std::int64_t>(kChunkExtentMm - 1800LL, loc_mm.y + 1650LL)
-                    : std::clamp<std::int64_t>(std::max<std::int64_t>(loc_mm.y + 1650LL, ceil_arch_loc_y_mm), 1800LL,
-                                               kChunkExtentMm - 1800LL);
+                    ? std::min<std::int64_t>(kChunkExtentMm - 1'800LL,
+                                             std::max<std::int64_t>(loc_mm.y + 1'650LL, fl_ly_mm + 1'200LL))
+                    : std::clamp<std::int64_t>(std::max<std::int64_t>(loc_mm.y + 1'650LL, ceil_arch_loc_y_mm),
+                                               fl_ly_mm + 1'200LL, kChunkExtentMm - 1'800LL);
+
+            // Build detached slab AABB (2.2 m x 0.9 m x 2.2 m) for watertight Manifold Voronoi fracture (§9.3.2)
+            constexpr std::int64_t kSlabHalfXZ = 1'100LL;
+            constexpr std::int64_t kSlabHalfY = 450LL;
+            const std::int64_t slab_cx_loc =
+                std::clamp<std::int64_t>(loc_mm.x, 1'000LL + kSlabHalfXZ, kChunkExtentMm - 1'000LL - kSlabHalfXZ);
+            const std::int64_t slab_cz_loc =
+                std::clamp<std::int64_t>(loc_mm.z, 1'000LL + kSlabHalfXZ, kChunkExtentMm - 1'000LL - kSlabHalfXZ);
+            const std::int64_t slab_cy_loc = std::clamp<std::int64_t>(breakout_loc_y_mm, fl_ly_mm + 500LL + kSlabHalfY,
+                                                                      kChunkExtentMm - 1'000LL - kSlabHalfY);
+
+            const std::int64_t gx0 = hc.x * kChunkExtentMm;
+            const std::int64_t gy0 = hc.y * kChunkExtentMm;
+            const std::int64_t gz0 = hc.z * kChunkExtentMm;
+            const std::int64_t floor_world_y_mm = gy0 + fl_ly_mm;
+            const AabbMm detached_slab_mm{Vec3Mm{gx0 + slab_cx_loc - kSlabHalfXZ, gy0 + slab_cy_loc - kSlabHalfY,
+                                                 gz0 + slab_cz_loc - kSlabHalfXZ},
+                                          Vec3Mm{gx0 + slab_cx_loc + kSlabHalfXZ, gy0 + slab_cy_loc + kSlabHalfY,
+                                                 gz0 + slab_cz_loc + kSlabHalfXZ}};
+            const std::int64_t slab_vol_mm3 = (kSlabHalfXZ * 2LL) * (kSlabHalfY * 2LL) * (kSlabHalfXZ * 2LL);
+            const std::int32_t r_breakout_mm = simulation::structure::volume_conserved_dome_radius_mm(slab_vol_mm3);
 
             geometry::SdfEditDelta breakout{};
             breakout.kind = geometry::SdfEditKind::CarveSphere;
-            breakout.local_center_mm = Vec3Mm{loc_mm.x, breakout_loc_y_mm, loc_mm.z};
-            breakout.radius_mm = 1650;
+            breakout.local_center_mm = Vec3Mm{slab_cx_loc, slab_cy_loc, slab_cz_loc};
+            breakout.radius_mm = r_breakout_mm;
             breakout.tick = carve.tick;
             apply_chunk_edit(hc, breakout);
 
-            const Vec3Mm talus_g_mm = chunk_local_f_to_mm(hc, hit_hlp[0], fl_ly, hit_hlp[2]);
+            // Spawn deterministic Manifold Voronoi fracture shards (<= 24) into JoltDebrisWorld;
+            // permanent volume-conserved DepositTalus bakes once shards settle (< 50 mJ for 60,000 ticks, §9.3.2).
+            simulation::structure::ActiveFractureEvent fev{};
+            std::array<std::uint8_t, 24> fscope{};
+            encode_u64_le(fscope.data(), static_cast<std::uint64_t>(hc.x));
+            encode_u64_le(fscope.data() + 8, static_cast<std::uint64_t>(hc.y));
+            encode_u64_le(fscope.data() + 16, static_cast<std::uint64_t>(hc.z));
+            fev.span_id = derive_stable_id(world_key_, "ISLWE/HAMMER/COLLAPSE", fscope,
+                                           static_cast<std::uint64_t>(combat_now.ticks));
+            fev.chunk = hc;
+            fev.detached_slab_mm = detached_slab_mm;
+            fev.floor_target_mm = Vec3Mm{gx0 + slab_cx_loc, floor_world_y_mm, gz0 + slab_cz_loc};
+            fev.density_kg_m3 = generation::geology::rock_unit_by_id(hplan->geo.rock_id).density_kg_m3;
+            fev.requested_shards = 12u;
+            fev.is_rockburst = false;
 
-            // Paired volume-conserved DepositTalus floor scree recorded into Dcal alongside CarveSphere (AP2-B7,
-            // AP4-B5)
-            geometry::SdfEditDelta talus_ed{};
-            talus_ed.kind = geometry::SdfEditKind::DepositTalus;
-            talus_ed.local_center_mm =
-                Vec3Mm{floor_mod(talus_g_mm.x, kChunkExtentMm), floor_mod(talus_g_mm.y, kChunkExtentMm),
-                       floor_mod(talus_g_mm.z, kChunkExtentMm)};
-            talus_ed.radius_mm = 1650;
-            talus_ed.mat_id = 0;
-            talus_ed.tick = carve.tick;
-            apply_chunk_edit(hc, talus_ed);
+            auto debris = simulation::structure::LiveFractureDebris::spawn(world_key_, fev, combat_now);
+            const auto initial_shards = debris ? debris->snapshot_shards() : std::vector<physics::JoltShardState>{};
+            out.fracture_shard_count = debris ? static_cast<std::uint32_t>(debris->fracture.shards.size()) : 0u;
+            out.fracture_source_volume_mm3 = debris ? debris->fracture.source_volume_mm3 : 0LL;
+            out.fracture_shard_volume_mm3 = debris ? debris->fracture.shard_volume_sum_mm3 : 0LL;
+            out.fracture_all_watertight = debris ? debris->fracture.all_watertight : false;
 
-            if (attached_world_ != nullptr) {
-                simulation::RecordedCommand ccmd{};
-                ccmd.command_type = "collapse_pair";
-                ccmd.chunk = hc;
-                ccmd.arg0 = breakout.local_center_mm.x;
-                ccmd.arg1 = breakout.local_center_mm.y;
-                ccmd.arg2 = breakout.local_center_mm.z;
-                ccmd.arg3 = breakout.radius_mm;
-                ccmd.tag = std::to_string(talus_ed.local_center_mm.y);
-                dispatch_world_command(*attached_world_, std::move(ccmd));
-                {
-                    std::lock_guard<std::mutex> lk(cache_mtx_);
-                    applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
+            std::uint32_t cluster_id = 0u;
+            std::uint32_t evicted_cluster_id = 0u;
+            if (debris && !debris->fracture.shards.empty()) {
+                std::lock_guard<std::mutex> flk(fracture_mtx_);
+                cluster_id = next_fracture_cluster_id_++;
+                if (active_fracture_debris_.size() >= 8u) {
+                    evicted_cluster_id = active_fracture_debris_.front().cluster_id;
+                    active_fracture_debris_.erase(active_fracture_debris_.begin());
                 }
-                if (attached_world_->Dcal.sdf_edits[hc].size() > geometry::kMaxDeltaChainLength) {
-                    (void)compact_chunk_deltas(*attached_world_, hc);
-                }
+                LiveClusterEntry entry{};
+                entry.cluster_id = cluster_id;
+                entry.chunk = hc;
+                entry.breakout_local_mm = breakout.local_center_mm;
+                entry.breakout_radius_mm = breakout.radius_mm;
+                entry.debris = std::move(debris);
+                active_fracture_debris_.push_back(std::move(entry));
             }
-            const std::int64_t breakout_world_y_mm = hc.y * kChunkExtentMm + breakout.local_center_mm.y;
+
+            const std::int64_t breakout_world_y_mm = gy0 + breakout.local_center_mm.y;
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                talus_mounds_.push_back(TalusMound{hc, talus_g_mm, 1350LL});
-                for (int bi = 0; bi < 2 && physics_props_.size() < 512u; ++bi) {
+                if (evicted_cluster_id != 0u) {
+                    std::erase_if(physics_props_, [evicted_cluster_id](const LivePhysicsProp& pp) {
+                        return pp.jolt_driven && pp.fracture_cluster_id == evicted_cluster_id;
+                    });
+                }
+                for (std::size_t si = 0; si < initial_shards.size() && physics_props_.size() < 512u; ++si) {
+                    const auto& st = initial_shards[si];
                     LivePhysicsProp spall{};
                     spall.home_chunk = hc;
                     spall.kind = PhysicsPropKind::SpallBoulder;
+                    spall.jolt_driven = true;
+                    spall.fracture_cluster_id = cluster_id;
+                    spall.fracture_shard_index = static_cast<std::uint32_t>(si);
                     spall.body.id = next_phys_prop_id_++;
                     spall.body.shape = physics::RigidShapeKind::Sphere;
-                    spall.body.half_extents_mm = {260, 260, 260};
-                    // Real rock density ~2,600 kg/m^3 * (4/3 pi 0.26^3 = 73.62 L) = 191,400 g (sinks in water, 2.14)
-                    spall.body.mass_g = 191'400;
+                    const std::int64_t r_shard = std::clamp<std::int64_t>(
+                        simulation::structure::volume_conserved_dome_radius_mm(st.volume_mm3), 120LL, 480LL);
+                    spall.body.half_extents_mm = {r_shard, r_shard, r_shard};
+                    spall.body.mass_g =
+                        static_cast<std::int32_t>(std::clamp<std::int64_t>(st.mass_g, 100LL, 0x7FFFFFFFLL));
                     spall.body.inertia_g_mm2 = physics::PhysicsWorld::compute_principal_inertia_g_mm2(spall.body);
-                    spall.body.restitution_u16 = 16'384;
-                    spall.body.friction_u16 = 39'321;
-                    spall.body.cross_section_cm2 = 2'100;
-                    const std::int64_t spall_y_mm =
-                        is_ceiling_strike ? std::max<std::int64_t>(talus_g_mm.y + 450LL, breakout_world_y_mm - 650LL)
-                                          : (talus_g_mm.y + 450LL);
-                    spall.body.pos_mm =
-                        Vec3Mm{g_mm.x + (bi == 0 ? -420LL : 420LL), spall_y_mm + static_cast<std::int64_t>(bi) * 320LL,
-                               g_mm.z + (bi == 0 ? 320LL : -320LL)};
-                    spall.body.prev_pos_mm = spall.body.pos_mm;
+                    spall.body.restitution_u16 = 6'554;
+                    spall.body.friction_u16 = 42'598;
+                    spall.body.cross_section_cm2 = static_cast<std::int32_t>((r_shard * r_shard * 314LL) / 10'000LL);
+                    spall.body.pos_mm = st.pos_mm;
+                    spall.body.prev_pos_mm = st.pos_mm;
+                    spall.body.vel_mm_s = st.vel_mm_s;
                     physics_props_.push_back(spall);
                 }
             }
@@ -1687,6 +1727,35 @@ std::size_t InfiniteWorldStreamer::shoring_post_count(ChunkCoord3D c) const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     const auto it = chunk_shoring_count_.find(c);
     return (it != chunk_shoring_count_.end()) ? static_cast<std::size_t>(it->second) : 0u;
+}
+
+std::size_t InfiniteWorldStreamer::active_fracture_cluster_count() const {
+    std::lock_guard<std::mutex> flk(fracture_mtx_);
+    return active_fracture_debris_.size();
+}
+
+std::size_t InfiniteWorldStreamer::active_fracture_shard_count() const {
+    std::lock_guard<std::mutex> flk(fracture_mtx_);
+    std::size_t total = 0u;
+    for (const auto& entry : active_fracture_debris_) {
+        if (entry.debris) total += entry.debris->fracture.shards.size();
+    }
+    return total;
+}
+
+std::uint64_t InfiniteWorldStreamer::baked_talus_count() const {
+    std::lock_guard<std::mutex> flk(fracture_mtx_);
+    return baked_talus_count_;
+}
+
+std::int64_t InfiniteWorldStreamer::last_baked_talus_volume_mm3() const {
+    std::lock_guard<std::mutex> flk(fracture_mtx_);
+    return last_baked_talus_volume_mm3_;
+}
+
+std::int32_t InfiniteWorldStreamer::last_baked_talus_radius_mm() const {
+    std::lock_guard<std::mutex> flk(fracture_mtx_);
+    return last_baked_talus_radius_mm_;
 }
 
 void InfiniteWorldStreamer::set_portcullis_open_state(ChunkCoord3D c, bool open) {

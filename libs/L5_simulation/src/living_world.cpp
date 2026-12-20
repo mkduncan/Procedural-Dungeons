@@ -2142,7 +2142,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
         const auto resolved = world::resolve_proposals_deterministic(std::move(tick_proposals));
         w.Rho.last_tick_accepted_proposals = static_cast<std::uint64_t>(resolved.accepted.size());
         w.Rho.last_tick_rejected_proposals = static_cast<std::uint64_t>(resolved.rejected.size());
-        structure::apply_accepted_roof_collapse_proposals(w, resolved.accepted);
+        structure::apply_accepted_roof_collapse_proposals(w, resolved.accepted, nullptr, /*bump_epochs=*/false);
     }
     if (!tick_flux.empty()) {
         const auto gate_res = w.flux_gate.commit_batch(tick_flux, w.flux_gate.revision(), 0u);

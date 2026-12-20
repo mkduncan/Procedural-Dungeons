@@ -257,6 +257,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         w.Rho.spans[0].shoring_support_mm = 1200;
         w.Rho.spans[0].column_support_mm = 780;
         w.Rho.spans[0].precursor_pop_emitted = true;
+        w.Rho.spans[0].pore_water_saturated = true;
         w.Rho.spans[0].principal_stress_s1_q16 = 81'920;
         w.Rho.spans[0].principal_stress_s2_q16 = 54'400;
         w.Rho.spans[0].principal_stress_s3_q16 = 31'200;
@@ -328,7 +329,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     const auto& sp0 = lw->Rho.spans[0];
                     CHECK(sp0.principal_stress_s1_q16 == 81'920 && sp0.principal_stress_s2_q16 == 54'400 &&
                           sp0.principal_stress_s3_q16 == 31'200 && sp0.principal_stress_azimuth_q16 == 102'944 &&
-                          sp0.span_azimuth_q16 == 51'472 && sp0.column_support_mm == 780);
+                          sp0.span_azimuth_q16 == 51'472 && sp0.column_support_mm == 780 && sp0.pore_water_saturated);
                 }
                 CHECK(lw.has_value() && simulation::verify_single_custodian_artifacts(*lw));
                 const auto lps = reopened->load_player_state();

@@ -5685,6 +5685,67 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto frac_cap = geometry::manifold_voronoi_fracture_box(slab, many_sites, 30u);
         CHECK(frac_cap.all_watertight && !frac_cap.shards.empty() && frac_cap.shards.size() <= 24u);
     }
+
+    // 3.34 Phase 5E (§9.3.2): Live survey-hammer blow produces <= 24 watertight Voronoi shards in
+    // JoltDebrisWorld -> settles -> bakes permanent volume-conserved DepositTalus in Dcal & SparseChunkVolume
+    {
+        const auto rules_5e = *config::resolve_rule_stack("determinism_reference", seed);
+        world::World w_5e = world::World::create(seed, rules_5e);
+        runtime::InfiniteWorldStreamer st_5e(seed, 1u, 16u, 320u);
+        st_5e.set_attached_world(&w_5e);
+
+        constexpr ChunkCoord3D c_mine_dry{-1, 0, 0};
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        const auto pmine = st_5e.ensure_plan(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z);
+        CHECK_MSG(pmine && pmine->archetype == runtime::ChunkArchetype::DelverMine && !pmine->has_water,
+                  "3.34: expected fixed chunk {-1,0,0} to be a dry DelverMine");
+        st_5e.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, lx, ly, lz, false);
+        st_5e.flush_streaming();
+
+        runtime::FpsControllerState ctrl{};
+        runtime::HammerStrikeResult collapse_hr{};
+        bool saw_collapse = false;
+        for (int b = 0; b < 10 && !saw_collapse; ++b) {
+            const float ang = static_cast<float>(b) * 0.42f;
+            const auto hr = st_5e.strike_survey_hammer(lx, ly - 0.15f, lz, std::cos(ang) * 0.55f, -0.82f,
+                                                       std::sin(ang) * 0.55f, true, ctrl);
+            if (hr.triggered_collapse) {
+                saw_collapse = true;
+                collapse_hr = hr;
+            }
+        }
+        CHECK_MSG(saw_collapse && collapse_hr.fracture_all_watertight && collapse_hr.fracture_shard_count >= 2u &&
+                      collapse_hr.fracture_shard_count <= 24u,
+                  "3.34: hammer collapse must spawn 2..24 watertight Voronoi shards");
+        CHECK_MSG(std::llabs(collapse_hr.fracture_shard_volume_mm3 - collapse_hr.fracture_source_volume_mm3) <= 24LL &&
+                      st_5e.active_fracture_shard_count() == collapse_hr.fracture_shard_count,
+                  "3.34: live Voronoi shards must conserve slab volume and populate active Jolt debris");
+
+        runtime::LivingWorldAudioEvents ev{};
+        for (int s = 0; s < 240 && st_5e.baked_talus_count() == 0u; ++s) {
+            w_5e.Omega.now.ticks += 6'000LL;
+            st_5e.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, &ev, 0.0f);
+        }
+        CHECK_MSG(st_5e.baked_talus_count() == 1u && st_5e.active_fracture_cluster_count() == 0u,
+                  "3.34: live Jolt fracture shards must settle and bake permanent talus");
+        CHECK_MSG(std::llabs(st_5e.last_baked_talus_volume_mm3() - collapse_hr.fracture_shard_volume_mm3) <= 1'000LL,
+                  "3.34: baked talus volume must match fractured shard volume within 1 mL");
+        const std::int64_t baked_dome_mm3 = simulation::structure::dome_volume_mm3(st_5e.last_baked_talus_radius_mm());
+        CHECK_MSG(std::llabs(baked_dome_mm3 - collapse_hr.fracture_source_volume_mm3) * 1'000LL <=
+                      collapse_hr.fracture_source_volume_mm3 * 5LL,
+                  "3.34: baked Dcal DepositTalus radius must conserve slab volume within 0.5%");
+        bool found_dcal_talus = false;
+        const auto edit_it = w_5e.Dcal.sdf_edits.find(c_mine_dry);
+        if (edit_it != w_5e.Dcal.sdf_edits.end()) {
+            for (const auto& dcal_ed : edit_it->second) {
+                if (dcal_ed.kind == geometry::SdfEditKind::DepositTalus &&
+                    dcal_ed.radius_mm == st_5e.last_baked_talus_radius_mm()) {
+                    found_dcal_talus = true;
+                }
+            }
+        }
+        CHECK_MSG(found_dcal_talus, "3.34: attached World::Dcal must record conserved DepositTalus edit");
+    }
 }
 
 } // namespace islwe::tests

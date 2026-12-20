@@ -8764,6 +8764,296 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "4.36(e): Jolt blast impulse must displace shard radially and deterministically");
         }
     }
+
+    // 4.37 Phase 5E (§9.3, §9.3.1, §9.3.2): Exact analytical Hoek-Brown SF_q16, pore-water GSI degradation,
+    // deep-crustal rockburst boundaries, Manifold+Jolt Voronoi fracture-to-talus, volume-conserved Dcal bake,
+    // PhysicsSemanticCommit application, single-epoch cache invalidation & 1T == 4T determinism
+    {
+        const Seed128 s5e = seed128_from_u64(0x5E000001ull, 0x5E000002ull);
+        const auto r5e = *config::resolve_rule_stack("determinism_reference", s5e);
+
+        // (a) Exact analytical Hoek-Brown SF_q16, clamping, timber shoring (+0.60) & pore-water GSI degradation
+        {
+            world::StructuralSpan sp{};
+            sp.rock_unit_id = 1u;
+            sp.gsi = 72;
+            sp.sigma_ci_mpa = 80;
+            sp.density_kg_m3 = 2'600;
+            sp.span_mm = 8'000;
+            sp.arch_thickness_mm = 1'500;
+            const std::int64_t sf_72 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            CHECK_MSG(sf_72 == 123'649LL, "4.37(a): exact Hoek-Brown SF_q16 mismatch for gsi=72, ci=80, rho=2600, "
+                                          "L=8000, t=1500 (got " +
+                                              std::to_string(sf_72) + ")");
+
+            world::StructuralSpan sp_col = sp;
+            sp_col.gsi = 44;
+            const std::int64_t sf_44 = simulation::structure::compute_hoek_brown_sf_q16(sp_col);
+            CHECK_MSG(sf_44 == 45'487LL && sf_44 < 65'536LL,
+                      "4.37(a): exact Hoek-Brown SF_q16 mismatch for gsi=44 (got " + std::to_string(sf_44) + ")");
+
+            // Clamping bounds (GSI [15, 90], L_eff >= 500 mm, t_arch >= 250 mm)
+            world::StructuralSpan sp_hi = sp, sp_hi_c = sp;
+            sp_hi.gsi = 90;
+            sp_hi_c.gsi = 100;
+            CHECK(simulation::structure::compute_hoek_brown_sf_q16(sp_hi) ==
+                  simulation::structure::compute_hoek_brown_sf_q16(sp_hi_c));
+            world::StructuralSpan sp_lo = sp, sp_lo_c = sp;
+            sp_lo.gsi = 15;
+            sp_lo_c.gsi = 5;
+            CHECK(simulation::structure::compute_hoek_brown_sf_q16(sp_lo) ==
+                  simulation::structure::compute_hoek_brown_sf_q16(sp_lo_c));
+            world::StructuralSpan sp_l1 = sp, sp_l2 = sp;
+            sp_l1.span_mm = 500;
+            sp_l2.span_mm = 100;
+            CHECK(simulation::structure::compute_hoek_brown_sf_q16(sp_l1) ==
+                  simulation::structure::compute_hoek_brown_sf_q16(sp_l2));
+            world::StructuralSpan sp_t1 = sp, sp_t2 = sp;
+            sp_t1.arch_thickness_mm = 250;
+            sp_t2.arch_thickness_mm = 50;
+            CHECK(simulation::structure::compute_hoek_brown_sf_q16(sp_t1) ==
+                  simulation::structure::compute_hoek_brown_sf_q16(sp_t2));
+
+            // Timber shoring adds >= +0.60 SF (+39,322 Q16.16) and re-arms precursor_pop_emitted above SF 1.25
+            world::World wsh = world::World::create(s5e, r5e);
+            world::StructuralSpan marginal = sp;
+            marginal.id = StableId{0x5E010001ull, 1u};
+            marginal.chunk = ChunkCoord3D{0, 0, 0};
+            marginal.center_mm = Vec3Mm{16'384, 16'000, 16'384};
+            marginal.gsi = 55;
+            marginal.sigma_ci_mpa = 55;
+            marginal.span_mm = 12'000;
+            marginal.arch_thickness_mm = 3'900;
+            marginal.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(marginal);
+            CHECK(marginal.safety_factor_q16 >= 65'536LL && marginal.safety_factor_q16 < 81'920LL);
+            wsh.Rho.spans.push_back(marginal);
+            const auto rep_pre = simulation::structure::step_rock_mechanics(wsh);
+            CHECK(rep_pre.precursor_pops == 1u && wsh.Rho.spans[0].precursor_pop_emitted);
+            const std::int64_t sf_before_shore = wsh.Rho.spans[0].safety_factor_q16;
+            simulation::RecordedCommand shcmd{};
+            shcmd.command_type = "shore";
+            shcmd.chunk = ChunkCoord3D{0, 0, 0};
+            shcmd.arg0 = 1'200LL;
+            simulation::apply_recorded_command(wsh, shcmd);
+            CHECK_MSG(wsh.Rho.spans[0].safety_factor_q16 >= sf_before_shore + 39'322LL,
+                      "4.37(a): timber shoring must add >= +0.60 SF");
+            (void)simulation::structure::step_rock_mechanics(wsh);
+            CHECK_MSG(!wsh.Rho.spans[0].precursor_pop_emitted,
+                      "4.37(a): shoring above SF 1.25 must re-arm precursor_pop_emitted");
+
+            // Pore-water saturation degrades GSI -= 6 once per cycle with [75%, 85%) hysteresis
+            world::World wsat = world::World::create(s5e, r5e);
+            world::HydroChamberNode ch{};
+            ch.id = StableId{0x5E020001ull, 1u};
+            ch.chunk = ChunkCoord3D{2, 0, 0};
+            ch.capacity_mL = 1'000'000LL;
+            ch.water_mL = 900'000LL; // 90% >= 85%
+            wsat.Hcal.chambers.push_back(ch);
+            world::StructuralSpan sat_sp = sp;
+            sat_sp.id = StableId{0x5E020002ull, 2u};
+            sat_sp.chunk = ChunkCoord3D{2, 0, 0};
+            sat_sp.center_mm = Vec3Mm{81'920, 16'000, 16'384};
+            sat_sp.gsi = 72;
+            wsat.Rho.spans.push_back(sat_sp);
+            const auto rep_sat1 = simulation::structure::step_rock_mechanics(wsat);
+            CHECK_MSG(rep_sat1.pore_water_degraded_spans == 1u && wsat.Rho.spans[0].pore_water_saturated &&
+                          wsat.Rho.spans[0].gsi == 66 && wsat.Rho.spans[0].safety_factor_q16 < sf_72,
+                      "4.37(a): >=85% pore-water saturation must degrade GSI by 6 and lower SF_q16");
+            const auto rep_sat2 = simulation::structure::step_rock_mechanics(wsat);
+            CHECK(rep_sat2.pore_water_degraded_spans == 0u && wsat.Rho.spans[0].gsi == 66);
+            wsat.Hcal.chambers[0].water_mL = 800'000LL; // 80% hysteresis band
+            (void)simulation::structure::step_rock_mechanics(wsat);
+            CHECK(wsat.Rho.spans[0].pore_water_saturated);
+            wsat.Hcal.chambers[0].water_mL = 700'000LL; // 70% < 75% drains & re-arms
+            (void)simulation::structure::step_rock_mechanics(wsat);
+            CHECK(!wsat.Rho.spans[0].pore_water_saturated);
+            wsat.Hcal.chambers[0].water_mL = 900'000LL;
+            const auto rep_sat3 = simulation::structure::step_rock_mechanics(wsat);
+            CHECK(rep_sat3.pore_water_degraded_spans == 1u && wsat.Rho.spans[0].gsi == 60);
+        }
+
+        // (b) Exact analytical deep-crustal rockburst boundaries & Voronoi rockburst execution
+        {
+            world::StructuralSpan rb{};
+            rb.rock_unit_id = 1u; // Granite
+            rb.density_kg_m3 = 2'700;
+            rb.sigma_ci_mpa = 150;
+            rb.shoring_support_mm = 0;
+            rb.depth_m = 2'500;
+            CHECK(!simulation::structure::check_deep_rockburst_risk(rb));
+            rb.depth_m = 2'501;
+            CHECK(simulation::structure::check_deep_rockburst_risk(rb));
+
+            rb.sigma_ci_mpa = 400;
+            rb.depth_m = 2'831;
+            CHECK(!simulation::structure::check_deep_rockburst_risk(rb));
+            rb.depth_m = 2'832;
+            CHECK(simulation::structure::check_deep_rockburst_risk(rb));
+
+            for (std::uint8_t uid = 1u; uid <= 12u; ++uid) {
+                world::StructuralSpan rbu = rb;
+                rbu.rock_unit_id = uid;
+                const bool expect_brittle = (uid == 1u || uid == 7u || uid == 12u);
+                CHECK_MSG(simulation::structure::check_deep_rockburst_risk(rbu) == expect_brittle,
+                          "4.37(b): rockburst lithology filter mismatch for rock_unit_id=" + std::to_string(uid));
+            }
+
+            rb.shoring_support_mm = 1'499;
+            CHECK(simulation::structure::check_deep_rockburst_risk(rb));
+            rb.shoring_support_mm = 1'500;
+            CHECK(!simulation::structure::check_deep_rockburst_risk(rb));
+
+            world::World wrb = world::World::create(s5e, r5e);
+            rb.id = StableId{0x5E030001ull, 1u};
+            rb.chunk = ChunkCoord3D{0, -90, 0};
+            rb.center_mm = Vec3Mm{16'384, -2'933'120, 16'384};
+            rb.gsi = 85;
+            rb.span_mm = 5'000;
+            rb.arch_thickness_mm = 3'000;
+            rb.shoring_support_mm = 0;
+            wrb.Rho.spans.push_back(rb);
+            const auto rep_rb = simulation::structure::step_rock_mechanics(wrb);
+            CHECK_MSG(rep_rb.rockbursts == 1u && rep_rb.voronoi_shards_generated >= 2u &&
+                          rep_rb.voronoi_shards_generated <= 24u && rep_rb.semantic_commits_applied >= 1u &&
+                          wrb.Dcal.sdf_edits[rb.chunk].size() == 2u && wrb.Psi.chunks[rb.chunk].rockburst_this_tick,
+                      "4.37(b): rockburst must generate <=24 Voronoi shards & emit paired Carve+Talus edits");
+        }
+
+        // (c) End-to-end Manifold Voronoi fracture -> Jolt fall -> PhysicsSemanticCommit -> volume-conserved Dcal
+        //     talus bake, voxelized SparseChunkVolume check, single-epoch cache invalidation & 1T == 4T
+        {
+            const WorldKey wk_5e = derive_world_key(s5e);
+            simulation::structure::ActiveFractureEvent ev{};
+            ev.span_id = StableId{0x5E040001ull, 1u};
+            ev.chunk = ChunkCoord3D{0, 0, 0};
+            ev.detached_slab_mm = AabbMm{Vec3Mm{15'384, 14'500, 15'384}, Vec3Mm{17'384, 15'400, 17'384}};
+            ev.floor_target_mm = Vec3Mm{16'384, 10'000, 16'384};
+            ev.density_kg_m3 = 2'600;
+            ev.requested_shards = 32u; // Must clamp strictly to <= 24
+
+            const auto sim1 = simulation::structure::run_voronoi_collapse_to_talus(wk_5e, ev, WorldTime{6'000LL}, 2u);
+            const auto sim2 = simulation::structure::run_voronoi_collapse_to_talus(wk_5e, ev, WorldTime{6'000LL}, 2u);
+            CHECK_MSG(sim1.fracture.all_watertight && sim1.fracture.shards.size() >= 2u &&
+                          sim1.fracture.shards.size() <= 24u,
+                      "4.37(c): Manifold Voronoi fracture must clamp to <=24 watertight shards");
+            CHECK_MSG(std::llabs(sim1.fracture.shard_volume_sum_mm3 - sim1.fracture.source_volume_mm3) <= 24LL,
+                      "4.37(c): Voronoi shard volume sum must match source slab volume");
+            CHECK_MSG(sim1.settled_and_baked && sim1.final_jolt_state_hash == sim2.final_jolt_state_hash &&
+                          sim1.talus_radius_mm == sim2.talus_radius_mm &&
+                          sim1.semantic_commits.size() == sim2.semantic_commits.size(),
+                      "4.37(c): Voronoi Jolt collapse-to-talus must settle and be bit-identical across runs");
+            const std::int64_t v_dome = simulation::structure::dome_volume_mm3(sim1.talus_radius_mm);
+            const std::int64_t v_src = sim1.fracture.source_volume_mm3;
+            CHECK_MSG(std::llabs(v_dome - v_src) * 1'000LL <= v_src * 5LL,
+                      "4.37(c): baked talus dome volume must conserve slab volume within 0.5%");
+
+            // Voxelized SparseChunkVolume volume conservation check (flat floor at y = 10,000 mm)
+            geometry::SparseChunkVolume vol;
+            const auto flat_floor = [](Vec3Mm p) noexcept -> std::int64_t { return p.y - 10'000LL; };
+            geometry::SdfEditDelta talus_ed{};
+            talus_ed.kind = geometry::SdfEditKind::DepositTalus;
+            talus_ed.local_center_mm = Vec3Mm{16'384, 10'000, 16'384};
+            talus_ed.radius_mm = sim1.talus_radius_mm;
+            vol.apply_edit(talus_ed, flat_floor);
+            std::int64_t added_voxels = 0;
+            const std::int64_t r_bound = static_cast<std::int64_t>(sim1.talus_radius_mm) + 256LL;
+            for (std::int64_t z = 16'384 - r_bound; z <= 16'384 + r_bound; z += 128LL) {
+                for (std::int64_t y = 10'000; y <= 10'000 + r_bound; y += 128LL) {
+                    for (std::int64_t x = 16'384 - r_bound; x <= 16'384 + r_bound; x += 128LL) {
+                        const Vec3Mm vp{x + 64LL, y + 64LL, z + 64LL};
+                        if (flat_floor(vp) > 0LL && vol.sample_mm(vp, flat_floor(vp)) <= 0LL) {
+                            ++added_voxels;
+                        }
+                    }
+                }
+            }
+            const std::int64_t vox_vol_mm3 = added_voxels * (128LL * 128LL * 128LL);
+            CHECK_MSG(std::llabs(vox_vol_mm3 - v_src) * 100LL <= v_src * 8LL,
+                      "4.37(c): voxelized SparseChunkVolume talus must conserve slab volume within 8%");
+
+            // Canonical sorted PhysicsSemanticCommit ImpactDamage & single-epoch invalidation
+            world::World wsem = world::World::create(s5e, r5e);
+            world::EntityRecord target{};
+            target.id = StableId{0x5E050001ull, 1u};
+            target.health_hp = 20;
+            target.pos = QuantizedWorldPoint{16'384, 10'000, 16'384};
+            CHECK(wsem.E.spawn(target).has_value());
+            wsem.Gamma.nodes.push_back(world::TopologyNode{StableId{0x5E050010ull, 1u}, ChunkCoord3D{0, 0, 0}});
+            wsem.Gamma.nodes.push_back(world::TopologyNode{StableId{0x5E050011ull, 2u}, ChunkCoord3D{1, 0, 0}});
+            world::TopologyEdge ge{};
+            ge.from = 0u;
+            ge.to = 1u;
+            ge.capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
+            wsem.Gamma.edges.push_back(ge);
+            world::HydroChamberNode hc0{}, hc1{};
+            hc0.id = StableId{0x5E050020ull, 1u};
+            hc0.chunk = ChunkCoord3D{0, 0, 0};
+            hc1.id = StableId{0x5E050021ull, 2u};
+            hc1.chunk = ChunkCoord3D{1, 0, 0};
+            wsem.Hcal.chambers = {hc0, hc1};
+            world::HydroConduitEdge cd{};
+            cd.node_a = 0u;
+            cd.node_b = 1u;
+            cd.model = world::HydraulicEdgeModelId::SubmergedOrifice;
+            cd.aperture_u16 = 65'535u;
+            wsem.Hcal.conduits.push_back(cd);
+
+            const std::uint64_t g0 = wsem.Omega.snapshot.geom_rev;
+            const std::uint64_t p0 = wsem.Omega.snapshot.phys_epoch;
+            const std::uint64_t e0 = wsem.Omega.snapshot.env_epoch;
+            const std::uint64_t n0 = wsem.N.version;
+
+            physics::PhysicsSemanticCommit dmg_c{};
+            dmg_c.tick = WorldTime{12'000LL};
+            dmg_c.phase = 2u;
+            dmg_c.kind = physics::SemanticEventKind::ImpactDamage;
+            dmg_c.a = target.id;
+            dmg_c.b = StableId{0x5E050099ull, 9u};
+            dmg_c.contact = *offset_world_position(WorldPosition{}, Vec3Mm{16'384, 10'000, 16'384});
+            dmg_c.magnitude_q16 = 25 << 16;
+            dmg_c.local_ordinal = 2u;
+            std::vector<physics::PhysicsSemanticCommit> shuffled = sim1.semantic_commits;
+            shuffled.push_back(dmg_c);
+            std::reverse(shuffled.begin(), shuffled.end());
+            simulation::structure::commit_physics_semantic_commits(wsem, shuffled, ChunkCoord3D{0, 0, 0});
+            CHECK_MSG(wsem.E.entities[0].health_hp == 0 && !wsem.Theta.events.empty(),
+                      "4.37(c): ImpactDamage PhysicsSemanticCommit must defeat target entity & append Theta event");
+            CHECK_MSG(wsem.Omega.snapshot.geom_rev > g0 && wsem.Omega.snapshot.phys_epoch > p0 &&
+                          wsem.Omega.snapshot.env_epoch > e0 && wsem.N.version > n0 && wsem.Gamma.edges[0].blocked &&
+                          wsem.Gamma.edges[0].capabilities == 0u && wsem.Hcal.conduits[0].aperture_u16 <= 6'554u &&
+                          wsem.M.chunks.at(ChunkCoord3D{0, 0, 0}).soot_u16 > 0u &&
+                          wsem.Psi.chunks.at(ChunkCoord3D{0, 0, 0}).mean_absorption > 0.08f,
+                      "4.37(c): DebrisTalusBake must invalidate epochs, N, Gamma_G, Hcal, M, and Psi together");
+
+            // 1T == 4T determinism at n=64 spans including collapsing & rockburst spans
+            world::World w1 = world::World::create(s5e, r5e);
+            world::World w4 = world::World::create(s5e, r5e);
+            for (std::int64_t i = 0; i < 64; ++i) {
+                world::StructuralSpan s{};
+                s.id = StableId{0x5E060000ull, static_cast<std::uint64_t>(i + 1)};
+                s.chunk = ChunkCoord3D{i * 2, 0, 0};
+                s.center_mm = Vec3Mm{i * 2 * kChunkExtentMm + 16'384LL, 15'000LL, 16'384LL};
+                s.rock_unit_id = (i == 63) ? 1u : 2u;
+                s.gsi = (i == 0) ? 25 : 75;
+                s.sigma_ci_mpa = (i == 0) ? 25 : 140;
+                s.density_kg_m3 = 2'700;
+                s.span_mm = (i == 0) ? 14'000 : 6'000;
+                s.arch_thickness_mm = (i == 0) ? 600 : 2'000;
+                s.depth_m = (i == 63) ? 3'200 : 200;
+                w1.Rho.spans.push_back(s);
+                w4.Rho.spans.push_back(s);
+            }
+            JobSystem js1(1u);
+            JobSystem js4(4u);
+            const auto r1 = simulation::structure::step_rock_mechanics(w1, &js1);
+            const auto r4 = simulation::structure::step_rock_mechanics(w4, &js4);
+            CHECK_MSG(r1.roof_collapses == 1u && r1.rockbursts == 1u && r1.roof_collapses == r4.roof_collapses &&
+                          r1.rockbursts == r4.rockbursts &&
+                          w1.compute_authoritative_hash() == w4.compute_authoritative_hash(),
+                      "4.37(c): n=64 collapsing+rockburst step_rock_mechanics must be bit-identical 1T == 4T");
+        }
+    }
 }
 
 } // namespace islwe::tests

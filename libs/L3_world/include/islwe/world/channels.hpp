@@ -701,6 +701,7 @@ struct StructuralSpan {
     bool collapsed{false};
     bool precursor_pop_emitted{false};
     bool rockburst_triggered{false};
+    bool pore_water_saturated{false};
     std::int32_t iron_corrosion_u16{0};
     std::int32_t principal_stress_s1_q16{65536};  // Province sigma_1 (Q16.16) (§5.1)
     std::int32_t principal_stress_s2_q16{52429};  // Province sigma_2 (Q16.16) (§5.1)
