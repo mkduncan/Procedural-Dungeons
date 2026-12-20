@@ -1,6 +1,8 @@
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/core/checked_math.hpp"
+#include "islwe/generation/geology.hpp"
 #include "islwe/math/fixed_point.hpp"
+#include "islwe/simulation/rock_mechanics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -272,14 +274,21 @@ inline StableId make_hydro_flux_tx(world::World& w, std::string_view tag, std::u
     return derive_stable_id_v3(w.Omega.world_key, tag, 10u, scope, w.next_flux_tx_ordinal++);
 }
 
-inline bool ensure_water_owner_seeded(world::World& w, StableId oid, std::int64_t pre_water_mL) {
+inline bool ensure_flux_owner_seeded(world::World& w, StableId oid, tx::ConservedQuantity qty, std::uint32_t subtype_id,
+                                     std::int64_t pre_amount) {
     if (oid.is_null()) return false;
-    if (!w.flux_gate.has_balance(oid, tx::ConservedQuantity::WaterMilliliters, 0u)) {
-        return w.flux_gate
-            .set_balance(oid, tx::ConservedQuantity::WaterMilliliters, 0u, std::max<std::int64_t>(0LL, pre_water_mL))
-            .has_value();
+    if (!w.flux_gate.has_balance(oid, qty, subtype_id)) {
+        return w.flux_gate.set_balance(oid, qty, subtype_id, std::max<std::int64_t>(0LL, pre_amount)).has_value();
     }
     return true;
+}
+
+inline bool ensure_water_owner_seeded(world::World& w, StableId oid, std::int64_t pre_water_mL) {
+    return ensure_flux_owner_seeded(w, oid, tx::ConservedQuantity::WaterMilliliters, 0u, pre_water_mL);
+}
+
+inline StableId ice_melt_heat_sink_owner(StableId ch_oid) noexcept {
+    return StableId{0x4D454C54ull, (ch_oid.lo ^ ch_oid.hi) | 1ull};
 }
 
 } // namespace
@@ -309,6 +318,20 @@ std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
     return total;
 }
 
+std::int64_t total_hydro_dissolved_mass_mg(const world::World& w) noexcept {
+    std::int64_t total = 0;
+    for (const auto& ch : w.Hcal.chambers)
+        total += ch.dissolved_mass_mg;
+    return total;
+}
+
+std::int64_t total_hydro_water_and_ice_mass_mg(const world::World& w) noexcept {
+    std::int64_t total_mg = total_hydro_water_mL(w) * 1'000LL;
+    for (const auto& ch : w.Hcal.chambers)
+        total_mg += ch.ice_mass_mg;
+    return total_mg;
+}
+
 void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
@@ -328,6 +351,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
     std::vector<std::int64_t> snap_room(n_ch, 0LL);
     std::vector<std::int32_t> snap_silt(n_ch, 0);
     std::vector<std::int64_t> snap_gas(n_ch, 0LL);
+    std::vector<std::int64_t> snap_dissolved(n_ch, 0LL);
+    std::vector<std::int32_t> snap_pH(n_ch, 1894);
 
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
         auto& ch = w.Hcal.chambers[ci];
@@ -346,6 +371,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
         snap_head[ci] = chamber_piezo_head_mm(ch);
         snap_room[ci] = std::max<std::int64_t>(0LL, ch.capacity_mL - snap_water[ci]);
         snap_silt[ci] = ch.silt_turbidity_q16;
+        snap_dissolved[ci] = std::max<std::int64_t>(0LL, ch.dissolved_mass_mg);
+        snap_pH[ci] = ch.pH_q8;
     }
 
     // Pass 2: Snapshot-simultaneous evaluation of all 5 hydraulic edge models in ascending ConnectionId order
@@ -570,6 +597,41 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
         } else {
             const StableId d_oid = hydro_chamber_flux_owner(w, p.donor_ci);
             const StableId r_oid = hydro_chamber_flux_owner(w, p.recv_ci);
+            const std::int64_t recv_water_pre = std::max<std::int64_t>(0LL, recv.water_mL);
+            if (snap_dissolved[p.donor_ci] > 0 && snap_water[p.donor_ci] > 0 && donor.dissolved_mass_mg > 0) {
+                const WideInt128 mnum = wide_mul_u64(static_cast<std::uint64_t>(snap_dissolved[p.donor_ci]),
+                                                     static_cast<std::uint64_t>(transfer_mL));
+                const WideInt128 mq =
+                    wide_div_u(mnum, wide_from_u64(static_cast<std::uint64_t>(snap_water[p.donor_ci])));
+                const std::int64_t raw_mg = (mq.hi != 0ull || mq.lo > 0x7FFFFFFFFFFFFFFFull)
+                                                ? donor.dissolved_mass_mg
+                                                : static_cast<std::int64_t>(mq.lo);
+                const std::int64_t adv_mg = std::min<std::int64_t>(donor.dissolved_mass_mg, raw_mg);
+                if (adv_mg > 0) {
+                    (void)ensure_flux_owner_seeded(w, d_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
+                                                   snap_dissolved[p.donor_ci]);
+                    (void)ensure_flux_owner_seeded(w, r_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
+                                                   snap_dissolved[p.recv_ci]);
+                    flux_vec.push_back(tx::FluxReceipt{
+                        make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-ADV", static_cast<std::uint32_t>(ei)),
+                        StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid, w.Omega.now.ticks,
+                        tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd, adv_mg});
+                    donor.dissolved_mass_mg -= adv_mg;
+                    recv.dissolved_mass_mg += adv_mg;
+                }
+            }
+            if (snap_pH[p.donor_ci] != recv.pH_q8) {
+                const std::int64_t den = recv_water_pre + transfer_mL;
+                if (den > 0) {
+                    const WideInt128 w_num = wide_add(
+                        wide_mul_u64(static_cast<std::uint64_t>(recv_water_pre),
+                                     static_cast<std::uint64_t>(std::max<std::int32_t>(0, recv.pH_q8))),
+                        wide_mul_u64(static_cast<std::uint64_t>(transfer_mL),
+                                     static_cast<std::uint64_t>(std::max<std::int32_t>(0, snap_pH[p.donor_ci]))));
+                    const WideInt128 w_avg = wide_div_u(w_num, wide_from_u64(static_cast<std::uint64_t>(den)));
+                    recv.pH_q8 = std::clamp<std::int32_t>(static_cast<std::int32_t>(w_avg.lo), 563, 3584);
+                }
+            }
             flux_vec.push_back(
                 tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/HYDRO", static_cast<std::uint32_t>(ei)),
                                 StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid,
@@ -1717,15 +1779,24 @@ SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, flo
     return evaluate_safety_lamp(tmp, static_cast<std::uint8_t>(cy));
 }
 
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                             std::vector<tx::FluxReceipt>* out_flux) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
     const std::size_t n = w.Hcal.chambers.size();
     struct AmdMark {
         bool reacted{false};
         bool damp{false};
         bool acidic{false};
         ChunkCoord3D chunk{};
+        std::int64_t grid_o2_debit{0};
+        std::int64_t pre_dissolved_mg{0};
+        std::int64_t dissolved_add_mg{0};
+        std::int64_t exotherm_mJ{0};
+        std::uint32_t ochre_inc{0};
     };
     std::vector<AmdMark> marks(n);
     std::vector<std::int64_t> grid_floor_o2(n, 0LL);
@@ -1736,6 +1807,12 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
                 sum_grid_layer_umol(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2));
         }
     }
+
+    const std::int64_t base_units = (static_cast<std::int64_t>(dt_ticks) * 20LL) / kWorldTicksPerSecond;
+    constexpr std::int64_t kO2UmolPerUnit = 15LL;
+    constexpr std::int64_t kDissolvedMgPerUnit = 12LL;
+    constexpr std::int64_t kExothermMjPerUnit = 5'760LL;
+    constexpr std::int32_t kAmdFloorPhQ8 = 563; // pH 2.20 (§8.2)
 
     auto eval_ch = [&](std::size_t i) {
         auto& ch = w.Hcal.chambers[i];
@@ -1748,24 +1825,45 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
             marks[i] = AmdMark{false, false, false, ch.chunk};
             return;
         }
-        const std::int64_t o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] + grid_floor_o2[i];
-        if (o2 <= 0) {
+        std::int64_t& ch_o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)];
+        const std::int64_t avail_o2 = std::max<std::int64_t>(0LL, ch_o2) + grid_floor_o2[i];
+        const std::int64_t eff_units = (base_units > 0 && avail_o2 >= kO2UmolPerUnit)
+                                           ? std::min<std::int64_t>(base_units, avail_o2 / kO2UmolPerUnit)
+                                           : 0LL;
+        if (eff_units <= 0) {
             marks[i] = AmdMark{false, is_damp, ch.pH_q8 < 1152, ch.chunk};
             return;
         }
 
-        // Pyrite oxidation lowers pH_q8 linearly with dt_ticks (exact step-size invariance: 20x6000 == 1x120000,
-        // AP4-E9)
-        const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
-        if (ch.pH_q8 > target_pH_q8) {
-            const std::int32_t drop =
-                static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ticks) * 40LL) / kWorldTicksPerSecond);
-            ch.pH_q8 = std::max(target_pH_q8, ch.pH_q8 - drop);
+        // Stoichiometric pyrite oxidation: FeS2 + 15/4 O2 + 7/2 H2O -> Fe(OH)3 + 2 H2SO4 + dH (§8.2)
+        // Exact step-size invariance: 20x6000 == 1x120000 (AP4-E9, 2.19)
+        const std::int64_t o2_need = eff_units * kO2UmolPerUnit;
+        const std::int64_t from_ch_o2 = std::min<std::int64_t>(std::max<std::int64_t>(0LL, ch_o2), o2_need);
+        ch_o2 -= from_ch_o2;
+        const std::int64_t grid_o2_debit = o2_need - from_ch_o2;
+
+        if (ch.pH_q8 > kAmdFloorPhQ8) {
+            const std::int32_t drop = static_cast<std::int32_t>(std::min<std::int64_t>(4096LL, eff_units * 2LL));
+            ch.pH_q8 = std::max<std::int32_t>(kAmdFloorPhQ8, ch.pH_q8 - drop);
         }
-        const std::int32_t heat_inc =
-            static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ticks) * 20LL) / kWorldTicksPerSecond);
+        const std::int32_t heat_inc = static_cast<std::int32_t>(std::min<std::int64_t>(50'000LL, eff_units));
         ch.temperature_mK = std::min<std::int32_t>(330'000, ch.temperature_mK + heat_inc);
-        marks[i] = AmdMark{true, true, ch.pH_q8 < 1152, ch.chunk};
+
+        const std::int64_t pre_mg = std::max<std::int64_t>(0LL, ch.dissolved_mass_mg);
+        const std::int64_t add_mg = eff_units * kDissolvedMgPerUnit;
+        ch.dissolved_mass_mg = pre_mg + add_mg;
+
+        AmdMark mk{};
+        mk.reacted = true;
+        mk.damp = true;
+        mk.acidic = (ch.pH_q8 < 1152);
+        mk.chunk = ch.chunk;
+        mk.grid_o2_debit = grid_o2_debit;
+        mk.pre_dissolved_mg = pre_mg;
+        mk.dissolved_add_mg = add_mg;
+        mk.exotherm_mJ = eff_units * kExothermMjPerUnit;
+        mk.ochre_inc = static_cast<std::uint32_t>(std::min<std::int64_t>(65535LL, eff_units * 256LL));
+        marks[i] = mk;
     };
 
     if (jobs && jobs->worker_count() > 1u && n >= 64u) {
@@ -1776,17 +1874,47 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
     }
 
     const std::int32_t base_corr =
-        static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ticks) * 20LL) / kWorldTicksPerSecond);
-    const std::uint32_t ochre_inc = static_cast<std::uint32_t>(
-        std::max<std::int64_t>(0LL, (static_cast<std::int64_t>(dt_ticks) * 5120LL) / kWorldTicksPerSecond));
+        static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
     for (std::size_t i = 0; i < n; ++i) {
-        if (marks[i].reacted && ochre_inc > 0u) {
+        if (marks[i].grid_o2_debit > 0) {
+            std::int64_t rem = marks[i].grid_o2_debit;
+            for (auto& [cc, grid] : w.Hcal.gas_grids) {
+                (void)cc;
+                if (rem <= 0) break;
+                if (!grid.active || grid.parent_chamber_idx != i) continue;
+                const std::int64_t avail =
+                    sum_grid_layer_umol(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2));
+                const std::int64_t take = std::min<std::int64_t>(avail, rem);
+                if (take > 0) {
+                    (void)add_umol_to_grid_layer(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2), -take);
+                    rem -= take;
+                }
+            }
+        }
+        if (marks[i].reacted) {
+            const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
+            if (marks[i].dissolved_add_mg > 0) {
+                (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
+                                               marks[i].pre_dissolved_mg);
+                flux_vec.push_back(
+                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-GEN", static_cast<std::uint32_t>(i)), ch_oid,
+                                    StableId{}, ch_oid, w.Omega.now.ticks, tx::ConservedQuantity::MassMg,
+                                    kMassSubtypeDissolvedAmd, marks[i].dissolved_add_mg});
+            }
+            if (marks[i].exotherm_mJ > 0) {
+                flux_vec.push_back(
+                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-HEAT", static_cast<std::uint32_t>(i)), ch_oid,
+                                    StableId{}, ch_oid, w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ,
+                                    kEnergySubtypeAmdExotherm, marks[i].exotherm_mJ});
+            }
+        }
+        if (marks[i].reacted && marks[i].ochre_inc > 0u) {
             // Precipitate yellowboy ochre crust onto surface channel M (dt_ms-scaled: 256 per 50 ms tick)
             auto& surf = w.M.chunks[marks[i].chunk];
             surf.chunk = marks[i].chunk;
-            surf.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
-                std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + ochre_inc));
+            surf.yellowboy_ochre_u16 = static_cast<std::uint16_t>(std::min<std::uint32_t>(
+                65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + marks[i].ochre_inc));
         }
 
         // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§9.3.1, AP4-C4)
@@ -1822,6 +1950,178 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
                         sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - bolt_decay);
                     }
                 }
+            }
+        }
+    }
+
+    if (out_flux == nullptr && !local_flux.empty()) {
+        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+                w.last_upgx_batch = std::move(*upgx);
+            }
+        }
+    }
+}
+
+void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                                     std::vector<tx::FluxReceipt>* out_flux) {
+    ScopedDeterministicFp fp_guard;
+    if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+
+    const auto ice_k = generation::geology::glacial_ice_constants();
+    const std::int32_t kFreezeMk = ice_k.freezing_point_mK;                       // 273,150 mK (0.0 C)
+    const std::int64_t kLatentMjPerMl = ice_k.latent_heat_fusion_mJ_kg / 1'000LL; // 334,000 mJ/mL
+
+    // O(N) fast skip when no chamber can freeze or thaw (zero overhead on warm genesis worlds).
+    bool any_active = false;
+    for (const auto& ch : w.Hcal.chambers) {
+        if ((ch.temperature_mK < kFreezeMk && ch.water_mL > 0LL) ||
+            (ch.temperature_mK > kFreezeMk && ch.ice_mass_mg >= 1'000LL)) {
+            any_active = true;
+            break;
+        }
+    }
+    if (!any_active) return;
+
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
+    const std::size_t n = w.Hcal.chambers.size();
+    struct PhaseMark {
+        bool froze{false};
+        bool thawed{false};
+        bool cycle_completed{false};
+        std::int64_t dm_mL{0};
+        std::int64_t q_latent_mJ{0};
+        std::int64_t pre_water_mL{0};
+        std::int64_t pre_ice_mg{0};
+        ChunkCoord3D chunk{};
+    };
+    std::vector<PhaseMark> marks(n);
+    const std::int64_t step_ticks = std::min<std::int64_t>(dt_ticks, kWorldTicksPerSecond);
+
+    auto eval_ch = [&](std::size_t i) {
+        auto& ch = w.Hcal.chambers[i];
+        const std::int64_t water_cap = (std::max<std::int64_t>(0LL, ch.water_mL) * 4'184LL) / 1'000LL;
+        const std::int64_t ice_cap = ((std::max<std::int64_t>(0LL, ch.ice_mass_mg) / 1'000LL) * 2'090LL) / 1'000LL;
+        const std::int64_t c_ch = std::max<std::int64_t>(kLatentMjPerMl, water_cap + ice_cap);
+        const std::int64_t max_safe_mL = 0x7FFFFFFFFFFFFFFFLL / kLatentMjPerMl;
+
+        if (ch.temperature_mK < kFreezeMk && ch.water_mL > 0LL) {
+            const std::int64_t dT = static_cast<std::int64_t>(kFreezeMk - ch.temperature_mK);
+            const WideInt128 q_max = wide_mul_u64(static_cast<std::uint64_t>(c_ch), static_cast<std::uint64_t>(dT));
+            const WideInt128 q_step = wide_div_u(wide_mul(q_max, wide_from_u64(static_cast<std::uint64_t>(step_ticks))),
+                                                 wide_from_u64(static_cast<std::uint64_t>(kWorldTicksPerSecond)));
+            const WideInt128 dm_q = wide_div_u(q_step, wide_from_u64(static_cast<std::uint64_t>(kLatentMjPerMl)));
+            const std::int64_t dm_from_q = (dm_q.hi != 0ull || dm_q.lo > static_cast<std::uint64_t>(max_safe_mL))
+                                               ? max_safe_mL
+                                               : static_cast<std::int64_t>(dm_q.lo);
+            const std::int64_t dm_mL = std::min<std::int64_t>(ch.water_mL, dm_from_q);
+            if (dm_mL > 0LL) {
+                const WideInt128 q_lat_w =
+                    wide_mul_u64(static_cast<std::uint64_t>(dm_mL), static_cast<std::uint64_t>(kLatentMjPerMl));
+                const std::int64_t q_latent = static_cast<std::int64_t>(q_lat_w.lo);
+                const std::int64_t dT_warm = std::min<std::int64_t>(
+                    dT,
+                    static_cast<std::int64_t>(wide_div_u(q_lat_w, wide_from_u64(static_cast<std::uint64_t>(c_ch))).lo));
+                const std::int64_t pre_water = ch.water_mL;
+                const std::int64_t pre_ice = ch.ice_mass_mg;
+                ch.water_mL -= dm_mL;
+                ch.ice_mass_mg += dm_mL * 1'000LL;
+                ch.temperature_mK =
+                    std::min<std::int32_t>(kFreezeMk, ch.temperature_mK + static_cast<std::int32_t>(dT_warm));
+                ch.freeze_thaw_was_frozen = true;
+                marks[i] = PhaseMark{true, false, false, dm_mL, q_latent, pre_water, pre_ice, ch.chunk};
+            }
+        } else if (ch.temperature_mK > kFreezeMk && ch.ice_mass_mg >= 1'000LL) {
+            const std::int64_t dT = static_cast<std::int64_t>(ch.temperature_mK - kFreezeMk);
+            const std::int64_t avail_ice_mL = ch.ice_mass_mg / 1'000LL;
+            const std::int64_t room_mL = std::max<std::int64_t>(0LL, ch.capacity_mL - ch.water_mL);
+            const WideInt128 q_max = wide_mul_u64(static_cast<std::uint64_t>(c_ch), static_cast<std::uint64_t>(dT));
+            const WideInt128 q_step = wide_div_u(wide_mul(q_max, wide_from_u64(static_cast<std::uint64_t>(step_ticks))),
+                                                 wide_from_u64(static_cast<std::uint64_t>(kWorldTicksPerSecond)));
+            const WideInt128 dm_q = wide_div_u(q_step, wide_from_u64(static_cast<std::uint64_t>(kLatentMjPerMl)));
+            const std::int64_t dm_from_q = (dm_q.hi != 0ull || dm_q.lo > static_cast<std::uint64_t>(max_safe_mL))
+                                               ? max_safe_mL
+                                               : static_cast<std::int64_t>(dm_q.lo);
+            const std::int64_t dm_mL = std::min({avail_ice_mL, room_mL, dm_from_q});
+            if (dm_mL > 0LL) {
+                const WideInt128 q_lat_w =
+                    wide_mul_u64(static_cast<std::uint64_t>(dm_mL), static_cast<std::uint64_t>(kLatentMjPerMl));
+                const std::int64_t q_latent = static_cast<std::int64_t>(q_lat_w.lo);
+                const std::int64_t dT_cool = std::min<std::int64_t>(
+                    dT,
+                    static_cast<std::int64_t>(wide_div_u(q_lat_w, wide_from_u64(static_cast<std::uint64_t>(c_ch))).lo));
+                const std::int64_t pre_water = ch.water_mL;
+                const std::int64_t pre_ice = ch.ice_mass_mg;
+                ch.ice_mass_mg -= dm_mL * 1'000LL;
+                ch.water_mL += dm_mL;
+                ch.temperature_mK =
+                    std::max<std::int32_t>(kFreezeMk, ch.temperature_mK - static_cast<std::int32_t>(dT_cool));
+                bool completed = false;
+                if (ch.freeze_thaw_was_frozen) {
+                    ch.freeze_thaw_was_frozen = false;
+                    ch.freeze_thaw_cycles += 1;
+                    completed = true;
+                }
+                marks[i] = PhaseMark{false, true, completed, dm_mL, q_latent, pre_water, pre_ice, ch.chunk};
+            }
+        }
+    };
+
+    if (jobs && jobs->worker_count() > 1u && n >= 64u) {
+        jobs->parallel_for_deterministic(n, eval_ch);
+    } else {
+        for (std::size_t i = 0; i < n; ++i)
+            eval_ch(i);
+    }
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& mk = marks[i];
+        if (!mk.froze && !mk.thawed) continue;
+        const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
+        const std::int64_t ice_dm_mg = mk.dm_mL * 1'000LL;
+        if (mk.froze) {
+            (void)ensure_water_owner_seeded(w, ch_oid, mk.pre_water_mL);
+            (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
+                                           mk.pre_ice_mg);
+            flux_vec.push_back(tx::FluxReceipt{
+                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-W", static_cast<std::uint32_t>(i)), ch_oid, ch_oid, StableId{},
+                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL});
+            flux_vec.push_back(tx::FluxReceipt{
+                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-I", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
+                w.Omega.now.ticks, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg});
+            flux_vec.push_back(tx::FluxReceipt{
+                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-Q", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
+                w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
+        } else {
+            (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
+                                           mk.pre_ice_mg);
+            (void)ensure_water_owner_seeded(w, ch_oid, mk.pre_water_mL);
+            flux_vec.push_back(tx::FluxReceipt{
+                make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-I", static_cast<std::uint32_t>(i)), ch_oid, ch_oid, StableId{},
+                w.Omega.now.ticks, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg});
+            flux_vec.push_back(tx::FluxReceipt{
+                make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-W", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
+                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL});
+            flux_vec.push_back(
+                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-Q", static_cast<std::uint32_t>(i)), ch_oid,
+                                StableId{}, ice_melt_heat_sink_owner(ch_oid), w.Omega.now.ticks,
+                                tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
+        }
+        if (mk.cycle_completed) {
+            for (auto& sp : w.Rho.spans) {
+                if (sp.chunk != mk.chunk || sp.collapsed) continue;
+                sp.gsi = std::max<std::int32_t>(15, sp.gsi - 2);
+                sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
+            }
+        }
+    }
+
+    if (out_flux == nullptr && !local_flux.empty()) {
+        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+                w.last_upgx_batch = std::move(*upgx);
             }
         }
     }

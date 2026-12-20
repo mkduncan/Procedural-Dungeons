@@ -183,6 +183,12 @@ int main(int argc, char** argv) try {
             ch.exposes_sulfide = ((cid & 1u) == 0u);
             ch.exposes_coal = ((cid % 3u) == 0u);
             ch.temperature_mK = (cid % 3u == 0u) ? 340'000 : 289'000;
+            if (cid == 17u) {
+                ch.temperature_mK = 268'150;
+                ch.water_mL = 80'000LL;
+                ch.ice_mass_mg = 40'000'000LL;
+                ch.freeze_thaw_was_frozen = true;
+            }
             ch.gas_umol[0][2] += 180'000LL; // Dense CO2 floor sump
             ch.gas_umol[2][3] += 140'000LL; // Buoyant CH4 dome
             w.Hcal.chambers.push_back(ch);

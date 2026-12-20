@@ -1803,6 +1803,36 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "5.15: step_acid_mine_drainage 1T vs 4T hash mismatch at n=64");
         }
 
+        // 2b. step_freeze_thaw_phase_coupling (w.Hcal.chambers >= 64u)
+        {
+            auto make_ice_chamber = [&](std::int64_t i) {
+                world::HydroChamberNode ch = make_chamber(i);
+                ch.temperature_mK = 265'150;
+                ch.water_mL = 100'000LL;
+                ch.ice_mass_mg = 0LL;
+                return ch;
+            };
+            world::World w63 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 63; ++i)
+                w63.Hcal.chambers.push_back(make_ice_chamber(i));
+            const std::uint64_t d0 = js4.parallel_dispatches();
+            simulation::step_freeze_thaw_phase_coupling(w63, 120'000, &js4);
+            CHECK_MSG(js4.parallel_dispatches() == d0,
+                      "5.15: step_freeze_thaw_phase_coupling must stay inline for n=63 < 64");
+
+            world::World w64 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 64; ++i)
+                w64.Hcal.chambers.push_back(make_ice_chamber(i));
+            world::World w64_1t = w64;
+            const std::uint64_t d1 = js4.parallel_dispatches();
+            simulation::step_freeze_thaw_phase_coupling(w64, 120'000, &js4);
+            simulation::step_freeze_thaw_phase_coupling(w64_1t, 120'000, &js1);
+            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u,
+                      "5.15: step_freeze_thaw_phase_coupling must dispatch for n=64");
+            CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
+                      "5.15: step_freeze_thaw_phase_coupling 1T vs 4T hash mismatch at n=64");
+        }
+
         // 3. step_three_zone_gases_and_wind (w.Hcal.chambers >= 64u)
         {
             world::World w63 = world::World::create(seed, rs);

@@ -495,8 +495,12 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, ch.scent_source_chunk.x);
         append_i64_le(buf, ch.scent_source_chunk.y);
         append_i64_le(buf, ch.scent_source_chunk.z);
+        append_i64_le(buf, ch.dissolved_mass_mg);
+        append_i64_le(buf, ch.ice_mass_mg);
+        append_i32_le(buf, ch.freeze_thaw_cycles);
         buf.push_back(static_cast<std::uint8_t>((ch.sealed ? 1u : 0u) | (ch.vented ? 2u : 0u) |
-                                                (ch.exposes_sulfide ? 4u : 0u) | (ch.exposes_coal ? 8u : 0u)));
+                                                (ch.exposes_sulfide ? 4u : 0u) | (ch.exposes_coal ? 8u : 0u) |
+                                                (ch.freeze_thaw_was_frozen ? 16u : 0u)));
         for (std::size_t z = 0; z < 3u; ++z) {
             for (std::size_t s = 0; s < 8u; ++s) {
                 append_i64_le(buf, ch.gas_umol[z][s]);

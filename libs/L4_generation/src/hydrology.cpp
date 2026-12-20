@@ -59,6 +59,16 @@ world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key, ChunkCoord
     n.temperature_mK = geo.temperature_mK;
     n.pressure_Pa = 101'325;
 
+    const auto ice_k = geology::glacial_ice_constants();
+    if (geo.province.lithology == geology::LithologyClass::CryoGlacialShelf &&
+        geo.regime == geology::DepthRegime::EpikarstVadose && n.temperature_mK < ice_k.freezing_point_mK &&
+        n.water_mL > 0LL) {
+        const std::int64_t ice_mL = n.water_mL / 2LL;
+        n.water_mL -= ice_mL;
+        n.ice_mass_mg = ice_mL * 1'000LL;
+        n.freeze_thaw_was_frozen = (n.ice_mass_mg > 0LL);
+    }
+
     // Initialize standard subterranean air column across 3 vertical zones (~41.5 mol/m^3 -> 41,500 umol/L)
     const std::int64_t air_L = std::max<std::int64_t>(1000LL, (n.capacity_mL - n.water_mL) / 1000LL);
     const std::int64_t total_umol = air_L * 41'500LL;

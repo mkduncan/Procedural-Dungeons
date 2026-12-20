@@ -479,6 +479,14 @@ void sync_world_flux_gate(world::World& w) {
                 continue;
             }
         }
+        if (!ch_oid.is_null() && ch.dissolved_mass_mg > 0LL) {
+            ensure_zero_balance_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
+                                       ch.dissolved_mass_mg);
+        }
+        if (!ch_oid.is_null() && ch.ice_mass_mg > 0LL) {
+            ensure_zero_balance_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
+                                       ch.ice_mass_mg);
+        }
         if (!ch_oid.is_null()) {
             const auto co2_idx = static_cast<std::size_t>(world::GasSpecies::CO2);
             if (!w.flux_gate.has_balance(ch_oid, tx::ConservedQuantity::GasMicromoles,
@@ -2107,8 +2115,9 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     st_t1 = stamp();
     record_stage(4u, st_t0, st_t1);
 
-    // Stage 6: Coupled AMD / 3-zone & SpatialGasGrid buoyancy / fire-deflagration -> Hcal / Rho / Theta
-    step_acid_mine_drainage(w, step_i32, jobs);
+    // Stage 6: Coupled AMD / freeze-thaw / 3-zone & SpatialGasGrid buoyancy / fire-deflagration -> Hcal / Rho / Theta
+    step_acid_mine_drainage(w, step_i32, jobs, &tick_flux);
+    step_freeze_thaw_phase_coupling(w, step_i32, jobs, &tick_flux);
     step_three_zone_gases_and_wind(w, step_i32, jobs);
     step_spatial_gas_grids(w, step_i32, jobs);
     (void)step_fire_and_deflagration(w, step_i32);

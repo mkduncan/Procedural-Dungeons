@@ -206,6 +206,10 @@ struct HydroChamberNode {
     std::int32_t silt_turbidity_q16{0};  // 0.65536+ (underwater silt-out)
     std::int32_t scent_intensity_q16{0}; // Advected olfaction plume intensity along Hcal wind (AP4-C6)
     ChunkCoord3D scent_source_chunk{};
+    std::int64_t dissolved_mass_mg{0};  // Conserved dissolved/suspended AMD contaminant mass in mg (§8.2)
+    std::int64_t ice_mass_mg{0};        // Conserved solid glacial/cave ice mass in mg (1 mL <-> 1,000 mg, §8.2)
+    std::int32_t freeze_thaw_cycles{0}; // Completed freeze-thaw expansion cycles degrading Rho joint GSI (§8.2)
+    bool freeze_thaw_was_frozen{false}; // Phase hysteresis latch for freeze-thaw cycle counting (§8.2)
     // 3 buoyancy zones: [0]=Floor Sump, [1]=Breathable Mid-Column, [2]=Ceiling Dome Crown
     std::array<std::array<std::int64_t, 8>, 3> gas_umol{};
 };
