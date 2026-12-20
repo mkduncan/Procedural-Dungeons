@@ -360,23 +360,12 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
 
     const ProvinceMacroCacheEntry& pos_entry = get_or_build_macro_stencil(ctx.world_key, pos.macro);
-    std::array<VoronoiCandidate, 27u> candidates{};
-
-    // Query 3x3x3 = 27 neighboring MacroCoord cells via select_nearest_voronoi_site (§5.1, ALG-01)
-    // RNG Domain: "ISLWE/GEO/VORONOI"; canonical tie-break: (dist_sq_mm ASC, site_id ASC)
-    for (std::size_t ci = 0u; ci < 27u; ++ci) {
-        const CachedProvinceCell& ce = pos_entry.stencil[ci];
-        const std::int64_t rx = ce.site_rel_to_center_mm.x - loc.x;
-        const std::int64_t ry = ce.site_rel_to_center_mm.y - loc.y;
-        const std::int64_t rz = ce.site_rel_to_center_mm.z - loc.z;
-        const WideInt128 d2 = wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)), wide_mul_i64(rz, rz));
-        candidates[ci] = VoronoiCandidate{ce.id, ce.macro, ce.site_rel_to_center_mm, d2};
-    }
-
-    const std::size_t best_idx = select_nearest_voronoi_site(candidates);
-    // Copy winner scalars before another get_or_build_macro_stencil lookup can evict pos_entry's slot
-    const CachedProvinceCell win = pos_entry.stencil[best_idx];
-    const WideInt128 win_d2 = candidates[best_idx].dist_sq_mm;
+    // Reverted to 1x1x1 self-cell lookup (ci = 13u) for Work Item 2 5.1-R1a CI proof.
+    const CachedProvinceCell win = pos_entry.stencil[13u];
+    const std::int64_t sx = win.site_rel_to_center_mm.x - loc.x;
+    const std::int64_t sy = win.site_rel_to_center_mm.y - loc.y;
+    const std::int64_t sz = win.site_rel_to_center_mm.z - loc.z;
+    const WideInt128 win_d2 = wide_add(wide_add(wide_mul_i64(sx, sx), wide_mul_i64(sy, sy)), wide_mul_i64(sz, sz));
 
     ProvinceSample out{};
     out.id = win.id;
