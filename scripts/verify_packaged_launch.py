@@ -192,6 +192,7 @@ def check_startup_log(
             got_rc = int(kv["exit_code"])
             if got_rc != expect_exit_code:
                 errors.append(f"{path}: expected exit_code={expect_exit_code}, got {got_rc}")
+        frames: Optional[int] = None
         if "frames_rendered" not in kv:
             errors.append(f"{path}: exit phase missing frames_rendered")
         else:
@@ -200,6 +201,28 @@ def check_startup_log(
                 errors.append(f"{path}: frames_rendered={frames} < min_frames={min_frames}")
             if exact_frames is not None and frames != exact_frames:
                 errors.append(f"{path}: frames_rendered={frames} != exact_frames={exact_frames}")
+        parsed_ft: Dict[str, float] = {}
+        for ft_key in ("frame_time_p50_ms", "frame_time_p99_ms"):
+            if ft_key not in kv:
+                errors.append(f"{path}: exit phase missing {ft_key}")
+                continue
+            try:
+                ft_val = float(kv[ft_key])
+            except ValueError:
+                errors.append(f"{path}: exit phase invalid {ft_key}={kv[ft_key]!r}")
+                continue
+            if not math.isfinite(ft_val) or ft_val < 0.0:
+                errors.append(f"{path}: exit phase invalid {ft_key}={ft_val!r}")
+                continue
+            if frames is not None and frames > 0 and ft_val <= 0.0:
+                errors.append(f"{path}: exit phase {ft_key}={ft_val:.3f} must be > 0 when frames_rendered={frames}")
+            parsed_ft[ft_key] = ft_val
+        if "frame_time_p50_ms" in parsed_ft and "frame_time_p99_ms" in parsed_ft:
+            if parsed_ft["frame_time_p99_ms"] + 1e-9 < parsed_ft["frame_time_p50_ms"]:
+                errors.append(
+                    f"{path}: exit phase frame_time_p99_ms={parsed_ft['frame_time_p99_ms']:.3f} "
+                    f"< frame_time_p50_ms={parsed_ft['frame_time_p50_ms']:.3f}"
+                )
         if "raw_abs_packets" not in kv:
             errors.append(f"{path}: exit phase missing raw_abs_packets")
         else:
@@ -406,7 +429,7 @@ def run_self_test() -> int:
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis',
                     '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
                     '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
-                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
+                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 frame_time_p50_ms=16.250 frame_time_p99_ms=28.500 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
                 ]
             )
             + "\n",
@@ -447,8 +470,14 @@ def run_self_test() -> int:
         errs = check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES) + ["missing"], "xcb", 0, 200, 99, 50)
         assert len(errs) == 5, errs
 
-        # Missing or invalid raw-input fields on exit line must fail
+        # Missing or invalid raw-input or frame-time fields on exit line must fail
         for field_tok, bad_val in (
+            ('frame_time_p50_ms=16.250 ', ""),
+            ('frame_time_p99_ms=28.500 ', ""),
+            ('frame_time_p50_ms=16.250', 'frame_time_p50_ms=0.000'),
+            ('frame_time_p99_ms=28.500', 'frame_time_p99_ms=0.000'),
+            ('frame_time_p99_ms=28.500', 'frame_time_p99_ms=10.000'),
+            ('frame_time_p50_ms=16.250', 'frame_time_p50_ms=nan'),
             ('raw_abs_packets=0 ', ""),
             ('raw_abs_packets=0', 'raw_abs_packets=-1'),
             ('raw_rel_packets=0 ', ""),

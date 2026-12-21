@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace islwe::game {
 
@@ -40,6 +41,24 @@ struct PauseMenuState {
     bool bindings_dirty{false};
     std::string status_banner;
 };
+
+struct FrameTimeSummary {
+    std::uint64_t frames{0};
+    double p50_ms{0.0};
+    double p99_ms{0.0};
+    double sim_p50_ms{0.0};
+    double render_p50_ms{0.0};
+    double gpu_shadow_p50_ms{0.0};
+    double gpu_main_p50_ms{0.0};
+    double gpu_hud_p50_ms{0.0};
+    std::string slowest_pass{"none"};
+};
+
+[[nodiscard]] std::uint64_t nearest_rank_percentile_u64(std::vector<std::uint64_t> samples, double pct);
+[[nodiscard]] FrameTimeSummary
+summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vector<std::uint64_t>& sim_us,
+                      const std::vector<std::uint64_t>& render_us, const std::vector<std::uint64_t>& gpu_shadow_us,
+                      const std::vector<std::uint64_t>& gpu_main_us, const std::vector<std::uint64_t>& gpu_hud_us);
 
 [[nodiscard]] bool load_user_settings(const std::filesystem::path& path, UserSettings& out);
 [[nodiscard]] bool save_user_settings(const std::filesystem::path& path, const UserSettings& settings);
