@@ -118,11 +118,12 @@ public:
         const std::string handles = raw_mouse ? raw_mouse->format_device_handles() : std::string("none");
         char look_buf[32];
         std::snprintf(look_buf, sizeof(look_buf), "%.4f", static_cast<double>(max_look_delta_rad));
-        std::string detail = "exit_code=" + std::to_string(exit_code) +
-                             " frames_rendered=" + std::to_string(frames_rendered) +
-                             " raw_abs_packets=" + std::to_string(abs_pkts) +
-                             " raw_rel_packets=" + std::to_string(rel_pkts) + " raw_device_handles=\"" +
-                             sanitize_log_detail(handles) + "\" max_look_delta_rad=" + look_buf;
+        std::string detail = "exit_code=" + std::to_string(exit_code);
+        detail += " frames_rendered=" + std::to_string(frames_rendered);
+        detail += " raw_abs_packets=" + std::to_string(abs_pkts);
+        detail += " raw_rel_packets=" + std::to_string(rel_pkts);
+        detail += " raw_device_handles=\"" + sanitize_log_detail(handles) + "\"";
+        detail += " max_look_delta_rad=" + std::string(look_buf);
         if (!reason.empty()) {
             detail += " reason=\"" + sanitize_log_detail(reason) + "\"";
         }
