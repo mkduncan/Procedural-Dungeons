@@ -311,7 +311,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(s.phys_device, &props);
     if (props.apiVersion < VK_API_VERSION_1_2) {
-        char ver_buf[160];
+        char ver_buf[384];
         std::snprintf(ver_buf, sizeof(ver_buf), "Vulkan device '%s' supports %u.%u.%u; Vulkan 1.2 or newer is required",
                       props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
                       VK_VERSION_PATCH(props.apiVersion));
