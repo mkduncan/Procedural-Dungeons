@@ -317,7 +317,8 @@ try {
         Invoke-PythonVerifier -ArgsList @(
             "--check-failure-log", $failLog,
             "--stderr-log", $failErr,
-            "--expect-error-phase", "vulkan_instance"
+            "--expect-error-phase", "vulkan_instance",
+            "--expect-error-message", "No Vulkan driver was found"
         )
 
         # (d) Packaged Win32 SendInput camera look & 100 ms gap re-seed verification

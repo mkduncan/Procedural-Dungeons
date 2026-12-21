@@ -239,7 +239,8 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
     python3 "$REPO_ROOT/scripts/verify_packaged_launch.py" \
         --check-failure-log "$FAIL_LOG" \
         --stderr-log "$FAIL_ERR" \
-        --expect-error-phase vulkan_instance
+        --expect-error-phase vulkan_instance \
+        --expect-error-message "No Vulkan driver was found"
 
     echo "--- Tarball Xvfb (XCB) explicit --tier high override check ---"
     TIER_HIGH_LOG="$STAGE_ROOT/xcb_tier_high.log"

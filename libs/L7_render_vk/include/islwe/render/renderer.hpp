@@ -60,6 +60,14 @@ enum class VulkanDeviceType : std::uint8_t {
     Cpu = 4,
 };
 
+enum class VulkanInitFailureKind : std::uint8_t {
+    None = 0,
+    NoVulkanDriver = 1,
+    VulkanVersionTooOld = 2,
+    NoSuitableDevice = 3,
+    Other = 4,
+};
+
 [[nodiscard]] const char* vulkan_device_type_name(VulkanDeviceType type) noexcept;
 
 struct RendererTelemetry {
@@ -70,6 +78,8 @@ struct RendererTelemetry {
     std::uint32_t api_version{0};
     std::uint32_t swapchain_image_count{0};
     std::string failed_phase;
+    VulkanInitFailureKind failure_kind{VulkanInitFailureKind::None};
+    std::uint32_t detected_api_version{0};
     bool is_srgb{true};
     bool offscreen{false};
     bool is_software_rasterizer{false};

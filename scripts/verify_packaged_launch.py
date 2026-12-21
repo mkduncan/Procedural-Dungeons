@@ -317,6 +317,7 @@ def check_failure_log(
     path: pathlib.Path,
     stderr_path: Optional[pathlib.Path],
     expect_error_phase: Optional[str],
+    expect_error_message: Optional[str] = None,
 ) -> List[str]:
     errors: List[str] = []
     try:
@@ -337,6 +338,15 @@ def check_failure_log(
     else:
         if not any("error" in e["kv"] and str(e["kv"]["error"]) for e in non_exit_errors):  # type: ignore[operator,index]
             errors.append(f"{path}: error phase missing non-empty error= detail")
+        dialog_msgs = [str(e["kv"].get("dialog_message", "")) for e in non_exit_errors if e["kv"].get("dialog_message")]  # type: ignore[union-attr]
+        if not dialog_msgs:
+            errors.append(f"{path}: error phase missing non-empty dialog_message= detail")
+        elif expect_error_message:
+            needle = expect_error_message.lower()
+            if not any(needle in dm.lower() for dm in dialog_msgs):
+                errors.append(
+                    f"{path}: dialog_message missing expected text {expect_error_message!r} (got {dialog_msgs!r})"
+                )
 
     exit_events = [e for e in events if e["phase"] == "exit"]
     if not exit_events:
@@ -356,6 +366,8 @@ def check_failure_log(
         err_txt = stderr_path.read_text(encoding="utf-8", errors="replace")
         if "Fatal startup error" not in err_txt and "fatal:" not in err_txt.lower():
             errors.append(f"{stderr_path}: expected fatal startup error diagnostic on stderr")
+        if expect_error_message and expect_error_message.lower() not in err_txt.lower():
+            errors.append(f"{stderr_path}: stderr missing expected text {expect_error_message!r}")
 
     return errors
 
@@ -605,16 +617,33 @@ def run_self_test() -> int:
                 [
                     "[+0ms] phase=start status=ok version=3.2.2 mode=play seed=0001",
                     "[+20ms] phase=window status=ok backend=win32 width=1440 height=900 dpi_scale=1.00",
-                    '[+40ms] phase=vulkan_instance status=error error="vkCreateInstance failed"',
-                    '[+42ms] phase=exit status=error exit_code=1 frames_rendered=0 reason="vkCreateInstance failed"',
+                    '[+40ms] phase=vulkan_instance status=error error="vkCreateInstance failed (VkResult=-9)" dialog_message="No Vulkan driver was found on this system. Details: vkCreateInstance failed (VkResult=-9)"',
+                    '[+42ms] phase=exit status=error exit_code=1 frames_rendered=0 reason="vkCreateInstance failed (VkResult=-9)"',
                 ]
             )
             + "\n",
             encoding="utf-8",
         )
         err_txt = d / "fail.stderr"
-        err_txt.write_text('[islwe_game] Fatal startup error (vulkan_instance): vkCreateInstance failed\n', encoding="utf-8")
+        err_txt.write_text(
+            "[islwe_game] Fatal startup error (vulkan_instance): No Vulkan driver was found on this system.\n",
+            encoding="utf-8",
+        )
         assert check_failure_log(fail_log, err_txt, "vulkan_instance") == []
+        assert check_failure_log(fail_log, err_txt, "vulkan_instance", "No Vulkan driver was found") == []
+        assert len(check_failure_log(fail_log, err_txt, "vulkan_instance", "driver version is too old")) == 2
+        no_dm_log = d / "fail_no_dm.log"
+        no_dm_log.write_text(
+            fail_log.read_text(encoding="utf-8").replace(
+                ' dialog_message="No Vulkan driver was found on this system. Details: vkCreateInstance failed (VkResult=-9)"',
+                "",
+            ),
+            encoding="utf-8",
+        )
+        assert len(check_failure_log(no_dm_log, err_txt, "vulkan_instance")) == 1
+        bad_err_txt = d / "fail_bad.stderr"
+        bad_err_txt.write_text("[islwe_game] Fatal startup error (vulkan_instance): generic error\n", encoding="utf-8")
+        assert len(check_failure_log(fail_log, bad_err_txt, "vulkan_instance", "No Vulkan driver was found")) == 1
 
         # Ok log must NOT pass failure check
         assert check_failure_log(ok_log, None, None)
@@ -665,6 +694,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--expect-backend", type=str, help="Expected window backend (win32, xcb, wayland, offscreen)")
     ap.add_argument("--expect-exit-code", type=int, default=0, help="Expected exit code in startup.log")
     ap.add_argument("--expect-error-phase", type=str, help="Expected non-exit error phase for --check-failure-log")
+    ap.add_argument(
+        "--expect-error-message",
+        type=str,
+        help="Expected case-insensitive substring in dialog_message= and stderr for --check-failure-log",
+    )
     ap.add_argument("--min-frames", type=int, help="Minimum frames_rendered in exit line")
     ap.add_argument("--exact-frames", type=int, help="Exact frames_rendered in exit line")
     ap.add_argument("--max-window-ms", type=int, help="Maximum allowed timestamp (ms) for phase=window status=ok")
@@ -723,7 +757,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
         )
     if args.check_failure_log:
-        errors.extend(check_failure_log(args.check_failure_log, args.stderr_log, args.expect_error_phase))
+        errors.extend(
+            check_failure_log(
+                args.check_failure_log, args.stderr_log, args.expect_error_phase, args.expect_error_message
+            )
+        )
     if args.stdout_log or args.stderr_log:
         backend_guard = args.expect_backend if args.check_log else None
         errors.extend(

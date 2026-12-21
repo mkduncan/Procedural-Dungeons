@@ -2124,6 +2124,47 @@ void gate_7_media_audio_klatt_bidi() {
                         game::summarize_frame_times({20000u, 22000u}, {3000u, 4000u}, {17000u, 18000u}, {}, {}, {});
                     CHECK(ren_s.slowest_pass == "render_present" && ren_s.p99_ms >= ren_s.p50_ms);
                 }
+                {
+                    // Actionable fatal startup error formatting (Work Item 10)
+                    const std::string m_nodrv = game::format_fatal_startup_dialog_message(
+                        "vulkan_instance", "vkCreateInstance failed (VkResult=-9)",
+                        render::VulkanInitFailureKind::NoVulkanDriver, 0u, "C:/tmp/startup.log");
+                    CHECK(m_nodrv.find("No Vulkan driver was found on this system.") != std::string::npos);
+                    CHECK(m_nodrv.find("Details:\nvkCreateInstance failed (VkResult=-9)") != std::string::npos);
+                    CHECK(m_nodrv.find("Startup log:\nC:/tmp/startup.log") != std::string::npos);
+
+                    constexpr std::uint32_t kVk11130 = (1u << 22) | (1u << 12) | 130u;
+                    const std::string m_old = game::format_fatal_startup_dialog_message(
+                        "vulkan_device", "device too old", render::VulkanInitFailureKind::VulkanVersionTooOld, kVk11130,
+                        "/tmp/startup.log");
+                    CHECK(m_old.find("Your Vulkan driver version is too old (detected Vulkan 1.1.130; Vulkan 1.2 or "
+                                     "newer is required).") != std::string::npos);
+                    CHECK(m_old.find("Details:\ndevice too old") != std::string::npos);
+                    CHECK(m_old.find("Startup log:\n/tmp/startup.log") != std::string::npos);
+
+                    const std::string m_old_zero = game::format_fatal_startup_dialog_message(
+                        "vulkan_instance", "loader old", render::VulkanInitFailureKind::VulkanVersionTooOld, 0u,
+                        "/tmp/startup.log");
+                    CHECK(m_old_zero.find("Your Vulkan driver version is too old (Vulkan 1.2 or newer is required).") !=
+                          std::string::npos);
+
+                    const std::string m_nodev = game::format_fatal_startup_dialog_message(
+                        "vulkan_device", "no Vulkan GPU available", render::VulkanInitFailureKind::NoSuitableDevice, 0u,
+                        "/tmp/startup.log");
+                    CHECK(m_nodev.find("No suitable Vulkan graphics device was found.") != std::string::npos);
+                    CHECK(m_nodev.find("Details:\nno Vulkan GPU available") != std::string::npos);
+                    CHECK(m_nodev.find("Startup log:\n/tmp/startup.log") != std::string::npos);
+
+                    const std::string m_other = game::format_fatal_startup_dialog_message(
+                        "swapchain", "swapchain failed", render::VulkanInitFailureKind::Other, 0u, "/tmp/startup.log");
+                    CHECK(m_other.find("Procedural Dungeons failed during startup (swapchain).") != std::string::npos);
+                    CHECK(m_other.find("Details:\nswapchain failed") != std::string::npos);
+                    CHECK(m_other.find("Startup log:\n/tmp/startup.log") != std::string::npos);
+
+                    const std::string m_none = game::format_fatal_startup_dialog_message(
+                        "window", "window failed", render::VulkanInitFailureKind::None, 0u, "/tmp/startup.log");
+                    CHECK(m_none.find("Procedural Dungeons failed during startup (window).") != std::string::npos);
+                }
                 std::filesystem::remove(s_path, sec);
             }
 #endif
