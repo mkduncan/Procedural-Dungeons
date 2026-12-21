@@ -1208,6 +1208,81 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     }
 
     vk.shutdown();
+
+    // 5. Scaled 3D scene target (render_scale_q8 = 172 -> 968x605 at 1440x900) + full-size HUD & CPU timing breakdown
+    //    Verified on BOTH Vulkan 1.3 dynamic rendering and legacy VkRenderPass paths (Work Item 2A/2B).
+    for (int legacy_mode = 0; legacy_mode < 2; ++legacy_mode) {
+        render::VulkanRenderer svk;
+        render::RendererInitOptions sopts{};
+        sopts.width = 1440u;
+        sopts.height = 900u;
+        sopts.offscreen = true;
+        sopts.enable_validation = true;
+        sopts.force_legacy_render_pass = (legacy_mode == 1);
+        sopts.shadow_cubemap_size = 1u;
+        sopts.render_scale_q8 = 172u;
+        const Status sis = svk.init(sopts);
+        CHECK_MSG(sis.ok(), std::string("scaled renderer init failed (legacy=") + std::to_string(legacy_mode) +
+                                "): " + (sis.message ? sis.message : "unknown"));
+        if (sis.ok()) {
+            const auto t0 = svk.telemetry();
+            CHECK(t0.width == 1440u && t0.height == 900u && t0.scene_width == 968u && t0.scene_height == 605u &&
+                  t0.render_scale_q8 == 172u);
+
+            text::GlyphAtlas512 satlas;
+            render::HudCanvas shud(1440u, 900u, &satlas);
+            // Bright cyan corner marker in full 1440x900 display coordinates (outside 968x605!)
+            shud.add_rect(1360.0f, 820.0f, 60.0f, 60.0f, 0.0f, 1.0f, 1.0f, 1.0f);
+            CHECK(svk.upload_glyph_atlas(satlas).ok());
+
+            render::RenderFrameDesc sf{};
+            sf.world_vertices = {
+                {-4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.4f, 0.4f, 0.4f, 1.0f},
+                {4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.4f, 0.4f, 0.4f, 1.0f},
+                {4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.4f, 0.4f, 0.4f, 1.0f},
+                {-4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.4f, 0.4f, 0.4f, 1.0f},
+            };
+            sf.world_indices = {0u, 1u, 2u, 0u, 2u, 3u};
+            const auto sp = render::make_vulkan_perspective(1.0f, 1440.0f / 900.0f, 0.1f, 64.0f);
+            const auto sv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+            sf.push.mvp = render::mul_mat4(sp, sv);
+            sf.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 1.0f};
+            sf.push.light_pos_radius = {0.0f, 0.0f, 2.8f, 10.0f};
+            sf.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.01f};
+            sf.push.key_color_shade = {1.0f, 0.96f, 0.92f, 0.0f};
+            sf.lights.meta = {0.0f, 1.0f, -99.0f, 1.0f};
+            sf.hud_vertices = shud.vertices();
+            sf.render_shadows = false;
+            const auto p_scaled = capture_dir / ("scaled_hud_legacy_" + std::to_string(legacy_mode) + ".bmp");
+            sf.capture_screenshot_bmp_path = p_scaled;
+            CHECK(svk.render_frame(sf).ok());
+            const auto t1 = svk.telemetry();
+            CHECK(t1.last_cpu_record_us >= 0.0 && t1.last_cpu_submit_us >= 0.0 && t1.last_cpu_wait_display_us >= 0.0);
+
+            const auto sst = inspect_bmp_file(p_scaled, 1440u, 900u);
+            std::filesystem::remove(p_scaled, ec);
+            CHECK(sst.valid_header);
+            if (sst.valid_header) {
+                // BMP bottom-up row for display y=850 at 1440x900 is 900 - 1 - 850 = 49
+                const std::size_t pix = (static_cast<std::size_t>(49u) * 1440u + 1390u) * 3u;
+                CHECK_MSG(sst.rgb[pix + 0u] < 40u && sst.rgb[pix + 1u] > 180u && sst.rgb[pix + 2u] > 180u,
+                          "Full-size 1440x900 HUD marker must render cleanly at (1390,850) over 968x605 scene");
+            }
+
+            CHECK(svk.set_render_scale(256u).ok());
+            const auto t_full = svk.telemetry();
+            CHECK(t_full.scene_width == 1440u && t_full.scene_height == 900u && t_full.render_scale_q8 == 256u);
+
+            CHECK(svk.set_render_scale(172u).ok());
+            CHECK(svk.resize(1280u, 720u).ok());
+            const auto t_720 = svk.telemetry();
+            CHECK(t_720.width == 1280u && t_720.height == 720u && t_720.scene_width == 860u &&
+                  t_720.scene_height == 484u);
+            CHECK(svk.telemetry().validation_errors == 0u);
+            svk.shutdown();
+        }
+    }
+
     if (!keep_captures) {
         std::filesystem::remove_all(capture_dir, ec);
     }

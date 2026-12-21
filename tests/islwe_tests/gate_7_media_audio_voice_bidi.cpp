@@ -2123,6 +2123,56 @@ void gate_7_media_audio_klatt_bidi() {
                     const auto ren_s =
                         game::summarize_frame_times({20000u, 22000u}, {3000u, 4000u}, {17000u, 18000u}, {}, {}, {});
                     CHECK(ren_s.slowest_pass == "render_present" && ren_s.p99_ms >= ren_s.p50_ms);
+
+                    // Work Item 2A: FrameTimeSamples breakdown overload & sim_steps_20hz
+                    game::FrameTimeSamples bd{};
+                    bd.sim_steps_20hz = 42u;
+                    bd.frame_us = {30000u, 32000u, 34000u};
+                    bd.sim_us = {18000u, 19000u, 20000u};
+                    bd.render_us = {12000u, 13000u, 14000u};
+                    bd.sim_input_us = {1000u, 1000u, 1000u};
+                    bd.sim_movement_us = {2000u, 2000u, 2000u};
+                    bd.sim_creatures_us = {3000u, 3000u, 3000u};
+                    bd.sim_world_us = {10000u, 11000u, 12000u};
+                    bd.sim_audio_us = {2000u, 2000u, 2000u};
+                    bd.render_record_us = {4000u, 4000u, 4000u};
+                    bd.render_submit_us = {1000u, 1000u, 1000u};
+                    bd.render_wait_display_us = {5000u, 5000u, 5000u};
+                    const auto bd_world = game::summarize_frame_times(bd);
+                    CHECK(bd_world.frames == 3u && bd_world.sim_steps_20hz == 42u &&
+                          bd_world.slowest_pass == "sim_world" && bd_world.sim_world_p50_ms == 11.0 &&
+                          bd_world.sim_input_p50_ms == 1.0 && bd_world.sim_movement_p50_ms == 2.0 &&
+                          bd_world.sim_creatures_p50_ms == 3.0 && bd_world.sim_audio_p50_ms == 2.0 &&
+                          bd_world.render_record_p50_ms == 4.0 && bd_world.render_submit_p50_ms == 1.0 &&
+                          bd_world.render_wait_display_p50_ms == 5.0);
+
+                    bd.render_wait_display_us = {15000u, 16000u, 17000u};
+                    CHECK(game::summarize_frame_times(bd).slowest_pass == "render_wait_display");
+
+                    bd.gpu_main_us = {20000u, 21000u, 22000u};
+                    CHECK(game::summarize_frame_times(bd).slowest_pass == "gpu_main");
+
+                    game::FrameTimeSamples bd_empty_parts{};
+                    bd_empty_parts.sim_steps_20hz = 7u;
+                    bd_empty_parts.frame_us = {20000u, 22000u};
+                    bd_empty_parts.sim_us = {15000u, 16000u};
+                    bd_empty_parts.render_us = {5000u, 6000u};
+                    const auto bd_fb = game::summarize_frame_times(bd_empty_parts);
+                    CHECK(bd_fb.sim_steps_20hz == 7u && bd_fb.slowest_pass == "sim");
+
+                    // Work Item 2B: compute_scaled_scene_extent math & clamping
+                    const auto sc_low = render::compute_scaled_scene_extent(1440u, 900u, 172u);
+                    CHECK(sc_low.width == 968u && sc_low.height == 605u);
+                    const auto sc_full = render::compute_scaled_scene_extent(1440u, 900u, 256u);
+                    CHECK(sc_full.width == 1440u && sc_full.height == 900u);
+                    const auto sc_half = render::compute_scaled_scene_extent(1440u, 900u, 128u);
+                    CHECK(sc_half.width == 720u && sc_half.height == 450u);
+                    const auto sc_clamp_lo = render::compute_scaled_scene_extent(1440u, 900u, 64u);
+                    CHECK(sc_clamp_lo.width == 720u && sc_clamp_lo.height == 450u);
+                    const auto sc_clamp_hi = render::compute_scaled_scene_extent(1440u, 900u, 300u);
+                    CHECK(sc_clamp_hi.width == 1440u && sc_clamp_hi.height == 900u);
+                    const auto sc_720 = render::compute_scaled_scene_extent(1280u, 720u, 172u);
+                    CHECK(sc_720.width == 860u && sc_720.height == 484u);
                 }
                 {
                     // Actionable fatal startup error formatting (Work Item 10)

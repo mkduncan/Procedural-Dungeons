@@ -134,15 +134,24 @@ public:
         const std::string handles = raw_mouse ? raw_mouse->format_device_handles() : std::string("none");
         char look_buf[32];
         std::snprintf(look_buf, sizeof(look_buf), "%.4f", static_cast<double>(max_look_delta_rad));
-        char timing_buf[256];
-        std::snprintf(timing_buf, sizeof(timing_buf),
-                      "frame_time_p50_ms=%.3f frame_time_p99_ms=%.3f sim_p50_ms=%.3f render_p50_ms=%.3f "
-                      "gpu_shadow_p50_ms=%.3f gpu_main_p50_ms=%.3f gpu_hud_p50_ms=%.3f",
-                      frame_stats ? frame_stats->p50_ms : 0.0, frame_stats ? frame_stats->p99_ms : 0.0,
-                      frame_stats ? frame_stats->sim_p50_ms : 0.0, frame_stats ? frame_stats->render_p50_ms : 0.0,
-                      frame_stats ? frame_stats->gpu_shadow_p50_ms : 0.0,
-                      frame_stats ? frame_stats->gpu_main_p50_ms : 0.0,
-                      frame_stats ? frame_stats->gpu_hud_p50_ms : 0.0);
+        char timing_buf[768];
+        std::snprintf(
+            timing_buf, sizeof(timing_buf),
+            "frame_time_p50_ms=%.3f frame_time_p99_ms=%.3f sim_p50_ms=%.3f render_p50_ms=%.3f "
+            "gpu_shadow_p50_ms=%.3f gpu_main_p50_ms=%.3f gpu_hud_p50_ms=%.3f "
+            "sim_steps_20hz=%llu sim_input_p50_ms=%.3f sim_movement_p50_ms=%.3f "
+            "sim_creatures_p50_ms=%.3f sim_world_p50_ms=%.3f sim_audio_p50_ms=%.3f "
+            "render_record_p50_ms=%.3f render_submit_p50_ms=%.3f render_wait_display_p50_ms=%.3f",
+            frame_stats ? frame_stats->p50_ms : 0.0, frame_stats ? frame_stats->p99_ms : 0.0,
+            frame_stats ? frame_stats->sim_p50_ms : 0.0, frame_stats ? frame_stats->render_p50_ms : 0.0,
+            frame_stats ? frame_stats->gpu_shadow_p50_ms : 0.0, frame_stats ? frame_stats->gpu_main_p50_ms : 0.0,
+            frame_stats ? frame_stats->gpu_hud_p50_ms : 0.0,
+            static_cast<unsigned long long>(frame_stats ? frame_stats->sim_steps_20hz : 0u),
+            frame_stats ? frame_stats->sim_input_p50_ms : 0.0, frame_stats ? frame_stats->sim_movement_p50_ms : 0.0,
+            frame_stats ? frame_stats->sim_creatures_p50_ms : 0.0, frame_stats ? frame_stats->sim_world_p50_ms : 0.0,
+            frame_stats ? frame_stats->sim_audio_p50_ms : 0.0, frame_stats ? frame_stats->render_record_p50_ms : 0.0,
+            frame_stats ? frame_stats->render_submit_p50_ms : 0.0,
+            frame_stats ? frame_stats->render_wait_display_p50_ms : 0.0);
         const std::string slowest_pass = frame_stats ? sanitize_log_detail(frame_stats->slowest_pass) : "none";
         std::string detail = "exit_code=" + std::to_string(exit_code);
         detail += " frames_rendered=" + std::to_string(frames_rendered);
@@ -1196,17 +1205,27 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
     }
 }
 
+struct StepWorldTiming {
+    std::uint64_t creatures_us{0};
+    std::uint64_t audio_us{0};
+};
+
 runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& streamer,
                                                           audio::Mixer& mixer, const PlaySfxBank& sfx, PlayState& st,
                                                           bool offscreen, bool recording_replay,
                                                           simulation::ReplaySession& replay_rec,
-                                                          std::uint64_t sim_step_index, float fixed_dt_s,
-                                                          float lp_cut) {
+                                                          std::uint64_t sim_step_index, float fixed_dt_s, float lp_cut,
+                                                          StepWorldTiming* timing_out = nullptr) {
     const auto& wk = w.Omega.world_key;
     const auto& pres = w.Omega.rules.presentation;
+    auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
+        const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+        dst += (t1 >= t0) ? (t1 - t0) : 0u;
+    };
 
     streamer.sync_world_edits_from_dcal(w, false);
 
+    const std::uint64_t aud0_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     if (st.fps_ctrl.has_completed_melee_result) {
         st.fps_ctrl.has_completed_melee_result = false;
         if (!st.fps_ctrl.completed_melee_report.empty()) {
@@ -1219,16 +1238,20 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
             }
         }
     }
+    if (timing_out) add_elapsed(timing_out->audio_us, aud0_t0);
 
     float proj_imp = 0.0f;
     bool proj_splash = false;
     runtime::LivingWorldAudioEvents ev{};
+    const std::uint64_t cr_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     streamer.step_living_entities(st.lx, st.ly, st.lz, st.fps_ctrl, fixed_dt_s, &proj_imp, &proj_splash, &ev, st.yaw);
+    if (timing_out) add_elapsed(timing_out->creatures_us, cr_t0);
     const auto env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
 
     if (env.o2_pct < 10.0f) {
         streamer.apply_player_damage(st.fps_ctrl, 8.5f * fixed_dt_s, "Chokedamp CO2 asphyxiation (<10% O2)");
     }
+    const std::uint64_t aud1_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     if (st.fps_ctrl.just_died_this_frame) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.95f, 0.0f, 950.0f);
         st.push_caption("[FALLEN!] " + st.fps_ctrl.last_death_cause + " — Respawning at Checkpoint!");
@@ -1495,6 +1518,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                 std::clamp(640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)), 6.2f, 8.6f);
         }
     }
+    if (timing_out) add_elapsed(timing_out->audio_us, aud1_t0);
 
     {
         const ChunkCoord3D oc = streamer.origin_chunk();
@@ -1524,8 +1548,10 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.prev_acoustics_chunk = post_oc;
         streamer.sync_chunk_to_world(w, post_oc);
         if (auto pit = w.Psi.chunks.find(post_oc); pit != w.Psi.chunks.end()) {
+            const std::uint64_t ac_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
             mixer.configure_cavern_acoustics(pit->second.volume_m3, pit->second.surface_area_m2,
                                              pit->second.mean_absorption);
+            if (timing_out) add_elapsed(timing_out->audio_us, ac_t0);
         }
         sync_play_tiers_and_grids(w, streamer, prev_c, st.prev_acoustics_chunk);
     }
@@ -1539,7 +1565,9 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
                          runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                          const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
                          text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
-                         float look_dz, const std::filesystem::path& capture_screenshot_bmp_path) {
+                         float look_dz, const std::filesystem::path& capture_screenshot_bmp_path,
+                         std::uint64_t* prep_us_out = nullptr) {
+    const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
@@ -1606,6 +1634,10 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
     frame.render_shadows = pres.shadows_enabled && st.fps_ctrl.lantern_lit;
     frame.max_flicker_frac = flicker_cap;
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
+    if (prep_us_out) {
+        const std::uint64_t prep_t1 = platform::Platform::monotonic_time_us();
+        *prep_us_out = (prep_t1 >= prep_t0) ? (prep_t1 - prep_t0) : 0u;
+    }
     const Status rf_st = vk.render_frame(frame);
     if (!rf_st.ok() && st.frame_num == 0u) {
         std::cerr << "[islwe_game] Initial render_frame failed: " << (rf_st.message ? rf_st.message : "unknown error")
@@ -1776,6 +1808,7 @@ int run_play(const tools::CliArgs& args) {
     ropts.offscreen = offscreen;
     ropts.vsync = st.user_settings.vsync;
     ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
+    ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;
     ropts.window = plat.native_handle();
     ropts.on_startup_phase = StartupLogger::vulkan_phase_cb;
     ropts.on_startup_phase_user = &startup_log;
@@ -1832,11 +1865,24 @@ int run_play(const tools::CliArgs& args) {
                     startup_log, "quality_tier", sc_st.message ? sc_st.message : "failed to reconfigure shadow cubemap",
                     suppress_dialog);
             }
+            ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;
+            const Status rs_st = vk.set_render_scale(ropts.render_scale_q8);
+            if (!rs_st.ok()) {
+                vk.shutdown();
+                plat.shutdown();
+                return report_fatal_startup_error(startup_log, "quality_tier",
+                                                  rs_st.message ? rs_st.message : "failed to apply render scale",
+                                                  suppress_dialog);
+            }
         }
-        char qt_buf[192];
-        std::snprintf(qt_buf, sizeof(qt_buf), "tier=%s source=%s device_type=%s software=%d",
+        const auto qt_tel = vk.telemetry();
+        char qt_buf[320];
+        std::snprintf(qt_buf, sizeof(qt_buf),
+                      "tier=%s source=%s device_type=%s software=%d render_scale_q8=%u scene_width=%u scene_height=%u "
+                      "display_width=%u display_height=%u",
                       config::quality_tier_lower_name(selected_tier), tier_source, config::device_class_name(dev_class),
-                      vtel.is_software_rasterizer ? 1 : 0);
+                      vtel.is_software_rasterizer ? 1 : 0, static_cast<unsigned>(qt_tel.render_scale_q8),
+                      qt_tel.scene_width, qt_tel.scene_height, qt_tel.width, qt_tel.height);
         startup_log.log_phase("quality_tier", "ok", qt_buf);
     } else {
         startup_log.log_phase("vulkan_instance", "skipped", "reason=no-gpu");
@@ -1845,9 +1891,14 @@ int run_play(const tools::CliArgs& args) {
         const char* tier_source =
             explicit_tier_cli ? "cli"
                               : ((!offscreen && st.user_settings.quality_tier_explicit) ? "settings" : "default");
-        char qt_buf[192];
-        std::snprintf(qt_buf, sizeof(qt_buf), "tier=%s source=%s device_type=none software=0",
-                      config::quality_tier_lower_name(rules_res->presentation.quality_tier), tier_source);
+        const auto qt_sc = render::compute_scaled_scene_extent(req_w, req_h, rules_res->presentation.render_scale_q8);
+        char qt_buf[320];
+        std::snprintf(qt_buf, sizeof(qt_buf),
+                      "tier=%s source=%s device_type=none software=0 render_scale_q8=%u scene_width=%u scene_height=%u "
+                      "display_width=%u display_height=%u",
+                      config::quality_tier_lower_name(rules_res->presentation.quality_tier), tier_source,
+                      static_cast<unsigned>(rules_res->presentation.render_scale_q8), qt_sc.width, qt_sc.height, req_w,
+                      req_h);
         startup_log.log_phase("quality_tier", "ok", qt_buf);
     }
     ScopedDeterministicFp fp_post_vk;
@@ -2039,12 +2090,7 @@ int run_play(const tools::CliArgs& args) {
     std::uint32_t last_pbr_size = w.Omega.rules.presentation.pbr_texture_size;
 
     constexpr std::size_t kMaxFrameSamples = 131'072u;
-    std::vector<std::uint64_t> frame_time_us_samples;
-    std::vector<std::uint64_t> sim_time_us_samples;
-    std::vector<std::uint64_t> render_time_us_samples;
-    std::vector<std::uint64_t> gpu_shadow_us_samples;
-    std::vector<std::uint64_t> gpu_main_us_samples;
-    std::vector<std::uint64_t> gpu_hud_us_samples;
+    game::FrameTimeSamples frame_samples{};
     std::uint64_t gpu_ts_sample_count = 0u;
     std::filesystem::path pending_qa_screenshot_path;
     auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
@@ -2054,9 +2100,22 @@ int run_play(const tools::CliArgs& args) {
             vec[static_cast<std::size_t>(total_count % kMaxFrameSamples)] = val;
         }
     };
+    auto elapsed_since = [](std::uint64_t t0) noexcept -> std::uint64_t {
+        const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+        return (t1 >= t0) ? (t1 - t0) : 0u;
+    };
 
     while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0) {
         const std::uint64_t frame_start_us = platform::Platform::monotonic_time_us();
+        std::uint64_t f_sim_input_us = 0u;
+        std::uint64_t f_sim_movement_us = 0u;
+        std::uint64_t f_sim_creatures_us = 0u;
+        std::uint64_t f_sim_world_us = 0u;
+        std::uint64_t f_sim_audio_us = 0u;
+        std::uint64_t f_render_record_us = 0u;
+        std::uint64_t f_render_submit_us = 0u;
+        std::uint64_t f_render_wait_display_us = 0u;
+        std::uint64_t inp0_t0 = frame_start_us;
         if (!offscreen) {
             plat.poll_events();
             if (!no_gpu) {
@@ -2240,6 +2299,9 @@ int run_play(const tools::CliArgs& args) {
             const MovementWish mv =
                 process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, frame_dt_s, look_dx, look_dy,
                                                      look_dz, lp_cut, input_act.suppress_click_actions);
+            f_sim_input_us += elapsed_since(inp0_t0);
+            std::uint64_t cb_audio_us = 0u;
+            const std::uint64_t clk_t0 = platform::Platform::monotonic_time_us();
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
                 [&](std::int64_t step_ticks) {
@@ -2253,17 +2315,32 @@ int run_play(const tools::CliArgs& args) {
                     st.prev_lx = st.lx;
                     st.prev_ly = st.ly;
                     st.prev_lz = st.lz;
+                    const std::uint64_t mv_t0 = platform::Platform::monotonic_time_us();
                     for (int sub = 0; sub < physics_substeps; ++sub) {
                         step_play_fixed_movement(mv, w, streamer, st, phys_dt_s);
                     }
-                    st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay,
-                                                            replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut);
+                    f_sim_movement_us += elapsed_since(mv_t0);
+                    StepWorldTiming swt{};
+                    st.last_env =
+                        step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay, replay_rec,
+                                                  sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt);
+                    f_sim_creatures_us += swt.creatures_us;
+                    cb_audio_us += swt.audio_us;
                 },
                 &sim_jobs, 5u);
+            const std::uint64_t clock_total_us = elapsed_since(clk_t0);
+            f_sim_audio_us += cb_audio_us;
+            const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
+            f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
+        } else {
+            f_sim_input_us += elapsed_since(inp0_t0);
         }
 
         // Apply any live Settings/Controls changes from the Pause menu without touching identity/gameplay hashes
+        const std::uint64_t mix_t0 = platform::Platform::monotonic_time_us();
         game::apply_user_settings_to_mixer(st.user_settings, mixer);
+        f_sim_audio_us += elapsed_since(mix_t0);
+        const std::uint64_t dir_t0 = platform::Platform::monotonic_time_us();
         if (st.pause_menu.bindings_dirty) {
             st.pause_menu.bindings_dirty = false;
             game::apply_user_settings_to_rules(st.user_settings, w.Omega.rules);
@@ -2281,6 +2358,11 @@ int run_play(const tools::CliArgs& args) {
                     st.caption = std::string("[RENDER] Shadow cubemap reconfigure failed: ") +
                                  (sh_st.message ? sh_st.message : "unknown error");
                 }
+                const Status rs_st = vk.set_render_scale(w.Omega.rules.presentation.render_scale_q8);
+                if (!rs_st.ok()) {
+                    st.caption = std::string("[RENDER] Render scale reconfigure failed: ") +
+                                 (rs_st.message ? rs_st.message : "unknown error");
+                }
                 const Status vs_st = vk.set_vsync(st.user_settings.vsync);
                 if (!vs_st.ok()) {
                     st.caption = std::string("[RENDER] VSync reconfigure failed: ") +
@@ -2292,8 +2374,11 @@ int run_play(const tools::CliArgs& args) {
                 }
             }
         }
+        f_sim_input_us += elapsed_since(dir_t0);
 
+        const std::uint64_t pump_t0 = platform::Platform::monotonic_time_us();
         audio_dev.pump(offscreen ? 50000u : 0u);
+        f_sim_audio_us += elapsed_since(pump_t0);
         const std::uint64_t sim_end_us = platform::Platform::monotonic_time_us();
 
         if (!no_gpu) {
@@ -2312,8 +2397,10 @@ int run_play(const tools::CliArgs& args) {
             } else if (want_capture_now) {
                 capture_path = std::filesystem::path(args.get("screenshot"));
             }
-            const Status rf_st = render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas,
-                                                   time_s, interp_alpha, look_dx, look_dy, look_dz, capture_path);
+            std::uint64_t render_prep_us = 0u;
+            const Status rf_st =
+                render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas, time_s, interp_alpha,
+                                  look_dx, look_dy, look_dz, capture_path, &render_prep_us);
             if (!rf_st.ok() && st.frame_num == 0u) {
                 audio_dev.stop();
                 qa_srv.stop();
@@ -2333,13 +2420,16 @@ int run_play(const tools::CliArgs& args) {
                 }
             }
             const auto ftel = vk.telemetry();
+            const auto round_us = [](double us) noexcept -> std::uint64_t {
+                return (us > 0.0) ? static_cast<std::uint64_t>(std::llround(us)) : 0u;
+            };
+            f_render_record_us = render_prep_us + round_us(ftel.last_cpu_record_us);
+            f_render_submit_us = round_us(ftel.last_cpu_submit_us);
+            f_render_wait_display_us = round_us(ftel.last_cpu_wait_display_us);
             if (ftel.has_timestamp_queries && ftel.last_gpu_frame_us > 0.0) {
-                const auto round_us = [](double us) noexcept -> std::uint64_t {
-                    return (us > 0.0) ? static_cast<std::uint64_t>(std::llround(us)) : 0u;
-                };
-                record_sample(gpu_shadow_us_samples, gpu_ts_sample_count, round_us(ftel.last_gpu_shadow_us));
-                record_sample(gpu_main_us_samples, gpu_ts_sample_count, round_us(ftel.last_gpu_main_us));
-                record_sample(gpu_hud_us_samples, gpu_ts_sample_count, round_us(ftel.last_gpu_hud_us));
+                record_sample(frame_samples.gpu_shadow_us, gpu_ts_sample_count, round_us(ftel.last_gpu_shadow_us));
+                record_sample(frame_samples.gpu_main_us, gpu_ts_sample_count, round_us(ftel.last_gpu_main_us));
+                record_sample(frame_samples.gpu_hud_us, gpu_ts_sample_count, round_us(ftel.last_gpu_hud_us));
                 ++gpu_ts_sample_count;
             }
         } else if (st.frame_num == 0u) {
@@ -2350,9 +2440,17 @@ int run_play(const tools::CliArgs& args) {
             std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
         const std::uint64_t sim_us = (sim_end_us >= frame_start_us) ? (sim_end_us - frame_start_us) : 0u;
         const std::uint64_t render_us = (frame_end_us >= sim_end_us) ? (frame_end_us - sim_end_us) : 0u;
-        record_sample(frame_time_us_samples, st.frame_num, frame_us);
-        record_sample(sim_time_us_samples, st.frame_num, sim_us);
-        record_sample(render_time_us_samples, st.frame_num, render_us);
+        record_sample(frame_samples.frame_us, st.frame_num, frame_us);
+        record_sample(frame_samples.sim_us, st.frame_num, sim_us);
+        record_sample(frame_samples.render_us, st.frame_num, render_us);
+        record_sample(frame_samples.sim_input_us, st.frame_num, f_sim_input_us);
+        record_sample(frame_samples.sim_movement_us, st.frame_num, f_sim_movement_us);
+        record_sample(frame_samples.sim_creatures_us, st.frame_num, f_sim_creatures_us);
+        record_sample(frame_samples.sim_world_us, st.frame_num, f_sim_world_us);
+        record_sample(frame_samples.sim_audio_us, st.frame_num, f_sim_audio_us);
+        record_sample(frame_samples.render_record_us, st.frame_num, f_render_record_us);
+        record_sample(frame_samples.render_submit_us, st.frame_num, f_render_submit_us);
+        record_sample(frame_samples.render_wait_display_us, st.frame_num, f_render_wait_display_us);
         ++st.frame_num;
 
         if (max_frames > 0 && static_cast<std::int64_t>(st.frame_num) >= max_frames) {
@@ -2360,9 +2458,8 @@ int run_play(const tools::CliArgs& args) {
         }
     }
 
-    const game::FrameTimeSummary frame_summary =
-        game::summarize_frame_times(frame_time_us_samples, sim_time_us_samples, render_time_us_samples,
-                                    gpu_shadow_us_samples, gpu_main_us_samples, gpu_hud_us_samples);
+    frame_samples.sim_steps_20hz = sim_clock.total_steps();
+    const game::FrameTimeSummary frame_summary = game::summarize_frame_times(frame_samples);
 
     if (recording_replay) {
         replay_rec.end_tick = w.Omega.now;
