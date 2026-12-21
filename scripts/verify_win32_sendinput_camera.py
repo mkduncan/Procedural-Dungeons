@@ -83,7 +83,7 @@ def detect_controls_hint_banner(bmp_path: pathlib.Path) -> Dict[str, object]:
                 matched += 1
 
     frac = (float(matched) / float(total)) if total > 0 else 0.0
-    return {
+    result: Dict[str, object] = {
         "width": abs_w,
         "height": abs_h,
         "hint_rect": [hint_x, hint_y, hint_w, hint_h],
@@ -91,6 +91,25 @@ def detect_controls_hint_banner(bmp_path: pathlib.Path) -> Dict[str, object]:
         "border_pixels_matched": matched,
         "border_match_frac": round(frac, 4),
     }
+    if frac < 0.85 and x_end > x_start:
+        row_span = x_end - x_start
+        cyan_rows: List[int] = []
+        for y_top in range(abs_h):
+            y_file = y_top if top_down else (abs_h - 1 - y_top)
+            row_start = pixel_offset + y_file * row_stride
+            row = data[row_start : row_start + abs_w * bytes_per_px]
+            row_matched = 0
+            for x in range(x_start, x_end):
+                off = x * bytes_per_px
+                b = row[off]
+                g = row[off + 1]
+                r = row[off + 2]
+                if r <= 90 and g >= 200 and b >= 190:
+                    row_matched += 1
+            if row_matched * 2 >= row_span:
+                cyan_rows.append(y_top)
+        result["cyan_rows_found"] = cyan_rows
+    return result
 
 
 def evaluate_camera_probe(probe: Dict[str, object]) -> List[str]:

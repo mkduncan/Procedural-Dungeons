@@ -1060,6 +1060,12 @@ bool Platform::init(const WindowConfig& cfg) {
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
+    RECT cr{};
+    if (GetClientRect(hwnd, &cr) && cr.right > cr.left && cr.bottom > cr.top) {
+        width_ = static_cast<std::uint32_t>(cr.right - cr.left);
+        height_ = static_cast<std::uint32_t>(cr.bottom - cr.top);
+    }
+
     handle_.backend = WindowBackend::Win32;
     handle_.native_window = hwnd;
     handle_.native_instance = hinst;

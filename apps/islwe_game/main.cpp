@@ -1790,6 +1790,10 @@ int run_play(const tools::CliArgs& args) {
                                               0u, 1, vtel.failure_kind, vtel.detected_api_version);
         }
         const auto vtel = vk.telemetry();
+        if (vtel.width >= 64u && vtel.height >= 64u) {
+            ropts.width = vtel.width;
+            ropts.height = vtel.height;
+        }
         config::DeviceClass dev_class = config::DeviceClass::Other;
         switch (vtel.device_type) {
         case render::VulkanDeviceType::Other:
@@ -2060,8 +2064,11 @@ int run_play(const tools::CliArgs& args) {
                 if (plat.width() >= 64u && plat.height() >= 64u &&
                     (plat.width() != tel0.width || plat.height() != tel0.height)) {
                     (void)vk.resize(plat.width(), plat.height());
-                    ropts.width = vk.telemetry().width;
-                    ropts.height = vk.telemetry().height;
+                }
+                const auto tel_cur = vk.telemetry();
+                if (tel_cur.width >= 64u && tel_cur.height >= 64u) {
+                    ropts.width = tel_cur.width;
+                    ropts.height = tel_cur.height;
                 }
             }
         }
@@ -2301,8 +2308,7 @@ int run_play(const tools::CliArgs& args) {
             const bool want_capture_now = !pending_qa_screenshot_path.empty() || (last_frame && args.has("screenshot"));
             std::filesystem::path capture_path;
             if (!pending_qa_screenshot_path.empty()) {
-                capture_path = std::move(pending_qa_screenshot_path);
-                pending_qa_screenshot_path.clear();
+                capture_path.swap(pending_qa_screenshot_path);
             } else if (want_capture_now) {
                 capture_path = std::filesystem::path(args.get("screenshot"));
             }
