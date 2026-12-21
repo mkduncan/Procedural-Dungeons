@@ -15,15 +15,17 @@ import tempfile
 
 
 COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
-HEADER_EARLY_EXIT_RE = re.compile(r"(&&\s*!\s*[A-Za-z_]\w*|\|\|\s*[A-Za-z_]\w*)")
+HEADER_EARLY_EXIT_FLAG_RE = re.compile(r"(?:&&\s*!\s*|\|\|\s*)([A-Za-z_]\w*)(?!\s*[.(])")
 BODY_FLAG_SET_RE = re.compile(
     r"\b(?:found|verified|matched|done|neighbor_beat_home|got_it|hit_plan)[A-Za-z0-9_]*\s*=\s*true\b"
     r"|\bbreak\s*;"
 )
 SEARCH_DOMAIN_RE = re.compile(
-    r"\b(?:seed128_from_u64|WorldSeed|Seed128|try_s|seed_\w+|MacroCoord|ChunkCoord3D|"
+    r"(?:\b(?:seed128_from_u64|WorldSeed|Seed128|try_s|seed_\w+|MacroCoord|ChunkCoord3D|"
     r"ensure_plan\s*\(|sample_macro_batholith\s*\(|sample_pluton_block\s*\(|sample_province\s*\(|"
-    r"wx_c|wy_c|wz_c|mx|mz)\b"
+    r"place_chalk_blaze\s*\(|eval_local_sdf\s*\(|triggered_collapse|"
+    r"wx_c|wy_c|wz_c|mx|mz)\b|"
+    r"\bstrike_survey_hammer\s*\([^;]*,\s*true\s*,)"
 )
 # Exclude legitimate fixed-array / entity-snapshot range-for loops (single ':' separator, never '::').
 RANGE_FOR_RE = re.compile(r"^\s*for\s*\([^;]*?(?<!:):(?!:)[^;]*\)\s*$")
@@ -60,8 +62,9 @@ def scan_source(text: str, rel_label: str) -> list[str]:
         header = clean[match.start() : paren_end + 1]
         if RANGE_FOR_RE.match(header):
             continue
-        # Only inspect classic loops with numeric/search headers.
-        if not HEADER_EARLY_EXIT_RE.search(header):
+        # Only inspect classic loops with early-exit boolean flag headers (ignore method calls like !foo.empty()).
+        header_flags = HEADER_EARLY_EXIT_FLAG_RE.findall(header)
+        if not header_flags:
             continue
         body_start = clean.find("{", paren_end + 1)
         semi = clean.find(";", paren_end + 1)
@@ -74,8 +77,9 @@ def scan_source(text: str, rel_label: str) -> list[str]:
         window = header + "\n" + body
         if not SEARCH_DOMAIN_RE.search(window):
             continue
-        # Confirm an early-exit flag mutation or break exists (or header itself checks !flag).
-        if HEADER_EARLY_EXIT_RE.search(header) and (BODY_FLAG_SET_RE.search(body) or "continue;" in body):
+        # Confirm an early-exit flag mutation (matching any header flag) or break/continue exists.
+        mutates_header_flag = any(re.search(rf"\b{re.escape(flag)}\s*=", body) for flag in header_flags)
+        if mutates_header_flag or BODY_FLAG_SET_RE.search(body) or "continue;" in body:
             line_no = clean.count("\n", 0, match.start()) + 1
             snippet = " ".join(header.split())[:110]
             violations.append(f"{rel_label}:{line_no}: forbidden test search loop: {snippet}")
@@ -140,7 +144,56 @@ def run_self_test() -> int:
     """
     assert scan_source(p_g8, "planted_g8.cpp"), "Failed to reject chunk scan with done flag"
 
-    # 5. Legitimate fixed-array, entity-snapshot, and tick loops MUST pass
+    # 5. Planted hammer collapse sweep (gate_3:1079 pattern)
+    p_hammer_1079 = """
+    bool saw_collapse = false;
+    for (int b = 0; b < 10 && !saw_collapse; ++b) {
+        const float ang = static_cast<float>(b) * 0.42f;
+        const auto hr = m_stream.strike_survey_hammer(mx, my - 0.15f, mz, dx_b, -0.82f, dz_b, true, mctrl);
+        if (hr.triggered_collapse) saw_collapse = true;
+    }
+    """
+    assert scan_source(p_hammer_1079, "planted_hammer_1079.cpp"), "Failed to reject hammer sweep (1079)"
+
+    # 6. Planted floor collapse sweep (gate_3:3337 pattern)
+    p_hammer_3337 = """
+    bool floor_col = false;
+    for (int b = 0; b < 10 && !floor_col; ++b) {
+        const float ang = static_cast<float>(b) * 0.42f;
+        const auto hr = st_rf.strike_survey_hammer(p1->hub_lx, p1->floor_ly + 1.55f, p1->hub_lz,
+                                                   std::cos(ang) * 0.55f, -0.82f, std::sin(ang) * 0.55f, true, fctrl);
+        if (hr.triggered_collapse) floor_col = true;
+    }
+    """
+    assert scan_source(p_hammer_3337, "planted_hammer_3337.cpp"), "Failed to reject floor collapse sweep (3337)"
+
+    # 7. Planted 3.34 collapse sweep (gate_3:5708 pattern)
+    p_hammer_5708 = """
+    bool saw_collapse = false;
+    for (int b = 0; b < 10 && !saw_collapse; ++b) {
+        const float ang = static_cast<float>(b) * 0.42f;
+        const auto hr = st_5e.strike_survey_hammer(lx, ly - 0.15f, lz, std::cos(ang) * 0.55f, -0.82f,
+                                                   std::sin(ang) * 0.55f, true, ctrl);
+        if (hr.triggered_collapse) {
+            saw_collapse = true;
+            collapse_hr = hr;
+        }
+    }
+    """
+    assert scan_source(p_hammer_5708, "planted_hammer_5708.cpp"), "Failed to reject 3.34 collapse sweep (5708)"
+
+    # 8. Planted chalk-blaze ray search (gate_3:2573 pattern)
+    p_blaze_2573 = """
+    bool blazed = false;
+    for (float d = 0.5f; d <= 16.0f && !blazed; d += 0.5f) {
+        if (st_d1.eval_local_sdf(sx + dx_b * d, sy, sz + dz_b * d) <= 0.0f) {
+            blazed = st_d1.place_chalk_blaze(sx, sy, sz, dx_b, 0.0f, dz_b, 2u);
+        }
+    }
+    """
+    assert scan_source(p_blaze_2573, "planted_blaze_2573.cpp"), "Failed to reject chalk-blaze ray search (2573)"
+
+    # 9. Legitimate fixed-array, entity-snapshot, tick, and fixed-target melee loops MUST pass
     legit = """
     for (const auto& cc : kFixedChunks) {
         st.teleport_to_chunk(cc.x, cc.y, cc.z, lx, ly, lz, false);
@@ -150,6 +203,10 @@ def run_self_test() -> int:
     }
     for (int t = 0; t < 20 && !wec.Xi.caravans.empty(); ++t) {
         step_world_tick(wec, 1200);
+    }
+    for (int swing = 0; swing < 6 && !fauna_defeated; ++swing) {
+        const auto hr = st_cb.strike_survey_hammer(ox, oy, oz, adx, ady, adz, false, fa_ctrl);
+        if (hr.defeated_enemy) fauna_defeated = true;
     }
     // Comment mentioning for (int mx = 0; mx < 8 && !found; ++mx) { found = true; }
     """
@@ -162,7 +219,7 @@ def run_self_test() -> int:
         (root / "tests" / "bad.cpp").write_text(p_g8, encoding="utf-8")
         assert scan_tests_dir(root), "Temp directory scan failed to catch planted search loop"
 
-    print("OK: check_test_search_loops.py self-test passed (4/4 planted search loops rejected, legitimate loops accepted).")
+    print("OK: check_test_search_loops.py self-test passed (8/8 planted search loops rejected, legitimate loops accepted).")
     return 0
 
 

@@ -8945,7 +8945,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const std::int64_t v_dome = simulation::structure::dome_volume_mm3(sim1.talus_radius_mm);
             const std::int64_t v_src = sim1.fracture.source_volume_mm3;
             CHECK_MSG(std::llabs(v_dome - v_src) * 1'000LL <= v_src * 5LL,
-                      "4.37(c): baked talus dome volume must conserve slab volume within 0.5%");
+                      "4.37(c): baked talus dome volume must conserve slab volume within 0.5% (§9.3.2)");
 
             // Voxelized SparseChunkVolume volume conservation check (flat floor at y = 10,000 mm)
             geometry::SparseChunkVolume vol;
@@ -8969,7 +8969,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             const std::int64_t vox_vol_mm3 = added_voxels * (128LL * 128LL * 128LL);
             CHECK_MSG(std::llabs(vox_vol_mm3 - v_src) * 100LL <= v_src * 8LL,
-                      "4.37(c): voxelized SparseChunkVolume talus must conserve slab volume within 8%");
+                      "4.37(c): voxelized SparseChunkVolume talus must conserve slab volume within 8% (§9.3.2)");
 
             // Canonical sorted PhysicsSemanticCommit ImpactDamage & single-epoch invalidation
             world::World wsem = world::World::create(s5e, r5e);
