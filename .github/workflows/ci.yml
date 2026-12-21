@@ -72,6 +72,7 @@ jobs:
           python3 scripts/verify_packaged_launch.py --self-test
           python3 scripts/verify_win32_sendinput_camera.py --self-test
           python3 scripts/verify_linux_loopback_playtest.py --self-test
+          python3 scripts/compare_play_loop_bench.py --self-test
           python3 scripts/compute_windows_mesh_streak.py --self-test
           python3 scripts/check_test_search_loops.py --self-test
           python3 scripts/check_test_search_loops.py
@@ -1408,6 +1409,100 @@ jobs:
             grep -E '3\.2[78][ABC]:' revert_gate3.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  play-loop-bench:
+    name: Play-Loop Benchmark (600-Frame Same-Job 1.25x Gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev \
+            libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Build head islwe_game and run 600-frame play-loop benchmark gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          python3 scripts/compare_play_loop_bench.py --self-test
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=OFF \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_game
+          HEAD_BIN="build/determinism/apps/islwe_game/islwe_game"
+          set +e
+          "$HEAD_BIN" --play-loop-bench --frames 0 >/dev/null 2>&1
+          NEG_RC=$?
+          set -e
+          if [ "$NEG_RC" -ne 2 ]; then
+            echo "ERROR: Expected exit 2 for --play-loop-bench --frames 0, got $NEG_RC" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git show "${BASE_SHA}:apps/islwe_game/main.cpp" | grep -q -- '--play-loop-bench'; then
+            BASE_SRC="$RUNNER_TEMP/base-src"
+            rm -rf "$BASE_SRC"
+            mkdir -p "$BASE_SRC"
+            git archive "$BASE_SHA" | tar -x -C "$BASE_SRC"
+            cmake -S "$BASE_SRC" -B "$BASE_SRC/build/determinism" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Determinism \
+              -DCMAKE_C_COMPILER=gcc-14 \
+              -DCMAKE_CXX_COMPILER=g++-14 \
+              -DISLWE_ENABLE_GPU_TESTS=OFF \
+              -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+            cmake --build "$BASE_SRC/build/determinism" --target islwe_game
+            BASE_BIN="$BASE_SRC/build/determinism/apps/islwe_game/islwe_game"
+            python3 scripts/compare_play_loop_bench.py \
+              --base-bin "$BASE_BIN" \
+              --head-bin "$HEAD_BIN" \
+              --frames 600 --seed 42 --tier low --threads 4 --max-ratio 1.25 \
+              --json-out play-loop-bench-comparison.json | tee play-loop-bench.txt
+            {
+              echo "### Play-Loop Benchmark (Same-Job 1.25x Gate)"
+              echo ""
+              echo '```text'
+              cat play-loop-bench.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            "$HEAD_BIN" --play-loop-bench --frames 600 --seed 42 --tier low --threads 4 | tee play-loop-bench-head.json
+            python3 scripts/compare_play_loop_bench.py --validate-only play-loop-bench-head.json --frames 600 | tee play-loop-bench.txt
+            {
+              echo "### Play-Loop Benchmark (Baseline Validation)"
+              echo ""
+              echo '```text'
+              cat play-loop-bench.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   cross-compiler-determinism:
     name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
