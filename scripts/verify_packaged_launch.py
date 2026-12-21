@@ -21,11 +21,14 @@ DEFAULT_REQUIRED_PHASES = (
     "vulkan_instance",
     "vulkan_device",
     "swapchain",
+    "quality_tier",
     "loading_screen",
     "first_chunk",
     "first_frame",
     "exit",
 )
+
+VALID_QUALITY_TIERS = ("low", "medium", "high", "ultra")
 
 VALIDATION_ERROR_PATTERNS = (
     re.compile(r"\[VK_VALIDATION_ERROR\]"),
@@ -110,6 +113,7 @@ def check_startup_log(
     require_raw_device_handles: bool = False,
     min_max_look_delta_rad: Optional[float] = None,
     max_max_look_delta_rad: Optional[float] = None,
+    expect_tier: Optional[str] = None,
 ) -> List[str]:
     errors: List[str] = []
     try:
@@ -157,6 +161,16 @@ def check_startup_log(
             errors.append(f"{path}: phase=vulkan_device missing non-empty device= key")
         if "driver" not in dkv and "driver_info" not in dkv:
             errors.append(f"{path}: phase=vulkan_device missing driver=/driver_info= key")
+
+    qt_ok = [e for e in by_phase.get("quality_tier", []) if e["status"] == "ok"]
+    if qt_ok:
+        qkv = qt_ok[0]["kv"]
+        assert isinstance(qkv, dict)
+        got_tier = str(qkv.get("tier", ""))
+        if got_tier not in VALID_QUALITY_TIERS:
+            errors.append(f"{path}: phase=quality_tier invalid/missing tier={got_tier!r} (expected {VALID_QUALITY_TIERS})")
+        elif expect_tier and got_tier != expect_tier:
+            errors.append(f"{path}: expected quality_tier tier={expect_tier}, got {got_tier!r}")
 
     if max_window_ms is not None:
         win_events = [e for e in by_phase.get("window", []) if e["status"] == "ok"]
@@ -388,6 +402,7 @@ def run_self_test() -> int:
                     '[+150ms] phase=vulkan_instance status=ok api=1.3 validation_requested=1 layers=1',
                     '[+240ms] phase=vulkan_device status=ok device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
                     '[+300ms] phase=swapchain status=ok images=3',
+                    '[+310ms] phase=quality_tier status=ok tier=low source=auto_device device_type=cpu software=1',
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis',
                     '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
                     '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
@@ -398,6 +413,17 @@ def run_self_test() -> int:
             encoding="utf-8",
         )
         assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True) == []
+        assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, expect_tier="low") == []
+        assert len(check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, expect_tier="high")) == 1
+        bad_tier_log = d / "bad_tier.log"
+        bad_tier_log.write_text(ok_log.read_text(encoding="utf-8").replace("tier=low", "tier=potato"), encoding="utf-8")
+        assert len(check_startup_log(bad_tier_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+        no_tier_log = d / "no_tier.log"
+        no_tier_log.write_text(
+            "\n".join(ln for ln in ok_log.read_text(encoding="utf-8").splitlines() if "phase=quality_tier" not in ln) + "\n",
+            encoding="utf-8",
+        )
+        assert len(check_startup_log(no_tier_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
 
         # Missing validation layer count must fail when required
         no_layer_log = d / "nolayer.log"
@@ -550,6 +576,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     ap.add_argument("--min-max-look-delta-rad", type=float, help="Minimum max_look_delta_rad on exit line")
     ap.add_argument("--max-max-look-delta-rad", type=float, help="Maximum max_look_delta_rad on exit line")
+    ap.add_argument(
+        "--expect-tier",
+        type=str,
+        choices=VALID_QUALITY_TIERS,
+        help="Expected quality tier in phase=quality_tier status=ok",
+    )
     args = ap.parse_args(argv)
 
     if args.self_test:
@@ -580,6 +612,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.require_raw_device_handles,
                 args.min_max_look_delta_rad,
                 args.max_max_look_delta_rad,
+                args.expect_tier,
             )
         )
     if args.check_failure_log:

@@ -193,6 +193,9 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
             out.quality_tier = *qt;
         }
     }
+    if (auto it = obj.find("quality_tier_explicit"); it != obj.end() && it->second.is_bool()) {
+        out.quality_tier_explicit = it->second.as_bool();
+    }
     if (auto it = obj.find("ui_scale_q8"); it != obj.end() && it->second.is_int()) {
         out.ui_scale_q8 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 256, 448));
     }
@@ -245,6 +248,7 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["fullscreen"] = settings.fullscreen;
     j["vsync"] = settings.vsync;
     j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
+    j["quality_tier_explicit"] = settings.quality_tier_explicit;
     j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
     j["locale"] = settings.locale;
     j["flicker_cap_u16"] = static_cast<std::int64_t>(settings.flicker_cap_u16);
@@ -381,6 +385,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             const int cur = static_cast<int>(settings.quality_tier);
             const int nxt = (cur + (d < 0 ? 3 : 1)) % 4;
             settings.quality_tier = static_cast<config::QualityTier>(nxt);
+            settings.quality_tier_explicit = true;
             menu.renderer_dirty = true;
         }
         draw_row(1, "VSync (FIFO Present)", settings.vsync ? "ON" : "OFF", act, d);

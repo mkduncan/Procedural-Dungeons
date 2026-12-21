@@ -18,6 +18,14 @@ enum class QualityTier : std::uint8_t {
     Ultra = 3,
 };
 
+enum class DeviceClass : std::uint8_t {
+    Other = 0,
+    IntegratedGpu = 1,
+    DiscreteGpu = 2,
+    VirtualGpu = 3,
+    Cpu = 4,
+};
+
 struct IdentityConfig {
     std::string preset_id{"default"};
     std::uint32_t generator_epoch{3};
@@ -146,6 +154,11 @@ void recompute_hashes(RuleStack& stack);
 void apply_quality_tier(RuleStack& stack, QualityTier tier);
 void apply_hardware_tier(RuleStack& stack, HardwareTier tier);
 [[nodiscard]] const char* quality_tier_name(QualityTier tier) noexcept;
+[[nodiscard]] const char* quality_tier_lower_name(QualityTier tier) noexcept;
+[[nodiscard]] const char* device_class_name(DeviceClass device_class) noexcept;
+[[nodiscard]] QualityTier select_quality_tier_for_device(QualityTier configured_tier, DeviceClass device_class,
+                                                         bool is_software_rasterizer,
+                                                         bool has_explicit_override) noexcept;
 [[nodiscard]] Result<QualityTier> parse_quality_tier(std::string_view name);
 [[nodiscard]] Result<HardwareTier> parse_hardware_tier(std::string_view name);
 [[nodiscard]] bool is_supported_locale(std::string_view locale) noexcept;

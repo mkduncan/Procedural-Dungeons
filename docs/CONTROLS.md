@@ -42,7 +42,7 @@
 | `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x–1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
 | `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD5` + `PLS4` dual-superblock commit in per-user save dir) / Quick-Load / Pause & Settings Menu |
 | `--seed <0xhex128\|u64>` | Full 128-bit hex seed (`0x`-prefixed or containing `a-f`, e.g. `0x0000000000000000000000000000002a`) or 64-bit decimal seed (`42`) across all 8 tools (ambiguous unprefixed 32-digit decimal strings are rejected) |
-| `--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`) |
+| `--tier\|--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`; defaults to `low` on integrated GPUs, CPU devices, and software rasterizers) |
 | `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |
 | `--bindings <file.json>` | Load custom JSON keyboard, mouse-button, and gamepad remapping, sensitivity, deadzone, and hold/toggle preferences |
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |

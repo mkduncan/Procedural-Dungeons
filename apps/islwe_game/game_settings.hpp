@@ -21,6 +21,7 @@ struct UserSettings {
     bool fullscreen{false};
     bool vsync{true};
     config::QualityTier quality_tier{config::QualityTier::High};
+    bool quality_tier_explicit{false};
     std::uint16_t ui_scale_q8{256u};
     std::string locale{"en"};
     std::uint16_t flicker_cap_u16{5243u}; // <= 8%

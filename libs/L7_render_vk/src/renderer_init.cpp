@@ -17,6 +17,22 @@
 
 namespace islwe::render {
 
+const char* vulkan_device_type_name(VulkanDeviceType type) noexcept {
+    switch (type) {
+    case VulkanDeviceType::IntegratedGpu:
+        return "integrated";
+    case VulkanDeviceType::DiscreteGpu:
+        return "discrete";
+    case VulkanDeviceType::VirtualGpu:
+        return "virtual";
+    case VulkanDeviceType::Cpu:
+        return "cpu";
+    case VulkanDeviceType::Other:
+        break;
+    }
+    return "other";
+}
+
 VulkanRenderer::VulkanRenderer() : impl_(new Impl()) {}
 VulkanRenderer::~VulkanRenderer() {
     shutdown();
@@ -291,6 +307,23 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     s.telem.height = s.extent.height;
     s.telem.shadow_cubemap_size = s.shadow_size;
     s.timestamp_period_ns = props.limits.timestampPeriod;
+    switch (props.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        s.telem.device_type = VulkanDeviceType::IntegratedGpu;
+        break;
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        s.telem.device_type = VulkanDeviceType::DiscreteGpu;
+        break;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+        s.telem.device_type = VulkanDeviceType::VirtualGpu;
+        break;
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:
+        s.telem.device_type = VulkanDeviceType::Cpu;
+        break;
+    default:
+        s.telem.device_type = VulkanDeviceType::Other;
+        break;
+    }
     {
         std::string lower_gpu = s.telem.gpu_name;
         for (char& ch : lower_gpu) {
@@ -365,11 +398,13 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     vkGetDeviceQueue(s.device, s.queue_family, 0u, &s.queue);
     {
         char dev_buf[512];
-        std::snprintf(dev_buf, sizeof(dev_buf),
-                      "device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u software=%d vk13_req=%d",
-                      s.telem.gpu_name.c_str(), s.telem.driver_name.c_str(), s.telem.driver_info.c_str(),
-                      VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
-                      VK_VERSION_PATCH(s.telem.api_version), s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
+        std::snprintf(
+            dev_buf, sizeof(dev_buf),
+            "device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u device_type=%s software=%d vk13_req=%d",
+            s.telem.gpu_name.c_str(), s.telem.driver_name.c_str(), s.telem.driver_info.c_str(),
+            VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
+            VK_VERSION_PATCH(s.telem.api_version), vulkan_device_type_name(s.telem.device_type),
+            s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
         emit_phase("vulkan_device", true, dev_buf);
     }
 

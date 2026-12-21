@@ -209,6 +209,47 @@ const char* quality_tier_name(QualityTier tier) noexcept {
     return "High";
 }
 
+const char* quality_tier_lower_name(QualityTier tier) noexcept {
+    switch (tier) {
+    case QualityTier::Low:
+        return "low";
+    case QualityTier::Medium:
+        return "medium";
+    case QualityTier::High:
+        return "high";
+    case QualityTier::Ultra:
+        return "ultra";
+    }
+    return "high";
+}
+
+const char* device_class_name(DeviceClass device_class) noexcept {
+    switch (device_class) {
+    case DeviceClass::IntegratedGpu:
+        return "integrated";
+    case DeviceClass::DiscreteGpu:
+        return "discrete";
+    case DeviceClass::VirtualGpu:
+        return "virtual";
+    case DeviceClass::Cpu:
+        return "cpu";
+    case DeviceClass::Other:
+        break;
+    }
+    return "other";
+}
+
+QualityTier select_quality_tier_for_device(QualityTier configured_tier, DeviceClass device_class,
+                                           bool is_software_rasterizer, bool has_explicit_override) noexcept {
+    if (has_explicit_override) {
+        return configured_tier;
+    }
+    if (is_software_rasterizer || device_class == DeviceClass::IntegratedGpu || device_class == DeviceClass::Cpu) {
+        return QualityTier::Low;
+    }
+    return configured_tier;
+}
+
 Result<QualityTier> parse_quality_tier(std::string_view name) {
     std::string lower(name);
     for (char& c : lower) {

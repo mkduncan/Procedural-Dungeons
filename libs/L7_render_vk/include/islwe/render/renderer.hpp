@@ -52,6 +52,16 @@ struct RendererInitOptions {
     void* on_startup_phase_user{nullptr};
 };
 
+enum class VulkanDeviceType : std::uint8_t {
+    Other = 0,
+    IntegratedGpu = 1,
+    DiscreteGpu = 2,
+    VirtualGpu = 3,
+    Cpu = 4,
+};
+
+[[nodiscard]] const char* vulkan_device_type_name(VulkanDeviceType type) noexcept;
+
 struct RendererTelemetry {
     std::string gpu_name;
     std::string driver_name;
@@ -63,6 +73,7 @@ struct RendererTelemetry {
     bool is_srgb{true};
     bool offscreen{false};
     bool is_software_rasterizer{false};
+    VulkanDeviceType device_type{VulkanDeviceType::Other};
     bool dynamic_rendering{false};
     bool synchronization2{false};
     bool queue_submit2{false};

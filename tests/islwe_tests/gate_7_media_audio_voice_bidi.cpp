@@ -2073,6 +2073,24 @@ void gate_7_media_audio_klatt_bidi() {
                     CHECK(game::load_user_settings(s_path, v2_reloaded));
                     CHECK_MSG(v2_reloaded.bindings.mouse_sensitivity_q8 == 320u,
                               "schema_version 2 sensitivity must NOT be double-migrated");
+                    CHECK(!v2_reloaded.quality_tier_explicit);
+                }
+                {
+                    game::UserSettings def_us{};
+                    CHECK(!def_us.quality_tier_explicit);
+                    write_raw(R"({"schema_version":2,"quality_tier":"High"})");
+                    game::UserSettings legacy_qt{};
+                    CHECK(game::load_user_settings(s_path, legacy_qt));
+                    CHECK(legacy_qt.quality_tier == config::QualityTier::High);
+                    CHECK(!legacy_qt.quality_tier_explicit);
+
+                    legacy_qt.quality_tier = config::QualityTier::Ultra;
+                    legacy_qt.quality_tier_explicit = true;
+                    CHECK(game::save_user_settings(s_path, legacy_qt));
+                    game::UserSettings exp_reloaded{};
+                    CHECK(game::load_user_settings(s_path, exp_reloaded));
+                    CHECK(exp_reloaded.quality_tier == config::QualityTier::Ultra);
+                    CHECK(exp_reloaded.quality_tier_explicit);
                 }
                 std::filesystem::remove(s_path, sec);
             }

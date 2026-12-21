@@ -335,6 +335,7 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
             return false;
         }
         settings.quality_tier = rules.presentation.quality_tier;
+        settings.quality_tier_explicit = true;
         settings.locale = rules.presentation.locale;
         settings.ui_scale_q8 = rules.presentation.ui_scale_q8;
         settings.flicker_cap_u16 = rules.presentation.flicker_cap_u16;
@@ -347,6 +348,7 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
         }
         config::apply_hardware_tier(rules, *ht);
         settings.quality_tier = rules.presentation.quality_tier;
+        settings.quality_tier_explicit = true;
     }
     if (args.has("quality")) {
         const auto qr = config::parse_quality_tier(args.get("quality"));
@@ -355,6 +357,17 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
             return false;
         }
         settings.quality_tier = *qr;
+        settings.quality_tier_explicit = true;
+        config::apply_quality_tier(rules, *qr);
+    }
+    if (args.has("tier")) {
+        const auto qr = config::parse_quality_tier(args.get("tier"));
+        if (!qr) {
+            (void)game::emit_game_cli_error(qr.error().message);
+            return false;
+        }
+        settings.quality_tier = *qr;
+        settings.quality_tier_explicit = true;
         config::apply_quality_tier(rules, *qr);
     }
     if (args.has("bindings")) {
@@ -1667,6 +1680,9 @@ int run_play(const tools::CliArgs& args) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
     }
+    const bool explicit_tier_cli =
+        args.has("tier") || args.has("quality") || args.has("hardware-tier") || args.has("rules-toml");
+    const bool has_explicit_tier = explicit_tier_cli || (!offscreen && st.user_settings.quality_tier_explicit);
     if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) {
         startup_log.finalize(2, 0u, "invalid CLI presentation override");
         return 2;
@@ -1740,10 +1756,62 @@ int run_play(const tools::CliArgs& args) {
             return report_fatal_startup_error(startup_log, fail_phase,
                                               vk_st.message ? vk_st.message : "unknown Vulkan error", suppress_dialog);
         }
+        const auto vtel = vk.telemetry();
+        config::DeviceClass dev_class = config::DeviceClass::Other;
+        switch (vtel.device_type) {
+        case render::VulkanDeviceType::Other:
+            dev_class = config::DeviceClass::Other;
+            break;
+        case render::VulkanDeviceType::IntegratedGpu:
+            dev_class = config::DeviceClass::IntegratedGpu;
+            break;
+        case render::VulkanDeviceType::DiscreteGpu:
+            dev_class = config::DeviceClass::DiscreteGpu;
+            break;
+        case render::VulkanDeviceType::VirtualGpu:
+            dev_class = config::DeviceClass::VirtualGpu;
+            break;
+        case render::VulkanDeviceType::Cpu:
+            dev_class = config::DeviceClass::Cpu;
+            break;
+        }
+        const config::QualityTier configured_tier = rules_res->presentation.quality_tier;
+        const config::QualityTier selected_tier = config::select_quality_tier_for_device(
+            configured_tier, dev_class, vtel.is_software_rasterizer, has_explicit_tier);
+        const char* tier_source = explicit_tier_cli
+                                      ? "cli"
+                                      : ((!offscreen && st.user_settings.quality_tier_explicit)
+                                             ? "settings"
+                                             : ((selected_tier != configured_tier) ? "auto_device" : "default"));
+        if (selected_tier != configured_tier) {
+            config::apply_quality_tier(*rules_res, selected_tier);
+            st.user_settings.quality_tier = selected_tier;
+            ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
+            const Status sc_st = vk.reconfigure_shadow_cubemap(ropts.shadow_cubemap_size);
+            if (!sc_st.ok()) {
+                vk.shutdown();
+                plat.shutdown();
+                return report_fatal_startup_error(
+                    startup_log, "quality_tier", sc_st.message ? sc_st.message : "failed to reconfigure shadow cubemap",
+                    suppress_dialog);
+            }
+        }
+        char qt_buf[192];
+        std::snprintf(qt_buf, sizeof(qt_buf), "tier=%s source=%s device_type=%s software=%d",
+                      config::quality_tier_lower_name(selected_tier), tier_source, config::device_class_name(dev_class),
+                      vtel.is_software_rasterizer ? 1 : 0);
+        startup_log.log_phase("quality_tier", "ok", qt_buf);
     } else {
         startup_log.log_phase("vulkan_instance", "skipped", "reason=no-gpu");
         startup_log.log_phase("vulkan_device", "skipped", "reason=no-gpu");
         startup_log.log_phase("swapchain", "skipped", "reason=no-gpu");
+        const char* tier_source =
+            explicit_tier_cli ? "cli"
+                              : ((!offscreen && st.user_settings.quality_tier_explicit) ? "settings" : "default");
+        char qt_buf[192];
+        std::snprintf(qt_buf, sizeof(qt_buf), "tier=%s source=%s device_type=none software=0",
+                      config::quality_tier_lower_name(rules_res->presentation.quality_tier), tier_source);
+        startup_log.log_phase("quality_tier", "ok", qt_buf);
     }
     ScopedDeterministicFp fp_post_vk;
 
@@ -2234,7 +2302,7 @@ int main(int argc, char** argv) {
                 << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
                 << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
                 << "                  [--profile <live|bounded|cine|lab>]\n"
-                << "                  [--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
+                << "                  [--tier|--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
                 << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
                 << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
