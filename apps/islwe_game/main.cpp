@@ -109,11 +109,21 @@ public:
         ofs_.flush();
     }
 
-    void finalize(int exit_code, std::uint64_t frames_rendered, std::string_view reason = {}) {
+    void finalize(int exit_code, std::uint64_t frames_rendered, std::string_view reason = {},
+                  const platform::RawMouseTelemetry* raw_mouse = nullptr, float max_look_delta_rad = 0.0f) {
         if (finalized_) return;
         finalized_ = true;
-        std::string detail =
-            "exit_code=" + std::to_string(exit_code) + " frames_rendered=" + std::to_string(frames_rendered);
+        const std::uint64_t abs_pkts = raw_mouse ? raw_mouse->abs_packets : 0u;
+        const std::uint64_t rel_pkts = raw_mouse ? raw_mouse->rel_packets : 0u;
+        const std::string handles = raw_mouse ? raw_mouse->format_device_handles() : std::string("none");
+        char look_buf[32];
+        std::snprintf(look_buf, sizeof(look_buf), "%.4f", static_cast<double>(max_look_delta_rad));
+        std::string detail = "exit_code=" + std::to_string(exit_code);
+        detail += " frames_rendered=" + std::to_string(frames_rendered);
+        detail += " raw_abs_packets=" + std::to_string(abs_pkts);
+        detail += " raw_rel_packets=" + std::to_string(rel_pkts);
+        detail += " raw_device_handles=\"" + sanitize_log_detail(handles) + "\"";
+        detail += " max_look_delta_rad=" + std::string(look_buf);
         if (!reason.empty()) {
             detail += " reason=\"" + sanitize_log_detail(reason) + "\"";
         }
@@ -733,6 +743,10 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
             dyaw_frame += (in.pad_rx / rs_mag) * rs_scale * pad_sens * frame_dt_s;
             dpitch_frame += (in.pad_ry / rs_mag) * rs_scale * pad_sens * frame_dt_s * look_y_sign;
         }
+    }
+    const float look_delta_rad = game_det_hypot_f(dyaw_frame, dpitch_frame);
+    if (look_delta_rad > st.max_look_delta_rad) {
+        st.max_look_delta_rad = look_delta_rad;
     }
     st.yaw += dyaw_frame;
     st.pitch = std::clamp(st.pitch + dpitch_frame, -1.42f, 1.42f);
@@ -1739,9 +1753,10 @@ int run_play(const tools::CliArgs& args) {
         plat.poll_events();
         startup_log.log_phase("loading_screen", "ok", "stage=world_genesis");
         if (plat.input().quit_requested || g_play_quit_signal != 0) {
+            const auto raw_tel = plat.raw_mouse_telemetry();
             vk.shutdown();
             plat.shutdown();
-            startup_log.finalize(0, 0u, "quit_during_loading");
+            startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
             return 0;
         }
     }
@@ -1765,9 +1780,10 @@ int run_play(const tools::CliArgs& args) {
     if (!offscreen && !no_gpu) {
         plat.poll_events();
         if (plat.input().quit_requested || g_play_quit_signal != 0) {
+            const auto raw_tel = plat.raw_mouse_telemetry();
             vk.shutdown();
             plat.shutdown();
-            startup_log.finalize(0, 0u, "quit_during_loading");
+            startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
             return 0;
         }
         render_loading_screen_frame(vk, ropts, atlas, "Synthesizing audio banks...", 0.40f);
@@ -1798,9 +1814,10 @@ int run_play(const tools::CliArgs& args) {
     if (!offscreen && !no_gpu) {
         plat.poll_events();
         if (plat.input().quit_requested || g_play_quit_signal != 0) {
+            const auto raw_tel = plat.raw_mouse_telemetry();
             vk.shutdown();
             plat.shutdown();
-            startup_log.finalize(0, 0u, "quit_during_loading");
+            startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
             return 0;
         }
         render_loading_screen_frame(vk, ropts, atlas, "Generating starting cavern chunk...", 0.65f);
@@ -1860,9 +1877,10 @@ int run_play(const tools::CliArgs& args) {
         if (!offscreen) {
             plat.poll_events();
             if (plat.input().quit_requested || g_play_quit_signal != 0) {
+                const auto raw_tel = plat.raw_mouse_telemetry();
                 vk.shutdown();
                 plat.shutdown();
-                startup_log.finalize(0, 0u, "quit_during_loading");
+                startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
                 return 0;
             }
             render_loading_screen_frame(vk, ropts, atlas, "Uploading PBR material atlas...", 0.85f);
@@ -2059,6 +2077,8 @@ int run_play(const tools::CliArgs& args) {
             qctx.look_dz = &look_dz;
             qctx.paused = &st.paused;
             qctx.menu_open = st.pause_menu.open;
+            qctx.frame_num = st.frame_num;
+            qctx.mouse_captured = in.mouse_captured;
             qctx.qa_stance_override = &st.qa_stance_override;
             qctx.qa_crouch = &st.qa_crouch;
             qctx.qa_crawl = &st.qa_crawl;
@@ -2175,20 +2195,23 @@ int run_play(const tools::CliArgs& args) {
         replay_rec.end_tick = w.Omega.now;
         replay_rec.expected_final_hash = w.compute_authoritative_hash();
         if (!replay_rec.save_to_file(record_replay_path)) {
+            const auto raw_tel = plat.raw_mouse_telemetry();
             audio_dev.stop();
             qa_srv.stop();
             if (!no_gpu) vk.shutdown();
             plat.shutdown();
-            startup_log.finalize(2, st.frame_num, "replay_save_failed");
+            startup_log.finalize(2, st.frame_num, "replay_save_failed", &raw_tel, st.max_look_delta_rad);
             return 2;
         }
     }
 
+    const auto raw_tel = plat.raw_mouse_telemetry();
     audio_dev.stop();
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();
     plat.shutdown();
-    startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit");
+    startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit", &raw_tel,
+                         st.max_look_delta_rad);
     return 0;
 }
 

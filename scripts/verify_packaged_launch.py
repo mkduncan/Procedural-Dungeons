@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import pathlib
 import re
 import struct
@@ -92,6 +93,9 @@ def check_text_guards(
     return errors
 
 
+RAW_HANDLE_LIST_RE = re.compile(r"^(?:none|0x[0-9a-fA-F]+(?:,0x[0-9a-fA-F]+)*)$")
+
+
 def check_startup_log(
     path: pathlib.Path,
     required_phases: List[str],
@@ -101,6 +105,11 @@ def check_startup_log(
     exact_frames: Optional[int],
     max_window_ms: Optional[int],
     require_validation_layer: bool = False,
+    min_raw_abs_packets: Optional[int] = None,
+    min_raw_rel_packets: Optional[int] = None,
+    require_raw_device_handles: bool = False,
+    min_max_look_delta_rad: Optional[float] = None,
+    max_max_look_delta_rad: Optional[float] = None,
 ) -> List[str]:
     errors: List[str] = []
     try:
@@ -177,6 +186,56 @@ def check_startup_log(
                 errors.append(f"{path}: frames_rendered={frames} < min_frames={min_frames}")
             if exact_frames is not None and frames != exact_frames:
                 errors.append(f"{path}: frames_rendered={frames} != exact_frames={exact_frames}")
+        if "raw_abs_packets" not in kv:
+            errors.append(f"{path}: exit phase missing raw_abs_packets")
+        else:
+            try:
+                abs_pkts = int(kv["raw_abs_packets"])
+            except ValueError:
+                errors.append(f"{path}: exit phase invalid raw_abs_packets={kv['raw_abs_packets']!r}")
+            else:
+                if abs_pkts < 0:
+                    errors.append(f"{path}: exit phase raw_abs_packets={abs_pkts} < 0")
+                if min_raw_abs_packets is not None and abs_pkts < min_raw_abs_packets:
+                    errors.append(f"{path}: raw_abs_packets={abs_pkts} < min_raw_abs_packets={min_raw_abs_packets}")
+        if "raw_rel_packets" not in kv:
+            errors.append(f"{path}: exit phase missing raw_rel_packets")
+        else:
+            try:
+                rel_pkts = int(kv["raw_rel_packets"])
+            except ValueError:
+                errors.append(f"{path}: exit phase invalid raw_rel_packets={kv['raw_rel_packets']!r}")
+            else:
+                if rel_pkts < 0:
+                    errors.append(f"{path}: exit phase raw_rel_packets={rel_pkts} < 0")
+                if min_raw_rel_packets is not None and rel_pkts < min_raw_rel_packets:
+                    errors.append(f"{path}: raw_rel_packets={rel_pkts} < min_raw_rel_packets={min_raw_rel_packets}")
+        if "raw_device_handles" not in kv:
+            errors.append(f"{path}: exit phase missing raw_device_handles")
+        else:
+            handles = str(kv["raw_device_handles"])
+            if not handles or not RAW_HANDLE_LIST_RE.match(handles):
+                errors.append(f"{path}: exit phase invalid raw_device_handles={handles!r}")
+            elif require_raw_device_handles and handles == "none":
+                errors.append(f"{path}: exit phase raw_device_handles='none' but real device handle required")
+        if "max_look_delta_rad" not in kv:
+            errors.append(f"{path}: exit phase missing max_look_delta_rad")
+        else:
+            try:
+                max_look = float(kv["max_look_delta_rad"])
+            except ValueError:
+                errors.append(f"{path}: exit phase invalid max_look_delta_rad={kv['max_look_delta_rad']!r}")
+            else:
+                if not math.isfinite(max_look) or max_look < 0.0:
+                    errors.append(f"{path}: exit phase invalid max_look_delta_rad={max_look!r}")
+                if min_max_look_delta_rad is not None and max_look < min_max_look_delta_rad:
+                    errors.append(
+                        f"{path}: max_look_delta_rad={max_look:.4f} < min_max_look_delta_rad={min_max_look_delta_rad:.4f}"
+                    )
+                if max_max_look_delta_rad is not None and max_look > max_max_look_delta_rad:
+                    errors.append(
+                        f"{path}: max_look_delta_rad={max_look:.4f} > max_max_look_delta_rad={max_max_look_delta_rad:.4f}"
+                    )
 
     return errors
 
@@ -332,7 +391,7 @@ def run_self_test() -> int:
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis',
                     '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
                     '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
-                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 reason="normal_exit"',
+                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
                 ]
             )
             + "\n",
@@ -361,6 +420,50 @@ def run_self_test() -> int:
         # Missing phase & wrong backend & wrong frame count & too-slow window
         errs = check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES) + ["missing"], "xcb", 0, 200, 99, 50)
         assert len(errs) == 5, errs
+
+        # Missing or invalid raw-input fields on exit line must fail
+        for field_tok, bad_val in (
+            ('raw_abs_packets=0 ', ""),
+            ('raw_abs_packets=0', 'raw_abs_packets=-1'),
+            ('raw_rel_packets=0 ', ""),
+            ('raw_device_handles="none" ', ""),
+            ('raw_device_handles="none"', 'raw_device_handles="not_a_handle"'),
+            ('max_look_delta_rad=0.0000 ', ""),
+            ('max_look_delta_rad=0.0000', 'max_look_delta_rad=nan'),
+        ):
+            bad_raw_log = d / "bad_raw.log"
+            bad_raw_log.write_text(ok_log.read_text(encoding="utf-8").replace(field_tok, bad_val), encoding="utf-8")
+            rerrs = check_startup_log(bad_raw_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000)
+            assert rerrs, f"Expected failure when replacing {field_tok!r} -> {bad_val!r}"
+
+        # Optional min/require raw-input flags enforce thresholds
+        raw_ok_log = d / "raw_ok.log"
+        raw_ok_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace(
+                'raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000',
+                'raw_abs_packets=8 raw_rel_packets=5 raw_device_handles="0x0" max_look_delta_rad=0.2236',
+            ),
+            encoding="utf-8",
+        )
+        assert (
+            check_startup_log(
+                raw_ok_log,
+                list(DEFAULT_REQUIRED_PHASES),
+                "win32",
+                0,
+                1,
+                120,
+                2000,
+                True,
+                min_raw_abs_packets=7,
+                min_raw_rel_packets=5,
+                require_raw_device_handles=True,
+                min_max_look_delta_rad=0.01,
+                max_max_look_delta_rad=0.5,
+            )
+            == []
+        )
+        assert len(check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, 7, 5, True, 0.01, 0.5)) == 4
 
         # Valid failure log
         fail_log = d / "fail.log"
@@ -440,6 +543,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Require phase=vulkan_instance status=ok to report layers>=1",
     )
     ap.add_argument("--forbid-smoke-stdout", action="store_true", help='Fail if stdout contains "mode":"smoke"')
+    ap.add_argument("--min-raw-abs-packets", type=int, help="Minimum raw_abs_packets on exit line")
+    ap.add_argument("--min-raw-rel-packets", type=int, help="Minimum raw_rel_packets on exit line")
+    ap.add_argument(
+        "--require-raw-device-handles", action="store_true", help="Fail if raw_device_handles on exit line is 'none'"
+    )
+    ap.add_argument("--min-max-look-delta-rad", type=float, help="Minimum max_look_delta_rad on exit line")
+    ap.add_argument("--max-max-look-delta-rad", type=float, help="Maximum max_look_delta_rad on exit line")
     args = ap.parse_args(argv)
 
     if args.self_test:
@@ -465,6 +575,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.exact_frames,
                 args.max_window_ms,
                 args.require_validation_layer,
+                args.min_raw_abs_packets,
+                args.min_raw_rel_packets,
+                args.require_raw_device_handles,
+                args.min_max_look_delta_rad,
+                args.max_max_look_delta_rad,
             )
         )
     if args.check_failure_log:

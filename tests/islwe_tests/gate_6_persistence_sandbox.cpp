@@ -960,6 +960,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK_MSG(r_look.find("\"ok\":true") != std::string::npos && std::fabs(qa_yaw - 0.785f) < 0.01f &&
                               std::fabs(qa_pitch - 0.100f) < 0.01f,
                           "3.T: QA look must update real yaw/pitch/look vector");
+                CHECK_MSG(r_look.find("\"pitch_mrad\":100") != std::string::npos &&
+                              r_look.find("\"frame\":") != std::string::npos &&
+                              r_look.find("\"mouse_captured\":") != std::string::npos,
+                          "3.T: QA look reply must expose pitch_mrad, frame, and mouse_captured");
 
                 const std::string r_crouch = roundtrip("{\"op\":\"stance\",\"mode\":\"crouch\"}\n");
                 CHECK_MSG(r_crouch.find("\"stance\":\"crouch\"") != std::string::npos && qa_stance_ov && qa_crouch &&

@@ -3,6 +3,7 @@
 #include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #ifdef _WIN32
@@ -355,7 +356,10 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["lx_mm"] = static_cast<std::int64_t>(*ctx.lx * 1000.0f);
     rep["ly_mm"] = static_cast<std::int64_t>(*ctx.ly * 1000.0f);
     rep["lz_mm"] = static_cast<std::int64_t>(*ctx.lz * 1000.0f);
-    rep["yaw_mrad"] = static_cast<std::int64_t>(*ctx.yaw * 1000.0f);
+    rep["yaw_mrad"] = static_cast<std::int64_t>(std::llround(static_cast<double>(*ctx.yaw) * 1000.0));
+    rep["pitch_mrad"] = static_cast<std::int64_t>(std::llround(static_cast<double>(*ctx.pitch) * 1000.0));
+    rep["frame"] = static_cast<std::int64_t>(ctx.frame_num);
+    rep["mouse_captured"] = ctx.mouse_captured;
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
     rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");

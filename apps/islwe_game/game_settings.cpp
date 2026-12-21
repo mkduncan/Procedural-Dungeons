@@ -203,9 +203,27 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("flicker_cap_u16"); it != obj.end() && it->second.is_int()) {
         out.flicker_cap_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 0, 5243));
     }
+    std::int64_t schema_version = 1;
+    if (auto it = obj.find("schema_version"); it != obj.end() && it->second.is_int()) {
+        schema_version = it->second.as_int();
+    }
     if (auto it = obj.find("bindings"); it != obj.end() && it->second.is_object()) {
         if (auto br = config::parse_input_bindings_json(it->second.to_canonical_json())) {
             out.bindings = *br;
+            // Schema v1 saved mouse_sensitivity_q8 against the old 0.0032 rad/count base;
+            // migrate customized values by x1.6 (8/5 rounded) while untouched defaults (256)
+            // adopt the new 0.0020 rad/count default.
+            if (schema_version < 2) {
+                const auto& bobj = it->second.as_object();
+                if (auto sit = bobj.find("mouse_sensitivity_q8"); sit != bobj.end() && sit->second.is_int()) {
+                    if (out.bindings.mouse_sensitivity_q8 != 256u) {
+                        const std::int64_t scaled =
+                            (static_cast<std::int64_t>(out.bindings.mouse_sensitivity_q8) * 8LL + 2LL) / 5LL;
+                        out.bindings.mouse_sensitivity_q8 =
+                            static_cast<std::uint16_t>(std::clamp<std::int64_t>(scaled, 32LL, 1024LL));
+                    }
+                }
+            }
         }
     }
     return true;
@@ -217,7 +235,7 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
         std::filesystem::create_directories(parent, ec);
     }
     JsonValue j = JsonValue::object();
-    j["schema_version"] = 1;
+    j["schema_version"] = 2;
     j["master_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.master_vol * 100.0f));
     j["music_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.music_vol * 100.0f));
     j["ambience_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.ambience_vol * 100.0f));
@@ -402,8 +420,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(8, "Mouse Sensitivity", vbuf, act, d);
         if (act || d != 0) {
             int q = static_cast<int>(settings.bindings.mouse_sensitivity_q8) + ((d < 0) ? -32 : 32);
-            if (q > 512) q = 128;
-            if (q < 128) q = 512;
+            if (q > 1024) q = 128;
+            if (q < 128) q = 1024;
             settings.bindings.mouse_sensitivity_q8 = static_cast<std::uint16_t>(q);
             menu.bindings_dirty = true;
         }

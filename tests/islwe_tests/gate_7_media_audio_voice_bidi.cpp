@@ -28,7 +28,9 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -1758,6 +1760,38 @@ void gate_7_media_audio_klatt_bidi() {
             dec.reset();
             dec.feed_raw_mouse(2u, kAbs, 50000, 50000, 1920, 1080, 3840, 1080, mi);
             CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+
+            // 100 ms lift-and-retouch gap re-seed & RawMouseTelemetry accounting (incl. handle 0 from SendInput).
+            dec.reset_all();
+            CHECK(dec.telemetry.abs_packets == 0u && dec.telemetry.rel_packets == 0u &&
+                  dec.telemetry.device_handle_count == 0u && dec.telemetry.format_device_handles() == "none");
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            // t = 1,000,000 us: seed at (32768, 32768)
+            dec.feed_raw_mouse(0u, kAbs, 32768, 32768, 1920, 1080, 3840, 1080, mi, 1'000'000u);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+            // t = 1,050,000 us (50 ms < 100 ms): emits normal delta
+            dec.feed_raw_mouse(0u, kAbs, 33450, 31500, 1920, 1080, 3840, 1080, mi, 1'050'000u);
+            CHECK(mi.raw_mouse_dx > 18.0f && mi.raw_mouse_dx < 22.0f && mi.raw_mouse_dy < -18.0f &&
+                  mi.raw_mouse_dy > -23.0f);
+            // t = 1,120,000 us: button-only (0, 0) packet emits zero delta AND must NOT mask the idle gap
+            mi.raw_mouse_dx = mi.raw_mouse_dy = 0.0f;
+            dec.feed_raw_mouse(0u, kAbs, 0, 0, 1920, 1080, 3840, 1080, mi, 1'120'000u);
+            CHECK(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f);
+            // t = 1,200,000 us (150 ms since last motion packet at 1,050,000 us >= 100 ms): 1,000 px jump re-seeds
+            dec.feed_raw_mouse(0u, kAbs, 65535, 31500, 1920, 1080, 3840, 1080, mi, 1'200'000u);
+            CHECK_MSG(mi.raw_mouse_dx == 0.0f && mi.raw_mouse_dy == 0.0f,
+                      "1,000 px absolute jump after >= 100 ms idle gap must re-seed with zero delta");
+            // t = 1,220,000 us (20 ms < 100 ms after re-seed): small move emits normal delta from new baseline
+            dec.feed_raw_mouse(0u, kAbs, 64853, 31500, 1920, 1080, 3840, 1080, mi, 1'220'000u);
+            CHECK(mi.raw_mouse_dx < -18.0f && mi.raw_mouse_dx > -22.0f && mi.raw_mouse_dy == 0.0f);
+            // Telemetry survives reset() and tracks handle 0x0; reset_all() clears it.
+            dec.feed_raw_mouse(0u, 0u, 5, -3, 1920, 1080, 3840, 1080, mi, 1'230'000u);
+            dec.reset();
+            CHECK(dec.telemetry.abs_packets == 5u && dec.telemetry.rel_packets == 1u &&
+                  dec.telemetry.device_handle_count == 1u && dec.telemetry.format_device_handles() == "0x0");
+            dec.reset_all();
+            CHECK(dec.telemetry.abs_packets == 0u && dec.telemetry.rel_packets == 0u &&
+                  dec.telemetry.device_handle_count == 0u);
         }
 
         // Cross-platform key-table normalization: '[' / ']' -> 0xDB / 0xDD, Win32 VK_LWIN/RWIN/APPS rejected (AP7-B10)
@@ -1989,6 +2023,57 @@ void gate_7_media_audio_klatt_bidi() {
                       rs_u.presentation.locale == "ar");
                 const auto gmap = game::make_gamepad_button_map(loaded.bindings);
                 CHECK(gmap.south_vk == 'K');
+
+                // Schema v1 -> v2 mouse_sensitivity_q8 migration (x1.6 for custom values, untouched default stays 256).
+                auto write_raw = [&](const std::string& json_txt) {
+                    std::ofstream ofs(s_path, std::ios::binary | std::ios::trunc);
+                    ofs.write(json_txt.data(), static_cast<std::streamsize>(json_txt.size()));
+                };
+                {
+                    write_raw(R"({"schema_version":1,"bindings":{"mouse_sensitivity_q8":320}})");
+                    game::UserSettings mig{};
+                    CHECK(game::load_user_settings(s_path, mig));
+                    CHECK_MSG(mig.bindings.mouse_sensitivity_q8 == 512u,
+                              "schema_version 1 custom sens 320 must migrate to 512 (x1.6)");
+                }
+                {
+                    write_raw(R"({"schema_version":1,"bindings":{"mouse_sensitivity_q8":128}})");
+                    game::UserSettings mig{};
+                    CHECK(game::load_user_settings(s_path, mig));
+                    CHECK(mig.bindings.mouse_sensitivity_q8 == 205u);
+                }
+                {
+                    write_raw(R"({"schema_version":1,"bindings":{"mouse_sensitivity_q8":512}})");
+                    game::UserSettings mig{};
+                    CHECK(game::load_user_settings(s_path, mig));
+                    CHECK(mig.bindings.mouse_sensitivity_q8 == 819u);
+                }
+                {
+                    write_raw(R"({"schema_version":1,"bindings":{"mouse_sensitivity_q8":256}})");
+                    game::UserSettings mig{};
+                    CHECK(game::load_user_settings(s_path, mig));
+                    CHECK_MSG(mig.bindings.mouse_sensitivity_q8 == 256u,
+                              "schema_version 1 untouched default 256 must adopt new default 256");
+                }
+                {
+                    write_raw(R"({"schema_version":1,"bindings":{"key_forward":"W"}})");
+                    game::UserSettings mig{};
+                    CHECK(game::load_user_settings(s_path, mig));
+                    CHECK(mig.bindings.mouse_sensitivity_q8 == 256u);
+                }
+                {
+                    game::UserSettings v2{};
+                    v2.bindings.mouse_sensitivity_q8 = 320u;
+                    CHECK(game::save_user_settings(s_path, v2));
+                    std::ifstream ifs(s_path, std::ios::binary);
+                    const std::string saved_txt((std::istreambuf_iterator<char>(ifs)),
+                                                std::istreambuf_iterator<char>());
+                    CHECK(saved_txt.find("\"schema_version\":2") != std::string::npos);
+                    game::UserSettings v2_reloaded{};
+                    CHECK(game::load_user_settings(s_path, v2_reloaded));
+                    CHECK_MSG(v2_reloaded.bindings.mouse_sensitivity_q8 == 320u,
+                              "schema_version 2 sensitivity must NOT be double-migrated");
+                }
                 std::filesystem::remove(s_path, sec);
             }
 #endif

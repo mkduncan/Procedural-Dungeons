@@ -318,7 +318,27 @@ try {
             "--expect-error-phase", "vulkan_instance"
         )
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, and forced Vulkan failure smoke tests."
+        # (d) Packaged Win32 SendInput camera look & 100 ms gap re-seed verification
+        Write-Host "--- (d) Packaged SendInput camera verification ---"
+        $sendInputLog = Join-Path $LogsDir "sendinput_startup.log"
+        $py = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
+        if (-not $py) { throw "Python interpreter not found on PATH" }
+        $sendInputScript = Join-Path $RepoRoot "scripts\verify_win32_sendinput_camera.py"
+        & $py.Source $sendInputScript --self-test
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_win32_sendinput_camera.py --self-test failed with exit code $LASTEXITCODE"
+        }
+        & $py.Source $sendInputScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --startup-log $sendInputLog `
+            --out-dir $LogsDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_win32_sendinput_camera.py failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, and SendInput camera smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

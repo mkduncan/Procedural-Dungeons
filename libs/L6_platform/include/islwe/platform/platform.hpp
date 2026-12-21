@@ -74,23 +74,40 @@ void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_tr
                                  std::int16_t thumb_lx, std::int16_t thumb_ly, std::int16_t thumb_rx,
                                  std::int16_t thumb_ry, const GamepadButtonMap& map, InputState& input) noexcept;
 
+// Telemetry for raw pointer/mouse input packets recorded across a Platform lifetime (§15.6).
+struct RawMouseTelemetry {
+    static constexpr std::size_t kMaxTrackedDevices = 16u;
+    std::uint64_t abs_packets{0};
+    std::uint64_t rel_packets{0};
+    std::array<std::uintptr_t, kMaxTrackedDevices> device_handles{};
+    std::uint32_t device_handle_count{0};
+
+    void record_device(std::uintptr_t handle) noexcept;
+    [[nodiscard]] std::string format_device_handles() const;
+};
+
 // Portable Win32 WM_INPUT (RIM_TYPEMOUSE) decoder handling both relative counts and MOUSE_MOVE_ABSOLUTE
 // packets from Precision Touchpads / digitizers / remote pointers (§15.6).
 struct Win32RawMouseDecoder {
     static constexpr std::uint16_t kFlagMoveAbsolute = 0x0001u;      // MOUSE_MOVE_ABSOLUTE
     static constexpr std::uint16_t kFlagVirtualDesktop = 0x0002u;    // MOUSE_VIRTUAL_DESKTOP
     static constexpr std::uint16_t kFlagAttributesChanged = 0x0004u; // MOUSE_ATTRIBUTES_CHANGED
+    static constexpr std::uint64_t kGapReseedUs = 100'000u;          // 100 ms lift-and-retouch re-seed gap
 
     bool has_last_abs{false};
+    bool has_last_abs_time{false};
     bool last_abs_virtual_desktop{false};
     std::uintptr_t last_abs_device{0};
     float last_abs_x{0.0f};
     float last_abs_y{0.0f};
+    std::uint64_t last_abs_time_us{0};
+    RawMouseTelemetry telemetry{};
 
     void reset() noexcept;
+    void reset_all() noexcept;
     void feed_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x, std::int32_t last_y,
                         std::int32_t primary_w, std::int32_t primary_h, std::int32_t virtual_w, std::int32_t virtual_h,
-                        InputState& out) noexcept;
+                        InputState& out, std::uint64_t now_us = 0u) noexcept;
 };
 
 enum class WindowBackend : std::uint8_t {
@@ -223,10 +240,15 @@ public:
     [[nodiscard]] NativeWindowHandle native_handle() const noexcept { return handle_; }
     [[nodiscard]] const InputState& input() const noexcept { return input_; }
     [[nodiscard]] InputState& mutable_input() noexcept { return input_; }
+    [[nodiscard]] const RawMouseTelemetry& raw_mouse_telemetry() const noexcept { return win32_raw_mouse_.telemetry; }
+    void record_linux_rel_mouse_packet(std::uintptr_t device_id = 1u) noexcept;
     void feed_win32_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
                               std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
-                              std::int32_t virtual_w, std::int32_t virtual_h) noexcept;
+                              std::int32_t virtual_w, std::int32_t virtual_h, std::uint64_t now_us = 0u) noexcept;
     void reset_win32_raw_mouse() noexcept;
+#ifdef _WIN32
+    [[nodiscard]] std::uint64_t unwrap_win32_msg_time_us(std::uint32_t msg_ms) noexcept;
+#endif
 
     // Monotonic high-resolution timestamp in microseconds
     [[nodiscard]] static std::uint64_t monotonic_time_us() noexcept;
@@ -270,6 +292,9 @@ private:
     std::int32_t windowed_w_{1440};
     std::int32_t windowed_h_{900};
     std::uint32_t windowed_style_{0};
+    bool has_last_win32_msg_time_{false};
+    std::uint32_t last_win32_msg_time_ms_{0};
+    std::uint64_t unwrapped_win32_msg_time_us_{0};
 #else
     void* linux_state_{nullptr};
 #endif

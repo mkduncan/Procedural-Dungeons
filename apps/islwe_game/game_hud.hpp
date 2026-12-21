@@ -62,6 +62,7 @@ struct PlayState {
     float piezo_flash{0.0f};
     std::uint32_t nhpp_rng{0x9E3779B9u};
     std::uint64_t frame_num{0};
+    float max_look_delta_rad{0.0f};
 
     float next_nhpp_u01() noexcept {
         nhpp_rng ^= nhpp_rng << 13;
