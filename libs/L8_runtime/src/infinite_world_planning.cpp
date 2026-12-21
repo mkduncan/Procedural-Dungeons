@@ -591,11 +591,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                                                                          const AabbMm* speleo_domain_mm) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
-    std::shared_ptr<const ChunkPlan> base_plan;
+    std::shared_ptr<ChunkPlan> upgraded;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto it = plans_.find(key); it != plans_.end()) {
-            plan_access_seqs_[key] = ++plan_access_seq_;
+            it->second->last_used_frame = cur_frame;
+            it->second->last_access_seq = ++plan_access_seq_;
             const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                              std::llabs(key.z - origin_chunk_.z)});
             if (!spawned_entity_chunks_.count(key) &&
@@ -605,12 +606,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             if (it->second->speleothems_ready || !speleo_domain_intersects(*it->second, speleo_domain_mm)) {
                 return it->second;
             }
-            // Published ChunkPlans are immutable; copy and upgrade outside cache_mtx_.
-            base_plan = it->second;
+            // Copy under cache_mtx_ so we never race with concurrent last_used_frame/last_access_seq writes.
+            upgraded = std::make_shared<ChunkPlan>(*it->second);
         }
     }
-    if (base_plan) {
-        auto upgraded = std::make_shared<ChunkPlan>(*base_plan);
+    if (upgraded) {
         populate_plan_speleothems(*upgraded);
         std::shared_ptr<ChunkPlan> prev_plan;
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -621,7 +621,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         if (slot && slot->speleothems_ready) {
             return slot;
         }
-        plan_access_seqs_[key] = ++plan_access_seq_;
+        upgraded->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
+        upgraded->last_access_seq = ++plan_access_seq_;
         prev_plan = std::move(slot);
         slot = upgraded;
         return upgraded;
@@ -2152,7 +2153,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         std::lock_guard<std::mutex> lk(cache_mtx_);
         plan->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
         plan->last_access_seq = ++plan_access_seq_;
-        plan_access_seqs_[key] = plan->last_access_seq;
         auto& slot = plans_[key];
         if (slot && slot->speleothems_ready && !plan->speleothems_ready) {
             return slot;
@@ -2994,11 +2994,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
                     vol_to_clone = sit->second;
-                }
-            }
-            if (!vol_to_clone) {
-                std::lock_guard<std::mutex> lk(cert_mtx_);
-                if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
+                } else if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
                     vol_to_clone = cit->second;
                 }
             }
@@ -3007,7 +3003,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             }
         } else if (w.V.chunks.find(c) == w.V.chunks.end()) {
             {
-                std::lock_guard<std::mutex> lk(cert_mtx_);
+                std::lock_guard<std::mutex> lk(cache_mtx_);
                 if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
                     vol_to_clone = cit->second;
                 }
