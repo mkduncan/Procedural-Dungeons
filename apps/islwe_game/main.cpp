@@ -1773,6 +1773,15 @@ int run_play(const tools::CliArgs& args) {
         }
     }
 
+    std::string preferred_gpu;
+    if (args.has("gpu")) {
+        preferred_gpu = args.get("gpu", "");
+        if (preferred_gpu.empty() || preferred_gpu == "true") {
+            startup_log.finalize(2, 0u, "invalid --gpu argument");
+            return game::emit_game_cli_error("--gpu requires a device index or name");
+        }
+    }
+
     // Open the native OS window and initialize Vulkan FIRST so users see a live loading screen immediately
     // (< 0.5 s) instead of waiting > 2 s with no window during world genesis and audio synthesis.
     platform::Platform plat;
@@ -1809,6 +1818,7 @@ int run_play(const tools::CliArgs& args) {
     ropts.vsync = st.user_settings.vsync;
     ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
     ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;
+    ropts.preferred_gpu = preferred_gpu;
     ropts.window = plat.native_handle();
     ropts.on_startup_phase = StartupLogger::vulkan_phase_cb;
     ropts.on_startup_phase_user = &startup_log;
@@ -2509,7 +2519,7 @@ int main(int argc, char** argv) {
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
                 << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
                 << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
-                << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
+                << "                  [--width <u32> --height <u32>] [--capture-time <sec>] [--gpu <index|name>]\n"
                 << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
                 << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
                 << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "

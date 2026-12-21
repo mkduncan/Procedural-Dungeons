@@ -63,31 +63,16 @@ struct RendererInitOptions {
     bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)
     std::uint32_t shadow_cubemap_size{512};
     std::uint16_t render_scale_q8{256u};
+    std::string preferred_gpu;
     platform::NativeWindowHandle window{};
     void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
     void* on_startup_phase_user{nullptr};
 };
 
-enum class VulkanDeviceType : std::uint8_t {
-    Other = 0,
-    IntegratedGpu = 1,
-    DiscreteGpu = 2,
-    VirtualGpu = 3,
-    Cpu = 4,
-};
-
-enum class VulkanInitFailureKind : std::uint8_t {
-    None = 0,
-    NoVulkanDriver = 1,
-    VulkanVersionTooOld = 2,
-    NoSuitableDevice = 3,
-    Other = 4,
-};
-
-[[nodiscard]] const char* vulkan_device_type_name(VulkanDeviceType type) noexcept;
-
 struct RendererTelemetry {
     std::string gpu_name;
+    std::uint32_t gpu_index{0};
+    std::string gpu_selection_reason;
     std::string driver_name;
     std::string driver_info;
     std::uint32_t driver_version{0};
