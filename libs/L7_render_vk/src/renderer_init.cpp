@@ -1364,9 +1364,9 @@ Status VulkanRenderer::set_render_scale(std::uint16_t render_scale_q8) {
     }
     s.wait_render_fence_if_in_flight();
     vkDeviceWaitIdle(s.device);
-    s.opts.render_scale_q8 = clamped;
-    if (!s.rebuild_scene_and_hud_targets()) {
-        return Status{StatusCode::BackendFailure, "failed to rebuild scene/hud targets for render scale"};
+    if (!s.rebuild_scene_and_hud_targets(clamped)) {
+        return Status{StatusCode::BackendFailure,
+                      "failed to rebuild scene/hud targets for render scale; previous targets retained"};
     }
     return kStatusOk;
 }
