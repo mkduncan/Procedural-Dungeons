@@ -585,6 +585,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
 
         s.target_supports_transfer_src = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u);
+        s.target_supports_transfer_dst = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0u);
         s.telem.target_supports_transfer_src = s.target_supports_transfer_src;
         const VkPresentModeKHR pm = pick_present_mode(opts.vsync);
         s.telem.vsync_active = (pm == VK_PRESENT_MODE_FIFO_KHR);
@@ -599,6 +600,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         sw.imageUsage =
             static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
             (s.target_supports_transfer_src ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                                            : VkImageUsageFlags{0}) |
+            (s.target_supports_transfer_dst ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
@@ -635,11 +638,23 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
         s.telem.swapchain_image_count = actual_n;
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
+        VkFormatProperties color_fp{};
+        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.color_format, &color_fp);
+        s.color_supports_blit =
+            (color_fp.optimalTilingFeatures & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) ==
+            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+        s.color_supports_linear_blit =
+            (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
+        const ScaledExtent2D init_sc =
+            (s.target_supports_transfer_dst && s.color_supports_blit)
+                ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
+                : ScaledExtent2D{s.extent.width, s.extent.height};
         {
-            char sw_buf[192];
-            std::snprintf(sw_buf, sizeof(sw_buf), "mode=swapchain width=%u height=%u images=%u srgb=%d vsync=%d",
-                          s.extent.width, s.extent.height, actual_n, s.telem.is_srgb ? 1 : 0,
-                          s.telem.vsync_active ? 1 : 0);
+            char sw_buf[224];
+            std::snprintf(sw_buf, sizeof(sw_buf),
+                          "mode=swapchain width=%u height=%u scene_width=%u scene_height=%u images=%u srgb=%d vsync=%d",
+                          s.extent.width, s.extent.height, init_sc.width, init_sc.height, actual_n,
+                          s.telem.is_srgb ? 1 : 0, s.telem.vsync_active ? 1 : 0);
             emit_phase("swapchain", true, sw_buf);
         }
     } else {
@@ -650,32 +665,39 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
         s.telem.is_srgb = !opts.offscreen_non_srgb;
         s.target_supports_transfer_src = true;
+        s.target_supports_transfer_dst = true;
         s.telem.target_supports_transfer_src = true;
         s.telem.vsync_active = false;
         s.swapchain_est_bytes = 0u;
         if (!s.create_image_2d(s.extent.width, s.extent.height, s.color_format,
-                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                VK_IMAGE_ASPECT_COLOR_BIT, s.offscreen_color)) {
             return fail(StatusCode::BackendFailure, "offscreen color target failed", "swapchain");
         }
         s.target_images = {s.offscreen_color.image};
         s.target_views = {s.offscreen_color.view};
         s.telem.swapchain_image_count = 1u;
+        VkFormatProperties color_fp{};
+        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.color_format, &color_fp);
+        s.color_supports_blit =
+            (color_fp.optimalTilingFeatures & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) ==
+            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+        s.color_supports_linear_blit =
+            (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
+        const ScaledExtent2D init_sc =
+            s.color_supports_blit ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
+                                  : ScaledExtent2D{s.extent.width, s.extent.height};
         {
-            char sw_buf[192];
-            std::snprintf(sw_buf, sizeof(sw_buf), "mode=offscreen width=%u height=%u images=1 srgb=%d vsync=0",
-                          s.extent.width, s.extent.height, s.telem.is_srgb ? 1 : 0);
+            char sw_buf[224];
+            std::snprintf(sw_buf, sizeof(sw_buf),
+                          "mode=offscreen width=%u height=%u scene_width=%u scene_height=%u images=1 srgb=%d vsync=0",
+                          s.extent.width, s.extent.height, init_sc.width, init_sc.height, s.telem.is_srgb ? 1 : 0);
             emit_phase("swapchain", true, sw_buf);
         }
     }
 
-    // Main depth buffer (§14.1: D32_SFLOAT preferred, validated against physical device features)
-    if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                           VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
-        return fail(StatusCode::BackendFailure, "main depth buffer failed");
-    }
-
-    // Legacy Shadow & Main Render Passes (skipped completely when Vulkan 1.3 Dynamic Rendering is active)
+    // Legacy Shadow, Main & HUD Render Passes (skipped completely when Vulkan 1.3 Dynamic Rendering is active)
     if (!s.use_vk13_dynamic) {
         VkAttachmentDescription att{};
         att.format = s.shadow_format;
@@ -716,7 +738,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         atts[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         atts[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         atts[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        atts[0].finalLayout = opts.offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        atts[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
         atts[1].format = s.depth_format;
         atts[1].samples = VK_SAMPLE_COUNT_1_BIT;
@@ -749,11 +771,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         main_deps[1].srcSubpass = 0u;
         main_deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
         main_deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        main_deps[1].dstStageMask =
-            opts.offscreen ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        main_deps[1].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
         main_deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         main_deps[1].dstAccessMask =
-            opts.offscreen ? static_cast<VkAccessFlags>(VK_ACCESS_TRANSFER_READ_BIT) : VkAccessFlags{0u};
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
 
         auto mrpi = vk_init<VkRenderPassCreateInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO);
         mrpi.attachmentCount = 2u;
@@ -766,20 +787,49 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "main render pass failed");
         }
 
-        s.main_framebuffers.resize(s.target_views.size(), VK_NULL_HANDLE);
-        for (std::size_t i = 0; i < s.target_views.size(); ++i) {
-            VkImageView views[2] = {s.target_views[i], s.main_depth.view};
-            auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
-            fbi.renderPass = s.main_render_pass;
-            fbi.attachmentCount = 2u;
-            fbi.pAttachments = views;
-            fbi.width = s.extent.width;
-            fbi.height = s.extent.height;
-            fbi.layers = 1u;
-            if (vkCreateFramebuffer(s.device, &fbi, nullptr, &s.main_framebuffers[i]) != VK_SUCCESS) {
-                return fail(StatusCode::BackendFailure, "main framebuffer creation failed");
-            }
+        VkAttachmentDescription hud_att{};
+        hud_att.format = s.color_format;
+        hud_att.samples = VK_SAMPLE_COUNT_1_BIT;
+        hud_att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        hud_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        hud_att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        hud_att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        hud_att.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        hud_att.finalLayout = opts.offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        VkAttachmentReference hud_cref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription hud_sub{};
+        hud_sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        hud_sub.colorAttachmentCount = 1u;
+        hud_sub.pColorAttachments = &hud_cref;
+        VkSubpassDependency hud_deps[2]{};
+        hud_deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        hud_deps[0].dstSubpass = 0u;
+        hud_deps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        hud_deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        hud_deps[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        hud_deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        hud_deps[1].srcSubpass = 0u;
+        hud_deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        hud_deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        hud_deps[1].dstStageMask =
+            opts.offscreen ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        hud_deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        hud_deps[1].dstAccessMask =
+            opts.offscreen ? static_cast<VkAccessFlags>(VK_ACCESS_TRANSFER_READ_BIT) : VkAccessFlags{0u};
+        auto hrpi = vk_init<VkRenderPassCreateInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO);
+        hrpi.attachmentCount = 1u;
+        hrpi.pAttachments = &hud_att;
+        hrpi.subpassCount = 1u;
+        hrpi.pSubpasses = &hud_sub;
+        hrpi.dependencyCount = 2u;
+        hrpi.pDependencies = hud_deps;
+        if (vkCreateRenderPass(s.device, &hrpi, nullptr, &s.hud_render_pass) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "hud render pass failed");
         }
+    }
+
+    if (!s.rebuild_scene_and_hud_targets()) {
+        return fail(StatusCode::BackendFailure, "scene/hud render target creation failed");
     }
 
     // 6-Face Omnidirectional Lantern Depth Cubemap (cleared to 1.0f & transitioned to SHADER_READ_ONLY_OPTIMAL)
@@ -1189,8 +1239,13 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         cb.attachmentCount = 1u;
         cb.pAttachments = &cba;
 
+        auto hud_dyn_info = vk_init<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+        hud_dyn_info.colorAttachmentCount = 1u;
+        hud_dyn_info.pColorAttachmentFormats = &s.color_format;
+        hud_dyn_info.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+
         auto pci = vk_init<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
-        if (s.use_vk13_dynamic) pci.pNext = &main_dyn_info;
+        if (s.use_vk13_dynamic) pci.pNext = &hud_dyn_info;
         pci.stageCount = 2u;
         pci.pStages = stg;
         pci.pVertexInputState = &vi;
@@ -1202,7 +1257,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         pci.pColorBlendState = &cb;
         pci.pDynamicState = &dyn_ci;
         pci.layout = s.hud_pipe_layout;
-        pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.main_render_pass;
+        pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.hud_render_pass;
         const VkResult hr = vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &pci, nullptr, &s.hud_pipeline);
         vkDestroyShaderModule(s.device, hv, nullptr);
         vkDestroyShaderModule(s.device, hf, nullptr);
@@ -1233,7 +1288,7 @@ void VulkanRenderer::shutdown() {
         s.destroy_image(s.albedo_ao_tex);
         s.destroy_image(s.normal_rm_tex);
         s.destroy_image(s.glyph_atlas_tex);
-        s.destroy_image(s.main_depth);
+        s.destroy_scene_and_hud_targets();
 
         if (s.hud_pipeline) vkDestroyPipeline(s.device, s.hud_pipeline, nullptr);
         if (s.hud_pipe_layout) vkDestroyPipelineLayout(s.device, s.hud_pipe_layout, nullptr);
@@ -1252,8 +1307,6 @@ void VulkanRenderer::shutdown() {
         s.destroy_shadow_cubemap_resources();
         if (s.shadow_render_pass) vkDestroyRenderPass(s.device, s.shadow_render_pass, nullptr);
 
-        for (auto fb : s.main_framebuffers)
-            if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
         if (s.opts.offscreen) {
             s.destroy_image(s.offscreen_color);
         } else {
@@ -1261,6 +1314,7 @@ void VulkanRenderer::shutdown() {
                 if (v) vkDestroyImageView(s.device, v, nullptr);
             if (s.swapchain) vkDestroySwapchainKHR(s.device, s.swapchain, nullptr);
         }
+        if (s.hud_render_pass) vkDestroyRenderPass(s.device, s.hud_render_pass, nullptr);
         if (s.main_render_pass) vkDestroyRenderPass(s.device, s.main_render_pass, nullptr);
         if (s.ts_query_pool) vkDestroyQueryPool(s.device, s.ts_query_pool, nullptr);
         if (s.render_fence) vkDestroyFence(s.device, s.render_fence, nullptr);
@@ -1297,6 +1351,23 @@ Status VulkanRenderer::reconfigure_shadow_cubemap(std::uint32_t shadow_cubemap_s
     }
     s.opts.shadow_cubemap_size = shadow_cubemap_size;
     s.update_main_descriptors();
+    return kStatusOk;
+}
+
+Status VulkanRenderer::set_render_scale(std::uint16_t render_scale_q8) {
+    if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
+    auto& s = *impl_;
+    const std::uint16_t clamped = static_cast<std::uint16_t>(std::clamp<std::uint32_t>(render_scale_q8, 128u, 256u));
+    if (clamped == s.telem.render_scale_q8) {
+        s.opts.render_scale_q8 = clamped;
+        return kStatusOk;
+    }
+    s.wait_render_fence_if_in_flight();
+    vkDeviceWaitIdle(s.device);
+    s.opts.render_scale_q8 = clamped;
+    if (!s.rebuild_scene_and_hud_targets()) {
+        return Status{StatusCode::BackendFailure, "failed to rebuild scene/hud targets for render scale"};
+    }
     return kStatusOk;
 }
 
@@ -1407,21 +1478,20 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     }
 
     vkDeviceWaitIdle(s.device);
-    for (auto fb : s.main_framebuffers)
-        if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
-    s.main_framebuffers.clear();
-    s.destroy_image(s.main_depth);
+    s.destroy_scene_and_hud_targets();
 
     if (s.opts.offscreen) {
         s.extent = {w, h};
         if (!s.create_image_2d(s.extent.width, s.extent.height, s.color_format,
-                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                VK_IMAGE_ASPECT_COLOR_BIT, s.offscreen_color)) {
             return Status{StatusCode::BackendFailure, "offscreen resize color target failed"};
         }
         s.target_images = {s.offscreen_color.image};
         s.target_views = {s.offscreen_color.view};
         s.target_supports_transfer_src = true;
+        s.target_supports_transfer_dst = true;
         s.telem.target_supports_transfer_src = true;
         s.swapchain_est_bytes = 0u;
     } else {
@@ -1492,6 +1562,7 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         }
         s.telem.vsync_active = (pm == VK_PRESENT_MODE_FIFO_KHR);
         s.target_supports_transfer_src = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u);
+        s.target_supports_transfer_dst = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0u);
         s.telem.target_supports_transfer_src = s.target_supports_transfer_src;
 
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
@@ -1504,6 +1575,8 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         sw.imageUsage =
             static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
             (s.target_supports_transfer_src ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                                            : VkImageUsageFlags{0}) |
+            (s.target_supports_transfer_dst ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
@@ -1551,30 +1624,19 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
     }
 
-    if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                           VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
-        return Status{StatusCode::BackendFailure, "resize depth buffer failed"};
+    {
+        VkFormatProperties color_fp{};
+        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.color_format, &color_fp);
+        s.color_supports_blit =
+            (color_fp.optimalTilingFeatures & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) ==
+            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+        s.color_supports_linear_blit =
+            (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
+    }
+    if (!s.rebuild_scene_and_hud_targets()) {
+        return Status{StatusCode::BackendFailure, "resize scene/hud targets failed"};
     }
 
-    if (!s.use_vk13_dynamic && s.main_render_pass) {
-        s.main_framebuffers.resize(s.target_views.size(), VK_NULL_HANDLE);
-        for (std::size_t i = 0; i < s.target_views.size(); ++i) {
-            VkImageView views[2] = {s.target_views[i], s.main_depth.view};
-            auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
-            fbi.renderPass = s.main_render_pass;
-            fbi.attachmentCount = 2u;
-            fbi.pAttachments = views;
-            fbi.width = s.extent.width;
-            fbi.height = s.extent.height;
-            fbi.layers = 1u;
-            if (vkCreateFramebuffer(s.device, &fbi, nullptr, &s.main_framebuffers[i]) != VK_SUCCESS) {
-                return Status{StatusCode::BackendFailure, "resize framebuffer failed"};
-            }
-        }
-    }
-
-    s.telem.width = s.extent.width;
-    s.telem.height = s.extent.height;
     s.last_image_index = 0;
     s.sync_vram_telemetry();
     return kStatusOk;

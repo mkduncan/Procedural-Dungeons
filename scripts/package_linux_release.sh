@@ -211,6 +211,8 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         --check-bmp "$SHOT_BMP" \
         --expect-backend xcb \
         --expect-tier low \
+        --expect-scene-width 968 \
+        --expect-scene-height 605 \
         --expect-exit-code 0 \
         --exact-frames 4
 

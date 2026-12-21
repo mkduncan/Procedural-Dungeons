@@ -153,13 +153,21 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         if (ts[3] >= ts[0]) s.telem.last_gpu_frame_us = static_cast<double>(ts[3] - ts[0]) * scale_us;
     };
 
-    s.wait_render_fence_if_in_flight();
-    if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
-        std::uint64_t ts[4]{0, 0, 0, 0};
-        if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            apply_timestamps(ts);
+    std::uint64_t wait_display_us = 0u;
+    std::uint64_t record_us = 0u;
+    std::uint64_t submit_us = 0u;
+    {
+        const std::uint64_t wt0 = platform::Platform::monotonic_time_us();
+        s.wait_render_fence_if_in_flight();
+        if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
+            std::uint64_t ts[4]{0, 0, 0, 0};
+            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
+                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                apply_timestamps(ts);
+            }
         }
+        const std::uint64_t wt1 = platform::Platform::monotonic_time_us();
+        wait_display_us += (wt1 >= wt0) ? (wt1 - wt0) : 0u;
     }
 
     // Prepare optional in-frame screenshot staging buffer BEFORE vkAcquireNextImageKHR so any validation or
@@ -195,6 +203,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
     std::uint32_t img_idx = 0;
     if (!s.opts.offscreen) {
+        const std::uint64_t acq_t0 = platform::Platform::monotonic_time_us();
         VkResult ar = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.sem_avail, VK_NULL_HANDLE, &img_idx);
         if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
             const VkExtent2D prev_ext = s.extent;
@@ -207,6 +216,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             }
             ar = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.sem_avail, VK_NULL_HANDLE, &img_idx);
         }
+        const std::uint64_t acq_t1 = platform::Platform::monotonic_time_us();
+        wait_display_us += (acq_t1 >= acq_t0) ? (acq_t1 - acq_t0) : 0u;
         if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) {
             return Status{StatusCode::BackendFailure, "vkAcquireNextImageKHR failed"};
         }
@@ -215,6 +226,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     // Do NOT reset render_fence before fallible buffer grows / command recording (D5).
     // Reset occurs immediately before vkQueueSubmit/2 once all fallible preparation succeeds.
     s.last_image_index = img_idx;
+    const std::uint64_t rec_t0 = platform::Platform::monotonic_time_us();
 
     // Upload SceneLights UBO (enforce bit0=is_srgb, bit1=shadows_on, optional bit2+bits3..9=flicker cap permille)
     const bool do_shadow_pass = frame.render_shadows && (s.shadow_size > 1u);
@@ -424,68 +436,100 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 1u);
     }
 
-    // 2. Main 3D Cook-Torrance GGX PBR + 2D HUD Pass (§14.1: cave-black linear clear {0.0015, 0.0022, 0.0045, 1.0})
-    const VkViewport main_vp{0.0f, 0.0f, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height),
-                             0.0f, 1.0f};
-    const VkRect2D main_sc{{0, 0}, s.extent};
+    // 2. Main 3D Cook-Torrance GGX PBR (scene_extent) + optional blit + full-size 2D HUD Pass (extent)
+    const bool use_scaled = (s.scene_color.image != VK_NULL_HANDLE);
+    const VkViewport scene_vp{
+        0.0f, 0.0f, static_cast<float>(s.scene_extent.width), static_cast<float>(s.scene_extent.height), 0.0f, 1.0f};
+    const VkRect2D scene_sc{{0, 0}, s.scene_extent};
+    const VkViewport hud_vp{0.0f, 0.0f, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height),
+                            0.0f, 1.0f};
+    const VkRect2D hud_sc{{0, 0}, s.extent};
+    const VkFilter blit_filter = s.color_supports_linear_blit ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
 
-    auto draw_main_and_hud = [&]() {
+    auto draw_scene = [&]() {
         const bool have_dyn = (!frame.world_indices.empty() && s.world_vbo.buffer && s.world_ibo.buffer);
-        if (have_dyn || !resolved_main_chunks.empty()) {
-            const VkDeviceSize off = 0;
-            auto emit_scene_draws = [&]() {
-                if (have_dyn) {
-                    vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
-                    vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
-                    vkCmdDrawIndexed(s.cmd_buf, static_cast<std::uint32_t>(frame.world_indices.size()), 1u, 0u, 0, 0u);
-                }
-                for (const auto& rc : resolved_main_chunks) {
-                    vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
-                    vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
-                    vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
-                }
-            };
+        if (!have_dyn && resolved_main_chunks.empty()) return;
+        const VkDeviceSize off = 0;
+        auto emit_scene_draws = [&]() {
+            if (have_dyn) {
+                vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
+                vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(s.cmd_buf, static_cast<std::uint32_t>(frame.world_indices.size()), 1u, 0u, 0, 0u);
+            }
+            for (const auto& rc : resolved_main_chunks) {
+                vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
+                vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
+            }
+        };
 
-            vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
-            vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
-            vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
+        vkCmdSetViewport(s.cmd_buf, 0, 1, &scene_vp);
+        vkCmdSetScissor(s.cmd_buf, 0, 1, &scene_sc);
+        vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
 
-            // 2a. Vertex-only Depth Pre-Pass: primes Hi-Z so occluded cavern chunks & backfaces execute zero fragment
-            // ops. Push constants after binding each pipeline so drivers (including Mesa Lavapipe) always refresh
-            // stage-specific push constant blocks when switching from a vertex-only to a vertex+fragment pipeline.
-            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.depth_prepass_pipeline);
-            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, sizeof(PushConstants), &frame.push);
-            emit_scene_draws();
+        // 2a. Vertex-only Depth Pre-Pass: primes Hi-Z so occluded cavern chunks & backfaces execute zero fragment
+        // ops. Push constants after binding each pipeline so drivers (including Mesa Lavapipe) always refresh
+        // stage-specific push constant blocks when switching from a vertex-only to a vertex+fragment pipeline.
+        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.depth_prepass_pipeline);
+        vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(PushConstants), &frame.push);
+        emit_scene_draws();
 
-            // 2b. Full Cook-Torrance GGX Shading Pass at 1.0x fragment overdraw (depthCompareOp = LESS_OR_EQUAL).
-            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
-            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0,
-                                    nullptr);
-            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, sizeof(PushConstants), &frame.push);
-            emit_scene_draws();
-        }
-        if (s.ts_query_pool) {
-            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
-        }
+        // 2b. Full Cook-Torrance GGX Shading Pass at 1.0x fragment overdraw (depthCompareOp = LESS_OR_EQUAL).
+        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
+        vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0,
+                                nullptr);
+        vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(PushConstants), &frame.push);
+        emit_scene_draws();
+    };
 
-        if (!frame.hud_vertices.empty() && s.hud_vbo.buffer) {
-            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipeline);
-            vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
-            vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
-            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipe_layout, 0, 1, &s.hud_ds, 0,
-                                    nullptr);
-            const VkDeviceSize off = 0;
-            vkCmdBindVertexBuffers(s.cmd_buf, 0, 1, &s.hud_vbo.buffer, &off);
-            vkCmdDraw(s.cmd_buf, static_cast<std::uint32_t>(frame.hud_vertices.size()), 1, 0, 0);
-        }
+    auto draw_hud = [&]() {
+        if (frame.hud_vertices.empty() || !s.hud_vbo.buffer) return;
+        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipeline);
+        vkCmdSetViewport(s.cmd_buf, 0, 1, &hud_vp);
+        vkCmdSetScissor(s.cmd_buf, 0, 1, &hud_sc);
+        vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipe_layout, 0, 1, &s.hud_ds, 0,
+                                nullptr);
+        const VkDeviceSize off = 0;
+        vkCmdBindVertexBuffers(s.cmd_buf, 0, 1u, &s.hud_vbo.buffer, &off);
+        vkCmdDraw(s.cmd_buf, static_cast<std::uint32_t>(frame.hud_vertices.size()), 1, 0, 0);
+    };
+
+    auto emit_scene_blit = [&]() {
+        s.transition_image_sync2(s.cmd_buf, s.scene_color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                 VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                 VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                 VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageBlit blt{};
+        blt.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+        blt.srcOffsets[0] = {0, 0, 0};
+        blt.srcOffsets[1] = {static_cast<std::int32_t>(s.scene_extent.width),
+                             static_cast<std::int32_t>(s.scene_extent.height), 1};
+        blt.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+        blt.dstOffsets[0] = {0, 0, 0};
+        blt.dstOffsets[1] = {static_cast<std::int32_t>(s.extent.width), static_cast<std::int32_t>(s.extent.height), 1};
+        vkCmdBlitImage(s.cmd_buf, s.scene_color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.target_images[img_idx],
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &blt, blit_filter);
+        s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     };
 
     if (s.use_vk13_dynamic) {
-        s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
-                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        const VkImage scene_img = use_scaled ? s.scene_color.image : s.target_images[img_idx];
+        const VkImageView scene_view = use_scaled ? s.scene_color.view : s.target_views[img_idx];
+        s.transition_image_sync2(s.cmd_buf, scene_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                     (use_scaled ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : VK_PIPELINE_STAGE_2_NONE),
+                                 VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         s.transition_image_sync2(
@@ -497,7 +541,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
         auto c_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-        c_att.imageView = s.target_views[img_idx];
+        c_att.imageView = scene_view;
         c_att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         c_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         c_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -511,13 +555,43 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         d_att.clearValue.depthStencil = {1.0f, 0u};
 
         auto ri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-        ri.renderArea = main_sc;
+        ri.renderArea = scene_sc;
         ri.layerCount = 1u;
         ri.colorAttachmentCount = 1u;
         ri.pColorAttachments = &c_att;
         ri.pDepthAttachment = &d_att;
         s.pfn_begin_rendering(s.cmd_buf, &ri);
-        draw_main_and_hud();
+        draw_scene();
+        s.pfn_end_rendering(s.cmd_buf);
+
+        if (use_scaled) {
+            emit_scene_blit();
+        } else {
+            s.transition_image_sync2(
+                s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        }
+        if (s.ts_query_pool) {
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
+        }
+
+        auto hud_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+        hud_att.imageView = s.target_views[img_idx];
+        hud_att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        hud_att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        hud_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+        auto hri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+        hri.renderArea = hud_sc;
+        hri.layerCount = 1u;
+        hri.colorAttachmentCount = 1u;
+        hri.pColorAttachments = &hud_att;
+        hri.pDepthAttachment = nullptr;
+        s.pfn_begin_rendering(s.cmd_buf, &hri);
+        draw_hud();
         s.pfn_end_rendering(s.cmd_buf);
 
         if (do_frame_capture) {
@@ -555,12 +629,25 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
         auto mrp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
         mrp.renderPass = s.main_render_pass;
-        mrp.framebuffer = s.main_framebuffers[img_idx];
-        mrp.renderArea = main_sc;
+        mrp.framebuffer = use_scaled ? s.scene_framebuffer : s.main_framebuffers[img_idx];
+        mrp.renderArea = scene_sc;
         mrp.clearValueCount = 2u;
         mrp.pClearValues = clears;
         vkCmdBeginRenderPass(s.cmd_buf, &mrp, VK_SUBPASS_CONTENTS_INLINE);
-        draw_main_and_hud();
+        draw_scene();
+        vkCmdEndRenderPass(s.cmd_buf);
+        if (use_scaled) {
+            emit_scene_blit();
+        }
+        if (s.ts_query_pool) {
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
+        }
+        auto hrp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
+        hrp.renderPass = s.hud_render_pass;
+        hrp.framebuffer = s.hud_framebuffers[img_idx];
+        hrp.renderArea = hud_sc;
+        vkCmdBeginRenderPass(s.cmd_buf, &hrp, VK_SUBPASS_CONTENTS_INLINE);
+        draw_hud();
         vkCmdEndRenderPass(s.cmd_buf);
         if (do_frame_capture) {
             if (!s.opts.offscreen) {
@@ -584,8 +671,13 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (vkEndCommandBuffer(s.cmd_buf) != VK_SUCCESS) {
         return Status{StatusCode::BackendFailure, "vkEndCommandBuffer failed"};
     }
+    {
+        const std::uint64_t rec_t1 = platform::Platform::monotonic_time_us();
+        record_us = (rec_t1 >= rec_t0) ? (rec_t1 - rec_t0) : 0u;
+    }
 
     // Reset fence ONLY immediately before queue submission so any earlier error never deadlocks the next frame (D5)
+    const std::uint64_t sub_t0 = platform::Platform::monotonic_time_us();
     if (vkResetFences(s.device, 1u, &s.render_fence) != VK_SUCCESS) {
         return Status{StatusCode::BackendFailure, "vkResetFences failed"};
     }
@@ -604,7 +696,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         auto si2 = vk_init<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
         if (!s.opts.offscreen) {
             wait_si.semaphore = s.sem_avail;
-            wait_si.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            wait_si.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             sig_si.semaphore = render_done_sem;
             sig_si.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             si2.waitSemaphoreInfoCount = 1u;
@@ -619,7 +711,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         }
     } else {
         auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
-        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkPipelineStageFlags wait_stage =
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
         if (!s.opts.offscreen) {
             si.waitSemaphoreCount = 1u;
             si.pWaitSemaphores = &s.sem_avail;
@@ -633,6 +726,10 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             return Status{StatusCode::BackendFailure, "vkQueueSubmit failed"};
         }
     }
+    {
+        const std::uint64_t sub_t1 = platform::Platform::monotonic_time_us();
+        submit_us = (sub_t1 >= sub_t0) ? (sub_t1 - sub_t0) : 0u;
+    }
     s.render_fence_in_flight = true;
 
     Status capture_status = kStatusOk;
@@ -644,6 +741,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         capture_guard.release();
     }
 
+    const std::uint64_t pres_t0 = platform::Platform::monotonic_time_us();
     if (!s.opts.offscreen) {
         auto pi = vk_init<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
         pi.waitSemaphoreCount = 1u;
@@ -665,8 +763,15 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             }
         }
     }
+    {
+        const std::uint64_t pres_t1 = platform::Platform::monotonic_time_us();
+        wait_display_us += (pres_t1 >= pres_t0) ? (pres_t1 - pres_t0) : 0u;
+    }
     if (s.ts_query_pool) s.ts_written_prev_frame = true;
 
+    s.telem.last_cpu_record_us = static_cast<double>(record_us);
+    s.telem.last_cpu_submit_us = static_cast<double>(submit_us);
+    s.telem.last_cpu_wait_display_us = static_cast<double>(wait_display_us);
     ++s.telem.frames_rendered;
     return capture_status;
 }
