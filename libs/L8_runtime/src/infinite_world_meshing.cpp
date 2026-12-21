@@ -2144,8 +2144,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         std::vector<LiveClusterEntry> pending_bake;
         {
             std::lock_guard<std::mutex> flk(fracture_mtx_);
-            pending_bake = std::move(active_fracture_debris_);
-            active_fracture_debris_.clear();
+            pending_bake.swap(active_fracture_debris_);
         }
         const WorldTime bake_tick = attached_world_ ? attached_world_->Omega.now : WorldTime{};
         for (auto& entry : pending_bake) {
@@ -2482,9 +2481,8 @@ void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, s
 }
 
 void InfiniteWorldStreamer::commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id,
-                                                        const geometry::SdfEditDelta& talus_edit,
-                                                        Vec3Mm talus_world_mm, std::uint32_t cluster_id,
-                                                        bool enqueue_rebuilds) {
+                                                        const geometry::SdfEditDelta& talus_edit, Vec3Mm talus_world_mm,
+                                                        std::uint32_t cluster_id, bool enqueue_rebuilds) {
     apply_chunk_edit(chunk, talus_edit);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);

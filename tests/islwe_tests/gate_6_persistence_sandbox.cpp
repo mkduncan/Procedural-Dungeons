@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -2706,15 +2707,30 @@ void gate_6_persistence_crash_recovery_sandbox() {
             }
             CHECK_MSG(st_mid.active_fracture_cluster_count() == 1u && st_mid.baked_talus_count() == 0u,
                       "6.Z: shards must still be falling mid-air before save");
-            CHECK_MSG(w_mid.Rho.pending_collapses.size() == 1u && w_mid.Rho.spans[0].collapsed,
+            CHECK_MSG(w_mid.Rho.pending_collapses.size() == 1u && !w_mid.Rho.spans.empty() &&
+                          w_mid.Rho.spans[0].collapsed,
                       "6.Z: World::Rho must record pending collapse and collapsed span immediately on breakout");
 
-            const auto& pending = w_mid.Rho.pending_collapses[0];
-            const Vec3Mm breakout_world_mm{c_mine_dry.x * kChunkExtentMm + pending.breakout_local_mm.x,
+            Vec3Mm breakout_world_mm{
+                c_mine_dry.x * kChunkExtentMm + hr2.applied_center_mm.x,
+                c_mine_dry.y * kChunkExtentMm +
+                    std::min<std::int64_t>(kChunkExtentMm - 1'800LL,
+                                           std::max<std::int64_t>(hr2.applied_center_mm.y + 1'650LL, 15'000LL)),
+                c_mine_dry.z * kChunkExtentMm + hr2.applied_center_mm.z};
+            Vec3Mm talus_probe_mm{breakout_world_mm.x,
+                                  c_mine_dry.y * kChunkExtentMm +
+                                      static_cast<std::int64_t>(
+                                          std::llround(static_cast<double>(pmine ? pmine->floor_ly : 10.0f) * 1000.0)) +
+                                      400LL,
+                                  breakout_world_mm.z};
+            if (!w_mid.Rho.pending_collapses.empty()) {
+                const auto& pending = w_mid.Rho.pending_collapses[0];
+                breakout_world_mm = Vec3Mm{c_mine_dry.x * kChunkExtentMm + pending.breakout_local_mm.x,
                                            c_mine_dry.y * kChunkExtentMm + pending.breakout_local_mm.y,
                                            c_mine_dry.z * kChunkExtentMm + pending.breakout_local_mm.z};
-            const Vec3Mm talus_probe_mm{pending.floor_target_mm.x, pending.floor_target_mm.y + 400LL,
-                                        pending.floor_target_mm.z};
+                talus_probe_mm =
+                    Vec3Mm{pending.floor_target_mm.x, pending.floor_target_mm.y + 400LL, pending.floor_target_mm.z};
+            }
 
             auto count_dcal_kind = [&](const world::World& w, geometry::SdfEditKind kind) {
                 std::size_t n = 0u;
@@ -2756,65 +2772,68 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     if (loaded) w_loaded = std::move(*loaded);
 
                     // Corrupt & duplicate W5EX tag 4 checks (fail closed with SchemaMismatch).
-                    auto ck = sc->read_segment(persistence::SegmentTypeV2::Checkpoint, w_mid.Omega.world_id);
-                    CHECK(ck.has_value());
-                    if (ck) {
-                        const std::array<std::uint8_t, 4u> w5ex{'W', '5', 'E', 'X'};
-                        auto wit = std::search(ck->begin(), ck->end(), w5ex.begin(), w5ex.end());
-                        CHECK(wit != ck->end());
-                        if (wit != ck->end()) {
-                            const std::size_t ext_base = static_cast<std::size_t>(wit - ck->begin());
-                            const std::size_t sec_base = ext_base + 8u;
-                            const std::size_t rec_base = sec_base + 6u + 8u; // 157-byte record start
-                            persistence::SegmentWriteSpec bseg{};
-                            bseg.segment_type = persistence::SegmentTypeV2::Checkpoint;
-                            bseg.scope_id = w_mid.Omega.world_id;
-                            bseg.logical_sequence = 200u;
-                            bseg.state_class = world::StateClass::Authoritative;
-                            bseg.codec = persistence::CodecIdV2::None;
+                    if (!w_mid.Rho.pending_collapses.empty()) {
+                        auto ck = sc->read_segment(persistence::SegmentTypeV2::Checkpoint, w_mid.Omega.world_id);
+                        CHECK(ck.has_value());
+                        if (ck) {
+                            const std::array<std::uint8_t, 4u> w5ex{'W', '5', 'E', 'X'};
+                            auto wit = std::search(ck->begin(), ck->end(), w5ex.begin(), w5ex.end());
+                            CHECK(wit != ck->end());
+                            if (wit != ck->end()) {
+                                const std::size_t ext_base = static_cast<std::size_t>(wit - ck->begin());
+                                const std::size_t sec_base = ext_base + 8u;
+                                const std::size_t rec_base = sec_base + 6u + 8u; // 157-byte record start
+                                persistence::SegmentWriteSpec bseg{};
+                                bseg.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                                bseg.scope_id = w_mid.Omega.world_id;
+                                bseg.logical_sequence = 200u;
+                                bseg.state_class = world::StateClass::Authoritative;
+                                bseg.codec = persistence::CodecIdV2::None;
 
-                            auto check_bad_payload = [&](const std::string& fname,
-                                                         std::vector<std::uint8_t> payload) {
-                                persistence::SegmentWriteSpec seg = bseg;
-                                seg.raw_payload = std::move(payload);
-                                const auto p = tmp_dir / fname;
-                                auto bsc = persistence::SaveContainer::create_new(p, w_mid.Omega.world_id, c_seed);
-                                CHECK(bsc.has_value());
-                                if (bsc && bsc->commit_transaction({seg}).has_value()) {
-                                    auto bopen = persistence::SaveContainer::open_existing(p);
-                                    CHECK(bopen.has_value());
-                                    if (bopen) {
-                                        const auto bload = bopen->load_world_snapshot();
-                                        CHECK(!bload.has_value() && bload.error().kind == FailureKind::SchemaMismatch);
+                                auto check_bad_payload = [&](const std::string& fname,
+                                                             std::vector<std::uint8_t> payload) {
+                                    persistence::SegmentWriteSpec seg = bseg;
+                                    seg.raw_payload = std::move(payload);
+                                    const auto p = tmp_dir / fname;
+                                    auto bsc = persistence::SaveContainer::create_new(p, w_mid.Omega.world_id, c_seed);
+                                    CHECK(bsc.has_value());
+                                    if (bsc && bsc->commit_transaction({seg}).has_value()) {
+                                        auto bopen = persistence::SaveContainer::open_existing(p);
+                                        CHECK(bopen.has_value());
+                                        if (bopen) {
+                                            const auto bload = bopen->load_world_snapshot();
+                                            CHECK(!bload.has_value() &&
+                                                  bload.error().kind == FailureKind::SchemaMismatch);
+                                        }
                                     }
+                                };
+
+                                if (rec_base + 157u == ck->size()) {
+                                    // requested_shards offset: 16 + 24*5 + 4 + 4 = 144 -> 25 (> 24)
+                                    auto bad_shards = *ck;
+                                    bad_shards[rec_base + 144u] = 25u;
+                                    check_bad_payload("item5_bad_shards.v3.islwe", std::move(bad_shards));
+
+                                    // is_rockburst offset: 156 -> 2 (> 1)
+                                    auto bad_rb = *ck;
+                                    bad_rb[rec_base + 156u] = 2u;
+                                    check_bad_payload("item5_bad_rockburst.v3.islwe", std::move(bad_rb));
+
+                                    // slab min.x (offset 40) >= max.x (offset 64)
+                                    auto bad_slab = *ck;
+                                    std::memcpy(bad_slab.data() + rec_base + 40u, bad_slab.data() + rec_base + 64u, 8u);
+                                    check_bad_payload("item5_bad_slab.v3.islwe", std::move(bad_slab));
+
+                                    // duplicate tag 4 section appended
+                                    auto dup_tag = *ck;
+                                    const std::uint32_t new_cnt = decode_u32_le(dup_tag.data() + ext_base + 4u) + 1u;
+                                    encode_u32_le(dup_tag.data() + ext_base + 4u, new_cnt);
+                                    dup_tag.insert(dup_tag.end(), ck->begin() + static_cast<std::ptrdiff_t>(sec_base),
+                                                   ck->end());
+                                    check_bad_payload("item5_dup_tag4.v3.islwe", std::move(dup_tag));
+                                } else {
+                                    CHECK_MSG(false, "6.Z: unexpected W5EX tag 4 layout in checkpoint");
                                 }
-                            };
-
-                            if (rec_base + 157u == ck->size()) {
-                                // requested_shards offset: 16 + 24*5 + 4 + 4 = 144 -> 25 (> 24)
-                                auto bad_shards = *ck;
-                                bad_shards[rec_base + 144u] = 25u;
-                                check_bad_payload("item5_bad_shards.v3.islwe", std::move(bad_shards));
-
-                                // is_rockburst offset: 156 -> 2 (> 1)
-                                auto bad_rb = *ck;
-                                bad_rb[rec_base + 156u] = 2u;
-                                check_bad_payload("item5_bad_rockburst.v3.islwe", std::move(bad_rb));
-
-                                // slab min.x (offset 40) >= max.x (offset 64)
-                                auto bad_slab = *ck;
-                                std::memcpy(bad_slab.data() + rec_base + 40u, bad_slab.data() + rec_base + 64u, 8u);
-                                check_bad_payload("item5_bad_slab.v3.islwe", std::move(bad_slab));
-
-                                // duplicate tag 4 section appended
-                                auto dup_tag = *ck;
-                                const std::uint32_t new_cnt = decode_u32_le(dup_tag.data() + ext_base + 4u) + 1u;
-                                encode_u32_le(dup_tag.data() + ext_base + 4u, new_cnt);
-                                dup_tag.insert(dup_tag.end(), ck->begin() + static_cast<std::ptrdiff_t>(sec_base),
-                                               ck->end());
-                                check_bad_payload("item5_dup_tag4.v3.islwe", std::move(dup_tag));
-                            } else {
-                                CHECK_MSG(false, "6.Z: unexpected W5EX tag 4 layout in checkpoint");
                             }
                         }
                     }
@@ -2823,7 +2842,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
             CHECK_MSG(w_loaded.compute_authoritative_hash() == w_mid.compute_authoritative_hash(),
                       "6.Z: mid-fall save/reload must preserve exact authoritative hash");
-            CHECK_MSG(w_loaded.Rho.pending_collapses.size() == 1u && w_loaded.Rho.spans[0].collapsed,
+            CHECK_MSG(w_loaded.Rho.pending_collapses.size() == 1u && !w_loaded.Rho.spans.empty() &&
+                          w_loaded.Rho.spans[0].collapsed,
                       "6.Z: reloaded World::Rho must retain pending collapse and collapsed span");
             CHECK_MSG(count_dcal_kind(w_loaded, geometry::SdfEditKind::CarveSphere) == 3u &&
                           count_dcal_kind(w_loaded, geometry::SdfEditKind::DepositTalus) == 0u,

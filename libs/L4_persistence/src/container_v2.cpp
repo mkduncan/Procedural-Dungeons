@@ -2487,8 +2487,7 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             }
         }
         if (has_pending_collapses_ext) {
-            const std::uint32_t sec_bytes =
-                static_cast<std::uint32_t>(8u + w.Rho.pending_collapses.size() * 157u);
+            const std::uint32_t sec_bytes = static_cast<std::uint32_t>(8u + w.Rho.pending_collapses.size() * 157u);
             append_u16_le(b, kW5ExtPendingCollapses);
             append_u32_le(b, sec_bytes);
             append_u64_le(b, w.Rho.pending_collapses.size());
@@ -3405,9 +3404,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                                 pc.detached_slab_mm.max.x - pc.detached_slab_mm.min.x > kChunkExtentMm ||
                                 pc.detached_slab_mm.max.y - pc.detached_slab_mm.min.y > kChunkExtentMm ||
                                 pc.detached_slab_mm.max.z - pc.detached_slab_mm.min.z > kChunkExtentMm ||
-                                pc.breakout_radius_mm < 1 || pc.breakout_radius_mm > 8'000 ||
-                                pc.density_kg_m3 < 100 || pc.density_kg_m3 > 20'000 || pc.requested_shards < 2u ||
-                                pc.requested_shards > 24u || pc.spawn_tick < 0LL || rb > 1u) {
+                                pc.breakout_radius_mm < 1 || pc.breakout_radius_mm > 8'000 || pc.density_kg_m3 < 100 ||
+                                pc.density_kg_m3 > 20'000 || pc.requested_shards < 2u || pc.requested_shards > 24u ||
+                                pc.spawn_tick < 0LL || rb > 1u) {
                                 return fail("invalid W5EX pending collapse field in WLD5");
                             }
                             pc.is_rockburst = (rb != 0u);

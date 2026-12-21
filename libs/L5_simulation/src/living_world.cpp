@@ -2823,10 +2823,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 pc.requested_shards = static_cast<std::uint32_t>(vals[12]);
                 pc.spawn_tick = vals[13];
                 pc.is_rockburst = (vals[14] != 0LL);
-                const bool exists = std::any_of(w.Rho.pending_collapses.begin(), w.Rho.pending_collapses.end(),
-                                                [&pc](const world::PendingCollapseDebris& e) {
-                                                    return e.collapse_id == pc.collapse_id;
-                                                });
+                const bool exists = std::any_of(
+                    w.Rho.pending_collapses.begin(), w.Rho.pending_collapses.end(),
+                    [&pc](const world::PendingCollapseDebris& e) { return e.collapse_id == pc.collapse_id; });
                 if (!exists) {
                     if (w.Rho.pending_collapses.size() >= 64u) {
                         w.Rho.pending_collapses.erase(w.Rho.pending_collapses.begin());

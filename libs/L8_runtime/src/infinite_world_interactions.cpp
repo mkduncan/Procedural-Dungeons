@@ -1455,17 +1455,15 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 bcmd.arg2 = breakout.local_center_mm.z;
                 bcmd.arg3 = breakout.radius_mm;
                 if (debris && !debris->fracture.shards.empty()) {
-                    bcmd.tag = std::to_string(fev.span_id.hi) + "," + std::to_string(fev.span_id.lo) + "," +
-                               std::to_string(fev.detached_slab_mm.min.x) + "," +
-                               std::to_string(fev.detached_slab_mm.min.y) + "," +
-                               std::to_string(fev.detached_slab_mm.min.z) + "," +
-                               std::to_string(fev.detached_slab_mm.max.x) + "," +
-                               std::to_string(fev.detached_slab_mm.max.y) + "," +
-                               std::to_string(fev.detached_slab_mm.max.z) + "," +
-                               std::to_string(fev.floor_target_mm.x) + "," + std::to_string(fev.floor_target_mm.y) +
-                               "," + std::to_string(fev.floor_target_mm.z) + "," + std::to_string(fev.density_kg_m3) +
-                               "," + std::to_string(fev.requested_shards) + "," + std::to_string(combat_now.ticks) +
-                               "," + std::to_string(fev.is_rockburst ? 1 : 0);
+                    bcmd.tag =
+                        std::to_string(fev.span_id.hi) + "," + std::to_string(fev.span_id.lo) + "," +
+                        std::to_string(fev.detached_slab_mm.min.x) + "," + std::to_string(fev.detached_slab_mm.min.y) +
+                        "," + std::to_string(fev.detached_slab_mm.min.z) + "," +
+                        std::to_string(fev.detached_slab_mm.max.x) + "," + std::to_string(fev.detached_slab_mm.max.y) +
+                        "," + std::to_string(fev.detached_slab_mm.max.z) + "," + std::to_string(fev.floor_target_mm.x) +
+                        "," + std::to_string(fev.floor_target_mm.y) + "," + std::to_string(fev.floor_target_mm.z) +
+                        "," + std::to_string(fev.density_kg_m3) + "," + std::to_string(fev.requested_shards) + "," +
+                        std::to_string(combat_now.ticks) + "," + std::to_string(fev.is_rockburst ? 1 : 0);
                 }
                 dispatch_world_command(*attached_world_, std::move(bcmd));
                 ++attached_world_->Omega.snapshot.geom_rev;
