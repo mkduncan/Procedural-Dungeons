@@ -114,6 +114,7 @@ def check_startup_log(
     min_max_look_delta_rad: Optional[float] = None,
     max_max_look_delta_rad: Optional[float] = None,
     expect_tier: Optional[str] = None,
+    min_loading_progress_steps: int = 3,
 ) -> List[str]:
     errors: List[str] = []
     try:
@@ -171,6 +172,41 @@ def check_startup_log(
             errors.append(f"{path}: phase=quality_tier invalid/missing tier={got_tier!r} (expected {VALID_QUALITY_TIERS})")
         elif expect_tier and got_tier != expect_tier:
             errors.append(f"{path}: expected quality_tier tier={expect_tier}, got {got_tier!r}")
+
+    if "loading_screen" in required_phases and min_loading_progress_steps > 0:
+        first_frame_idx = len(events)
+        for idx, ev in enumerate(events):
+            if ev["phase"] == "first_frame" and ev["status"] == "ok":
+                first_frame_idx = idx
+                break
+        prog_vals: List[int] = []
+        for ev in events[:first_frame_idx]:
+            if ev["phase"] != "loading_screen" or ev["status"] != "ok":
+                continue
+            lkv = ev["kv"]
+            assert isinstance(lkv, dict)
+            raw_prog = lkv.get("progress")
+            if raw_prog is None:
+                errors.append(f"{path}: phase=loading_screen before first_frame missing progress= key")
+                continue
+            try:
+                pv = int(str(raw_prog))
+            except ValueError:
+                errors.append(f"{path}: phase=loading_screen invalid progress={raw_prog!r}")
+                continue
+            if pv < 0 or pv > 100:
+                errors.append(f"{path}: phase=loading_screen progress={pv} out of range [0, 100]")
+                continue
+            prog_vals.append(pv)
+        if len(prog_vals) < min_loading_progress_steps:
+            errors.append(
+                f"{path}: found {len(prog_vals)} loading_screen progress line(s) before first_frame, "
+                f"expected >= {min_loading_progress_steps}"
+            )
+        for i in range(1, len(prog_vals)):
+            if prog_vals[i] <= prog_vals[i - 1]:
+                errors.append(f"{path}: loading_screen progress not strictly increasing: {prog_vals}")
+                break
 
     if max_window_ms is not None:
         win_events = [e for e in by_phase.get("window", []) if e["status"] == "ok"]
@@ -426,7 +462,9 @@ def run_self_test() -> int:
                     '[+240ms] phase=vulkan_device status=ok device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
                     '[+300ms] phase=swapchain status=ok images=3',
                     '[+310ms] phase=quality_tier status=ok tier=low source=auto_device device_type=cpu software=1',
-                    '[+350ms] phase=loading_screen status=ok stage=world_genesis',
+                    '[+350ms] phase=loading_screen status=ok stage=world_genesis progress=15',
+                    '[+600ms] phase=loading_screen status=ok stage=audio_banks progress=40',
+                    '[+800ms] phase=loading_screen status=ok stage=pbr_atlas progress=85',
                     '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
                     '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
                     '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 frame_time_p50_ms=16.250 frame_time_p99_ms=28.500 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
@@ -447,6 +485,46 @@ def run_self_test() -> int:
             encoding="utf-8",
         )
         assert len(check_startup_log(no_tier_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+
+        # Loading progress negative checks
+        two_prog_log = d / "two_prog.log"
+        two_prog_log.write_text(
+            "\n".join(ln for ln in ok_log.read_text(encoding="utf-8").splitlines() if "progress=85" not in ln) + "\n",
+            encoding="utf-8",
+        )
+        assert check_startup_log(two_prog_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)
+
+        flat_prog_log = d / "flat_prog.log"
+        flat_prog_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace("progress=85", "progress=40"), encoding="utf-8"
+        )
+        assert check_startup_log(flat_prog_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)
+
+        dec_prog_log = d / "dec_prog.log"
+        dec_prog_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace("progress=40", "progress=65").replace("progress=85", "progress=40"),
+            encoding="utf-8",
+        )
+        assert check_startup_log(dec_prog_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)
+
+        late_prog_lines = [ln for ln in ok_log.read_text(encoding="utf-8").splitlines() if "progress=85" not in ln]
+        ff_idx = next(i for i, ln in enumerate(late_prog_lines) if "phase=first_frame" in ln)
+        late_prog_lines.insert(ff_idx + 1, '[+1300ms] phase=loading_screen status=ok stage=late progress=85')
+        late_prog_log = d / "late_prog.log"
+        late_prog_log.write_text("\n".join(late_prog_lines) + "\n", encoding="utf-8")
+        assert check_startup_log(late_prog_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)
+
+        miss_prog_log = d / "miss_prog.log"
+        miss_prog_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace(" progress=40", ""), encoding="utf-8"
+        )
+        assert check_startup_log(miss_prog_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)
+
+        oor_prog_log = d / "oor_prog.log"
+        oor_prog_log.write_text(
+            ok_log.read_text(encoding="utf-8").replace("progress=85", "progress=105"), encoding="utf-8"
+        )
+        assert check_startup_log(oor_prog_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)
 
         # Missing validation layer count must fail when required
         no_layer_log = d / "nolayer.log"

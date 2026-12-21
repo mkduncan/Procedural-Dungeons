@@ -1829,17 +1829,34 @@ int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp_post_vk;
 
     text::GlyphAtlas512 atlas;
-    if (!offscreen && !no_gpu) {
-        render_loading_screen_frame(vk, ropts, atlas, "Loading world genesis...", 0.15f);
-        plat.poll_events();
-        startup_log.log_phase("loading_screen", "ok", "stage=world_genesis");
-        if (plat.input().quit_requested || g_play_quit_signal != 0) {
-            const auto raw_tel = plat.raw_mouse_telemetry();
-            vk.shutdown();
-            plat.shutdown();
-            startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
-            return 0;
+    auto emit_loading_progress = [&](std::string_view stage, std::string_view subtitle, int pct) -> bool {
+        const int clamped_pct = std::clamp(pct, 0, 100);
+        if (!offscreen && !no_gpu) {
+            plat.poll_events();
+            if (plat.input().quit_requested || g_play_quit_signal != 0) {
+                return false;
+            }
+            char sub_buf[160];
+            std::snprintf(sub_buf, sizeof(sub_buf), "%.*s (%d%%)", static_cast<int>(subtitle.size()), subtitle.data(),
+                          clamped_pct);
+            render_loading_screen_frame(vk, ropts, atlas, sub_buf, static_cast<float>(clamped_pct) * 0.01f);
+            plat.poll_events();
         }
+        char prog_buf[160];
+        std::snprintf(prog_buf, sizeof(prog_buf), "stage=%.*s progress=%d", static_cast<int>(stage.size()),
+                      stage.data(), clamped_pct);
+        startup_log.log_phase("loading_screen", "ok", prog_buf);
+        return !(!offscreen && (plat.input().quit_requested || g_play_quit_signal != 0));
+    };
+    auto quit_during_loading = [&]() -> int {
+        const auto raw_tel = plat.raw_mouse_telemetry();
+        if (!no_gpu) vk.shutdown();
+        plat.shutdown();
+        startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
+        return 0;
+    };
+    if (!emit_loading_progress("world_genesis", "Loading world genesis...", 15)) {
+        return quit_during_loading();
     }
 
     world::World w{};
@@ -1858,16 +1875,8 @@ int run_play(const tools::CliArgs& args) {
     w.Omega.rules.presentation = rules_res->presentation;
     w.Omega.rules.presentation_hash = rules_res->presentation_hash;
 
-    if (!offscreen && !no_gpu) {
-        plat.poll_events();
-        if (plat.input().quit_requested || g_play_quit_signal != 0) {
-            const auto raw_tel = plat.raw_mouse_telemetry();
-            vk.shutdown();
-            plat.shutdown();
-            startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
-            return 0;
-        }
-        render_loading_screen_frame(vk, ropts, atlas, "Synthesizing audio banks...", 0.40f);
+    if (!emit_loading_progress("audio_banks", "Synthesizing audio banks...", 40)) {
+        return quit_during_loading();
     }
 
     const std::string record_replay_path = args.get("record-replay", "");
@@ -1892,16 +1901,8 @@ int run_play(const tools::CliArgs& args) {
         populate_play_ambience_bank(sfx, w.Omega.world_key);
     }
 
-    if (!offscreen && !no_gpu) {
-        plat.poll_events();
-        if (plat.input().quit_requested || g_play_quit_signal != 0) {
-            const auto raw_tel = plat.raw_mouse_telemetry();
-            vk.shutdown();
-            plat.shutdown();
-            startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
-            return 0;
-        }
-        render_loading_screen_frame(vk, ropts, atlas, "Generating starting cavern chunk...", 0.65f);
+    if (!emit_loading_progress("starting_chunk", "Generating starting cavern chunk...", 65)) {
+        return quit_during_loading();
     }
 
     JobSystem sim_jobs(sim_threads);
@@ -1954,20 +1955,15 @@ int run_play(const tools::CliArgs& args) {
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
     }
 
+    if (!emit_loading_progress("pbr_atlas", "Uploading PBR material atlas...", 85)) {
+        return quit_during_loading();
+    }
     if (!no_gpu) {
-        if (!offscreen) {
-            plat.poll_events();
-            if (plat.input().quit_requested || g_play_quit_signal != 0) {
-                const auto raw_tel = plat.raw_mouse_telemetry();
-                vk.shutdown();
-                plat.shutdown();
-                startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
-                return 0;
-            }
-            render_loading_screen_frame(vk, ropts, atlas, "Uploading PBR material atlas...", 0.85f);
-        }
         upload_game_pbr_atlas_13(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
         if (!offscreen) plat.poll_events();
+    }
+    if (!emit_loading_progress("ready", "Entering cavern...", 100)) {
+        return quit_during_loading();
     }
 
     audio::Mixer mixer;
