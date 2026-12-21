@@ -728,12 +728,26 @@ struct FaultStrainState {
     std::int64_t last_tremor_tick{-1};
 };
 
+struct PendingCollapseDebris {
+    StableId collapse_id{};
+    ChunkCoord3D chunk{};
+    AabbMm detached_slab_mm{};
+    Vec3Mm floor_target_mm{};
+    Vec3Mm breakout_local_mm{};
+    std::int32_t breakout_radius_mm{0};
+    std::int32_t density_kg_m3{2600};
+    std::uint32_t requested_shards{12u};
+    std::int64_t spawn_tick{0};
+    bool is_rockburst{false};
+};
+
 struct StructureChannel {
     std::vector<StructuralSpan> spans;
     std::vector<ActiveFire> fires;
     std::vector<FaultStrainState> fault_strains;
     std::uint64_t last_tick_accepted_proposals{0};
     std::uint64_t last_tick_rejected_proposals{0};
+    std::vector<PendingCollapseDebris> pending_collapses;
 };
 
 // 16. N — 3D Navigation Cache (Derivable)

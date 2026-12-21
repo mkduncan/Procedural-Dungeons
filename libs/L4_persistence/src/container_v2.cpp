@@ -53,6 +53,7 @@ inline constexpr std::uint32_t kWld5ExtMagic = 0x58453557u; // ASCII "W5EX" (opt
 inline constexpr std::uint16_t kW5ExtSurgeMomentum = 1u;
 inline constexpr std::uint16_t kW5ExtChamberChemIce = 2u;
 inline constexpr std::uint16_t kW5ExtThermalState = 3u;
+inline constexpr std::uint16_t kW5ExtPendingCollapses = 4u;
 inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u; // ASCII "PLS1" (legacy read)
 inline constexpr std::uint32_t kPlayerStateV2Magic =
     0x32534C50u; // ASCII "PLS2" (v2.3.0 read: macro_shift + breadcrumb)
@@ -2428,8 +2429,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             thermal_grid_keys.push_back(cc);
         }
     }
-    const std::uint32_t ext_count =
-        (has_surge_ext ? 1u : 0u) + (has_chem_ice_ext ? 1u : 0u) + (has_thermal_ext ? 1u : 0u);
+    const bool has_pending_collapses_ext = !w.Rho.pending_collapses.empty();
+    const std::uint32_t ext_count = (has_surge_ext ? 1u : 0u) + (has_chem_ice_ext ? 1u : 0u) +
+                                    (has_thermal_ext ? 1u : 0u) + (has_pending_collapses_ext ? 1u : 0u);
     if (ext_count > 0u) {
         append_u32_le(b, kWld5ExtMagic);
         append_u32_le(b, ext_count); // section_count
@@ -2482,6 +2484,35 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
                 for (std::int64_t q : gg.thermal_mJ) {
                     append_i64_le(b, q);
                 }
+            }
+        }
+        if (has_pending_collapses_ext) {
+            const std::uint32_t sec_bytes = static_cast<std::uint32_t>(8u + w.Rho.pending_collapses.size() * 157u);
+            append_u16_le(b, kW5ExtPendingCollapses);
+            append_u32_le(b, sec_bytes);
+            append_u64_le(b, w.Rho.pending_collapses.size());
+            for (const auto& pc : w.Rho.pending_collapses) {
+                append_stable_id_le(b, pc.collapse_id);
+                append_i64_le(b, pc.chunk.x);
+                append_i64_le(b, pc.chunk.y);
+                append_i64_le(b, pc.chunk.z);
+                append_i64_le(b, pc.detached_slab_mm.min.x);
+                append_i64_le(b, pc.detached_slab_mm.min.y);
+                append_i64_le(b, pc.detached_slab_mm.min.z);
+                append_i64_le(b, pc.detached_slab_mm.max.x);
+                append_i64_le(b, pc.detached_slab_mm.max.y);
+                append_i64_le(b, pc.detached_slab_mm.max.z);
+                append_i64_le(b, pc.floor_target_mm.x);
+                append_i64_le(b, pc.floor_target_mm.y);
+                append_i64_le(b, pc.floor_target_mm.z);
+                append_i64_le(b, pc.breakout_local_mm.x);
+                append_i64_le(b, pc.breakout_local_mm.y);
+                append_i64_le(b, pc.breakout_local_mm.z);
+                append_i32_le(b, pc.breakout_radius_mm);
+                append_i32_le(b, pc.density_kg_m3);
+                append_u32_le(b, pc.requested_shards);
+                append_i64_le(b, pc.spawn_tick);
+                b.push_back(pc.is_rockburst ? 1u : 0u);
             }
         }
     }
@@ -3229,6 +3260,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 bool seen_surge = false;
                 bool seen_chem_ice = false;
                 bool seen_thermal = false;
+                bool seen_pending_collapses = false;
                 for (std::uint32_t si = 0u; si < ext_sections; ++si) {
                     std::uint16_t tag = 0u;
                     std::uint32_t byte_len = 0u;
@@ -3340,6 +3372,48 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                         }
                         if (rd.pos != sec_end) {
                             return fail("W5EX thermal state section length mismatch in WLD5");
+                        }
+                    } else if (tag == kW5ExtPendingCollapses) {
+                        if (seen_pending_collapses) {
+                            return fail("duplicate W5EX pending collapses section in WLD5");
+                        }
+                        seen_pending_collapses = true;
+                        std::uint64_t pn = 0u;
+                        if (!rd.read_u64(pn) || pn == 0u || pn > 256ull) {
+                            return fail("corrupt W5EX pending collapses count in WLD5");
+                        }
+                        w.Rho.pending_collapses.reserve(static_cast<std::size_t>(pn));
+                        for (std::uint64_t pi = 0u; pi < pn; ++pi) {
+                            world::PendingCollapseDebris pc{};
+                            std::uint8_t rb = 0u;
+                            if (!rd.read_id(pc.collapse_id) || !rd.read_i64(pc.chunk.x) || !rd.read_i64(pc.chunk.y) ||
+                                !rd.read_i64(pc.chunk.z) || !rd.read_i64(pc.detached_slab_mm.min.x) ||
+                                !rd.read_i64(pc.detached_slab_mm.min.y) || !rd.read_i64(pc.detached_slab_mm.min.z) ||
+                                !rd.read_i64(pc.detached_slab_mm.max.x) || !rd.read_i64(pc.detached_slab_mm.max.y) ||
+                                !rd.read_i64(pc.detached_slab_mm.max.z) || !rd.read_i64(pc.floor_target_mm.x) ||
+                                !rd.read_i64(pc.floor_target_mm.y) || !rd.read_i64(pc.floor_target_mm.z) ||
+                                !rd.read_i64(pc.breakout_local_mm.x) || !rd.read_i64(pc.breakout_local_mm.y) ||
+                                !rd.read_i64(pc.breakout_local_mm.z) || !rd.read_i32(pc.breakout_radius_mm) ||
+                                !rd.read_i32(pc.density_kg_m3) || !rd.read_u32(pc.requested_shards) ||
+                                !rd.read_i64(pc.spawn_tick) || !rd.read_u8(rb)) {
+                                return fail("truncated W5EX pending collapse payload in WLD5");
+                            }
+                            if (pc.detached_slab_mm.min.x >= pc.detached_slab_mm.max.x ||
+                                pc.detached_slab_mm.min.y >= pc.detached_slab_mm.max.y ||
+                                pc.detached_slab_mm.min.z >= pc.detached_slab_mm.max.z ||
+                                pc.detached_slab_mm.max.x - pc.detached_slab_mm.min.x > kChunkExtentMm ||
+                                pc.detached_slab_mm.max.y - pc.detached_slab_mm.min.y > kChunkExtentMm ||
+                                pc.detached_slab_mm.max.z - pc.detached_slab_mm.min.z > kChunkExtentMm ||
+                                pc.breakout_radius_mm < 1 || pc.breakout_radius_mm > 8'000 || pc.density_kg_m3 < 100 ||
+                                pc.density_kg_m3 > 20'000 || pc.requested_shards < 2u || pc.requested_shards > 24u ||
+                                pc.spawn_tick < 0LL || rb > 1u) {
+                                return fail("invalid W5EX pending collapse field in WLD5");
+                            }
+                            pc.is_rockburst = (rb != 0u);
+                            w.Rho.pending_collapses.push_back(pc);
+                        }
+                        if (rd.pos != sec_end) {
+                            return fail("W5EX pending collapses section length mismatch in WLD5");
                         }
                     } else {
                         return std::unexpected(

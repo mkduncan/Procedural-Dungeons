@@ -1192,8 +1192,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         };
         struct BakedTalusBatch {
             std::uint32_t cluster_id{0};
+            StableId collapse_id{};
             ChunkCoord3D chunk{};
-            Vec3Mm breakout_local_mm{};
             Vec3Mm talus_world_mm{};
             std::int64_t baked_volume_mm3{0};
             geometry::SdfEditDelta talus_edit{};
@@ -1231,8 +1231,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     ++baked_talus_count_;
                     last_baked_talus_volume_mm3_ = it->debris->baked_volume_mm3;
                     last_baked_talus_radius_mm_ = talus_ed.radius_mm;
-                    baked_batches.push_back(BakedTalusBatch{it->cluster_id, it->chunk, it->breakout_local_mm,
-                                                            talus_world_mm, it->debris->baked_volume_mm3, talus_ed});
+                    baked_batches.push_back(BakedTalusBatch{it->cluster_id, it->collapse_id, it->chunk, talus_world_mm,
+                                                            it->debris->baked_volume_mm3, talus_ed});
                     it = active_fracture_debris_.erase(it);
                 } else {
                     shard_syncs.push_back(ShardSyncBatch{it->cluster_id, it->debris->snapshot_shards()});
@@ -1256,51 +1256,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
         }
         for (const auto& bb : baked_batches) {
-            apply_chunk_edit(bb.chunk, bb.talus_edit);
-            {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                talus_mounds_.push_back(TalusMound{bb.chunk, bb.talus_world_mm, bb.talus_edit.radius_mm});
-                std::erase_if(physics_props_, [&bb](const LivePhysicsProp& pp) {
-                    return pp.jolt_driven && pp.fracture_cluster_id == bb.cluster_id;
-                });
-            }
-            if (attached_world_ != nullptr) {
-                simulation::RecordedCommand ccmd{};
-                ccmd.command_type = "collapse_pair";
-                ccmd.chunk = bb.chunk;
-                ccmd.arg0 = bb.breakout_local_mm.x;
-                ccmd.arg1 = bb.breakout_local_mm.y;
-                ccmd.arg2 = bb.breakout_local_mm.z;
-                ccmd.arg3 = bb.talus_edit.radius_mm;
-                ccmd.tag = std::to_string(bb.talus_edit.local_center_mm.y);
-                dispatch_world_command(*attached_world_, std::move(ccmd));
-                ++attached_world_->Omega.snapshot.geom_rev;
-                ++attached_world_->N.version;
-                auto& surf = attached_world_->M.chunks[bb.chunk];
-                surf.chunk = bb.chunk;
-                surf.soot_u16 = static_cast<std::uint16_t>(std::min<std::uint32_t>(65'535u, surf.soot_u16 + 4'096u));
-                auto& psi = attached_world_->Psi.chunks[bb.chunk];
-                psi.chunk = bb.chunk;
-                psi.mean_absorption = std::min(0.85f, psi.mean_absorption + 0.04f);
-                {
-                    std::lock_guard<std::mutex> lk(cache_mtx_);
-                    applied_dcal_counts_[bb.chunk] = attached_world_->Dcal.sdf_edits[bb.chunk].size();
-                }
-                if (attached_world_->Dcal.sdf_edits[bb.chunk].size() > geometry::kMaxDeltaChainLength) {
-                    (void)compact_chunk_deltas(*attached_world_, bb.chunk);
-                }
-            }
-            constexpr std::int64_t r_reb = 6'200LL;
-            for (std::int64_t rz = floor_div(bb.talus_world_mm.z - r_reb, kChunkExtentMm);
-                 rz <= floor_div(bb.talus_world_mm.z + r_reb, kChunkExtentMm); ++rz) {
-                for (std::int64_t ry = floor_div(bb.talus_world_mm.y - r_reb, kChunkExtentMm);
-                     ry <= floor_div(bb.talus_world_mm.y + r_reb, kChunkExtentMm); ++ry) {
-                    for (std::int64_t rx = floor_div(bb.talus_world_mm.x - r_reb, kChunkExtentMm);
-                         rx <= floor_div(bb.talus_world_mm.x + r_reb, kChunkExtentMm); ++rx) {
-                        enqueue_chunk_mesh_rebuild(ChunkCoord3D{rx, ry, rz}, 0u);
-                    }
-                }
-            }
+            commit_baked_talus_to_world(bb.chunk, bb.collapse_id, bb.talus_edit, bb.talus_world_mm, bb.cluster_id,
+                                        true);
             if (out_events) {
                 out_events->talus_baked_this_frame = true;
                 out_events->talus_baked_volume_mL = bb.baked_volume_mm3 / 1'000LL;
