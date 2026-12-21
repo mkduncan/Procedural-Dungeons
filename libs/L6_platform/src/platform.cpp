@@ -576,14 +576,9 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 sz) { // NOLINT(performance-no-int-to-ptr)
                 const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                 if (raw->header.dwType == RIM_TYPEMOUSE) {
-                    const std::uint64_t pkt_us =
-                        self->unwrap_win32_msg_time_us(static_cast<std::uint32_t>(GetMessageTime()));
-                    self->feed_win32_raw_mouse(
-                        reinterpret_cast<std::uintptr_t>(raw->header.hDevice), raw->data.mouse.usFlags,
-                        static_cast<std::int32_t>(raw->data.mouse.lLastX),
-                        static_cast<std::int32_t>(raw->data.mouse.lLastY), GetSystemMetrics(SM_CXSCREEN),
-                        GetSystemMetrics(SM_CYSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                        GetSystemMetrics(SM_CYVIRTUALSCREEN), pkt_us);
+                    // PROOF ONLY (never merge): bypass Win32RawMouseDecoder to verify packaged SendInput gate fails.
+                    in.raw_mouse_dx += static_cast<float>(raw->data.mouse.lLastX);
+                    in.raw_mouse_dy += static_cast<float>(raw->data.mouse.lLastY);
                 }
             }
         }
