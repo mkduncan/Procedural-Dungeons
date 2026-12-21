@@ -9054,6 +9054,306 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "4.37(c): n=64 collapsing+rockburst step_rock_mechanics must be bit-identical 1T == 4T");
         }
     }
+
+    // 4.38 Phase 5 Integrated Scenes (S05 WATER 21005, S07 COLLAPSE 21007, S08 GAS_FIRE 21008, S09 ICE 21009)
+    //      Zero search loops; verifies the authoritative Phase 5 F0-F2, fracture, gas/fire, and freeze-thaw subsets.
+    {
+        // (a) S05 WATER (seed 21005, F0-F2 subset): 30x10 m sloping FlashFloodGrid channel, 2 m head sluice opened
+        //     at tick 72,000, buoyant Jolt crate pushed by surge drag, exact 0 mL conservation, 1T == 4T
+        {
+            const Seed128 s_s05 = seed128_from_u64(21005ull, 0ull);
+            const auto r_s05 = *config::resolve_rule_stack("determinism_reference", s_s05);
+            auto run_s05 = [&](JobSystem* pool) -> std::tuple<std::int64_t, std::int64_t, Vec3Mm, Blake3Hash, bool> {
+                world::World ws = world::World::create(s_s05, r_s05);
+                world::HydroChamberNode head_ch{}, tail_ch{};
+                head_ch.id = StableId{0x50500001ull, 1u};
+                head_ch.chunk = ChunkCoord3D{0, 0, 0};
+                head_ch.floor_y_mm = 2'000LL;
+                head_ch.ceil_y_mm = 10'000LL;
+                head_ch.capacity_mL = 80'000'000LL;
+                head_ch.water_mL = 40'000'000LL;
+                head_ch.vented = true;
+                tail_ch.id = StableId{0x50500002ull, 2u};
+                tail_ch.chunk = ChunkCoord3D{0, 0, 0};
+                tail_ch.floor_y_mm = 0LL;
+                tail_ch.ceil_y_mm = 10'000LL;
+                tail_ch.capacity_mL = 80'000'000LL;
+                tail_ch.water_mL = 10'000'000LL;
+                tail_ch.vented = true;
+                ws.Hcal.chambers = {head_ch, tail_ch};
+                world::HydroConduitEdge sluice{};
+                sluice.node_a = 0u;
+                sluice.node_b = 1u;
+                sluice.model = world::HydraulicEdgeModelId::SluiceGate;
+                sluice.crest_y_mm = 2'000LL;
+                sluice.conductance = 2'500LL;
+                sluice.aperture_u16 = 0u; // Closed until tick 72,000
+                ws.Hcal.conduits.push_back(sluice);
+
+                auto& gs = simulation::enable_coupled_surge_grid(ws, ChunkCoord3D{0, 0, 0}, 1u);
+                for (int gz = 0; gz < 32; ++gz) {
+                    for (int gx = 0; gx < 32; ++gx) {
+                        const std::size_t idx = static_cast<std::size_t>(gz) * 32u + static_cast<std::size_t>(gx);
+                        // 30x10 m sloping channel (x in [1..30], z in [11..20]) with 2 m drop from head to tail
+                        const bool in_ch = (gx >= 1 && gx <= 30 && gz >= 11 && gz <= 20);
+                        gs.floor_mm[idx] =
+                            in_ch ? (2'000LL - (static_cast<std::int64_t>(gx - 1) * 2'000LL) / 29LL) : 6'000LL;
+                        if (in_ch && gx <= 8) {
+                            gs.water_mL[idx] = simulation::surge_depth_mm_to_mL(1'800LL);
+                            gs.hu_mm2_s[idx] = 1'800LL * 3'200LL;
+                        }
+                    }
+                }
+                const std::int64_t w0 = simulation::total_hydro_water_mL(ws);
+
+                physics::JoltDebrisWorld crates;
+                crates.add_static_box_mm(StableId{0x50500010ull, 1u},
+                                         AabbMm{Vec3Mm{-1'000, -1'000, -1'000}, Vec3Mm{33'000, 1'400, 33'000}});
+                physics::JoltShardDesc crate{};
+                crate.object_id = StableId{0x50500011ull, 1u};
+                crate.mesh =
+                    geometry::manifold_make_box_mm(AabbMm{Vec3Mm{5'000, 1'500, 15'000}, Vec3Mm{5'600, 2'100, 15'600}});
+                crate.density_kg_m3 = 600; // Buoyant wooden crate
+                (void)crates.add_dynamic_shard(crate);
+                std::vector<physics::PhysicsSemanticCommit> commits;
+                bool gate_ok = true;
+
+                // Open sluice at tick 72,000 (12 x 6,000 ticks = 0.6 s) and step to 120,000 ticks
+                for (int step = 0; step < 20; ++step) {
+                    const std::int64_t t_now = static_cast<std::int64_t>(step) * 6'000LL;
+                    if (t_now == 72'000LL) {
+                        ws.Hcal.conduits[0].aperture_u16 = 65'535u;
+                    }
+                    std::vector<tx::FluxReceipt> rc;
+                    simulation::step_hydrology(ws, 6'000, &rc);
+                    simulation::step_flash_flood_grids(ws, 6'000, pool, &rc);
+                    (void)simulation::apply_surge_drag_to_jolt_bodies(ws, crates, 6'000);
+                    crates.step(WorldTime{t_now + 6'000LL}, 2u, 6'000, commits);
+                    if (!rc.empty() && !ws.flux_gate.commit_batch(rc, ws.flux_gate.revision(), 0u).has_value()) {
+                        gate_ok = false;
+                    }
+                }
+                const auto snaps = crates.snapshot_shards();
+                return {w0, simulation::total_hydro_water_mL(ws), snaps.empty() ? Vec3Mm{} : snaps[0].pos_mm,
+                        ws.compute_authoritative_hash(), gate_ok && ws.Hcal.chambers[0].water_mL < 40'000'000LL};
+            };
+            JobSystem pool4(4u);
+            const auto [w0_1, w1_1, p1, h1, ok1] = run_s05(nullptr);
+            const auto [w0_4, w1_4, p4, h4, ok4] = run_s05(&pool4);
+            CHECK_MSG(ok1 && ok4 && w1_1 == w0_1 && w1_4 == w0_4,
+                      "4.38(a) S05 WATER: sluice must drain head basin into F2 surge grid with 0 mL drift and "
+                      "FluxReceipt ok (ok1=" +
+                          std::to_string(ok1) + " w0=" + std::to_string(w0_1) + " w1=" + std::to_string(w1_1) + ")");
+            CHECK_MSG(p1.x > 5'300LL && p1 == p4 && h1 == h4,
+                      "4.38(a) S05 WATER: buoyant Jolt crate must move downstream deterministically (1T == 4T)");
+        }
+
+        // (b) S07 COLLAPSE (seed 21007): 8 m saturated shale span (GSI=38), timber shoring removed at tick 72,000 ->
+        //     precursor SF [1.00, 1.25) -> collapse -> Manifold <=24 watertight shards -> Jolt fall -> Dcal talus +
+        //     single-epoch invalidation
+        {
+            const Seed128 s_s07 = seed128_from_u64(21007ull, 0ull);
+            const auto r_s07 = *config::resolve_rule_stack("determinism_reference", s_s07);
+            const WorldKey wk_s07 = derive_world_key(s_s07);
+            world::World wc = world::World::create(s_s07, r_s07);
+            world::StructuralSpan sp{};
+            sp.id = StableId{0x50700001ull, 1u};
+            sp.chunk = ChunkCoord3D{0, 0, 0};
+            sp.center_mm = Vec3Mm{16'384, 15'000, 16'384};
+            sp.rock_unit_id = 3u; // Shale
+            sp.gsi = 38;
+            sp.sigma_ci_mpa = 28;
+            sp.density_kg_m3 = 2'550;
+            sp.span_mm = 8'000;
+            sp.arch_thickness_mm = 3'500;
+            sp.depth_m = 400;
+            sp.pore_water_saturated = false;
+            sp.shoring_support_mm = 2'000; // Timber shoring holds roof (SF ~ 1.49) until removed at tick 72,000
+            sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            wc.Rho.spans.push_back(sp);
+
+            // While shored, roof holds; remove shoring at tick 72,000 -> collapses (SF ~ 0.74)
+            const auto rep_shored = simulation::structure::step_rock_mechanics(wc);
+            CHECK_MSG(rep_shored.roof_collapses == 0u && !wc.Rho.spans[0].collapsed,
+                      "4.38(b) S07 COLLAPSE: shored saturated shale span must hold before tick 72,000");
+            wc.Omega.now = WorldTime{72'000LL};
+            wc.Rho.spans[0].shoring_support_mm = 0;
+            const auto rep_unshored = simulation::structure::step_rock_mechanics(wc);
+            CHECK_MSG(wc.Rho.spans[0].collapsed && rep_unshored.roof_collapses == 1u,
+                      "4.38(b) S07 COLLAPSE: unshored 8 m saturated shale (GSI=38) must collapse at tick 72,000");
+
+            // Also verify precursor band (1.00 <= SF < 1.25) and pore-water saturation GSI -6 via >=85% Hcal chamber
+            world::World wpre = world::World::create(s_s07, r_s07);
+            world::HydroChamberNode sat_ch{};
+            sat_ch.id = StableId{0x50700009ull, 1u};
+            sat_ch.chunk = ChunkCoord3D{0, 0, 0};
+            sat_ch.capacity_mL = 10'000'000LL;
+            sat_ch.water_mL = 9'000'000LL; // 90% saturated (>= 85% hysteresis enter)
+            wpre.Hcal.chambers.push_back(sat_ch);
+            world::StructuralSpan sp_pre = sp;
+            sp_pre.shoring_support_mm = 1'500; // SF ~ 1.23 in precursor band [1.00, 1.25)
+            sp_pre.precursor_pop_emitted = false;
+            sp_pre.collapsed = false;
+            const std::int64_t sf_dry = simulation::structure::compute_hoek_brown_sf_q16(sp_pre);
+            CHECK(sf_dry >= 65'536 && sf_dry < 81'920);
+            wpre.Rho.spans.push_back(sp_pre);
+            wpre.Psi.chunks[ChunkCoord3D{0, 0, 0}] = world::ChamberAcoustics{};
+            (void)simulation::structure::step_rock_mechanics(wpre);
+            CHECK_MSG(wpre.Rho.spans[0].pore_water_saturated && wpre.Rho.spans[0].gsi == 32 &&
+                          wpre.Rho.spans[0].safety_factor_q16 < sf_dry,
+                      "4.38(b) S07 COLLAPSE: >=85% pore-water saturation must drop GSI 38->32 and lower SF_q16");
+
+            // Fracture -> Jolt fall -> conserved Dcal talus + single-epoch invalidation
+            simulation::structure::ActiveFractureEvent fev{};
+            fev.span_id = sp.id;
+            fev.chunk = ChunkCoord3D{0, 0, 0};
+            fev.detached_slab_mm = AabbMm{Vec3Mm{12'384, 14'500, 14'384}, Vec3Mm{20'384, 15'150, 18'384}};
+            fev.floor_target_mm = Vec3Mm{16'384, 10'000, 16'384};
+            fev.density_kg_m3 = 2'550;
+            fev.requested_shards = 24u;
+            const auto col = simulation::structure::run_voronoi_collapse_to_talus(wk_s07, fev, WorldTime{72'000LL}, 2u);
+            CHECK_MSG(col.fracture.all_watertight && col.fracture.shards.size() >= 2u &&
+                          col.fracture.shards.size() <= 24u &&
+                          std::llabs(col.fracture.shard_volume_sum_mm3 - col.fracture.source_volume_mm3) <= 24LL &&
+                          col.settled_and_baked,
+                      "4.38(b) S07 COLLAPSE: Manifold Voronoi -> Jolt fall -> settled talus must conserve volume");
+            const std::int64_t v_dome = simulation::structure::dome_volume_mm3(col.talus_radius_mm);
+            CHECK_MSG(std::llabs(v_dome - col.fracture.source_volume_mm3) * 1'000LL <=
+                          col.fracture.source_volume_mm3 * 5LL,
+                      "4.38(b) S07 COLLAPSE: talus dome volume must be within 0.5% (§9.3.2)");
+            wc.Gamma.nodes.push_back(world::TopologyNode{StableId{0x50700010ull, 1u}, ChunkCoord3D{0, 0, 0}});
+            wc.Gamma.nodes.push_back(world::TopologyNode{StableId{0x50700011ull, 2u}, ChunkCoord3D{1, 0, 0}});
+            wc.Gamma.edges.push_back(world::TopologyEdge{0u, 1u, 32'000, 2'400, 2'400,
+                                                         static_cast<std::uint16_t>(world::TraversalCapability::Walk),
+                                                         false, false, true});
+            const std::uint64_t g0 = wc.Omega.snapshot.geom_rev;
+            const std::uint64_t p0 = wc.Omega.snapshot.phys_epoch;
+            const std::uint64_t e0 = wc.Omega.snapshot.env_epoch;
+            const std::uint64_t n0 = wc.N.version;
+            simulation::structure::commit_physics_semantic_commits(wc, col.semantic_commits, ChunkCoord3D{0, 0, 0});
+            CHECK_MSG(wc.Omega.snapshot.geom_rev > g0 && wc.Omega.snapshot.phys_epoch > p0 &&
+                          wc.Omega.snapshot.env_epoch > e0 && wc.N.version > n0 && wc.Gamma.edges[0].blocked &&
+                          wc.Psi.chunks.at(ChunkCoord3D{0, 0, 0}).mean_absorption > 0.08f,
+                      "4.38(b) S07 COLLAPSE: collapse commit must invalidate epochs, N, Gamma_G, and Psi");
+        }
+
+        // (c) S08 GAS_FIRE (seed 21008): 12x6x4 m coal drift, CO2 Zone 0 sump & CH4 Zone 2 crown, Davy lamp
+        //     CyanHalo (1.0-4.9%) + Extinguished (<12.5% O2), unshielded spark at 7.5% CH4 deflagration (0 umol drift)
+        {
+            using FS = simulation::SafetyLampFlameState;
+            const Seed128 s_s08 = seed128_from_u64(21008ull, 0ull);
+            const auto r_s08 = *config::resolve_rule_stack("determinism_reference", s_s08);
+            world::World wg = world::World::create(s_s08, r_s08);
+            world::HydroChamberNode drift{};
+            drift.id = StableId{0x50800001ull, 1u};
+            drift.chunk = ChunkCoord3D{0, 0, 0};
+            drift.capacity_mL = 288'000'000LL; // 12 x 6 x 4 m drift
+            drift.temperature_mK = 286'000;
+            drift.wall_temperature_mK = 286'000;
+            // Zone 0 sump: low O2 (11%), CO2 pooled
+            drift.gas_umol[0] = {740'000LL, 110'000LL, 150'000LL, 0LL, 0LL, 0LL, 0LL, 0LL};
+            // Zone 1 mid: 2.5% CH4 (CyanHalo, shielded safe)
+            drift.gas_umol[1] = {775'000LL, 200'000LL, 0LL, 25'000LL, 0LL, 0LL, 0LL, 0LL};
+            // Zone 2 crown: 7.5% CH4, 19% O2 (explosive envelope)
+            drift.gas_umol[2] = {735'000LL, 190'000LL, 0LL, 75'000LL, 0LL, 0LL, 0LL, 0LL};
+            wg.Hcal.chambers.push_back(drift);
+            const auto lr_z0 = simulation::evaluate_safety_lamp(wg.Hcal.chambers[0], 0u);
+            const auto lr_z1 = simulation::evaluate_safety_lamp(wg.Hcal.chambers[0], 1u);
+            const auto lr_z2 = simulation::evaluate_safety_lamp(wg.Hcal.chambers[0], 2u);
+            CHECK_MSG(lr_z0.flame_state == FS::Extinguished && lr_z1.flame_state == FS::CyanHalo &&
+                          lr_z1.methane_halo_q16 == 26'214 && lr_z2.flame_state == FS::GauzeBlueFlameHiss &&
+                          lr_z2.explosive_envelope,
+                      "4.38(c) S08 GAS_FIRE: Davy lamp must report Extinguished/CyanHalo/GauzeBlueFlameHiss by zone");
+            // Unshielded spark in Zone 2 triggers exact stoichiometric deflagration
+            wg.Rho.fires.push_back(world::ActiveFire{StableId{0x50800002ull, 2u}, 0u, 2u, 500LL, 950'000, false, true});
+            wg.Gamma.nodes = {world::TopologyNode{StableId{0x50800010ull, 1u}, ChunkCoord3D{0, 0, 0}},
+                              world::TopologyNode{StableId{0x50800011ull, 2u}, ChunkCoord3D{1, 0, 0}}};
+            wg.Gamma.edges = {world::TopologyEdge{0u, 1u, 32'000, 2'400, 2'400, 1u, false, false, true}};
+            const std::int64_t e0 = simulation::total_hydro_thermal_energy_mJ(wg);
+            std::vector<tx::FluxReceipt> grc;
+            const auto frep = simulation::step_fire_and_deflagration(wg, 6'000, &grc);
+            CHECK(wg.flux_gate.commit_batch(grc, wg.flux_gate.revision(), 0u).has_value());
+            std::int64_t q_added = 0LL;
+            for (const auto& rc : grc) {
+                if (rc.quantity == tx::ConservedQuantity::EnergyMilliJ &&
+                    rc.subtype_id == simulation::kEnergySubtypeThermal) {
+                    q_added += rc.amount;
+                }
+            }
+            const auto& cz2 = wg.Hcal.chambers[0].gas_umol[2];
+            CHECK_MSG(frep.firedamp_deflagrations == 1u && cz2[3] == 0LL && cz2[1] == 40'000LL && cz2[2] == 75'000LL &&
+                          cz2[6] == 150'000LL && simulation::total_hydro_thermal_energy_mJ(wg) - e0 == q_added &&
+                          wg.Psi.chunks.at(ChunkCoord3D{1, 0, 0}).blast_shockwave_this_tick,
+                      "4.38(c) S08 GAS_FIRE: deflagration must conserve exact moles/energy and propagate shockwave");
+        }
+
+        // (d) S09 ICE (seed 21009): CryoGlacialShelf IceCave (268,150 mK, IOR 1.310, mu=0.08 sliding) + geothermal
+        //     vent heating across 273,150 mK -> exact 334,000 mJ/mL freeze-thaw conservation & cyclic GSI degradation
+        {
+            const Seed128 s_s09 = seed128_from_u64(21009ull, 0ull);
+            const auto r_s09 = *config::resolve_rule_stack("determinism_reference", s_s09);
+            const auto ice_k = generation::geology::glacial_ice_constants();
+            CHECK_MSG(ice_k.ior_milli == 1'310 && ice_k.friction_mu_q16 == 5'243 &&
+                          ice_k.latent_heat_fusion_mJ_kg == 334'000'000LL,
+                      "4.38(d) S09 ICE: glacial ice constants must match IOR 1.310, mu 0.08, 334 kJ/kg");
+            auto flat_floor = [](Vec3Mm p_mm) -> std::int64_t { return p_mm.y; };
+            physics::CharacterBody ib{};
+            ib.grounded = true;
+            physics::EnvironmentProbe ienv{};
+            ienv.surface_friction_mu_q16 = ice_k.friction_mu_q16;
+            physics::MoveInput fwd{};
+            fwd.wish_dir_x_q16 = 65'536;
+            fwd.sprint = true;
+            for (int t = 0; t < 60; ++t) {
+                physics::PhysicsWorld::move_character(ib, fwd, ienv, flat_floor, 50);
+            }
+            const std::int64_t rel_x = ib.pos.x_mm;
+            physics::MoveInput idle{};
+            for (int t = 0; t < 60; ++t) {
+                physics::PhysicsWorld::move_character(ib, idle, ienv, flat_floor, 50);
+            }
+            CHECK_MSG(ib.pos.x_mm - rel_x > 1'500LL,
+                      "4.38(d) S09 ICE: mu=0.08 ice surface must glide > 1.5 m after input release");
+
+            world::World wice = world::World::create(s_s09, r_s09);
+            world::HydroChamberNode ich{};
+            ich.id = StableId{0x50900001ull, 1u};
+            ich.chunk = ChunkCoord3D{0, 0, 0};
+            ich.capacity_mL = 10'000'000LL;
+            ich.water_mL = 200'000LL;
+            ich.ice_mass_mg = 500'000'000LL;
+            ich.temperature_mK = 268'150;
+            ich.wall_temperature_mK = 268'150;
+            ich.freeze_thaw_was_frozen = true;
+            wice.Hcal.chambers.push_back(ich);
+            world::StructuralSpan isp{};
+            isp.id = StableId{0x50900002ull, 2u};
+            isp.chunk = ChunkCoord3D{0, 0, 0};
+            isp.gsi = 58;
+            isp.sigma_ci_mpa = 70;
+            isp.density_kg_m3 = 2'600;
+            isp.span_mm = 7'000;
+            isp.arch_thickness_mm = 1'200;
+            isp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(isp);
+            wice.Rho.spans.push_back(isp);
+            CHECK(wice.flux_gate.set_balance(ich.id, tx::ConservedQuantity::WaterMilliliters, 0u, ich.water_mL)
+                      .has_value());
+            CHECK(wice.flux_gate
+                      .set_balance(ich.id, tx::ConservedQuantity::MassMg, simulation::kMassSubtypeGlacialIce,
+                                   ich.ice_mass_mg)
+                      .has_value());
+            const std::int64_t tot_mg0 = simulation::total_hydro_water_and_ice_mass_mg(wice);
+            // Geothermal vent warms across 273,150 mK, then re-freezes once -> 1 cycle, 0 mg drift, GSI 58->56
+            wice.Hcal.chambers[0].temperature_mK = 285'150;
+            simulation::step_freeze_thaw_phase_coupling(wice, 120'000);
+            const std::int64_t w_after_thaw = wice.Hcal.chambers[0].water_mL;
+            wice.Hcal.chambers[0].temperature_mK = 265'150;
+            simulation::step_freeze_thaw_phase_coupling(wice, 120'000);
+            CHECK_MSG(w_after_thaw > 200'000LL && simulation::total_hydro_water_and_ice_mass_mg(wice) == tot_mg0 &&
+                          wice.Hcal.chambers[0].freeze_thaw_cycles == 1 && wice.Rho.spans[0].gsi == 56,
+                      "4.38(d) S09 ICE: geothermal thaw/refreeze must conserve exact mass and drop GSI 58->56");
+        }
+    }
 }
 
 } // namespace islwe::tests

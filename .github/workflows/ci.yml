@@ -71,6 +71,7 @@ jobs:
           python3 scripts/verify_release_gate.py --self-test
           python3 scripts/verify_packaged_launch.py --self-test
           python3 scripts/verify_win32_sendinput_camera.py --self-test
+          python3 scripts/verify_linux_loopback_playtest.py --self-test
           python3 scripts/compute_windows_mesh_streak.py --self-test
           python3 scripts/check_test_search_loops.py --self-test
           python3 scripts/check_test_search_loops.py
@@ -733,6 +734,7 @@ jobs:
           trap - EXIT
 
           echo "=== Linux release tarball packaging and unpacked smoke test ==="
+          python3 scripts/verify_linux_loopback_playtest.py --self-test
           bash scripts/package_linux_release.sh build/determinism ci-smoke /tmp/pkg-smoke-gcc --smoke-test
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (GCC 14)

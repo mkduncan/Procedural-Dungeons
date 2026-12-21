@@ -566,6 +566,7 @@ struct FpsControllerState {
     std::uint32_t collected_maps{0};
     std::uint32_t collected_ore{0};
     std::uint32_t collected_flora{0};
+    std::uint32_t melee_hits_total{0};
     std::uint32_t defeated_predators{0};
     std::uint32_t piton_count{6};
     std::uint32_t flare_count{5};

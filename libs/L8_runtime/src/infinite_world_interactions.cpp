@@ -1081,6 +1081,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 }
 
                 out.hit_enemy = true;
+                ++ctrl.melee_hits_total;
                 out.distance_m = best_dist;
                 out.echo_distance_m = best_dist;
                 if (e.hp <= 0.0f) {

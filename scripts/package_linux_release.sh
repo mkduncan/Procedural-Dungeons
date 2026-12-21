@@ -263,6 +263,21 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         --expect-exit-code 0 \
         --exact-frames 2
 
+    echo "--- Tarball Xvfb (XCB) 600-frame loopback QA playtest (spawn clearance + creature hammer hit) ---"
+    python3 "$REPO_ROOT/scripts/verify_linux_loopback_playtest.py" --self-test
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=4 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        python3 "$REPO_ROOT/scripts/verify_linux_loopback_playtest.py" \
+            --exe "$DIST/bin/islwe_game" \
+            --workdir "$DIST" \
+            --startup-log "$STAGE_ROOT/playtest_600.log" \
+            --out-dir "$STAGE_ROOT/playtest_600" \
+            --frames 600 \
+            --seed 42
+
     echo "--- Tarball Xvfb (XCB) launcher check ---"
     for entry in "play_game.sh:--frames 2 --seed 42" "open_showcase.sh:--frames 2" "open_editor.sh:--frames 2"; do
         script="${entry%%:*}"
