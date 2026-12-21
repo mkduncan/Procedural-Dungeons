@@ -2140,32 +2140,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     const bool neg_ok = !preserve_state || (checked_neg(dx_mm, &neg_dx_mm) && checked_neg(dy_mm, &neg_dy_mm) &&
                                             checked_neg(dz_mm, &neg_dz_mm));
 
-    if (preserve_state && neg_ok) {
-        std::vector<LiveClusterEntry> pending_bake;
-        {
-            std::lock_guard<std::mutex> flk(fracture_mtx_);
-            pending_bake.swap(active_fracture_debris_);
-        }
-        const WorldTime bake_tick = attached_world_ ? attached_world_->Omega.now : WorldTime{};
-        for (auto& entry : pending_bake) {
-            if (!entry.debris) continue;
-            const auto talus_ed = entry.debris->build_conserved_talus_edit(bake_tick, 0u);
-            const Vec3Mm talus_world_mm{entry.chunk.x * kChunkExtentMm + talus_ed.local_center_mm.x,
-                                        entry.chunk.y * kChunkExtentMm + talus_ed.local_center_mm.y,
-                                        entry.chunk.z * kChunkExtentMm + talus_ed.local_center_mm.z};
-            const std::int64_t ev_vol = entry.debris->baked_volume_mm3 > 0LL
-                                            ? entry.debris->baked_volume_mm3
-                                            : entry.debris->fracture.shard_volume_sum_mm3;
-            {
-                std::lock_guard<std::mutex> flk(fracture_mtx_);
-                ++baked_talus_count_;
-                last_baked_talus_volume_mm3_ = ev_vol;
-                last_baked_talus_radius_mm_ = talus_ed.radius_mm;
-            }
-            commit_baked_talus_to_world(entry.chunk, entry.collapse_id, talus_ed, talus_world_mm, entry.cluster_id,
-                                        false);
-        }
-    } else {
+    {
         std::lock_guard<std::mutex> flk(fracture_mtx_);
         active_fracture_debris_.clear();
         if (!preserve_state) {
@@ -2453,97 +2428,9 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
     }
 }
 
-void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
-                                                              std::span<const physics::JoltShardState> shards) {
-    for (std::size_t si = 0; si < shards.size() && physics_props_.size() < 512u; ++si) {
-        const auto& st = shards[si];
-        LivePhysicsProp spall{};
-        spall.home_chunk = hc;
-        spall.kind = PhysicsPropKind::SpallBoulder;
-        spall.jolt_driven = true;
-        spall.fracture_cluster_id = cluster_id;
-        spall.fracture_shard_index = static_cast<std::uint32_t>(si);
-        spall.body.id = next_phys_prop_id_++;
-        spall.body.shape = physics::RigidShapeKind::Sphere;
-        const std::int64_t r_shard = std::clamp<std::int64_t>(
-            simulation::structure::volume_conserved_dome_radius_mm(st.volume_mm3), 120LL, 480LL);
-        spall.body.half_extents_mm = {r_shard, r_shard, r_shard};
-        spall.body.mass_g = static_cast<std::int32_t>(std::clamp<std::int64_t>(st.mass_g, 100LL, 0x7FFFFFFFLL));
-        spall.body.inertia_g_mm2 = physics::PhysicsWorld::compute_principal_inertia_g_mm2(spall.body);
-        spall.body.restitution_u16 = 6'554;
-        spall.body.friction_u16 = 42'598;
-        spall.body.cross_section_cm2 = static_cast<std::int32_t>((r_shard * r_shard * 314LL) / 10'000LL);
-        spall.body.pos_mm = st.pos_mm;
-        spall.body.prev_pos_mm = st.pos_mm;
-        spall.body.vel_mm_s = st.vel_mm_s;
-        physics_props_.push_back(spall);
-    }
-}
-
-void InfiniteWorldStreamer::commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id,
-                                                        const geometry::SdfEditDelta& talus_edit, Vec3Mm talus_world_mm,
-                                                        std::uint32_t cluster_id, bool enqueue_rebuilds) {
-    apply_chunk_edit(chunk, talus_edit);
-    {
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        talus_mounds_.push_back(TalusMound{chunk, talus_world_mm, talus_edit.radius_mm});
-        std::erase_if(physics_props_, [cluster_id](const LivePhysicsProp& pp) {
-            return pp.jolt_driven && pp.fracture_cluster_id == cluster_id;
-        });
-    }
-    if (attached_world_ != nullptr) {
-        simulation::RecordedCommand ccmd{};
-        ccmd.command_type = "collapse_talus";
-        ccmd.chunk = chunk;
-        ccmd.arg0 = talus_edit.local_center_mm.x;
-        ccmd.arg1 = talus_edit.local_center_mm.y;
-        ccmd.arg2 = talus_edit.local_center_mm.z;
-        ccmd.arg3 = talus_edit.radius_mm;
-        if (!collapse_id.is_null()) {
-            ccmd.tag = std::to_string(collapse_id.hi) + "," + std::to_string(collapse_id.lo);
-        }
-        dispatch_world_command(*attached_world_, std::move(ccmd));
-        ++attached_world_->Omega.snapshot.geom_rev;
-        ++attached_world_->N.version;
-        auto& surf = attached_world_->M.chunks[chunk];
-        surf.chunk = chunk;
-        surf.soot_u16 = static_cast<std::uint16_t>(std::min<std::uint32_t>(65'535u, surf.soot_u16 + 4'096u));
-        auto& psi = attached_world_->Psi.chunks[chunk];
-        psi.chunk = chunk;
-        psi.mean_absorption = std::min(0.85f, psi.mean_absorption + 0.04f);
-        {
-            std::lock_guard<std::mutex> lk(cache_mtx_);
-            applied_dcal_counts_[chunk] = attached_world_->Dcal.sdf_edits[chunk].size();
-        }
-        if (attached_world_->Dcal.sdf_edits[chunk].size() > geometry::kMaxDeltaChainLength) {
-            (void)compact_chunk_deltas(*attached_world_, chunk);
-        }
-    }
-    if (enqueue_rebuilds) {
-        constexpr std::int64_t r_reb = 6'200LL;
-        for (std::int64_t rz = floor_div(talus_world_mm.z - r_reb, kChunkExtentMm);
-             rz <= floor_div(talus_world_mm.z + r_reb, kChunkExtentMm); ++rz) {
-            for (std::int64_t ry = floor_div(talus_world_mm.y - r_reb, kChunkExtentMm);
-                 ry <= floor_div(talus_world_mm.y + r_reb, kChunkExtentMm); ++ry) {
-                for (std::int64_t rx = floor_div(talus_world_mm.x - r_reb, kChunkExtentMm);
-                     rx <= floor_div(talus_world_mm.x + r_reb, kChunkExtentMm); ++rx) {
-                    enqueue_chunk_mesh_rebuild(ChunkCoord3D{rx, ry, rz}, 0u);
-                }
-            }
-        }
-    }
-}
-
 void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bool force_reset) {
     if (force_reset) {
         flush_streaming();
-        {
-            std::lock_guard<std::mutex> flk(fracture_mtx_);
-            active_fracture_debris_.clear();
-            baked_talus_count_ = 0u;
-            last_baked_talus_volume_mm3_ = 0LL;
-            last_baked_talus_radius_mm_ = 0;
-        }
         std::vector<ChunkCoord3D> cleared;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2577,13 +2464,6 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             chunk_excavations_.clear();
             chunk_shoring_count_.clear();
             chunk_collapsed_.clear();
-            std::erase_if(physics_props_, [](const LivePhysicsProp& pp) { return pp.jolt_driven; });
-            for (const auto& sp : w.Rho.spans) {
-                if (sp.collapsed) chunk_collapsed_[sp.chunk] = true;
-            }
-            for (const auto& pc : w.Rho.pending_collapses) {
-                chunk_collapsed_[pc.chunk] = true;
-            }
             sluice_water_deltas_.clear();
             sluice_target_deltas_.clear();
             sluice_built_deltas_.clear();
@@ -2781,42 +2661,6 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             director_.mark_resident(mesh_stream_key(dc, 0u), mesh_entry_bytes(*rebuilt), true);
         } else {
             enqueue_chunk_mesh_rebuild(dc, 0u);
-        }
-    }
-
-    // Re-spawn any mid-fall fracture debris clusters persisted in Rho.pending_collapses so stepping settles them
-    // into permanent DepositTalus (§9.3.2).
-    if (force_reset && !w.Rho.pending_collapses.empty()) {
-        for (const auto& pc : w.Rho.pending_collapses) {
-            simulation::structure::ActiveFractureEvent fev{};
-            fev.span_id = pc.collapse_id;
-            fev.chunk = pc.chunk;
-            fev.detached_slab_mm = pc.detached_slab_mm;
-            fev.floor_target_mm = pc.floor_target_mm;
-            fev.density_kg_m3 = pc.density_kg_m3;
-            fev.requested_shards = pc.requested_shards;
-            fev.is_rockburst = pc.is_rockburst;
-            auto debris =
-                simulation::structure::LiveFractureDebris::spawn(w.Omega.world_key, fev, WorldTime{pc.spawn_tick});
-            if (!debris || debris->fracture.shards.empty()) continue;
-            const auto initial_shards = debris->snapshot_shards();
-            std::uint32_t cluster_id = 0u;
-            {
-                std::lock_guard<std::mutex> flk(fracture_mtx_);
-                cluster_id = next_fracture_cluster_id_++;
-                LiveClusterEntry entry{};
-                entry.cluster_id = cluster_id;
-                entry.collapse_id = pc.collapse_id;
-                entry.chunk = pc.chunk;
-                entry.breakout_local_mm = pc.breakout_local_mm;
-                entry.breakout_radius_mm = pc.breakout_radius_mm;
-                entry.debris = std::move(debris);
-                active_fracture_debris_.push_back(std::move(entry));
-            }
-            {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                spawn_fracture_shard_props_locked(pc.chunk, cluster_id, initial_shards);
-            }
         }
     }
 }
