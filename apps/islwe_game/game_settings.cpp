@@ -188,6 +188,9 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("vsync"); it != obj.end() && it->second.is_bool()) {
         out.vsync = it->second.as_bool();
     }
+    if (auto it = obj.find("controls_hint_seen"); it != obj.end() && it->second.is_bool()) {
+        out.controls_hint_seen = it->second.as_bool();
+    }
     if (auto it = obj.find("quality_tier"); it != obj.end() && it->second.is_string()) {
         if (auto qt = config::parse_quality_tier(it->second.as_string())) {
             out.quality_tier = *qt;
@@ -247,6 +250,7 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["fov_deg"] = static_cast<std::int64_t>(std::llround(settings.fov_deg));
     j["fullscreen"] = settings.fullscreen;
     j["vsync"] = settings.vsync;
+    j["controls_hint_seen"] = settings.controls_hint_seen;
     j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
     j["quality_tier_explicit"] = settings.quality_tier_explicit;
     j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
@@ -490,6 +494,53 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     if (!menu.status_banner.empty()) {
         hud.add_text(px + 24.0f, py + ph - 26.0f * sc, 0.90f * sc, menu.status_banner, 0.56f, 0.96f, 0.78f, 1.0f);
     }
+}
+
+bool advance_controls_hint(ControlsHintState& state, float frame_dt_s, bool paused) noexcept {
+    if (!state.active || paused) return false;
+    ++state.shown_frames;
+    state.shown_seconds += std::max(0.0f, frame_dt_s);
+    if (state.shown_frames >= ControlsHintConfig::kMaxVisibleFrames ||
+        (state.shown_frames >= ControlsHintConfig::kMinVisibleFrames &&
+         state.shown_seconds >= ControlsHintConfig::kMinVisibleSeconds)) {
+        state.active = false;
+        return true;
+    }
+    return false;
+}
+
+MouseCapturePauseAction evaluate_mouse_capture_and_pause(const MouseCapturePauseInput& in) noexcept {
+    MouseCapturePauseAction act{};
+    if (in.pause_key_pressed) {
+        if (in.pause_menu_open) {
+            if (in.pause_menu_rebind_slot < 0) {
+                if (in.pause_menu_page != 0) {
+                    act.return_to_pause_main_page = true;
+                } else {
+                    act.close_pause_menu = true;
+                }
+            }
+        } else if (in.mouse_captured) {
+            act.set_capture = true;
+            act.capture_value = false;
+            act.released_by_escape = true;
+        } else {
+            act.open_pause_menu = true;
+        }
+        return act;
+    }
+    if (!in.pause_menu_open && !in.offscreen) {
+        if (in.capture_toggle_key_pressed) {
+            act.set_capture = true;
+            act.capture_value = !in.mouse_captured;
+            act.suppress_click_actions = act.capture_value;
+        } else if (!in.mouse_captured && in.lmb_pressed) {
+            act.set_capture = true;
+            act.capture_value = true;
+            act.suppress_click_actions = true;
+        }
+    }
+    return act;
 }
 
 std::uint64_t nearest_rank_percentile_u64(std::vector<std::uint64_t> samples, double pct) {

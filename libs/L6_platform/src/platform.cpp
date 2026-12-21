@@ -511,6 +511,12 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         in.quit_requested = true;
         PostQuitMessage(0);
         return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            SetCursor(in.mouse_captured ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+            return TRUE;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_KILLFOCUS:
         in.keys.fill(false);
         in.lmb_down = in.rmb_down = in.mmb_down = false;
@@ -1196,6 +1202,9 @@ bool Platform::init(const WindowConfig& cfg) {
 }
 
 void Platform::shutdown() {
+    if (input_.mouse_captured) {
+        set_mouse_capture(false);
+    }
 #ifdef _WIN32
     if (handle_.native_window) {
         DestroyWindow(static_cast<HWND>(handle_.native_window));
@@ -1487,6 +1496,7 @@ void Platform::set_mouse_capture(bool capture) {
     if (!has_window_ || capture == was_captured) return;
     if (capture) {
         ShowCursor(FALSE);
+        SetCursor(nullptr);
         RECT rc{};
         GetClientRect(static_cast<HWND>(handle_.native_window), &rc);
         POINT tl{rc.left, rc.top}, br{rc.right, rc.bottom};
@@ -1497,6 +1507,7 @@ void Platform::set_mouse_capture(bool capture) {
     } else {
         ClipCursor(nullptr);
         ShowCursor(TRUE);
+        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
     }
 #else
     (void)was_captured;

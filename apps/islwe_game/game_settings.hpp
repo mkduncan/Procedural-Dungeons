@@ -22,6 +22,7 @@ struct UserSettings {
     float fov_deg{66.0f};
     bool fullscreen{false};
     bool vsync{true};
+    bool controls_hint_seen{false};
     config::QualityTier quality_tier{config::QualityTier::High};
     bool quality_tier_explicit{false};
     std::uint16_t ui_scale_q8{256u};
@@ -42,6 +43,43 @@ struct PauseMenuState {
     bool bindings_dirty{false};
     std::string status_banner;
 };
+
+struct ControlsHintConfig {
+    static constexpr std::uint64_t kMinVisibleFrames = 60u;
+    static constexpr std::uint64_t kMaxVisibleFrames = 480u;
+    static constexpr float kMinVisibleSeconds = 10.0f;
+};
+
+struct ControlsHintState {
+    bool active{false};
+    std::uint64_t shown_frames{0};
+    float shown_seconds{0.0f};
+};
+
+[[nodiscard]] bool advance_controls_hint(ControlsHintState& state, float frame_dt_s, bool paused) noexcept;
+
+struct MouseCapturePauseInput {
+    bool pause_key_pressed{false};
+    bool capture_toggle_key_pressed{false};
+    bool lmb_pressed{false};
+    bool offscreen{false};
+    bool mouse_captured{false};
+    bool pause_menu_open{false};
+    int pause_menu_page{0};
+    int pause_menu_rebind_slot{-1};
+};
+
+struct MouseCapturePauseAction {
+    bool set_capture{false};
+    bool capture_value{false};
+    bool suppress_click_actions{false};
+    bool open_pause_menu{false};
+    bool close_pause_menu{false};
+    bool return_to_pause_main_page{false};
+    bool released_by_escape{false};
+};
+
+[[nodiscard]] MouseCapturePauseAction evaluate_mouse_capture_and_pause(const MouseCapturePauseInput& in) noexcept;
 
 struct FrameTimeSummary {
     std::uint64_t frames{0};

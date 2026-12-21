@@ -2165,6 +2165,110 @@ void gate_7_media_audio_klatt_bidi() {
                         "window", "window failed", render::VulkanInitFailureKind::None, 0u, "/tmp/startup.log");
                     CHECK(m_none.find("Procedural Dungeons failed during startup (window).") != std::string::npos);
                 }
+                {
+                    // Work Item 11: controls_hint_seen persistence, click-to-capture/Esc, and controls hint lifecycle
+                    game::UserSettings ch_def{};
+                    CHECK(!ch_def.controls_hint_seen);
+                    write_raw(R"({"schema_version":2,"quality_tier":"Low"})");
+                    game::UserSettings ch_missing{};
+                    CHECK(game::load_user_settings(s_path, ch_missing));
+                    CHECK(!ch_missing.controls_hint_seen);
+                    ch_missing.controls_hint_seen = true;
+                    CHECK(game::save_user_settings(s_path, ch_missing));
+                    game::UserSettings ch_reloaded{};
+                    CHECK(game::load_user_settings(s_path, ch_reloaded));
+                    CHECK(ch_reloaded.controls_hint_seen);
+
+                    // 1. Uncaptured LMB captures and suppresses click actions
+                    {
+                        game::MouseCapturePauseInput inp{};
+                        inp.lmb_pressed = true;
+                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(a.set_capture && a.capture_value && a.suppress_click_actions && !a.open_pause_menu);
+                    }
+                    // 2. Captured LMB does not re-capture or suppress hammer/click actions
+                    {
+                        game::MouseCapturePauseInput inp{};
+                        inp.mouse_captured = true;
+                        inp.lmb_pressed = true;
+                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(!a.set_capture && !a.suppress_click_actions);
+                    }
+                    // 3. Captured Esc releases cursor without opening pause menu
+                    {
+                        game::MouseCapturePauseInput inp{};
+                        inp.pause_key_pressed = true;
+                        inp.mouse_captured = true;
+                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(a.set_capture && !a.capture_value && a.released_by_escape && !a.open_pause_menu);
+                    }
+                    // 4. Uncaptured Esc opens pause menu
+                    {
+                        game::MouseCapturePauseInput inp{};
+                        inp.pause_key_pressed = true;
+                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(!a.set_capture && a.open_pause_menu && !a.close_pause_menu);
+                    }
+                    // 5. Open pause menu Esc returns from subpage, or closes on main page
+                    {
+                        game::MouseCapturePauseInput inp_sub{};
+                        inp_sub.pause_key_pressed = true;
+                        inp_sub.pause_menu_open = true;
+                        inp_sub.pause_menu_page = 1;
+                        const auto a_sub = game::evaluate_mouse_capture_and_pause(inp_sub);
+                        CHECK(a_sub.return_to_pause_main_page && !a_sub.close_pause_menu);
+                        game::MouseCapturePauseInput inp_main{};
+                        inp_main.pause_key_pressed = true;
+                        inp_main.pause_menu_open = true;
+                        const auto a_main = game::evaluate_mouse_capture_and_pause(inp_main);
+                        CHECK(a_main.close_pause_menu && !a_main.return_to_pause_main_page);
+                    }
+                    // 6. Open pause menu LMB does not capture
+                    {
+                        game::MouseCapturePauseInput inp{};
+                        inp.pause_menu_open = true;
+                        inp.lmb_pressed = true;
+                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(!a.set_capture && !a.suppress_click_actions);
+                    }
+                    // 7. M key toggles capture
+                    {
+                        game::MouseCapturePauseInput inp_on{};
+                        inp_on.capture_toggle_key_pressed = true;
+                        const auto a_on = game::evaluate_mouse_capture_and_pause(inp_on);
+                        CHECK(a_on.set_capture && a_on.capture_value && a_on.suppress_click_actions);
+                        game::MouseCapturePauseInput inp_off{};
+                        inp_off.capture_toggle_key_pressed = true;
+                        inp_off.mouse_captured = true;
+                        const auto a_off = game::evaluate_mouse_capture_and_pause(inp_off);
+                        CHECK(a_off.set_capture && !a_off.capture_value && !a_off.suppress_click_actions);
+                    }
+
+                    // Controls hint lifecycle: min 60 frames, 10 s after 60 frames, max 480 frames (< 600), pause-gated
+                    {
+                        game::ControlsHintState hs{};
+                        hs.active = true;
+                        CHECK(!game::advance_controls_hint(hs, 1.0f, true));
+                        CHECK(hs.active && hs.shown_frames == 0u);
+                        for (int i = 0; i < 59; ++i) {
+                            CHECK(!game::advance_controls_hint(hs, 1.0f, false));
+                        }
+                        CHECK(hs.active && hs.shown_frames == 59u);
+                        CHECK(game::advance_controls_hint(hs, 1.0f, false));
+                        CHECK(!hs.active && hs.shown_frames == 60u);
+                        CHECK(!game::advance_controls_hint(hs, 1.0f, false));
+                    }
+                    {
+                        game::ControlsHintState hs_hi{};
+                        hs_hi.active = true;
+                        for (int i = 0; i < 479; ++i) {
+                            CHECK(!game::advance_controls_hint(hs_hi, 0.005f, false));
+                        }
+                        CHECK(hs_hi.active && hs_hi.shown_frames == 479u);
+                        CHECK(game::advance_controls_hint(hs_hi, 0.005f, false));
+                        CHECK(!hs_hi.active && hs_hi.shown_frames == 480u);
+                    }
+                }
                 std::filesystem::remove(s_path, sec);
             }
 #endif

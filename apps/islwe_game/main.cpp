@@ -760,7 +760,8 @@ struct MovementWish {
 MovementWish process_play_frame_input_and_actions(const platform::InputState& in, world::World& w,
                                                   runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
                                                   const PlaySfxBank& sfx, PlayState& st, float frame_dt_s,
-                                                  float& look_dx, float& look_dy, float& look_dz, float lp_cut) {
+                                                  float& look_dx, float& look_dy, float& look_dz, float lp_cut,
+                                                  bool suppress_capture_click = false) {
     const auto& wk = w.Omega.world_key;
     const auto& bind = w.Omega.rules.presentation.bindings;
 
@@ -774,7 +775,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     if (in.keys[0x26]) dpitch_frame += 1.4f * frame_dt_s * look_y_sign;
     if (in.keys[0x28]) dpitch_frame -= 1.4f * frame_dt_s * look_y_sign;
     const bool look_btn_rising = !in.mouse_captured && game::is_mouse_button_pressed(in, bind.mouse_btn_look);
-    if (st.frame_num > 0u && !look_btn_rising &&
+    if (!suppress_capture_click && st.frame_num > 0u && !look_btn_rising &&
         (game::is_mouse_button_down(in, bind.mouse_btn_look) || in.mouse_captured)) {
         dyaw_frame += in.raw_mouse_dx * mouse_sens;
         dpitch_frame -= in.raw_mouse_dy * mouse_sens * look_y_sign;
@@ -839,7 +840,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     if (in.keys_pressed[bind.key_slice_down]) st.radar_slice_dy = std::max<std::int64_t>(-2, st.radar_slice_dy - 1);
     if (in.keys_pressed[bind.key_slice_up]) st.radar_slice_dy = std::min<std::int64_t>(2, st.radar_slice_dy + 1);
 
-    const bool mouse_interact = game::is_mouse_button_pressed(in, bind.mouse_btn_interact);
+    const bool mouse_interact = !suppress_capture_click && game::is_mouse_button_pressed(in, bind.mouse_btn_interact);
     if ((in.keys_pressed[bind.key_interact] || mouse_interact) && !st.fps_ctrl.free_fly) {
         const auto ir = streamer.try_interact(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, &st.fps_ctrl);
         if (ir.triggered) {
@@ -882,7 +883,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         }
     }
 
-    const bool mouse_hammer = game::is_mouse_button_pressed(in, bind.mouse_btn_hammer);
+    const bool mouse_hammer = !suppress_capture_click && game::is_mouse_button_pressed(in, bind.mouse_btn_hammer);
     if (in.keys_pressed[bind.key_hammer] || mouse_hammer || in.keys_pressed[bind.key_excavate]) {
         const bool excavate = in.keys_pressed[bind.key_excavate];
         const auto hr =
@@ -1710,6 +1711,7 @@ int run_play(const tools::CliArgs& args) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
     }
+    st.controls_hint.active = !offscreen && !st.user_settings.controls_hint_seen;
     const bool explicit_tier_cli =
         args.has("tier") || args.has("quality") || args.has("hardware-tier") || args.has("rules-toml");
     const bool has_explicit_tier = explicit_tier_cli || (!offscreen && st.user_settings.quality_tier_explicit);
@@ -2040,6 +2042,7 @@ int run_play(const tools::CliArgs& args) {
     std::vector<std::uint64_t> gpu_main_us_samples;
     std::vector<std::uint64_t> gpu_hud_us_samples;
     std::uint64_t gpu_ts_sample_count = 0u;
+    std::filesystem::path pending_qa_screenshot_path;
     auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
         if (vec.size() < kMaxFrameSamples) {
             vec.push_back(val);
@@ -2066,23 +2069,26 @@ int run_play(const tools::CliArgs& args) {
         auto& pres = w.Omega.rules.presentation;
         auto& bind = pres.bindings;
 
-        // Pause & Settings Menu toggle on Esc (Part A §10)
-        if (in.keys_pressed[bind.key_pause]) {
-            if (st.pause_menu.open) {
-                if (st.pause_menu.rebind_slot < 0) {
-                    if (st.pause_menu.page != 0) {
-                        st.pause_menu.page = 0;
-                        st.pause_menu.cursor = 0;
-                    } else {
-                        st.pause_menu.open = false;
-                    }
-                }
-            } else {
-                if (in.mouse_captured) plat.set_mouse_capture(false);
-                st.pause_menu.open = true;
-                st.pause_menu.page = 0;
-                st.pause_menu.cursor = 0;
-                st.pause_menu.rebind_slot = -1;
+        // Click-to-capture, Esc release/pause, and M capture toggle (Work Item 11, Part A §10)
+        const game::MouseCapturePauseAction input_act =
+            game::evaluate_mouse_capture_and_pause(game::MouseCapturePauseInput{
+                in.keys_pressed[bind.key_pause], in.keys_pressed[bind.key_mouse_capture], in.lmb_pressed, offscreen,
+                in.mouse_captured, st.pause_menu.open, st.pause_menu.page, st.pause_menu.rebind_slot});
+        if (input_act.return_to_pause_main_page) {
+            st.pause_menu.page = 0;
+            st.pause_menu.cursor = 0;
+        } else if (input_act.close_pause_menu) {
+            st.pause_menu.open = false;
+        } else if (input_act.open_pause_menu) {
+            st.pause_menu.open = true;
+            st.pause_menu.page = 0;
+            st.pause_menu.cursor = 0;
+            st.pause_menu.rebind_slot = -1;
+        }
+        if (input_act.set_capture) {
+            plat.set_mouse_capture(input_act.capture_value);
+            if (input_act.released_by_escape) {
+                st.push_caption("[MOUSE] Cursor released - click viewport to capture, ESC again for Pause Menu");
             }
         }
 
@@ -2093,7 +2099,6 @@ int run_play(const tools::CliArgs& args) {
                 st.push_caption(st.fps_ctrl.free_fly ? "[MODE] Free-Fly Spectator (E/Q vertical)"
                                                      : "[MODE] Grounded First-Person Physics");
             }
-            if (in.keys_pressed[bind.key_mouse_capture] && !offscreen) plat.set_mouse_capture(!in.mouse_captured);
             if (in.keys_pressed[bind.key_lantern]) {
                 st.fps_ctrl.lantern_lit = !st.fps_ctrl.lantern_lit;
                 st.push_caption(st.fps_ctrl.lantern_lit
@@ -2191,6 +2196,7 @@ int run_play(const tools::CliArgs& args) {
             qctx.menu_open = st.pause_menu.open;
             qctx.frame_num = st.frame_num;
             qctx.mouse_captured = in.mouse_captured;
+            qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
             qctx.qa_stance_override = &st.qa_stance_override;
             qctx.qa_crouch = &st.qa_crouch;
             qctx.qa_crawl = &st.qa_crawl;
@@ -2205,13 +2211,28 @@ int run_play(const tools::CliArgs& args) {
             qctx.on_sluice_toggle = [&]() {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.82f, 0.0f, lp_cut);
             };
+            qctx.on_request_screenshot = [&](const std::string& raw_path) -> bool {
+                if (raw_path.empty()) return false;
+                std::filesystem::path candidate(raw_path);
+                for (const auto& part : candidate) {
+                    if (part == "..") return false;
+                }
+                const std::string ext = candidate.extension().string();
+                if (ext.size() != 4u || ext[0] != '.' || (ext[1] != 'b' && ext[1] != 'B') ||
+                    (ext[2] != 'm' && ext[2] != 'M') || (ext[3] != 'p' && ext[3] != 'P')) {
+                    return false;
+                }
+                pending_qa_screenshot_path = std::move(candidate);
+                return true;
+            };
             return runtime::dispatch_qa_command(cmd, qctx);
         });
 
         const bool sim_paused = st.paused || st.pause_menu.open;
         if (!sim_paused) {
-            const MovementWish mv = process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, frame_dt_s,
-                                                                         look_dx, look_dy, look_dz, lp_cut);
+            const MovementWish mv =
+                process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, frame_dt_s, look_dx, look_dy,
+                                                     look_dz, lp_cut, input_act.suppress_click_actions);
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
                 [&](std::int64_t step_ticks) {
@@ -2277,9 +2298,14 @@ int run_play(const tools::CliArgs& args) {
             const auto cur_plan =
                 streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
             const bool last_frame = max_frames > 0 && static_cast<std::int64_t>(st.frame_num + 1u) >= max_frames;
-            const bool want_capture_now = last_frame && args.has("screenshot");
-            const std::filesystem::path capture_path =
-                want_capture_now ? std::filesystem::path(args.get("screenshot")) : std::filesystem::path{};
+            const bool want_capture_now = !pending_qa_screenshot_path.empty() || (last_frame && args.has("screenshot"));
+            std::filesystem::path capture_path;
+            if (!pending_qa_screenshot_path.empty()) {
+                capture_path = std::move(pending_qa_screenshot_path);
+                pending_qa_screenshot_path.clear();
+            } else if (want_capture_now) {
+                capture_path = std::filesystem::path(args.get("screenshot"));
+            }
             const Status rf_st = render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas,
                                                    time_s, interp_alpha, look_dx, look_dy, look_dz, capture_path);
             if (!rf_st.ok() && st.frame_num == 0u) {
@@ -2293,6 +2319,12 @@ int run_play(const tools::CliArgs& args) {
             }
             if (st.frame_num == 0u) {
                 startup_log.log_phase("first_frame", "ok", "frame=1 frames_rendered=1");
+            }
+            if (game::advance_controls_hint(st.controls_hint, frame_dt_s, sim_paused)) {
+                st.user_settings.controls_hint_seen = true;
+                if (!offscreen) {
+                    (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+                }
             }
             const auto ftel = vk.telemetry();
             if (ftel.has_timestamp_queries && ftel.last_gpu_frame_us > 0.0) {

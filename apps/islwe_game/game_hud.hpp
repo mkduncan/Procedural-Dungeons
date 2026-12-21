@@ -44,6 +44,7 @@ struct PlayState {
     std::filesystem::path save_file_path;
     std::filesystem::path settings_file_path;
     UserSettings user_settings{};
+    ControlsHintState controls_hint{};
     PauseMenuState pause_menu{};
     OperatingProfile operating_profile{OperatingProfile::ULive};
     std::vector<std::string> mounted_mod_ids;

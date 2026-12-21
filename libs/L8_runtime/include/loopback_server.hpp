@@ -33,12 +33,14 @@ struct QaDispatchContext {
     bool menu_open{false};
     std::uint64_t frame_num{0};
     bool mouse_captured{false};
+    bool controls_hint_visible{false};
     bool* qa_stance_override{nullptr};
     bool* qa_crouch{nullptr};
     bool* qa_crawl{nullptr};
     std::function<void(const std::string&)> on_caption;
     std::function<void(bool hollow_behind, float wall_thickness_m, float echo_distance_m)> on_hammer_tap;
     std::function<void()> on_sluice_toggle;
+    std::function<bool(const std::string&)> on_request_screenshot;
 };
 
 [[nodiscard]] JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx);

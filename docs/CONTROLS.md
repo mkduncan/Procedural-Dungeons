@@ -5,7 +5,8 @@
 ## 1. Shipping First-Person Game (`islwe_game`, `--play` optional, `--smoke` for JSON probe)
 
 ### Pause, Settings & In-Game Key Rebinding
-- Press **`Esc`** at any time to open/close the **Pause & Settings Menu**:
+- **Click** inside the game viewport (or press **`M`**) to capture the mouse for first-person look.
+- Press **`Esc`** while the mouse is captured to release the cursor. Press **`Esc`** again while uncaptured to open/close the **Pause & Settings Menu**:
   - **Resume / Quick-Save / Quick-Load / Quit**
   - **Graphics Quality Tier** (`Low` / `Medium` / `High` / `Ultra` — reconfigures shadow cubemap, PBR atlas, light cap, and dust scatter live with zero effect on `identity_hash` or `gameplay_hash`)
   - **Audio Master Volume, FOV (`55°–105°`), Mouse Sensitivity, Invert Y, Fullscreen, VSync**
@@ -15,7 +16,7 @@
 | Default Input | Action |
 | :--- | :--- |
 | `W` / `A` / `S` / `D` or `Left Stick` | Move horizontally (`Walk`, `Wade`, `Swim`, `Crawl`) or climb along ladder/rope holds |
-| `Mouse` (`M` toggles capture) or `Right Stick` / `Arrow Keys` | First-person look (`Yaw` / `Pitch`, sensitivity & Y-inversion configurable in Pause Menu or `--bindings`) |
+| `Mouse` (click viewport or `M` toggles capture; `Esc` releases; hold `RMB` looks uncaptured) or `Right Stick` / `Arrow Keys` | First-person look (`Yaw` / `Pitch`, sensitivity & Y-inversion configurable in Pause Menu or `--bindings`) |
 | `Space` (Gamepad `A` / South) | Jump (when grounded), ascend ladder/rope (`Climb`), swim upward, or respawn when fallen |
 | `Left Shift` | Sprint (increases exertion and O2 consumption; supports `--toggle-sprint` / `F4`) |
 | `C` (Gamepad `B` / East) / `Left Ctrl` | Crouch (`1.20 m`) / Crawl (`0.68 m` clearance; safely crosses `35 mm` pressure plates) or dive underwater |
