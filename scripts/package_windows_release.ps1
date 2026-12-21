@@ -211,6 +211,7 @@ try {
             "--stdout-log", $noArgOut,
             "--stderr-log", $noArgErr,
             "--expect-backend", "win32",
+            "--expect-tier", "low",
             "--expect-exit-code", "0",
             "--min-frames", "1",
             "--forbid-smoke-stdout"
@@ -255,6 +256,7 @@ try {
             "--stderr-log", $playErr,
             "--check-bmp", $playBmp,
             "--expect-backend", "win32",
+            "--expect-tier", "low",
             "--expect-exit-code", "0",
             "--exact-frames", "$Frames"
         )
@@ -338,7 +340,37 @@ try {
             throw "verify_win32_sendinput_camera.py failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, and SendInput camera smoke tests."
+        # (e) Explicit --tier high override check on unpacked binary
+        Write-Host "--- (e) Unpacked islwe_game.exe --frames 2 --tier high override ---"
+        $tierHighLog = Join-Path $LogsDir "tier_high_startup.log"
+        $tierHighOut = Join-Path $LogsDir "tier_high_stdout.log"
+        $tierHighErr = Join-Path $LogsDir "tier_high_stderr.log"
+        $tierHighRc = With-EnvVars @{
+            "ISLWE_VK_VALIDATION" = "0"
+            "ISLWE_NO_MESSAGEBOX" = "1"
+            "ISLWE_STARTUP_LOG"   = $tierHighLog
+            "LOCALAPPDATA"        = (Join-Path $TempRoot "localappdata-tierhigh")
+        } {
+            $proc = Start-Process -FilePath $gameExe -ArgumentList @("--frames", "2", "--tier", "high") `
+                -WorkingDirectory $Unpack -RedirectStandardOutput $tierHighOut -RedirectStandardError $tierHighErr `
+                -Wait -PassThru
+            return [int]$proc.ExitCode
+        }
+        Write-Host (Get-Content -Raw $tierHighLog)
+        if ($tierHighRc -ne 0) {
+            throw "islwe_game.exe --frames 2 --tier high exited with code $tierHighRc (expected 0)"
+        }
+        Invoke-PythonVerifier -ArgsList @(
+            "--check-log", $tierHighLog,
+            "--stdout-log", $tierHighOut,
+            "--stderr-log", $tierHighErr,
+            "--expect-backend", "win32",
+            "--expect-tier", "high",
+            "--expect-exit-code", "0",
+            "--exact-frames", "2"
+        )
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, and --tier high override smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

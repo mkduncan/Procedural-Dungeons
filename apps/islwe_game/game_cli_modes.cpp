@@ -287,6 +287,11 @@ int run_verify_budgets(const tools::CliArgs& args) {
         if (!qr) return emit_game_cli_error(qr.error().message);
         config::apply_quality_tier(*rules, *qr);
     }
+    if (args.has("tier")) {
+        const auto qr = config::parse_quality_tier(args.get("tier"));
+        if (!qr) return emit_game_cli_error(qr.error().message);
+        config::apply_quality_tier(*rules, *qr);
+    }
 
     std::vector<std::int64_t> sim_avg_samples;
     std::array<std::uint64_t, 9> stage_sum_us{};

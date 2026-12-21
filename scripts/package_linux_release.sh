@@ -185,6 +185,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         --stdout-log "$NOARG_OUT" \
         --stderr-log "$NOARG_ERR" \
         --expect-backend xcb \
+        --expect-tier low \
         --expect-exit-code 0 \
         --min-frames 1 \
         --require-validation-layer \
@@ -209,6 +210,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         --stderr-log "$SHOT_ERR" \
         --check-bmp "$SHOT_BMP" \
         --expect-backend xcb \
+        --expect-tier low \
         --expect-exit-code 0 \
         --exact-frames 4
 
@@ -238,6 +240,27 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         --check-failure-log "$FAIL_LOG" \
         --stderr-log "$FAIL_ERR" \
         --expect-error-phase vulkan_instance
+
+    echo "--- Tarball Xvfb (XCB) explicit --tier high override check ---"
+    TIER_HIGH_LOG="$STAGE_ROOT/xcb_tier_high.log"
+    TIER_HIGH_OUT="$STAGE_ROOT/xcb_tier_high.out"
+    TIER_HIGH_ERR="$STAGE_ROOT/xcb_tier_high.err"
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=2 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        ISLWE_STARTUP_LOG="$TIER_HIGH_LOG" \
+        sh -c 'exec "$1" --frames 2 --seed 42 --tier high >"$2" 2>"$3"' _ "$DIST/play_game.sh" "$TIER_HIGH_OUT" "$TIER_HIGH_ERR"
+    cat "$TIER_HIGH_ERR" >&2
+    python3 "$REPO_ROOT/scripts/verify_packaged_launch.py" \
+        --check-log "$TIER_HIGH_LOG" \
+        --stdout-log "$TIER_HIGH_OUT" \
+        --stderr-log "$TIER_HIGH_ERR" \
+        --expect-backend xcb \
+        --expect-tier high \
+        --expect-exit-code 0 \
+        --exact-frames 2
 
     echo "--- Tarball Xvfb (XCB) launcher check ---"
     for entry in "play_game.sh:--frames 2 --seed 42" "open_showcase.sh:--frames 2" "open_editor.sh:--frames 2"; do

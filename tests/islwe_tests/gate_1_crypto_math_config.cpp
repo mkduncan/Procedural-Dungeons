@@ -242,6 +242,31 @@ void gate_1_crypto_math_config() {
     CHECK(rs.identity_hash == id_h0);
     CHECK(rs.gameplay_hash == gp_h0);
 
+    // 1.7b Device-based default quality tier selection (Work Item 7)
+    CHECK(std::string_view(config::quality_tier_lower_name(config::QualityTier::Low)) == "low");
+    CHECK(std::string_view(config::quality_tier_lower_name(config::QualityTier::Medium)) == "medium");
+    CHECK(std::string_view(config::quality_tier_lower_name(config::QualityTier::High)) == "high");
+    CHECK(std::string_view(config::quality_tier_lower_name(config::QualityTier::Ultra)) == "ultra");
+    CHECK(std::string_view(config::device_class_name(config::DeviceClass::Other)) == "other");
+    CHECK(std::string_view(config::device_class_name(config::DeviceClass::IntegratedGpu)) == "integrated");
+    CHECK(std::string_view(config::device_class_name(config::DeviceClass::DiscreteGpu)) == "discrete");
+    CHECK(std::string_view(config::device_class_name(config::DeviceClass::VirtualGpu)) == "virtual");
+    CHECK(std::string_view(config::device_class_name(config::DeviceClass::Cpu)) == "cpu");
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::High, config::DeviceClass::IntegratedGpu, false,
+                                                 false) == config::QualityTier::Low);
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::High, config::DeviceClass::Cpu, false, false) ==
+          config::QualityTier::Low);
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::High, config::DeviceClass::Other, true, false) ==
+          config::QualityTier::Low);
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::High, config::DeviceClass::DiscreteGpu, false,
+                                                 false) == config::QualityTier::High);
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::Medium, config::DeviceClass::VirtualGpu, false,
+                                                 false) == config::QualityTier::Medium);
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::High, config::DeviceClass::IntegratedGpu, false,
+                                                 true) == config::QualityTier::High);
+    CHECK(config::select_quality_tier_for_device(config::QualityTier::Ultra, config::DeviceClass::Cpu, true, true) ==
+          config::QualityTier::Ultra);
+
     // 1.8 Accessibility, UI Scaling, Flicker Cap & InputBindings JSON Remapping Invariance (§3.6.2, §15.5)
     const auto pr_ultra = rs.presentation_hash;
     const auto parsed_bind = config::parse_input_bindings_json(
