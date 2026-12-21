@@ -1,6 +1,6 @@
-# Part 01 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.7`)
+# Part 01 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.7`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`).
 
 ## §1.1 Engine Scope, Flat-Authority Charter & Specification Closure
 

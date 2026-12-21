@@ -1,6 +1,6 @@
-# Part 06 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.7`)
+# Part 06 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.7`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`).
 
 ## §6.1 Top-Down Regional 9-Process Speleogenesis & Mega-Cavern Architecture (`L4_generation::caves`)
 

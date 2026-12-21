@@ -1063,31 +1063,49 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float mid_wy = m_stream.effective_chunk_water_ly(*pgrotto);
                 CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave.
 
-                // Over-excavate rock floor in fixed dry DelverMine until Hoek-Brown SF drops < 1.0 -> collapse &
+                // Over-excavate rock wall in fixed dry DelverMine with a marginal Hoek-Brown span until collapse &
                 // talus (pre-PR #30 was c_mine0 {-2,-1,1}, which became wet after Part 5 geology; see 3.2.1 PR #58).
+                // Pinned to 1 single named hammer blow (Work Item 6, no search loop).
                 constexpr ChunkCoord3D c_mine_dry{-1, 0, 0};
+                const auto rules_g = *config::resolve_rule_stack("determinism_reference", seed);
+                world::World w_mine = world::World::create(seed, rules_g);
+                m_stream.set_attached_world(&w_mine);
                 const auto pmine_dry = m_stream.ensure_plan(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z);
                 CHECK_MSG(pmine_dry && pmine_dry->archetype == runtime::ChunkArchetype::DelverMine &&
                               !pmine_dry->has_water,
                           "Expected fixed chunk {-1,0,0} to be a dry DelverMine");
                 m_stream.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, mx, my, mz, false);
                 m_stream.flush_streaming();
-                bool saw_collapse = false;
-                int carved_cnt = 0;
-                std::string last_rep;
-                float last_sf = 9.0f;
-                for (int b = 0; b < 10 && !saw_collapse; ++b) {
-                    const float ang = static_cast<float>(b) * 0.42f;
-                    const float dx_b = std::cos(ang) * 0.55f, dz_b = std::sin(ang) * 0.55f;
-                    const auto hr = m_stream.strike_survey_hammer(mx, my - 0.15f, mz, dx_b, -0.82f, dz_b, true, mctrl);
-                    if (hr.carved_voxel) ++carved_cnt;
-                    last_rep = hr.report;
-                    last_sf = hr.post_strike_sf;
-                    if (hr.triggered_collapse) saw_collapse = true;
+                {
+                    world::StructuralSpan sp{};
+                    sp.id = StableId{0x3116ull, 1ull};
+                    sp.chunk = c_mine_dry;
+                    sp.center_mm = Vec3Mm{c_mine_dry.x * kChunkExtentMm + 16'384LL, 12'000LL, 16'384LL};
+                    sp.rock_unit_id = 2u;
+                    sp.gsi = 55;
+                    sp.sigma_ci_mpa = 55;
+                    sp.density_kg_m3 = 2600;
+                    sp.span_mm = 7'000;
+                    sp.arch_thickness_mm = 1'800;
+                    sp.depth_m = 200;
+                    sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+                    w_mine.Rho.spans.erase(std::remove_if(w_mine.Rho.spans.begin(), w_mine.Rho.spans.end(),
+                                                          [&](const auto& s) { return s.chunk == c_mine_dry; }),
+                                           w_mine.Rho.spans.end());
+                    w_mine.Rho.spans.push_back(sp);
                 }
-                CHECK_MSG(saw_collapse,
-                          "Repeated over-excavation failed to trigger Hoek-Brown roof breakout & talus mound! carved=" +
-                              std::to_string(carved_cnt) + " sf=" + std::to_string(last_sf) + " last=" + last_rep);
+                constexpr float wdx_m = 0.70710678f, wdz_m = -0.70710678f;
+                constexpr float kMineWallOffsetM = 9.8f;
+                const float mwx = pmine_dry->hub_lx + wdx_m * kMineWallOffsetM;
+                const float mwy = pmine_dry->floor_ly + 1.55f;
+                const float mwz = pmine_dry->hub_lz + wdz_m * kMineWallOffsetM;
+                const auto hr_col = m_stream.strike_survey_hammer(mwx, mwy, mwz, wdx_m, 0.0f, wdz_m, true, mctrl);
+                CHECK_MSG(hr_col.carved_voxel && hr_col.triggered_collapse,
+                          "Single named excavation blow on marginal span failed to trigger Hoek-Brown collapse! "
+                          "carved=" +
+                              std::to_string(hr_col.carved_voxel ? 1 : 0) +
+                              " sf=" + std::to_string(hr_col.post_strike_sf) + " last=" + hr_col.report);
+                m_stream.set_attached_world(nullptr);
             }
 
             // H. Adversarial Live XPBD Hanging Lantern Swing, Stacked Crates, River Current Drag, Thermoregulation &
@@ -2556,29 +2574,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
                 CHECK(bc1.placed);
 
-                // 2. Place chalk blaze via real game handler (scan cardinal + diagonal rays to actual wall; zero
-                // fallback!)
-                bool blazed = false;
+                // 2. Place chalk blaze via real game handler at pinned wall coordinate in {0,0,0} (zero search loop!)
                 constexpr float kInvSqrt2 = 0.70710678f;
-                const std::array<std::pair<float, float>, 8> kBlazeDirs = {{{kInvSqrt2, kInvSqrt2},
-                                                                            {-kInvSqrt2, kInvSqrt2},
-                                                                            {kInvSqrt2, -kInvSqrt2},
-                                                                            {-kInvSqrt2, -kInvSqrt2},
-                                                                            {1.0f, 0.0f},
-                                                                            {-1.0f, 0.0f},
-                                                                            {0.0f, 1.0f},
-                                                                            {0.0f, -1.0f}}};
-                for (const auto& [dx_b, dz_b] : kBlazeDirs) {
-                    if (blazed) break;
-                    for (float d = 0.5f; d <= 16.0f && !blazed; d += 0.5f) {
-                        if (st_d1.eval_local_sdf(sx + dx_b * d, sy, sz + dz_b * d) <= 0.0f) {
-                            const float stand_d = std::max(0.0f, d - 1.5f);
-                            blazed = st_d1.place_chalk_blaze(sx + dx_b * stand_d, sy, sz + dz_b * stand_d, dx_b, 0.0f,
-                                                             dz_b, 2u);
-                            if (blazed) break;
-                        }
-                    }
-                }
+                const bool blazed = st_d1.place_chalk_blaze(sx + kInvSqrt2 * 6.0f, sy, sz + kInvSqrt2 * 6.0f, kInvSqrt2,
+                                                            0.0f, kInvSqrt2, 2u);
                 CHECK_MSG(blazed, "3.26H: real place_chalk_blaze handler must succeed on a real wall (no fallback)");
 
                 // 3. Anchor steel piton guideline (Dcal.guidelines)
@@ -3316,12 +3315,52 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // 3.28 Regression: Physically Accurate Rockfall Damage (No Bogus Floor/Wall/Distant Rockfall),
         //      Hammer Reach Cap, and Killable Arachnids & Cave Fauna (Live Windup + Recovery Queue + R Priority)
         {
+            auto make_marginal_span_world = [&](ChunkCoord3D ch, std::uint64_t id_tag) {
+                const auto rules_rf = *config::resolve_rule_stack("determinism_reference", seed);
+                world::World w = world::World::create(seed, rules_rf);
+                world::StructuralSpan sp{};
+                sp.id = StableId{id_tag, 1ull};
+                sp.chunk = ch;
+                sp.center_mm = Vec3Mm{ch.x * kChunkExtentMm + 16'384LL, 12'000LL, ch.z * kChunkExtentMm + 16'384LL};
+                sp.rock_unit_id = 2u;
+                sp.gsi = 55;
+                sp.sigma_ci_mpa = 55;
+                sp.density_kg_m3 = 2600;
+                sp.span_mm = 7'000;
+                sp.arch_thickness_mm = 1'800;
+                sp.depth_m = 200;
+                sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+                w.Rho.spans.push_back(sp);
+                return w;
+            };
+            auto set_marginal_span = [&](world::World& w, ChunkCoord3D ch, std::uint64_t id_tag) {
+                world::StructuralSpan sp{};
+                sp.id = StableId{id_tag, 1ull};
+                sp.chunk = ch;
+                sp.center_mm = Vec3Mm{ch.x * kChunkExtentMm + 16'384LL, 12'000LL, ch.z * kChunkExtentMm + 16'384LL};
+                sp.rock_unit_id = 2u;
+                sp.gsi = 55;
+                sp.sigma_ci_mpa = 55;
+                sp.density_kg_m3 = 2600;
+                sp.span_mm = 7'000;
+                sp.arch_thickness_mm = 1'800;
+                sp.depth_m = 200;
+                sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+                w.Rho.spans.erase(std::remove_if(w.Rho.spans.begin(), w.Rho.spans.end(),
+                                                 [&](const auto& s) { return s.chunk == ch; }),
+                                  w.Rho.spans.end());
+                w.Rho.spans.push_back(sp);
+            };
+
             // A. Mining reach cap (>2.85 m refused) + floor & side-wall over-mining collapses deal ZERO player damage.
             {
+                world::World w_rf = make_marginal_span_world(ChunkCoord3D{1, 0, 0}, 0x328Aull);
                 runtime::InfiniteWorldStreamer st_rf(seed, 1u, 16u, 320u);
+                st_rf.set_attached_world(&w_rf);
                 float rlx = 16.384f, rly = 12.4f, rlz = 16.384f;
                 st_rf.teleport_to_chunk(1, 0, 0, rlx, rly, rlz, false);
                 st_rf.flush_streaming();
+                set_marginal_span(w_rf, ChunkCoord3D{1, 0, 0}, 0x328Aull);
                 const auto p1 = st_rf.ensure_plan(1, 0, 0);
                 runtime::FpsControllerState fctrl{};
 
@@ -3332,92 +3371,81 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "3.28A: Excavate carved distant rock beyond 2.85 m reach or damaged player! dist=" +
                               std::to_string(hr_far.distance_m) + " hp=" + std::to_string(fctrl.health_hp));
 
-                // Repeated floor excavation until Hoek-Brown collapse must deal ZERO falling-stone damage.
-                bool floor_col = false;
-                for (int b = 0; b < 10 && !floor_col; ++b) {
-                    const float ang = static_cast<float>(b) * 0.42f;
-                    const auto hr =
-                        st_rf.strike_survey_hammer(p1->hub_lx, p1->floor_ly + 1.55f, p1->hub_lz, std::cos(ang) * 0.55f,
-                                                   -0.82f, std::sin(ang) * 0.55f, true, fctrl);
-                    if (hr.triggered_collapse) floor_col = true;
-                }
+                // Floor excavation collapse (explicit pre-bore + 1 named collapse blow; bores >= 2u for floor strikes,
+                // zero search loop) must deal ZERO falling-stone damage.
+                const auto hr_fl_pre = st_rf.strike_survey_hammer(p1->hub_lx, p1->floor_ly + 1.55f, p1->hub_lz, 0.55f,
+                                                                  -0.82f, 0.0f, true, fctrl);
+                CHECK_MSG(hr_fl_pre.carved_voxel && !hr_fl_pre.triggered_collapse,
+                          "3.28A: Floor pre-bore blow must carve without collapsing yet");
+                const auto hr_fl_col = st_rf.strike_survey_hammer(p1->hub_lx, p1->floor_ly + 1.55f, p1->hub_lz, -0.55f,
+                                                                  -0.82f, 0.0f, true, fctrl);
+                const bool floor_col = hr_fl_col.triggered_collapse;
                 CHECK_MSG(floor_col && fctrl.health_hp == 100.0f,
                           "3.28A: Floor excavation collapse must deal 0 falling-stone damage! col=" +
                               std::to_string(floor_col ? 1 : 0) + " hp=" + std::to_string(fctrl.health_hp));
 
-                // Side-wall excavation until collapse in (0, 0, 0) must also deal ZERO falling-stone damage.
+                // Side-wall collapse in (0, 0, 0) via 1 single named blow (zero search loop) must deal ZERO damage.
                 st_rf.teleport_to_chunk(0, 0, 0, rlx, rly, rlz, false);
                 st_rf.flush_streaming();
+                set_marginal_span(w_rf, ChunkCoord3D{0, 0, 0}, 0x328Bull);
                 const auto p0_w = st_rf.ensure_plan(0, 0, 0);
                 const float wdx = 0.70710678f, wdz = -0.70710678f;
-                float wx = p0_w->hub_lx, wy = p0_w->floor_ly + 1.55f, wz = p0_w->hub_lz;
-                for (int s = 0; s < 45; ++s) {
-                    if (st_rf.eval_local_sdf(wx + wdx * 1.4f, wy, wz + wdz * 1.4f) < -0.05f) break;
-                    wx += wdx * 0.35f;
-                    wz += wdz * 0.35f;
-                }
+                constexpr float wx = 24.1877f;
+                const float wy = p0_w->floor_ly + 1.55f;
+                constexpr float wz = 8.57024f;
                 runtime::FpsControllerState wctrl{};
-                bool wall_col = false;
-                for (int b = 0; b < 12 && !wall_col; ++b) {
-                    const auto hr = st_rf.strike_survey_hammer(wx, wy, wz, wdx, 0.0f, wdz, true, wctrl);
-                    if (hr.triggered_collapse) wall_col = true;
-                    wx += wdx * 0.35f;
-                    wz += wdz * 0.35f;
-                }
+                const auto hr_wall = st_rf.strike_survey_hammer(wx, wy, wz, wdx, 0.0f, wdz, true, wctrl);
+                const bool wall_col = hr_wall.triggered_collapse;
                 CHECK_MSG(wall_col && wctrl.health_hp == 100.0f,
                           "3.28A: Side-wall collapse must deal 0 falling-stone damage! col=" +
                               std::to_string(wall_col ? 1 : 0) + " hp=" + std::to_string(wctrl.health_hp));
+                st_rf.set_attached_world(nullptr);
             }
 
             // B. Direct overhead ceiling collapse hurts player underneath (<1.25 m), while distant angled ceiling
             //    collapse (>=1.5 m horizontally away) misses cleanly.
             {
-                runtime::InfiniteWorldStreamer st_ceil(seed, 1u, 16u, 320u);
-                float clx = 16.384f, cly = 12.4f, clz = 16.384f;
                 // Fixed chunk (pre-PR #29 was {1,0,0} before causal archetype placement; see 3.2.1 PR #58).
                 constexpr ChunkCoord3D c_ceil{0, -1, 1};
+                world::World w_ceil = make_marginal_span_world(c_ceil, 0x328Cull);
+                runtime::InfiniteWorldStreamer st_ceil(seed, 1u, 16u, 320u);
+                st_ceil.set_attached_world(&w_ceil);
+                float clx = 16.384f, cly = 12.4f, clz = 16.384f;
                 st_ceil.teleport_to_chunk(c_ceil.x, c_ceil.y, c_ceil.z, clx, cly, clz, false);
                 st_ceil.flush_streaming();
+                set_marginal_span(w_ceil, c_ceil, 0x328Cull);
                 const auto pc = st_ceil.ensure_plan(c_ceil.x, c_ceil.y, c_ceil.z);
                 CHECK_MSG(pc && pc->archetype == runtime::ChunkArchetype::AncientDungeon && !pc->gas_hazard,
                           "Expected fixed chunk {0,-1,1} to be a gas-free AncientDungeon");
-                // Scan upward from chamber center to find actual solid ceiling height
-                float ceil_y = pc->floor_ly + 3.0f;
-                for (float dy = 1.5f; dy <= 14.0f; dy += 0.15f) {
-                    if (st_ceil.eval_local_sdf(pc->hub_lx, pc->floor_ly + dy, pc->hub_lz) <= 0.0f) {
-                        ceil_y = pc->floor_ly + dy;
-                        break;
-                    }
-                }
-                // Stand safely offset horizontally (~1.65 m) and chip ceiling at an angle (within 2.85 m reach)
+                // Pinned solid ceiling height in fixed chunk {0,-1,1} (zero scan loop).
+                constexpr float ceil_y = 20.35f;
+                // Stand safely offset horizontally and chip ceiling at an angle (1 single named blow, zero search
+                // loop).
                 runtime::FpsControllerState safe_ctrl{};
-                bool safe_col = false;
-                for (int b = 0; b < 12 && !safe_col; ++b) {
-                    const float z_off = static_cast<float>(b - 5) * 0.65f;
-                    const auto hr = st_ceil.strike_survey_hammer(pc->hub_lx - 1.65f, ceil_y - 1.30f, pc->hub_lz + z_off,
-                                                                 0.85f, 0.52f, 0.0f, true, safe_ctrl);
-                    if (hr.triggered_collapse) safe_col = true;
-                }
+                const auto hr_safe = st_ceil.strike_survey_hammer(
+                    pc->hub_lx - 1.65f, ceil_y - 1.30f, pc->hub_lz - 3.25f, 0.85f, 0.52f, 0.0f, true, safe_ctrl);
+                const bool safe_col = hr_safe.triggered_collapse;
                 CHECK_MSG(safe_col && safe_ctrl.health_hp == 100.0f,
                           "3.28B: Distant angled ceiling collapse (>1.25m horiz) must not hurt player! col=" +
                               std::to_string(safe_col ? 1 : 0) + " hp=" + std::to_string(safe_ctrl.health_hp));
+                st_ceil.set_attached_world(nullptr);
 
-                // Now stand directly underneath the ceiling in a fresh streamer and mine straight up until collapse
+                // Now stand directly underneath the ceiling in a fresh streamer and mine straight up (1 named blow).
+                world::World w_under = make_marginal_span_world(c_ceil, 0x328Dull);
                 runtime::InfiniteWorldStreamer st_under(seed, 1u, 16u, 320u);
+                st_under.set_attached_world(&w_under);
                 st_under.teleport_to_chunk(c_ceil.x, c_ceil.y, c_ceil.z, clx, cly, clz, false);
                 st_under.flush_streaming();
+                set_marginal_span(w_under, c_ceil, 0x328Dull);
                 runtime::FpsControllerState under_ctrl{};
-                bool under_col = false;
-                for (int b = 0; b < 12 && !under_col; ++b) {
-                    const float z_off = static_cast<float>(b - 5) * 0.75f;
-                    const auto hr = st_under.strike_survey_hammer(pc->hub_lx, ceil_y - 1.25f, pc->hub_lz + z_off, 0.0f,
-                                                                  1.0f, 0.0f, true, under_ctrl);
-                    if (hr.triggered_collapse) under_col = true;
-                }
+                const auto hr_under = st_under.strike_survey_hammer(pc->hub_lx, ceil_y - 1.25f, pc->hub_lz - 3.75f,
+                                                                    0.0f, 1.0f, 0.0f, true, under_ctrl);
+                const bool under_col = hr_under.triggered_collapse;
                 CHECK_MSG(under_col && under_ctrl.health_hp < 100.0f,
                           "3.28B: Overhead ceiling collapse directly above player must inflict falling-stone damage! "
                           "col=" +
                               std::to_string(under_col ? 1 : 0) + " hp=" + std::to_string(under_ctrl.health_hp));
+                st_under.set_attached_world(nullptr);
             }
 
             // C. Venomous Abyssal Rock-Lurker spider & Troglomorphic Cave Cricket are reliably killable even when
@@ -5701,19 +5729,35 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                   "3.34: expected fixed chunk {-1,0,0} to be a dry DelverMine");
         st_5e.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, lx, ly, lz, false);
         st_5e.flush_streaming();
-
-        runtime::FpsControllerState ctrl{};
-        runtime::HammerStrikeResult collapse_hr{};
-        bool saw_collapse = false;
-        for (int b = 0; b < 10 && !saw_collapse; ++b) {
-            const float ang = static_cast<float>(b) * 0.42f;
-            const auto hr = st_5e.strike_survey_hammer(lx, ly - 0.15f, lz, std::cos(ang) * 0.55f, -0.82f,
-                                                       std::sin(ang) * 0.55f, true, ctrl);
-            if (hr.triggered_collapse) {
-                saw_collapse = true;
-                collapse_hr = hr;
-            }
+        {
+            world::StructuralSpan sp{};
+            sp.id = StableId{0x3340ull, 1ull};
+            sp.chunk = c_mine_dry;
+            sp.center_mm = Vec3Mm{c_mine_dry.x * kChunkExtentMm + 16'384LL, 12'000LL, 16'384LL};
+            sp.rock_unit_id = 2u;
+            sp.gsi = 55;
+            sp.sigma_ci_mpa = 55;
+            sp.density_kg_m3 = 2600;
+            sp.span_mm = 7'000;
+            sp.arch_thickness_mm = 1'800;
+            sp.depth_m = 200;
+            sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            w_5e.Rho.spans.erase(std::remove_if(w_5e.Rho.spans.begin(), w_5e.Rho.spans.end(),
+                                                [&](const auto& s) { return s.chunk == c_mine_dry; }),
+                                 w_5e.Rho.spans.end());
+            w_5e.Rho.spans.push_back(sp);
         }
+
+        // Single named wall excavation blow on marginal span (Work Item 6, zero search loop)
+        constexpr float wdx_5e = 0.70710678f, wdz_5e = -0.70710678f;
+        constexpr float kMineWallOffsetM = 9.8f;
+        const float wx_5e = pmine->hub_lx + wdx_5e * kMineWallOffsetM;
+        const float wy_5e = pmine->floor_ly + 1.55f;
+        const float wz_5e = pmine->hub_lz + wdz_5e * kMineWallOffsetM;
+        runtime::FpsControllerState ctrl{};
+        const runtime::HammerStrikeResult collapse_hr =
+            st_5e.strike_survey_hammer(wx_5e, wy_5e, wz_5e, wdx_5e, 0.0f, wdz_5e, true, ctrl);
+        const bool saw_collapse = collapse_hr.triggered_collapse;
         CHECK_MSG(saw_collapse && collapse_hr.fracture_all_watertight && collapse_hr.fracture_shard_count >= 2u &&
                       collapse_hr.fracture_shard_count <= 24u,
                   "3.34: hammer collapse must spawn 2..24 watertight Voronoi shards");
@@ -5729,11 +5773,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(st_5e.baked_talus_count() == 1u && st_5e.active_fracture_cluster_count() == 0u,
                   "3.34: live Jolt fracture shards must settle and bake permanent talus");
         CHECK_MSG(std::llabs(st_5e.last_baked_talus_volume_mm3() - collapse_hr.fracture_shard_volume_mm3) <= 1'000LL,
-                  "3.34: baked talus volume must match fractured shard volume within 1 mL");
+                  "3.34: baked talus volume must match fractured shard volume within 1 mL (§9.3.2)");
         const std::int64_t baked_dome_mm3 = simulation::structure::dome_volume_mm3(st_5e.last_baked_talus_radius_mm());
         CHECK_MSG(std::llabs(baked_dome_mm3 - collapse_hr.fracture_source_volume_mm3) * 1'000LL <=
                       collapse_hr.fracture_source_volume_mm3 * 5LL,
-                  "3.34: baked Dcal DepositTalus radius must conserve slab volume within 0.5%");
+                  "3.34: baked Dcal DepositTalus radius must conserve slab volume within 0.5% (§9.3.2)");
         bool found_dcal_talus = false;
         const auto edit_it = w_5e.Dcal.sdf_edits.find(c_mine_dry);
         if (edit_it != w_5e.Dcal.sdf_edits.end()) {

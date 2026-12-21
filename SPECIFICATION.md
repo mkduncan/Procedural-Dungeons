@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.7` (Part 9 Gas Species, Thermal Conduction & Davy Lamp Reconciliation Amendment)  
+**Version:** `3.0.8` (Part 9 Fracture & Talus Volume Conservation Tolerances Amendment)  
 **Date:** `2026-12-11`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -66,6 +66,8 @@
   2. **§9.2 / §9.2.1 Exact Molar Stoichiometry, `Gamma_G` Shockwave & Jolt Blast Impulse:** Sets standard combustion outputs to `co2 = floor(o2_burn * 90 / 100)`, `co = floor(o2_burn * 8 / 100)`, and `h2o_vapor = o2_burn - co2 - co` (`0-µmol` molar balance; soot deposited to `M.soot_u16`), firedamp deflagration (`CH4 + 2 O2 -> CO2 + 2 H2O_vapor`) to `-react_ch4 CH4`, `-2*react_ch4 O2`, `+react_ch4 CO2`, `+2*react_ch4 H2O_vapor` (`0-µmol` balance) with `1/8` `H2O_vapor` afterdamp conduit push via `GasMicromoles` `FluxReceipt`s, multi-hop `Gamma_G` shockwave propagation (`<= 4` hops through open unblocked edges, `240 kPa >> hop`, blocked by closed doors), and Jolt blast impulse (`radius = 16,000 mm`, `peak_impulse = 250,000 mN·s`).
   3. **§9.2.1 Exact Integer Thermal Energy & Rock/Ice Wall Conduction PDE:** Defines chamber air heat capacity `C_gas = max(1,000, floor(capacity_mL * 1,206 / 1,000,000))` (`mJ/mK`), wall shell heat capacity `C_wall = 10 * C_gas`, exact energy representation `E = C * T_mK + rem_mJ` (`0 <= rem_mJ < C`), rock conductivity `k_rock = 2,800 mW/(m·K)` vs. ice conductivity `k_ice = 2,200 mW/(m·K)` (when `ice_mass_mg > 0 || T_mK <= 273,150`), and equilibrium-clamped gas-wall and wall-wall Fourier conduction plus advective conduit/`SpatialGasGrid` heat transport emitting `EnergyMilliJ` (`subtype = 3`) `FluxReceipt`s with `0 mJ` drift.
   4. **§9.2 Davy Lamp `>= 5.0% CH4` State:** Clarifies that whenever `!flame_extinguished` (`1000 * X_O2 >= 125`), `1000 * X_CH4 >= 50` sets `gauze_blue_flame = true`, `audible_hiss = true`, `methane_halo_q16 = 65536`, and `SafetyLampFlameState::GauzeBlueFlameHiss` (for all `CH4 >= 50`, including above UEL `150`, while `explosive_envelope` remains `CH4 in [50, 150] && O2 >= 120`). Appendix B remains empty (`0` open items).
+- **`3.0.8` (Work Item 6 — Part 9 Fracture & Talus Volume Conservation Discretization Bounds under Decisions 1 & 2):**
+  1. **§9.3.2 Volume Conservation Discretization Bounds:** Records the exact integer-representation tolerances and mathematical/engineering reasons across the four fracture-to-talus stages: Voronoi shard sum (`<= 1 mm^3` per shard, `<= 24 mm^3` for `<= 24` shards), `DebrisTalusBake` `magnitude_q16` semantic commit (`<= 1,000 mm^3` = `1 mL`), authoritative `Dcal` `DepositTalus` integer-mm hemisphere radius (`<= 0.5%` for valid collapse domes `R >= 300 mm`, since `|\Delta V|/V <= 3 |\Delta R|/R = 1.5/R`), and `128 mm` center-sampled `SparseChunkVolume` voxel lattice deposit above a flat floor (`<= 8.0%` for `R >= 1,000 mm`, driven by the `h/2 = 64 mm` basal offset `~ 3h/(4R)` and discrete cubic boundary rounding). Appendix B remains empty (`0` open items).
 
 ---
 
@@ -96,7 +98,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.6`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.8`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -108,7 +110,7 @@ This document is a **flat-authority standalone specification**. All multi-docume
 ### Mandatory `SpecAmbiguity` STOP Protocol & 4-Stage Claim-Honesty Ladder
 
 1. **Algorithmic Closure & `SpecAmbiguity` STOP Gate:**
-   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.4)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
+   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.8)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
 2. **Strict 4-Stage Claim-Honesty Ladder (Zero Self-Certification):**
    Implementations and release manifests `MUST` distinguish four strictly ordered maturity states—no earlier state implies any later state, and no automated agent may self-certify human perceptual quality:
    - `SpecificationClosed`: Zero unresolved normative design choices or missing wire/math definitions.
@@ -1173,6 +1175,11 @@ struct PhysicsSemanticCommit {
 ```
 
 - **Canonical Sort Key & Determinism Policy:** Before any mutation to `E`, `Dcal`, `Hcal`, or `Theta`, pending commits sort lexicographically by `(tick ASC, phase ASC, kind ASC, min(a, b) ASC, max(a, b) ASC, contact.macro_xyz ASC, contact.local_mm_xyz ASC, local_ordinal ASC)`. Determinism builds enable Jolt's cross-platform deterministic configuration where available and `MUST` never depend on broad-phase callback iteration order.
+- **Volume Conservation Discretization Bounds (Voronoi Shards, Semantic Commit, `Dcal` Talus Dome & `128 mm` Voxel Lattice):**
+  1. **Voronoi shard sum (`Manifold`):** $\left|\sum V_{\text{shard}} - V_{\text{src}}\right| \le 1\text{ mm}^3$ per shard ($\le 24\text{ mm}^3$ for $\le 24$ shards), accounting solely for per-shard integer-`mm^3` volume truncation of watertight clipped meshes.
+  2. **`DebrisTalusBake` semantic commit (`magnitude_q16`):** $\le 1{,}000\text{ mm}^3$ (`1 mL`) quantization between settled shard volume and the committed talus volume, because `PhysicsSemanticCommit::magnitude_q16` stores baked volume in integer millilitres.
+  3. **Authoritative `Dcal` `DepositTalus` hemisphere radius (`radius_mm`):** $\left|V_{\text{dome}}(R) - V_{\text{src}}\right| / V_{\text{src}} \le 0.5\%$ for valid collapse domes $R \ge 300\text{ mm}$ ($V_{\text{src}} \ge 5.65 \times 10^7\text{ mm}^3$), because `SdfEditDelta::radius_mm` is quantized to the nearest integer millimetre ($|\Delta R| \le 0.5\text{ mm} \implies |\Delta V|/V \le 3|\Delta R|/R = 1.5/R \le 0.005$).
+  4. **`128 mm` `SparseChunkVolume` voxelized deposit:** $\left|V_{\text{vox}} - V_{\text{src}}\right| / V_{\text{src}} \le 8.0\%$ for center-sampled `128 mm` cubic voxels ($128^3\text{ mm}^3$ each) above a flat floor at $R \ge 1{,}000\text{ mm}$, because shifting the basal sample plane upward by $h/2 = 64\text{ mm}$ omits a basal slice of relative volume $\approx 3h/(4R)$ ($\approx 8\%$ near $R = 1{,}200\text{ mm}$) together with discrete cubic-lattice boundary rounding.
 - **Quantization & Hysteresis Thresholds:** `ImpactDamage` engages only when `impulse_mNs >= 18,000` (with a `2,000 mNs` hysteresis band preventing boundary chatter); `DebrisTalusBake` commits settled Voronoi fracture shards into `Dcal` (`D < 0` talus deposit) only after peak shard kinetic energy remains `< 50 mJ` for `60,000` consecutive ticks (`0.5 s`). Visual particle sprays never generate `PhysicsSemanticCommit`s.
 
 ---
@@ -2770,7 +2777,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.7)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.8)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2780,4 +2787,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.7) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.8) -->
