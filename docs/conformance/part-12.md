@@ -1,6 +1,6 @@
-# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`)
+# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`).
 
 ## §12.1 Six-Mode Millimetre Character Controller, Siphon Diving & Thermoregulation (`L4_physics`)
 
