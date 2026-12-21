@@ -73,7 +73,18 @@ void InfiniteWorldStreamer::build_render_scene(
     std::vector<SelectedChunk> far_chunks;
     std::set<ChunkCoord3D> resident_coords;
 
-    std::vector<WorldInteractiveEntity> visible_entities;
+    struct RenderEntitySnap {
+        StableId id{};
+        InteractiveKind kind{InteractiveKind::NpcExplorer};
+        std::uint8_t subtype{0};
+        bool toggled{false};
+        Vec3Mm pos_mm{};
+        float yaw{0.0f};
+        float walk_cycle_phase{0.0f};
+        float windup_s{0.0f};
+        std::int64_t rail_max_mm{0};
+    };
+    std::vector<RenderEntitySnap> visible_entities;
     std::vector<ThrownProjectile> active_projs;
     std::vector<ChalkBlazeMark> local_blazes;
     std::vector<GuidelineAnchor> local_anchors;
@@ -199,7 +210,10 @@ void InfiniteWorldStreamer::build_render_scene(
             const std::int64_t adx = std::llabs(e.home_chunk.x - origin_chunk_.x);
             const std::int64_t ady = std::llabs(e.home_chunk.y - origin_chunk_.y);
             const std::int64_t adz = std::llabs(e.home_chunk.z - origin_chunk_.z);
-            if (std::max({adx, ady, adz}) <= 1) visible_entities.push_back(e);
+            if (std::max({adx, ady, adz}) <= 1) {
+                visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, e.pos_mm, e.yaw,
+                                                            e.walk_cycle_phase, e.windup_s, e.rail_max_mm});
+            }
         }
         active_projs = projectiles_;
         for (const auto& b : chalk_blazes_) {
@@ -254,8 +268,8 @@ void InfiniteWorldStreamer::build_render_scene(
     std::sort(near_chunks.begin(), near_chunks.end(), front_to_back_cmp);
     std::sort(far_chunks.begin(), far_chunks.end(), front_to_back_cmp);
 
-    // Exact pre-count reserve -> ZERO mid-frame std::vector reallocations.
-    std::size_t est_v = 4096u, est_i = 12288u;
+    // Pre-count reserve -> ZERO mid-frame std::vector reallocations.
+    std::size_t est_v = 8192u, est_i = 24576u;
     for (const auto& sc : near_chunks) {
         if (!use_static_gpu) {
             est_v += sc.mesh->vertices.size();
@@ -283,6 +297,19 @@ void InfiniteWorldStreamer::build_render_scene(
             pres_opts->static_gpu_renderer->evict_chunk_mesh(ek);
         }
     }
+
+    const FrustumPlanes dyn_frustum = view_proj_cull ? make_frustum_planes(*view_proj_cull) : FrustumPlanes{};
+    const bool shadows_active = (shadow_index_count_out != nullptr) || (pres_opts == nullptr) ||
+                                (pres_opts->static_shadow_chunk_draws_out != nullptr);
+    auto should_emit = [&](float lx, float ly, float lz, float rad, bool casts_shadow) noexcept -> bool {
+        if (!view_proj_cull) return true;
+        if (dyn_frustum.intersects_sphere(lx, ly, lz, rad + 0.75f)) return true;
+        if (casts_shadow && shadows_active) {
+            const float dx = lx - cam_lx, dy = ly - cam_ly, dz = lz - cam_lz;
+            return (dx * dx + dy * dy + dz * dz) <= 22.0f * 22.0f;
+        }
+        return false;
+    };
 
     auto append_chunk_solid = [&](const SelectedChunk& sc, bool is_near_shadow_caster) {
         scene_tpl_mask |= sc.mesh->template_mask;
@@ -363,13 +390,15 @@ void InfiniteWorldStreamer::build_render_scene(
             const float gx_l = ch_ox + plan->portal_n_u;
             const float gz_l = ch_oz + 3.2f;
             const float gy_base = ch_oy + plan->floor_ly + (is_open ? 3.85f : 0.0f);
-            append_box_mesh(verts_out, indices_out, gx_l, gy_base + 4.1f, gz_l, 3.1f, 0.14f, 0.14f, 3u, 0.36f, 0.38f,
-                            0.42f, 0.15f);
-            append_box_mesh(verts_out, indices_out, gx_l, gy_base + 1.4f, gz_l, 3.1f, 0.10f, 0.12f, 3u, 0.36f, 0.38f,
-                            0.42f, 0.15f);
-            for (int bi = -4; bi <= 4; ++bi) {
-                append_box_mesh(verts_out, indices_out, gx_l + static_cast<float>(bi) * 0.68f, gy_base + 2.15f, gz_l,
-                                0.055f, 2.15f, 0.055f, 3u, 0.40f, 0.42f, 0.46f, 0.15f);
+            if (should_emit(gx_l, gy_base + 2.15f, gz_l, 4.5f, true)) {
+                append_box_mesh(verts_out, indices_out, gx_l, gy_base + 4.1f, gz_l, 3.1f, 0.14f, 0.14f, 3u, 0.36f,
+                                0.38f, 0.42f, 0.15f);
+                append_box_mesh(verts_out, indices_out, gx_l, gy_base + 1.4f, gz_l, 3.1f, 0.10f, 0.12f, 3u, 0.36f,
+                                0.38f, 0.42f, 0.15f);
+                for (int bi = -4; bi <= 4; ++bi) {
+                    append_box_mesh(verts_out, indices_out, gx_l + static_cast<float>(bi) * 0.68f, gy_base + 2.15f,
+                                    gz_l, 0.055f, 2.15f, 0.055f, 3u, 0.40f, 0.42f, 0.46f, 0.15f);
+                }
             }
         }
         // Hanging XPBD Expedition Cloth Banners skinned via 4-bone screened-Poisson weights in real cave draft
@@ -378,20 +407,22 @@ void InfiniteWorldStreamer::build_render_scene(
         if ((plan->archetype == ChunkArchetype::AncientDungeon ||
              plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
             sc.r <= 1 && !tpl_banner.verts.empty()) {
-            const float draft = 0.06f + det_hypot_f(plan->wind_vx, plan->wind_vz) * 0.14f;
-            const float sway1 = std::sin(time_s * 2.1f) * draft;
-            const float sway2 = std::sin(time_s * 2.1f - 0.7f) * draft * 1.45f;
-            const float sway3 = std::sin(time_s * 2.1f - 1.4f) * draft * 1.90f;
             const float bx_l =
                 ch_ox + plan->hub_lx - ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
             const float bz_l = ch_oz + plan->hub_lz - 3.65f;
             const float by_l = ch_oy + plan->floor_ly + 2.85f;
-            const auto anc_rod = tpl_banner.anchor_or("rod_mount", {0.0f, 1.85f, 0.0f});
-            append_skinned_template(verts_out, indices_out, tpl_banner.verts, tpl_banner.indices, tpl_banner.bone_idx,
-                                    tpl_banner.bone_w, tpl_banner.bone_pivots_m, {0.0f, sway1, sway2, sway3},
-                                    {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}, bx_l, by_l + 1.85f, bz_l, 0.0f,
-                                    0.0f, 1.25f, 0.88f, 0.32f, 0.24f, anc_rod);
-            record_template_instance(kTplXpbdBanner, &scene_tpl_mask);
+            if (should_emit(bx_l, by_l + 1.0f, bz_l, 3.0f, true)) {
+                const float draft = 0.06f + det_hypot_f(plan->wind_vx, plan->wind_vz) * 0.14f;
+                const float sway1 = std::sin(time_s * 2.1f) * draft;
+                const float sway2 = std::sin(time_s * 2.1f - 0.7f) * draft * 1.45f;
+                const float sway3 = std::sin(time_s * 2.1f - 1.4f) * draft * 1.90f;
+                const auto anc_rod = tpl_banner.anchor_or("rod_mount", {0.0f, 1.85f, 0.0f});
+                append_skinned_template(verts_out, indices_out, tpl_banner.verts, tpl_banner.indices,
+                                        tpl_banner.bone_idx, tpl_banner.bone_w, tpl_banner.bone_pivots_m,
+                                        {0.0f, sway1, sway2, sway3}, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
+                                        bx_l, by_l + 1.85f, bz_l, 0.0f, 0.0f, 1.25f, 0.88f, 0.32f, 0.24f, anc_rod);
+                record_template_instance(kTplXpbdBanner, &scene_tpl_mask);
+            }
         }
         // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary/V3 Settlement Hold
         // (§10.3).
@@ -401,15 +432,19 @@ void InfiniteWorldStreamer::build_render_scene(
             const float hc_x = ch_ox + plan->hub_lx;
             const float hc_z = ch_oz + plan->hub_lz;
             const float fl_y = ch_oy + plan->floor_ly;
-            append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + 5.8f, fl_y + 0.58f, hc_z + 0.90f,
-                                                hc_x + 5.8f, fl_y, hc_z + 3.80f, time_s);
+            if (should_emit(hc_x + 5.8f, fl_y + 1.0f, hc_z + 2.2f, 4.5f, true)) {
+                append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + 5.8f, fl_y + 0.58f, hc_z + 0.90f,
+                                                    hc_x + 5.8f, fl_y, hc_z + 3.80f, time_s);
+            }
         }
     }
 
     // Render Conserved Hoek-Brown Roof-Breakout Talus Rubble Mounds & Erected Timber Shoring Posts (§9.3)
     for (const auto& tm : local_talus) {
         const auto tl = mm_to_chunk_local_f(tm.pos_mm, cur_origin);
-        append_talus_rubble_mound(verts_out, indices_out, tl[0], tl[1], tl[2]);
+        if (should_emit(tl[0], tl[1], tl[2], 2.5f, true)) {
+            append_talus_rubble_mound(verts_out, indices_out, tl[0], tl[1], tl[2]);
+        }
     }
     for (const auto& sp : local_shoring) {
         const auto sl = mm_to_chunk_local_f(sp.base_mm, cur_origin);
@@ -418,6 +453,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float scy = static_cast<float>(sp.ceil_y_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
         const float sz = sl[2];
         const float mid_y = 0.5f * (sfy + scy);
+        if (!should_emit(sx, mid_y, sz, 3.5f, true)) continue;
         const float hh = std::max(0.5f, 0.5f * (scy - sfy));
         append_box_mesh(verts_out, indices_out, sx, mid_y, sz, 0.14f, hh, 0.14f, 2u, 0.44f, 0.31f, 0.19f, 0.28f);
         append_box_mesh(verts_out, indices_out, sx, scy - 0.12f, sz, 0.58f, 0.11f, 0.22f, 2u, 0.48f, 0.34f, 0.21f,
@@ -431,6 +467,10 @@ void InfiniteWorldStreamer::build_render_scene(
         const auto pl = mm_to_chunk_local_f(pp.body.pos_mm, cur_origin);
         const float px = pl[0], py = pl[1], pz = pl[2];
         if (pp.kind == PhysicsPropKind::HangingLantern) {
+            if (pp.lit) {
+                push_ranked_light(px, py, pz, 11.5f, 1.00f, 0.75f, 0.40f, 1.65f);
+            }
+            if (!should_emit(px, py, pz, 2.5f, true)) continue;
             if (pp.has_tether) {
                 const auto al = mm_to_chunk_local_f(pp.tether.world_anchor_mm, cur_origin);
                 const float ax = al[0], ay = al[1], az = al[2];
@@ -450,10 +490,8 @@ void InfiniteWorldStreamer::build_render_scene(
             append_transformed_template(verts_out, indices_out, tpl_lant.verts, tpl_lant.indices, px, py + 0.16f, pz,
                                         live_yaw, live_pitch, 0.92f, 1.32f, 1.12f, 0.78f, hang_anc);
             record_template_instance(kTplLantern, &scene_tpl_mask);
-            if (pp.lit) {
-                push_ranked_light(px, py, pz, 11.5f, 1.00f, 0.75f, 0.40f, 1.65f);
-            }
         } else if (pp.kind == PhysicsPropKind::SupplyCrate) {
+            if (!should_emit(px, py, pz, 2.5f, true)) continue;
             const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
             const float hy = static_cast<float>(pp.body.half_extents_mm.y) * 0.001f;
             const float hz = static_cast<float>(pp.body.half_extents_mm.z) * 0.001f;
@@ -468,6 +506,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                      pz - cb[5] * up_off, cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
                                      hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
         } else {
+            if (!should_emit(px, py, pz, 2.5f, true)) continue;
             const float r_sc = (static_cast<float>(pp.body.half_extents_mm.x) * 0.001f) / 0.22f;
             const auto sb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
             const float roll_yaw = static_cast<float>(pp.body.id) * 0.7f + std::atan2(sb[6], sb[8]);
@@ -486,33 +525,39 @@ void InfiniteWorldStreamer::build_render_scene(
         const float lx = el[0], ly = el[1], lz = el[2];
 
         if (e.kind == InteractiveKind::NpcExplorer) {
+            push_ranked_light(lx, ly + 1.15f, lz, 11.0f, 1.0f, 0.76f, 0.42f, 1.55f);
+            if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
             const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
             const auto& tpl_hm = subject_templates_[kTplSurveyHammer];
             append_npc_explorer(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.subtype, tpl_sl.verts,
                                 tpl_sl.indices, tpl_hm.verts, tpl_hm.indices);
             record_template_instance(kTplSafetyLamp, &scene_tpl_mask);
             record_template_instance(kTplSurveyHammer, &scene_tpl_mask);
-            push_ranked_light(lx, ly + 1.15f, lz, 11.0f, 1.0f, 0.76f, 0.42f, 1.55f);
         } else if (e.kind == InteractiveKind::HostilePredator) {
             if (e.subtype == 0u) {
-                append_echo_stalker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
                 push_ranked_light(lx, ly + 1.05f, lz, 7.5f, 0.22f, 0.95f, 0.88f, 1.25f);
+                if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
+                append_echo_stalker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
             } else {
+                if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
                 append_abyssal_lurker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
             }
         } else if (e.kind == InteractiveKind::HarvestableFlora) {
             if (e.subtype == 2u) {
-                append_vent_tubeworm_colony(verts_out, indices_out, lx, ly, lz, 0u);
                 push_ranked_light(lx, ly + 0.85f, lz, 8.5f, 1.00f, 0.28f, 0.24f, 1.35f);
+                if (!should_emit(lx, ly + 0.6f, lz, 3.0f, true)) continue;
+                append_vent_tubeworm_colony(verts_out, indices_out, lx, ly, lz, 0u);
             } else {
+                push_ranked_light(lx, ly + 0.65f, lz, 9.5f, 0.20f, 0.98f, 0.82f, 1.55f);
+                if (!should_emit(lx, ly + 0.6f, lz, 3.0f, true)) continue;
                 const auto& tpl_fl = subject_templates_[kTplGlowFlora];
                 append_biolum_mushroom_cluster(verts_out, indices_out, lx, ly, lz);
                 append_transformed_template(verts_out, indices_out, tpl_fl.verts, tpl_fl.indices, lx + 0.35f, ly,
                                             lz - 0.25f, 0.8f, 0.0f, 1.65f);
                 record_template_instance(kTplGlowFlora, &scene_tpl_mask);
-                push_ranked_light(lx, ly + 0.65f, lz, 9.5f, 0.20f, 0.98f, 0.82f, 1.55f);
             }
         } else if (e.kind == InteractiveKind::FaunaCreature) {
+            if (!should_emit(lx, ly, lz, 3.0f, true)) continue;
             static constexpr std::array<std::size_t, 6> kFaunaTplIdx = {
                 kTplBlindCavefish, kTplCaveSalamander, kTplCaveIsopod, kTplCaveCricket, kTplCaveBat, kTplSnareGlowworm};
             const std::size_t sub = std::min<std::size_t>(e.subtype, 5u);
@@ -541,47 +586,56 @@ void InfiniteWorldStreamer::build_render_scene(
             }
             record_template_instance(tpl_i, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::Minecart) {
+            if (!should_emit(lx, ly + 0.5f, lz, 3.0f, true)) continue;
             const auto& tpl_mc = subject_templates_[kTplMinecart];
             append_transformed_template(verts_out, indices_out, tpl_mc.verts, tpl_mc.indices, lx, ly, lz, kPiF * 0.5f,
                                         0.0f, 1.35f);
             record_template_instance(kTplMinecart, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::SluiceWheel) {
+            if (!should_emit(lx, ly + 0.5f, lz, 3.0f, true)) continue;
             const auto& tpl_sw = subject_templates_[kTplSluiceWheel];
             append_transformed_template(verts_out, indices_out, tpl_sw.verts, tpl_sw.indices, lx, ly, lz,
                                         e.toggled ? 1.8f : 0.0f, 0.0f, 1.20f);
             record_template_instance(kTplSluiceWheel, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::PortcullisLever) {
+            if (!should_emit(lx, ly + 0.5f, lz, 3.0f, true)) continue;
             append_box_mesh(verts_out, indices_out, lx, ly + 0.35f, lz, 0.22f, 0.35f, 0.22f, 1u, 0.52f, 0.48f, 0.42f,
                             0.2f);
             const float tilt = e.toggled ? 0.45f : -0.45f;
             append_box_mesh(verts_out, indices_out, lx, ly + 0.85f, lz + tilt * 0.25f, 0.05f, 0.42f, 0.05f, 3u, 0.65f,
                             0.55f, 0.32f, 0.1f);
         } else if (e.kind == InteractiveKind::CollectibleArtifact) {
+            if (!should_emit(lx, ly, lz, 3.0f, true)) continue;
             const auto& tpl_am = subject_templates_[kTplVotiveAmulet];
             append_transformed_template(verts_out, indices_out, tpl_am.verts, tpl_am.indices, lx,
                                         ly + 0.08f * std::sin(time_s * 2.4f), lz, time_s * 1.1f, 0.25f, 1.15f, 1.35f,
                                         1.15f, 0.65f);
             record_template_instance(kTplVotiveAmulet, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::CollectibleMap) {
+            if (!should_emit(lx, ly, lz, 3.0f, true)) continue;
             const auto& tpl_mp = subject_templates_[kTplParchmentMap];
             append_transformed_template(verts_out, indices_out, tpl_mp.verts, tpl_mp.indices, lx, ly + 0.04f, lz, 0.6f,
                                         0.0f, 1.25f, 1.15f, 1.05f, 0.85f);
             record_template_instance(kTplParchmentMap, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::CollectibleOre) {
+            if (!should_emit(lx, ly, lz, 3.0f, true)) continue;
             const auto& tpl_ore = subject_templates_[kTplOreLump];
             append_transformed_template(verts_out, indices_out, tpl_ore.verts, tpl_ore.indices, lx, ly, lz, 0.4f, 0.0f,
                                         1.15f);
             record_template_instance(kTplOreLump, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::CollectibleOil) {
+            if (!should_emit(lx, ly, lz, 3.0f, true)) continue;
             const auto& tpl_oil = subject_templates_[kTplLampOil];
             append_transformed_template(verts_out, indices_out, tpl_oil.verts, tpl_oil.indices, lx, ly, lz, 0.2f, 0.0f,
                                         1.30f);
             record_template_instance(kTplLampOil, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::HoistLift) {
-            const float top_ly = static_cast<float>(e.rail_max_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
-            append_hoist_cage_lift(verts_out, indices_out, lx, ly, top_ly, lz);
             push_ranked_light(lx, ly + 2.0f, lz, 11.5f, 1.0f, 0.72f, 0.36f, 1.55f);
+            const float top_ly = static_cast<float>(e.rail_max_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
+            if (!should_emit(lx, 0.5f * (ly + top_ly), lz, 6.0f, true)) continue;
+            append_hoist_cage_lift(verts_out, indices_out, lx, ly, top_ly, lz);
         } else if (e.kind == InteractiveKind::PressureTrap) {
+            if (!should_emit(lx, ly, lz, 3.0f, true)) continue;
             if (e.subtype == 1u) {
                 append_dart_embrasure(verts_out, indices_out, lx, ly, lz, e.toggled);
             } else if (e.subtype == 2u) {
@@ -607,9 +661,11 @@ void InfiniteWorldStreamer::build_render_scene(
         const auto pl = mm_to_chunk_local_f(pr.pos_mm, cur_origin);
         const float lx = pl[0], ly = pl[1], lz = pl[2];
         if (pr.is_flare) {
-            append_box_mesh(verts_out, indices_out, lx, ly, lz, 0.09f, 0.05f, 0.16f, 6u, 2.20f, 0.68f, 0.28f, 0.8f);
             push_ranked_light(lx, ly + 0.18f, lz, 15.0f, 1.0f, 0.42f, 0.18f, 2.35f);
+            if (!should_emit(lx, ly, lz, 1.0f, false)) continue;
+            append_box_mesh(verts_out, indices_out, lx, ly, lz, 0.09f, 0.05f, 0.16f, 6u, 2.20f, 0.68f, 0.28f, 0.8f);
         } else {
+            if (!should_emit(lx, ly, lz, 1.0f, false)) continue;
             const auto& tpl_ore = subject_templates_[kTplOreLump];
             append_transformed_template(verts_out, indices_out, tpl_ore.verts, tpl_ore.indices, lx, ly, lz,
                                         time_s * 3.0f, 0.0f, 0.45f);
@@ -620,6 +676,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float ox = static_cast<float>(b.chunk.x - cur_origin.x) * kChunkM;
         const float oy = static_cast<float>(b.chunk.y - cur_origin.y) * kChunkM;
         const float oz = static_cast<float>(b.chunk.z - cur_origin.z) * kChunkM;
+        if (!should_emit(ox + b.lx, oy + b.ly, oz + b.lz, 0.6f, false)) continue;
         // Distinct chalk blaze colors for ARROW_N, GAS, SUMP, UNSTABLE & Clan runes (§12.3, AP3-A8)
         float br = 0.35f, bg = 1.75f, bb = 1.35f;
         if (b.symbol == 1u) { // GAS hazard cross (amber-yellow)
@@ -651,6 +708,7 @@ void InfiniteWorldStreamer::build_render_scene(
     if (!local_sparks.empty()) {
         for (const auto& sp : local_sparks) {
             const auto sl = mm_to_chunk_local_f(sp.pos_mm, cur_origin);
+            if (!should_emit(sl[0], sl[1], sl[2], 0.5f, false)) continue;
             const float fade = std::clamp(sp.life_s / std::max(0.05f, sp.max_life_s), 0.0f, 1.0f);
             append_box_mesh(verts_out, indices_out, sl[0], sl[1], sl[2], 0.018f * fade + 0.006f, 0.018f * fade + 0.006f,
                             0.032f * fade + 0.008f, 6u, sp.r * fade, sp.g * fade, sp.b * fade, 0.95f);

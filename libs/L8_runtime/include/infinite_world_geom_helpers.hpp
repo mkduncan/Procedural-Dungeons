@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace islwe::runtime::detail {
@@ -87,7 +88,7 @@ inline void append_oriented_box_mesh(std::vector<render::GpuPresentationVertex>&
 
 // Fully closed 2-manifold revolved lathe prop (includes bottom & top end-caps)
 inline void append_lathe_prop(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
-                              float bx, float by, float bz, const std::vector<std::pair<float, float>>& profile_ry,
+                              float bx, float by, float bz, std::span<const std::pair<float, float>> profile_ry,
                               int slices, float flute_amp, int flute_freq, std::uint16_t mat_id, float r, float g,
                               float b, float wet, std::uint8_t lod = 0u) {
     if (profile_ry.size() < 2u || slices < 3) return;
@@ -184,8 +185,12 @@ inline void append_fluted_column(std::vector<render::GpuPresentationVertex>& ver
                     lod);
     append_box_mesh(verts, idx, x, floor_y + 0.44f, z, 0.72f, 0.14f, 0.72f, 1u, r * 0.95f, g * 0.95f, b * 0.95f, 0.25f,
                     lod);
-    std::vector<std::pair<float, float>> prof = {{0.62f, 0.52f},     {0.54f, h * 0.35f}, {0.50f, h * 0.72f},
-                                                 {0.47f, h - 0.52f}, {0.66f, h - 0.22f}, {0.76f, h + 0.12f}};
+    const std::array<std::pair<float, float>, 6> prof = {{{0.62f, 0.52f},
+                                                          {0.54f, h * 0.35f},
+                                                          {0.50f, h * 0.72f},
+                                                          {0.47f, h - 0.52f},
+                                                          {0.66f, h - 0.22f},
+                                                          {0.76f, h + 0.12f}}};
     // Exact 8-sided fluted ashlar pillar on stepped plinth (§10.2, AP3-B11)
     append_lathe_prop(verts, idx, x, floor_y, z, prof, lod == 0 ? 8 : 6, lod == 0 ? 0.08f : 0.0f, 8, 1u, r, g, b, 0.22f,
                       lod);
@@ -201,7 +206,8 @@ inline void append_octagonal_stepped_dais(std::vector<render::GpuPresentationVer
         const float rad = tiers[t].first;
         const float top_y = tiers[t].second;
         const float tint = 0.54f + 0.04f * static_cast<float>(t);
-        std::vector<std::pair<float, float>> prof = {{rad, prev_y}, {rad, top_y}, {rad * 0.96f, top_y + 0.01f}};
+        const std::array<std::pair<float, float>, 3> prof = {
+            {{rad, prev_y}, {rad, top_y}, {rad * 0.96f, top_y + 0.01f}}};
         append_lathe_prop(verts, idx, cx, floor_y, cz, prof, 8, 0.0f, 0, 1u, tint, tint * 0.94f, tint * 0.84f, 0.20f,
                           lod);
         prev_y = top_y;
@@ -210,11 +216,18 @@ inline void append_octagonal_stepped_dais(std::vector<render::GpuPresentationVer
 
 inline void append_brazier(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx, float x,
                            float floor_y, float z, bool lit = true) {
-    std::vector<std::pair<float, float>> stand = {{0.46f, -0.05f}, {0.36f, 0.18f}, {0.16f, 0.55f}, {0.15f, 0.92f},
-                                                  {0.54f, 1.12f},  {0.64f, 1.30f}, {0.58f, 1.36f}, {0.20f, 1.24f}};
+    static constexpr std::array<std::pair<float, float>, 8> stand = {{{0.46f, -0.05f},
+                                                                      {0.36f, 0.18f},
+                                                                      {0.16f, 0.55f},
+                                                                      {0.15f, 0.92f},
+                                                                      {0.54f, 1.12f},
+                                                                      {0.64f, 1.30f},
+                                                                      {0.58f, 1.36f},
+                                                                      {0.20f, 1.24f}}};
     append_lathe_prop(verts, idx, x, floor_y, z, stand, 10, 0.0f, 0, 3u, 0.34f, 0.26f, 0.18f, 0.15f);
     if (lit) {
-        std::vector<std::pair<float, float>> coals = {{0.48f, 1.26f}, {0.34f, 1.44f}, {0.10f, 1.54f}};
+        static constexpr std::array<std::pair<float, float>, 3> coals = {
+            {{0.48f, 1.26f}, {0.34f, 1.44f}, {0.10f, 1.54f}}};
         append_lathe_prop(verts, idx, x, floor_y, z, coals, 8, 0.0f, 0, 6u, 1.90f, 1.05f, 0.32f, 0.65f);
     }
 }
@@ -301,13 +314,13 @@ inline void append_stalagmite(std::vector<render::GpuPresentationVertex>& verts,
                               float bx, float floor_y, float bz, float height, float base_r, float r, float g, float b,
                               std::uint8_t lod = 0u) {
     // Flared base buried -0.65 m into verified solid floor rock (§6.3 #2, AP3-D5)
-    std::vector<std::pair<float, float>> prof = {{base_r * 1.42f, -0.65f},
-                                                 {base_r * 1.15f, height * 0.08f},
-                                                 {base_r * 0.78f, height * 0.28f},
-                                                 {base_r * 0.56f, height * 0.55f},
-                                                 {base_r * 0.36f, height * 0.80f},
-                                                 {base_r * 0.16f, height * 0.94f},
-                                                 {0.02f, height}};
+    const std::array<std::pair<float, float>, 7> prof = {{{base_r * 1.42f, -0.65f},
+                                                          {base_r * 1.15f, height * 0.08f},
+                                                          {base_r * 0.78f, height * 0.28f},
+                                                          {base_r * 0.56f, height * 0.55f},
+                                                          {base_r * 0.36f, height * 0.80f},
+                                                          {base_r * 0.16f, height * 0.94f},
+                                                          {0.02f, height}}};
     append_lathe_prop(verts, idx, bx, floor_y, bz, prof, lod == 0 ? 9 : 5, 0.12f, 5, 7u, r, g, b, 0.55f, lod);
 }
 
@@ -315,12 +328,12 @@ inline void append_stalactite(std::vector<render::GpuPresentationVertex>& verts,
                               float bx, float ceil_y, float bz, float length, float base_r, float r, float g, float b,
                               std::uint8_t lod = 0u) {
     // Root buried +1.45 m into verified solid ceiling rock (§6.3 #1, AP3-D5)
-    std::vector<std::pair<float, float>> prof = {{0.02f, -length},
-                                                 {base_r * 0.16f, -length * 0.84f},
-                                                 {base_r * 0.34f, -length * 0.58f},
-                                                 {base_r * 0.62f, -length * 0.26f},
-                                                 {base_r * 1.05f, -length * 0.06f},
-                                                 {base_r * 1.45f, +1.45f}};
+    const std::array<std::pair<float, float>, 6> prof = {{{0.02f, -length},
+                                                          {base_r * 0.16f, -length * 0.84f},
+                                                          {base_r * 0.34f, -length * 0.58f},
+                                                          {base_r * 0.62f, -length * 0.26f},
+                                                          {base_r * 1.05f, -length * 0.06f},
+                                                          {base_r * 1.45f, +1.45f}}};
     append_lathe_prop(verts, idx, bx, ceil_y, bz, prof, lod == 0 ? 9 : 5, 0.11f, 4, 7u, r, g, b, 0.62f, lod);
 }
 
@@ -478,15 +491,15 @@ inline void append_biolum_mushroom_cluster(std::vector<render::GpuPresentationVe
     }};
     for (const auto& sp : specs) {
         const float h = sp[2], cap_r = sp[3];
-        std::vector<std::pair<float, float>> stem = {
-            {cap_r * 0.28f, -0.15f}, {cap_r * 0.18f, h * 0.45f}, {cap_r * 0.15f, h * 0.88f}};
+        const std::array<std::pair<float, float>, 3> stem = {
+            {{cap_r * 0.28f, -0.15f}, {cap_r * 0.18f, h * 0.45f}, {cap_r * 0.15f, h * 0.88f}}};
         append_lathe_prop(verts, idx, bx + sp[0], floor_y, bz + sp[1], stem, 7, 0.0f, 0, 6u, 0.42f, 0.68f, 0.62f,
                           0.45f);
-        std::vector<std::pair<float, float>> cap = {{cap_r * 0.16f, h * 0.82f},
-                                                    {cap_r * 1.02f, h * 0.84f},
-                                                    {cap_r * 0.86f, h * 1.02f},
-                                                    {cap_r * 0.44f, h * 1.14f},
-                                                    {0.02f, h * 1.18f}};
+        const std::array<std::pair<float, float>, 5> cap = {{{cap_r * 0.16f, h * 0.82f},
+                                                             {cap_r * 1.02f, h * 0.84f},
+                                                             {cap_r * 0.86f, h * 1.02f},
+                                                             {cap_r * 0.44f, h * 1.14f},
+                                                             {0.02f, h * 1.18f}}};
         append_lathe_prop(verts, idx, bx + sp[0], floor_y, bz + sp[1], cap, 10, 0.06f, 6, 6u, 0.24f, 1.48f, 1.18f,
                           0.80f);
     }
@@ -549,13 +562,16 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
                                         float tint_b = 1.0f,
                                         std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
     if (src_v.empty() || src_i.empty()) return;
+    dst_v.reserve(dst_v.size() + src_v.size());
+    dst_i.reserve(dst_i.size() + src_i.size());
     const auto base = static_cast<std::uint32_t>(dst_v.size());
     const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
     const float cp = det_cos_f(pitch), sp = det_sin_f(pitch);
+    const float ax = anchor_offset_m[0], ay = anchor_offset_m[1], az = anchor_offset_m[2];
     for (const auto& v : src_v) {
-        const float lx = v.x - anchor_offset_m[0];
-        const float ly = v.y - anchor_offset_m[1];
-        const float lz = v.z - anchor_offset_m[2];
+        const float lx = v.x - ax;
+        const float ly = v.y - ay;
+        const float lz = v.z - az;
         // Pitch around X, then Yaw around Y
         const float px1 = lx * scale;
         const float py1 = (ly * cp - lz * sp) * scale;
@@ -592,18 +608,43 @@ inline void append_skinned_template(
                                     anchor_offset_m);
         return;
     }
-    std::array<float, 4> cx{}, sx{}, cy_b{}, sy_b{}, cz{}, sz{};
+    dst_v.reserve(dst_v.size() + src_v.size());
+    dst_i.reserve(dst_i.size() + src_i.size());
+    struct BoneMat3x4 {
+        float m00, m01, m02, tx;
+        float m10, m11, m12, ty;
+        float m20, m21, m22, tz;
+    };
+    std::array<BoneMat3x4, 4> bm{};
     for (std::size_t b = 0; b < 4u; ++b) {
-        cx[b] = det_cos_f(bone_rot_x[b]);
-        sx[b] = det_sin_f(bone_rot_x[b]);
-        cy_b[b] = det_cos_f(bone_rot_y[b]);
-        sy_b[b] = det_sin_f(bone_rot_y[b]);
-        cz[b] = det_cos_f(bone_rot_z[b]);
-        sz[b] = det_sin_f(bone_rot_z[b]);
+        const float cx = det_cos_f(bone_rot_x[b]), sx = det_sin_f(bone_rot_x[b]);
+        const float cy_b = det_cos_f(bone_rot_y[b]), sy_b = det_sin_f(bone_rot_y[b]);
+        const float cz = det_cos_f(bone_rot_z[b]), sz = det_sin_f(bone_rot_z[b]);
+        // Z-roll -> X-pitch -> Y-yaw around bone pivot
+        const float m00 = cy_b * cz + sy_b * sx * sz;
+        const float m01 = -cy_b * sz + sy_b * sx * cz;
+        const float m02 = sy_b * cx;
+        const float m10 = cx * sz;
+        const float m11 = cx * cz;
+        const float m12 = -sx;
+        const float m20 = -sy_b * cz + cy_b * sx * sz;
+        const float m21 = sy_b * sz + cy_b * sx * cz;
+        const float m22 = cy_b * cx;
+        const auto& pv = bone_pivots[b];
+        bm[b] = BoneMat3x4{m00, m01, m02, pv[0] - (m00 * pv[0] + m01 * pv[1] + m02 * pv[2]),
+                           m10, m11, m12, pv[1] - (m10 * pv[0] + m11 * pv[1] + m12 * pv[2]),
+                           m20, m21, m22, pv[2] - (m20 * pv[0] + m21 * pv[1] + m22 * pv[2])};
     }
     const auto base = static_cast<std::uint32_t>(dst_v.size());
     const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
     const float cp = det_cos_f(pitch), sp = det_sin_f(pitch);
+    const float ax = anchor_offset_m[0], ay = anchor_offset_m[1], az = anchor_offset_m[2];
+    const float w00 = cy * scale, w01 = sy * sp * scale, w02 = sy * cp * scale;
+    const float w11 = cp * scale, w12 = -sp * scale;
+    const float w20 = -sy * scale, w21 = cy * sp * scale, w22 = cy * cp * scale;
+    const float n00 = cy, n01 = sy * sp, n02 = sy * cp;
+    const float n11 = cp, n12 = -sp;
+    const float n20 = -sy, n21 = cy * sp, n22 = cy * cp;
 
     for (std::size_t vi = 0; vi < src_v.size(); ++vi) {
         const auto& v = src_v[vi];
@@ -614,49 +655,25 @@ inline void append_skinned_template(
         for (std::size_t k = 0; k < 4u; ++k) {
             const float w = bw[k];
             if (w <= 1e-5f) continue;
-            const std::size_t b = std::min<std::size_t>(bi[k], 3u);
-            const auto& pv = bone_pivots[b];
-            const float rx0 = v.x - pv[0], ry0 = v.y - pv[1], rz0 = v.z - pv[2];
-            // Z-roll -> X-pitch -> Y-yaw around bone pivot
-            const float rx1 = rx0 * cz[b] - ry0 * sz[b];
-            const float ry1 = rx0 * sz[b] + ry0 * cz[b];
-            const float ry2 = ry1 * cx[b] - rz0 * sx[b];
-            const float rz2 = ry1 * sx[b] + rz0 * cx[b];
-            const float rx3 = rx1 * cy_b[b] + rz2 * sy_b[b];
-            const float rz3 = -rx1 * sy_b[b] + rz2 * cy_b[b];
-            spx += w * (rx3 + pv[0]);
-            spy += w * (ry2 + pv[1]);
-            spz += w * (rz3 + pv[2]);
-
-            const float nx1 = v.nx * cz[b] - v.ny * sz[b];
-            const float ny1 = v.nx * sz[b] + v.ny * cz[b];
-            const float ny2 = ny1 * cx[b] - v.nz * sx[b];
-            const float nz2 = ny1 * sx[b] + v.nz * cx[b];
-            snx += w * (nx1 * cy_b[b] + nz2 * sy_b[b]);
-            sny += w * ny2;
-            snz += w * (-nx1 * sy_b[b] + nz2 * cy_b[b]);
+            const auto& m = bm[std::min<std::size_t>(bi[k], 3u)];
+            spx += w * (m.m00 * v.x + m.m01 * v.y + m.m02 * v.z + m.tx);
+            spy += w * (m.m10 * v.x + m.m11 * v.y + m.m12 * v.z + m.ty);
+            spz += w * (m.m20 * v.x + m.m21 * v.y + m.m22 * v.z + m.tz);
+            snx += w * (m.m00 * v.nx + m.m01 * v.ny + m.m02 * v.nz);
+            sny += w * (m.m10 * v.nx + m.m11 * v.ny + m.m12 * v.nz);
+            snz += w * (m.m20 * v.nx + m.m21 * v.ny + m.m22 * v.nz);
         }
 
-        const float lx = spx - anchor_offset_m[0];
-        const float ly = spy - anchor_offset_m[1];
-        const float lz = spz - anchor_offset_m[2];
-        const float px1 = lx * scale;
-        const float py1 = (ly * cp - lz * sp) * scale;
-        const float pz1 = (ly * sp + lz * cp) * scale;
-        const float wx = px1 * cy + pz1 * sy + tx;
-        const float wy = py1 + ty;
-        const float wz = -px1 * sy + pz1 * cy + tz;
+        const float lx = spx - ax;
+        const float ly = spy - ay;
+        const float lz = spz - az;
+        const float inv_nl = 1.0f / std::max(std::sqrt(snx * snx + sny * sny + snz * snz), 1e-5f);
+        const float unx = snx * inv_nl, uny = sny * inv_nl, unz = snz * inv_nl;
 
-        const float nl = std::max(std::sqrt(snx * snx + sny * sny + snz * snz), 1e-5f);
-        const float unx = snx / nl, uny = sny / nl, unz = snz / nl;
-        const float n_y1 = uny * cp - unz * sp;
-        const float n_z1 = uny * sp + unz * cp;
-        const float wnx = unx * cy + n_z1 * sy;
-        const float wny = n_y1;
-        const float wnz = -unx * sy + n_z1 * cy;
-
-        dst_v.push_back(render::GpuPresentationVertex{wx, wy, wz, wnx, wny, wnz, v.u, v.v, v.r * tint_r, v.g * tint_g,
-                                                      v.b * tint_b, v.a});
+        dst_v.push_back(render::GpuPresentationVertex{
+            w00 * lx + w01 * ly + w02 * lz + tx, w11 * ly + w12 * lz + ty, w20 * lx + w21 * ly + w22 * lz + tz,
+            n00 * unx + n01 * uny + n02 * unz, n11 * uny + n12 * unz, n20 * unx + n21 * uny + n22 * unz, v.u, v.v,
+            v.r * tint_r, v.g * tint_g, v.b * tint_b, v.a});
     }
     for (std::uint32_t idx : src_i)
         dst_i.push_back(base + idx);
@@ -701,9 +718,11 @@ inline void append_npc_explorer(std::vector<render::GpuPresentationVertex>& vert
     append_box_mesh(verts, idx, belt[0], belt[1], belt[2], 0.26f, 0.05f, 0.17f, 3u, 0.45f, 0.42f, 0.36f, 0.12f);
 
     // Sculpted head + brass miner's helmet with headlamp
-    std::vector<std::pair<float, float>> head_prof = {{0.08f, 1.36f}, {0.14f, 1.44f}, {0.14f, 1.56f}, {0.06f, 1.63f}};
+    static constexpr std::array<std::pair<float, float>, 4> head_prof = {
+        {{0.08f, 1.36f}, {0.14f, 1.44f}, {0.14f, 1.56f}, {0.06f, 1.63f}}};
     append_lathe_prop(verts, idx, x, feet_y, z, head_prof, 8, 0.0f, 0, 1u, 0.76f, 0.62f, 0.52f, 0.22f);
-    std::vector<std::pair<float, float>> helm_prof = {{0.21f, 1.54f}, {0.17f, 1.62f}, {0.10f, 1.69f}};
+    static constexpr std::array<std::pair<float, float>, 3> helm_prof = {
+        {{0.21f, 1.54f}, {0.17f, 1.62f}, {0.10f, 1.69f}}};
     append_lathe_prop(verts, idx, x, feet_y, z, helm_prof, 8, 0.0f, 0, 3u, 0.72f, 0.58f, 0.28f, 0.15f);
 
     // Arms + held Davy Safety Lamp (right hand) & Survey Hammer (left hand)
@@ -725,8 +744,8 @@ inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex
                                        std::vector<std::uint32_t>& idx, float x, float floor_y, float z, float time_s,
                                        bool beacon_active, float flicker_cap_frac = 0.08f) {
     // Octagonal forged-brass & carved-stone survey cairn base flush on floor
-    std::vector<std::pair<float, float>> plinth = {
-        {0.34f, -0.06f}, {0.32f, 0.08f}, {0.22f, 0.16f}, {0.16f, 0.30f}, {0.06f, 0.34f}};
+    static constexpr std::array<std::pair<float, float>, 5> plinth = {
+        {{0.34f, -0.06f}, {0.32f, 0.08f}, {0.22f, 0.16f}, {0.16f, 0.30f}, {0.06f, 0.34f}}};
     append_lathe_prop(verts, idx, x, floor_y, z, plinth, 8, 0.0f, 0, 3u, 0.72f, 0.56f, 0.26f, 0.15f);
 
     // Levitating faceted luminescent crystal core
@@ -736,8 +755,8 @@ inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex
     const float cr = beacon_active ? (0.42f * pulse) : (1.65f * pulse);
     const float cg = beacon_active ? (1.92f * pulse) : (1.32f * pulse);
     const float cb = beacon_active ? (1.58f * pulse) : (0.42f * pulse);
-    std::vector<std::pair<float, float>> gem = {
-        {0.02f, 0.40f + bob}, {0.15f, 0.56f + bob}, {0.12f, 0.72f + bob}, {0.015f, 0.86f + bob}};
+    const std::array<std::pair<float, float>, 4> gem = {
+        {{0.02f, 0.40f + bob}, {0.15f, 0.56f + bob}, {0.12f, 0.72f + bob}, {0.015f, 0.86f + bob}}};
     append_lathe_prop(verts, idx, x, floor_y, z, gem, 6, 0.0f, 0, 6u, cr, cg, cb, 0.90f);
 
     if (beacon_active) {
@@ -807,20 +826,21 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
 
     // Armored dark-iridescent domed cephalothorax + segmented metasoma abdomen (organic lathe carapace, mat_id = 9)
     const auto thorax = rot_pt(0.0f, 0.48f + rear * 0.22f, -0.06f);
-    std::vector<std::pair<float, float>> th_prof = {
-        {0.18f, 0.0f}, {0.42f, 0.10f}, {0.46f, 0.26f}, {0.34f, 0.40f}, {0.10f, 0.46f}};
+    static constexpr std::array<std::pair<float, float>, 5> th_prof = {
+        {{0.18f, 0.0f}, {0.42f, 0.10f}, {0.46f, 0.26f}, {0.34f, 0.40f}, {0.10f, 0.46f}}};
     append_lathe_prop(verts, idx, thorax[0], thorax[1], thorax[2], th_prof, 10, 0.08f, 6, 9u, 0.24f, 0.14f, 0.18f,
                       0.35f);
 
     const auto abdom = rot_pt(0.0f, 0.56f - rear * 0.08f, 0.54f);
-    std::vector<std::pair<float, float>> ab_prof = {
-        {0.14f, 0.0f}, {0.36f, 0.12f}, {0.38f, 0.28f}, {0.24f, 0.44f}, {0.06f, 0.52f}};
+    static constexpr std::array<std::pair<float, float>, 5> ab_prof = {
+        {{0.14f, 0.0f}, {0.36f, 0.12f}, {0.38f, 0.28f}, {0.24f, 0.44f}, {0.06f, 0.52f}}};
     append_lathe_prop(verts, idx, abdom[0], abdom[1], abdom[2], ab_prof, 10, 0.10f, 5, 9u, 0.18f, 0.11f, 0.16f, 0.35f);
 
     // Bioluminescent parabolic acoustic-dish crest + sensory thoracic nodes (glow brighter during lunge windup)
     const float glow = 1.30f + rear * 1.15f;
     const auto crest = rot_pt(0.0f, 0.88f + rear * 0.28f, -0.28f);
-    std::vector<std::pair<float, float>> cr_prof = {{0.08f, 0.0f}, {0.26f, 0.08f}, {0.22f, 0.18f}, {0.04f, 0.22f}};
+    static constexpr std::array<std::pair<float, float>, 4> cr_prof = {
+        {{0.08f, 0.0f}, {0.26f, 0.08f}, {0.22f, 0.18f}, {0.04f, 0.22f}}};
     append_lathe_prop(verts, idx, crest[0], crest[1], crest[2], cr_prof, 9, 0.0f, 0, 6u, 1.45f * glow, 0.32f * glow,
                       0.24f * glow, 0.88f);
 
@@ -894,11 +914,12 @@ inline void append_vent_tubeworm_colony(std::vector<render::GpuPresentationVerte
     const int segs = (lod == 0) ? 7 : 5;
     for (std::size_t i = 0; i < ((lod == 0) ? 5u : 3u); ++i) {
         const float h = specs[i][2];
-        std::vector<std::pair<float, float>> tube = {{0.065f, -0.25f}, {0.052f, h * 0.45f}, {0.046f, h * 0.88f}};
+        const std::array<std::pair<float, float>, 3> tube = {
+            {{0.065f, -0.25f}, {0.052f, h * 0.45f}, {0.046f, h * 0.88f}}};
         append_lathe_prop(verts, idx, bx + specs[i][0], floor_y, bz + specs[i][1], tube, segs, 0.0f, 0, 7u, 0.78f,
                           0.75f, 0.68f, 0.65f);
-        std::vector<std::pair<float, float>> plume = {
-            {0.042f, h * 0.86f}, {0.088f, h * 0.96f}, {0.064f, h * 1.08f}, {0.015f, h * 1.15f}};
+        const std::array<std::pair<float, float>, 4> plume = {
+            {{0.042f, h * 0.86f}, {0.088f, h * 0.96f}, {0.064f, h * 1.08f}, {0.015f, h * 1.15f}}};
         append_lathe_prop(verts, idx, bx + specs[i][0], floor_y, bz + specs[i][1], plume, segs, 0.12f, 5, 6u, 1.38f,
                           0.22f, 0.26f, 0.80f);
     }
@@ -1518,7 +1539,45 @@ inline void append_incoming_waterfall_column(std::vector<render::GpuPresentation
     }
 }
 
-// Gribb-Hartmann 6-plane frustum vs AABB visibility check (column-major Vulkan MVP)
+// Gribb-Hartmann 6-plane frustum vs AABB / sphere visibility check (column-major Vulkan MVP)
+struct FrustumPlanes {
+    std::array<std::array<float, 4>, 6> planes{};
+
+    [[nodiscard]] bool intersects_sphere(float cx, float cy, float cz, float r) const noexcept {
+        for (const auto& p : planes) {
+            if (p[0] * cx + p[1] * cy + p[2] * cz + p[3] < -r) return false;
+        }
+        return true;
+    }
+};
+
+inline FrustumPlanes make_frustum_planes(const std::array<float, 16>& m) noexcept {
+    auto row = [&](std::size_t r) noexcept -> std::array<float, 4> {
+        return {m[0u + r], m[4u + r], m[8u + r], m[12u + r]};
+    };
+    const auto r0 = row(0u), r1 = row(1u), r2 = row(2u), r3 = row(3u);
+    FrustumPlanes fp{};
+    fp.planes = {{
+        {r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3]}, // Left
+        {r3[0] - r0[0], r3[1] - r0[1], r3[2] - r0[2], r3[3] - r0[3]}, // Right
+        {r3[0] + r1[0], r3[1] + r1[1], r3[2] + r1[2], r3[3] + r1[3]}, // Top
+        {r3[0] - r1[0], r3[1] - r1[1], r3[2] - r1[2], r3[3] - r1[3]}, // Bottom
+        {r2[0], r2[1], r2[2], r2[3]},                                 // Near [0, 1]
+        {r3[0] - r2[0], r3[1] - r2[1], r3[2] - r2[2], r3[3] - r2[3]}, // Far
+    }};
+    for (auto& p : fp.planes) {
+        const float len = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+        if (len > 1e-6f) {
+            const float inv = 1.0f / len;
+            p[0] *= inv;
+            p[1] *= inv;
+            p[2] *= inv;
+            p[3] *= inv;
+        }
+    }
+    return fp;
+}
+
 inline bool frustum_intersects_aabb(const std::array<float, 16>& m, const Aabb3f& b) noexcept {
     // Rows of M: row_i = {m[0*4+i], m[1*4+i], m[2*4+i], m[3*4+i]}
     auto row = [&](std::size_t r) -> std::array<float, 4> { return {m[0u + r], m[4u + r], m[8u + r], m[12u + r]}; };
