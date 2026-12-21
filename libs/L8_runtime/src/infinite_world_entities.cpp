@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <set>
 
 namespace islwe::runtime {
 
@@ -1029,12 +1028,19 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        std::size_t wi = 0;
-        for (auto& dst : entities_) {
-            while (wi < ents_work.size() && ents_work[wi].id != dst.id)
-                ++wi;
-            if (wi < ents_work.size() && ents_work[wi].id == dst.id && dst.active) {
-                const auto& src = ents_work[wi];
+        std::size_t di = 0;
+        for (const auto& src : ents_work) {
+            std::size_t scan = di;
+            while (scan < entities_.size() && entities_[scan].id != src.id)
+                ++scan;
+            if (scan == entities_.size()) {
+                scan = 0;
+                while (scan < di && entities_[scan].id != src.id)
+                    ++scan;
+                if (scan == di) continue;
+            }
+            auto& dst = entities_[scan];
+            if (dst.active) {
                 dst.pos_mm = src.pos_mm;
                 dst.vx = src.vx;
                 dst.vy = src.vy;
@@ -1056,6 +1062,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 dst.combat_swing = src.combat_swing;
                 dst.hit_delivered_this_arc = src.hit_delivered_this_arc;
             }
+            di = scan + 1u;
         }
     }
 

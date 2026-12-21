@@ -5852,6 +5852,35 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(d_open > d_closed, "3.35: toggling portcullis gate must immediately update collision SDF");
         }
 
+        // Leading out-of-range entities in entities_ must NOT block writeback of active r<=1 entities.
+        float cx2 = 16.0f, cy2 = 10.0f, cz2 = 16.0f;
+        st_a.teleport_to_chunk(2, 0, 0, cx2, cy2, cz2, true);
+        const auto pre_wb = st_a.snapshot_entities();
+        const bool has_leading_oor = !pre_wb.empty() && (pre_wb.front().home_chunk == ChunkCoord3D{0, 0, 0});
+        for (int t = 0; t < 16; ++t) {
+            st_a.step_living_entities(cx2, cy2, cz2, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        }
+        const auto post_wb = st_a.snapshot_entities();
+        bool any_r1_moved = false;
+        for (const auto& after_e : post_wb) {
+            if (!after_e.active) continue;
+            const std::int64_t r = std::max({std::llabs(after_e.home_chunk.x - 2), std::llabs(after_e.home_chunk.y),
+                                             std::llabs(after_e.home_chunk.z)});
+            if (r > 1) continue;
+            for (const auto& before_e : pre_wb) {
+                if (before_e.id == after_e.id) {
+                    if (after_e.pos_mm != before_e.pos_mm || after_e.yaw != before_e.yaw ||
+                        after_e.walk_cycle_phase != before_e.walk_cycle_phase) {
+                        any_r1_moved = true;
+                    }
+                    break;
+                }
+            }
+            if (any_r1_moved) break;
+        }
+        CHECK_MSG(has_leading_oor && any_r1_moved,
+                  "3.35: active r<=1 entities must receive writeback even when leading entities are out of range");
+
         // shift_macro(1,0,0,true) must invalidate terrain accel cache and keep grounding valid.
         st_a.shift_macro(1, 0, 0, true);
         const float d_post_shift = st_a.eval_local_sdf(ax, ay, az);
