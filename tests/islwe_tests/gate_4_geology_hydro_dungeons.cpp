@@ -9096,8 +9096,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                         const std::size_t idx = static_cast<std::size_t>(gz) * 32u + static_cast<std::size_t>(gx);
                         // 30x10 m sloping channel (x in [1..30], z in [11..20]) with 2 m drop from head to tail
                         const bool in_ch = (gx >= 1 && gx <= 30 && gz >= 11 && gz <= 20);
-                        gs.floor_mm[idx] =
-                            in_ch ? (2'000LL - (static_cast<std::int64_t>(gx - 1) * 2'000LL) / 29LL) : 6'000LL;
+                        gs.floor_mm[idx] = in_ch ? (2'000 - ((gx - 1) * 2'000) / 29) : 6'000;
                         if (in_ch && gx <= 8) {
                             gs.water_mL[idx] = simulation::surge_depth_mm_to_mL(1'800LL);
                             gs.hu_mm2_s[idx] = 1'800LL * 3'200LL;
