@@ -356,14 +356,53 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
             rep["ok"] = false;
             rep["error"] = "screenshot_rejected";
         }
+    } else if (op == "creatures") {
+        const ChunkCoord3D oc = ctx.streamer->origin_chunk();
+        const bool has_track = obj.count("track_id_lo") && obj.at("track_id_lo").is_int();
+        const std::uint64_t track_lo = has_track ? static_cast<std::uint64_t>(obj.at("track_id_lo").as_int()) : 0ull;
+        std::vector<WorldInteractiveEntity> ents = ctx.streamer->snapshot_entities();
+        std::sort(ents.begin(), ents.end(), [](const WorldInteractiveEntity& a, const WorldInteractiveEntity& b) {
+            if (a.id.hi != b.id.hi) return a.id.hi < b.id.hi;
+            return a.id.lo < b.id.lo;
+        });
+        JsonValue arr = JsonValue::array();
+        for (const auto& e : ents) {
+            if (e.kind != InteractiveKind::FaunaCreature && e.kind != InteractiveKind::HostilePredator) continue;
+            if (e.home_chunk != oc) continue;
+            const bool is_tracked = has_track && e.id.lo == track_lo;
+            if (!e.active && !is_tracked) continue;
+            JsonValue row = JsonValue::object();
+            row["id_lo"] = static_cast<std::int64_t>(e.id.lo);
+            row["kind"] = (e.kind == InteractiveKind::HostilePredator) ? "predator" : "fauna";
+            row["name"] = e.name;
+            row["active"] = e.active;
+            row["hp_milli"] = static_cast<std::int64_t>(std::llround(static_cast<double>(e.hp) * 1000.0));
+            row["max_hp_milli"] = static_cast<std::int64_t>(std::llround(static_cast<double>(e.max_hp) * 1000.0));
+            row["lx_mm"] = e.pos_mm.x - oc.x * kChunkExtentMm;
+            row["ly_mm"] = e.pos_mm.y - oc.y * kChunkExtentMm;
+            row["lz_mm"] = e.pos_mm.z - oc.z * kChunkExtentMm;
+            arr.mutable_array().push_back(std::move(row));
+            if (arr.as_array().size() >= 8u) break;
+        }
+        rep["creatures"] = std::move(arr);
     } else if (op != "status") {
         rep["ok"] = false;
         rep["error"] = "unknown_op";
     }
 
-    rep["cx"] = ctx.streamer->origin_chunk().x;
-    rep["cy"] = ctx.streamer->origin_chunk().y;
-    rep["cz"] = ctx.streamer->origin_chunk().z;
+    const ChunkCoord3D oc = ctx.streamer->origin_chunk();
+    const float feet_y = *ctx.ly - ctx.fps_ctrl->eye_height_m;
+    const auto probe_sdf_mm = [&](float dy_m) -> std::int64_t {
+        const Vec3Mm p_mm{
+            oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(*ctx.lx) * 1000.0)),
+            oc.y * kChunkExtentMm +
+                static_cast<std::int64_t>(std::llround(static_cast<double>(feet_y + dy_m) * 1000.0)),
+            oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(*ctx.lz) * 1000.0))};
+        return ctx.streamer->eval_collision_sdf_mm(p_mm);
+    };
+    rep["cx"] = oc.x;
+    rep["cy"] = oc.y;
+    rep["cz"] = oc.z;
     rep["lx_mm"] = static_cast<std::int64_t>(*ctx.lx * 1000.0f);
     rep["ly_mm"] = static_cast<std::int64_t>(*ctx.ly * 1000.0f);
     rep["lz_mm"] = static_cast<std::int64_t>(*ctx.lz * 1000.0f);
@@ -377,6 +416,13 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");
     rep["hp"] = static_cast<std::int64_t>(ctx.fps_ctrl->health_hp);
     rep["entities"] = static_cast<std::int64_t>(ctx.streamer->active_entity_count());
+    rep["sdf_low_mm"] = probe_sdf_mm(0.35f);
+    rep["sdf_mid_mm"] = probe_sdf_mm(0.90f);
+    rep["sdf_chest_mm"] = probe_sdf_mm(1.45f);
+    rep["sdf_head_mm"] = probe_sdf_mm(1.72f);
+    rep["sdf_support_mm"] = probe_sdf_mm(-0.12f);
+    rep["melee_hits_total"] = static_cast<std::int64_t>(ctx.fps_ctrl->melee_hits_total);
+    rep["defeated_predators"] = static_cast<std::int64_t>(ctx.fps_ctrl->defeated_predators);
     return rep;
 }
 

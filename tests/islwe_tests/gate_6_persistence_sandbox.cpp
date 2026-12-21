@@ -941,13 +941,19 @@ void gate_6_persistence_crash_recovery_sandbox() {
                         srv.poll(handler);
                         std::this_thread::sleep_for(std::chrono::milliseconds(3));
                     }
-                    char rbuf[1024]{};
+                    std::string out;
+                    char rbuf[4096]{};
+                    for (int r = 0; r < 8; ++r) {
 #ifdef _WIN32
-                    const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
+                        const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
 #else
-                    const ssize_t rn = recv(static_cast<int>(cli), rbuf, sizeof(rbuf) - 1, 0);
+                        const ssize_t rn = recv(static_cast<int>(cli), rbuf, sizeof(rbuf) - 1, 0);
 #endif
-                    return (rn > 0) ? std::string(rbuf, static_cast<std::size_t>(rn)) : std::string{};
+                        if (rn <= 0) break;
+                        out.append(rbuf, static_cast<std::size_t>(rn));
+                        if (out.find('\n') != std::string::npos) break;
+                    }
+                    return out;
                 };
 
                 const std::string bad_reply = roundtrip("{not valid json\n");
@@ -984,6 +990,21 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK_MSG(r_shot_bad.find("\"ok\":false") != std::string::npos &&
                               r_shot_bad.find("screenshot_rejected") != std::string::npos,
                           "3.T: QA screenshot op must reject non-.bmp path");
+
+                const std::string r_status = roundtrip("{\"op\":\"status\"}\n");
+                CHECK_MSG(r_status.find("\"sdf_low_mm\":") != std::string::npos &&
+                              r_status.find("\"sdf_mid_mm\":") != std::string::npos &&
+                              r_status.find("\"sdf_chest_mm\":") != std::string::npos &&
+                              r_status.find("\"sdf_head_mm\":") != std::string::npos &&
+                              r_status.find("\"sdf_support_mm\":") != std::string::npos &&
+                              r_status.find("\"melee_hits_total\":0") != std::string::npos &&
+                              r_status.find("\"defeated_predators\":0") != std::string::npos,
+                          "3.T: QA status reply must expose live sdf_*_mm clearance and melee counters");
+
+                const std::string r_creatures = roundtrip("{\"op\":\"creatures\"}\n");
+                CHECK_MSG(r_creatures.find("\"ok\":true") != std::string::npos &&
+                              r_creatures.find("\"creatures\":[") != std::string::npos,
+                          "3.T: QA creatures op must return ok:true and creatures array");
 
                 const std::string r_crouch = roundtrip("{\"op\":\"stance\",\"mode\":\"crouch\"}\n");
                 CHECK_MSG(r_crouch.find("\"stance\":\"crouch\"") != std::string::npos && qa_stance_ov && qa_crouch &&
