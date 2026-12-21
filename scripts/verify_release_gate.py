@@ -35,6 +35,10 @@ RUN_URL_RE = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/actions/runs/(\d+)
 # Avoid matching hex digests, comma-formatted numbers, or job IDs (12 digits / preceded by 'job').
 BARE_RUN_ID_RE = re.compile(r"(?<![0-9a-fA-F,.\-:/])(\d{10,11})(?![0-9a-fA-F,.\-])")
 NON_RUN_PREFIX_RE = re.compile(r"(?:job|jobs|job_id|seed|bytes?|ram|vram|offset|addr|size|ticks?)\s*[:=#`\"']?\s*$", re.IGNORECASE)
+NEGATIVE_PROOF_RE = re.compile(
+    r"\b(?:revert\s+proofs?|CI\s+proof\s+PR|PROOF-\d+|failed\s+as\s+expected|expected\s+failure)\b",
+    re.IGNORECASE,
+)
 
 TARGET_JOBS = {
     "Windows x64 (MSVC Determinism)": "windows_msvc",
@@ -120,47 +124,84 @@ def gh_job_log(repo: str, job_id: int) -> str:
     return ANSI_RE.sub("", res.stdout)
 
 
+def _expected_conclusion_for_clause(line: str, pos: int) -> str:
+    """Return 'failure' only if the same clause before pos has an explicit negative-proof marker."""
+    left_bound = 0
+    for sep in (";", ". "):
+        idx = line.rfind(sep, 0, pos)
+        if idx >= 0:
+            left_bound = max(left_bound, idx + len(sep))
+    # Only consider an enclosing (unclosed) '(' before pos as a possible clause boundary,
+    # and ignore simple citation wrappers like "(`50589298828`)" or "(run `50589298828`)".
+    depth = 0
+    for i in range(pos - 1, left_bound - 1, -1):
+        ch = line[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth > 0:
+                depth -= 1
+                continue
+            between = line[i + 1 : pos].strip()
+            if between and not re.fullmatch(
+                r"(?:(?:ci|run|runs|pr)\s*[#`\"']*\d*[`\"']*\s*,?\s*|[`*\[\],:\s])+",
+                between,
+                re.IGNORECASE,
+            ):
+                left_bound = max(left_bound, i + 1)
+                break
+    prefix = line[left_bound:pos]
+    return "failure" if NEGATIVE_PROOF_RE.search(prefix) else "success"
+
+
+def extract_cited_run_expectations(text: str) -> list[tuple[str, str]]:
+    """Extract (run_id, expected_conclusion) pairs from run URLs and bare 10-11 digit IDs."""
+    results: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        for m in RUN_URL_RE.finditer(line):
+            rid = m.group(1)
+            if rid not in seen:
+                seen.add(rid)
+                results.append((rid, _expected_conclusion_for_clause(line, m.start())))
+        # Mask URLs with equal-length spaces so offsets still align with the original line.
+        masked = RUN_URL_RE.sub(lambda m: " " * (m.end() - m.start()), line)
+        masked = re.sub(r"https?://[^\s)>\"]+", lambda m: " " * (m.end() - m.start()), masked)
+        for m in BARE_RUN_ID_RE.finditer(masked):
+            rid = m.group(1)
+            if rid in seen:
+                continue
+            val = int(rid)
+            if val < 1_000_000_000 or val >= 100_000_000_000:
+                continue
+            prefix = masked[max(0, m.start() - 24):m.start()]
+            suffix = masked[m.end():m.end() + 8]
+            if NON_RUN_PREFIX_RE.search(prefix):
+                continue
+            if re.match(r"^\s*`?\s*(?:B|KiB|MiB|GiB|bytes?|us|µs|ms|ns|mm|mK|Hz)\b", suffix):
+                continue
+            seen.add(rid)
+            results.append((rid, _expected_conclusion_for_clause(masked, m.start())))
+    return results
+
+
 def extract_cited_run_ids(text: str) -> list[str]:
     """Extract all cited GitHub Actions run IDs from URLs and bare 10-11 digit IDs."""
-    ids: list[str] = []
-    seen: set[str] = set()
-    for m in RUN_URL_RE.finditer(text):
-        rid = m.group(1)
-        if rid not in seen:
-            seen.add(rid)
-            ids.append(rid)
-    # Strip URLs first so URL segments (like /actions/jobs/...) aren't re-scanned as bare IDs.
-    stripped = re.sub(r"https?://[^\s)>\"]+", " ", text)
-    for m in BARE_RUN_ID_RE.finditer(stripped):
-        rid = m.group(1)
-        if rid in seen:
-            continue
-        val = int(rid)
-        if val < 1_000_000_000 or val >= 100_000_000_000:
-            continue
-        prefix = stripped[max(0, m.start() - 24):m.start()]
-        suffix = stripped[m.end():m.end() + 8]
-        if NON_RUN_PREFIX_RE.search(prefix):
-            continue
-        if re.match(r"^\s*`?\s*(?:B|KiB|MiB|GiB|bytes?|us|µs|ms|ns|mm|mK|Hz)\b", suffix):
-            continue
-        seen.add(rid)
-        ids.append(rid)
-    return ids
+    return [rid for rid, _ in extract_cited_run_expectations(text)]
 
 
 def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
-    """Verify every cited run URL and bare run ID in release notes succeeded."""
+    """Verify every cited run URL and bare run ID matches its expected conclusion."""
     if resolver is None:
         def resolver(rid: str) -> dict:
             data = gh_api_json(f"repos/{repo}/actions/runs/{rid}")
             return data if isinstance(data, dict) else {}
     errors: list[str] = []
-    ids = extract_cited_run_ids(notes_text)
-    if not ids:
+    expectations = extract_cited_run_expectations(notes_text)
+    if not expectations:
         errors.append("Release notes cite zero GitHub Actions run IDs/URLs")
         return errors
-    for rid in ids:
+    for rid, expected in expectations:
         try:
             run = resolver(rid)
         except Exception as exc:
@@ -168,7 +209,13 @@ def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
             continue
         status = run.get("status")
         conclusion = run.get("conclusion")
-        if status != "completed" or conclusion != "success":
+        if expected == "failure":
+            if status != "completed" or conclusion != "failure":
+                errors.append(
+                    f"Cited negative-proof run {rid} did not fail as expected "
+                    f"(status={status!r}, conclusion={conclusion!r})"
+                )
+        elif status != "completed" or conclusion != "success":
             errors.append(f"Cited run {rid} did not succeed (status={status!r}, conclusion={conclusion!r})")
     return errors
 
@@ -203,7 +250,50 @@ def run_self_test() -> int:
     assert any("50367240535" in e for e in errs), errs
 
     assert verify_cited_runs("o/r", "No runs cited here", resolver=mock_ok)
-    print("OK: verify_release_gate.py --self-test passed (URL + bare run ID checks).")
+
+    # Probe PRs and MUT-* harness runs that are NOT revert proofs must still expect success.
+    probe_sample = "Measured in never-merged PR #105, run `50598681301`; `MUT-12b` [`50502143101`] passed."
+    assert extract_cited_run_expectations(probe_sample) == [
+        ("50598681301", "success"),
+        ("50502143101", "success"),
+    ], extract_cited_run_expectations(probe_sample)
+    assert verify_cited_runs("o/r", probe_sample, resolver=mock_ok) == []
+    probe_fail = verify_cited_runs(
+        "o/r", probe_sample, resolver=lambda rid: {"status": "completed", "conclusion": "failure"}
+    )
+    assert len(probe_fail) == 2 and all("did not succeed" in e for e in probe_fail), probe_fail
+
+    # Explicit negative-proof clauses (including parenthetical citations) must expect conclusion == "failure".
+    neg_sample = (
+        "Executed revert proofs in never-merged PRs #98-#99, runs `50589298828`, `50589305752`; "
+        "replaced by never-merged CI proof PR #104, run `50597065217`; PROOF-96 `50574303802`."
+    )
+    expected_neg = [
+        ("50589298828", "failure"),
+        ("50589305752", "failure"),
+        ("50597065217", "failure"),
+        ("50574303802", "failure"),
+    ]
+    assert extract_cited_run_expectations(neg_sample) == expected_neg, extract_cited_run_expectations(neg_sample)
+    paren_neg = "Executed all 7 isolated revert proofs: `3.32a` PR #98 (`50589298828`), `3.32b` PR #99 (run `50589305752`)."
+    assert extract_cited_run_expectations(paren_neg) == [
+        ("50589298828", "failure"),
+        ("50589305752", "failure"),
+    ], extract_cited_run_expectations(paren_neg)
+    assert (
+        verify_cited_runs("o/r", neg_sample, resolver=lambda rid: {"status": "completed", "conclusion": "failure"})
+        == []
+    )
+    neg_pass_errs = verify_cited_runs(
+        "o/r", neg_sample, resolver=lambda rid: {"status": "completed", "conclusion": "success"}
+    )
+    assert len(neg_pass_errs) == 4 and all("did not fail as expected" in e for e in neg_pass_errs), neg_pass_errs
+    neg_cancel_errs = verify_cited_runs(
+        "o/r", neg_sample, resolver=lambda rid: {"status": "completed", "conclusion": "cancelled"}
+    )
+    assert len(neg_cancel_errs) == 4 and all("did not fail as expected" in e for e in neg_cancel_errs), neg_cancel_errs
+
+    print("OK: verify_release_gate.py --self-test passed (URL, bare ID, probe-success, and negative-proof checks).")
     return 0
 
 
@@ -231,7 +321,7 @@ def main() -> int:
             for e in errs:
                 print(f"  - {e}", file=sys.stderr)
             return 1
-        print(f"OK: all {len(extract_cited_run_ids(txt))} cited run(s) in {args.check_cited_runs} succeeded.")
+        print(f"OK: all {len(extract_cited_run_ids(txt))} cited run(s) in {args.check_cited_runs} matched their expected conclusion.")
         return 0
     if not (args.repo and args.sha and args.coverage_out and args.timing_out):
         ap.error("--repo, --sha, --coverage-out, and --timing-out are required")

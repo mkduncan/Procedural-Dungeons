@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Validate release gate & notes without packaging or publishing"
+        description: "Validate release gate, notes, and packaged release launch on Windows & Linux without publishing"
         required: false
         default: true
         type: boolean
@@ -86,9 +86,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/extract_release_notes.py --self-test
+          EXPECT_DATE_ARGS=()
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] || ! GH_TOKEN="$GH_TOKEN" gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            EXPECT_DATE_ARGS=(--expect-date "$(date -u +%Y-%m-%d)")
+          fi
           python3 scripts/extract_release_notes.py "$TAG" \
             --require-date \
             --require-figures \
+            ${EXPECT_DATE_ARGS[@]+"${EXPECT_DATE_ARGS[@]}"} \
             --ci-run-url "$CI_URL" \
             --ci-commit "$CI_COMMIT" \
             --ci-jobs "$CI_JOBS" \
@@ -112,8 +117,6 @@ jobs:
 
   package-windows:
     name: Build & Package Windows x64 Release
-    needs: [verify-release-gate]
-    if: github.ref_type == 'tag' || inputs.dry_run != true
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -358,8 +361,6 @@ jobs:
 
   package-linux:
     name: Build, Smoke-Test & Package Linux x64 Release
-    needs: [verify-release-gate]
-    if: github.ref_type == 'tag' || inputs.dry_run != true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -457,7 +458,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release (Windows x64 + Linux x64)
     needs: [verify-release-gate, package-windows, package-linux]
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && inputs.dry_run != true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
