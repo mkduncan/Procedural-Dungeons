@@ -40,7 +40,13 @@ TARGET_LABELS = {
 }
 
 
-def extract_version_notes(changelog_text: str, version: str, *, require_date: bool = False) -> tuple[str, str]:
+def extract_version_notes(
+    changelog_text: str,
+    version: str,
+    *,
+    require_date: bool = False,
+    expect_date: str | None = None,
+) -> tuple[str, str]:
     ver = version.lstrip("v")
     if ver.lower() == "unreleased":
         raise RuntimeError("Cannot extract release notes for [Unreleased]")
@@ -58,6 +64,13 @@ def extract_version_notes(changelog_text: str, version: str, *, require_date: bo
         raise RuntimeError(f"Version [{ver}] not found in CHANGELOG.md")
     if require_date and not DATE_RE.match(heading_date):
         raise RuntimeError(f"CHANGELOG.md section [{ver}] must carry a YYYY-MM-DD date (got {heading_date!r})")
+    if expect_date:
+        if not DATE_RE.match(expect_date):
+            raise RuntimeError(f"Invalid --expect-date format (expected YYYY-MM-DD, got {expect_date!r})")
+        if heading_date != expect_date:
+            raise RuntimeError(
+                f"CHANGELOG.md section [{ver}] date {heading_date!r} does not match expected UTC publication date {expect_date!r}"
+            )
 
     body: list[str] = []
     for line in lines[start_idx:]:
@@ -246,8 +259,20 @@ def validate_release_notes(notes: str) -> list[str]:
 
 def run_self_test() -> int:
     sample_cl = "# Changelog\n\n## [Unreleased]\n\n## [9.9.9] - 2026-12-18\n\n- Test item.\n\n## [9.9.8]\n\n- Undated.\n"
-    notes, d = extract_version_notes(sample_cl, "v9.9.9", require_date=True)
+    notes, d = extract_version_notes(sample_cl, "v9.9.9", require_date=True, expect_date="2026-12-18")
     assert d == "2026-12-18" and "Test item." in notes
+
+    # Reject mismatched or malformed expected UTC publication date
+    try:
+        extract_version_notes(sample_cl, "v9.9.9", require_date=True, expect_date="2026-12-19")
+        raise AssertionError("Expected mismatched expect_date failure")
+    except RuntimeError:
+        pass
+    try:
+        extract_version_notes(sample_cl, "v9.9.9", require_date=True, expect_date="18-12-2026")
+        raise AssertionError("Expected malformed expect_date failure")
+    except RuntimeError:
+        pass
 
     # Reject undated section
     try:
@@ -324,6 +349,7 @@ def main() -> int:
     ap.add_argument("--changelog", type=Path, default=Path("CHANGELOG.md"))
     ap.add_argument("--out", type=Path, default=None, help="Optional output markdown file")
     ap.add_argument("--require-date", action="store_true", help="Fail if CHANGELOG heading lacks YYYY-MM-DD")
+    ap.add_argument("--expect-date", default="", help="Fail if CHANGELOG heading date differs from this YYYY-MM-DD UTC date")
     ap.add_argument("--require-figures", action="store_true", help="Fail if CI URL, coverage, timings are missing or placeholders remain")
     ap.add_argument("--ci-run-url", default="", help="Tagged-commit green CI run URL to append")
     ap.add_argument("--ci-commit", default="", help="Tagged commit SHA (7-40 hex chars)")
@@ -348,7 +374,12 @@ def main() -> int:
     if not args.version:
         ap.error("version is required unless --self-test is passed")
 
-    notes, _ = extract_version_notes(args.changelog.read_text(encoding="utf-8"), args.version, require_date=args.require_date)
+    notes, _ = extract_version_notes(
+        args.changelog.read_text(encoding="utf-8"),
+        args.version,
+        require_date=args.require_date,
+        expect_date=args.expect_date or None,
+    )
     if args.ci_run_url or args.coverage_json or args.timing_json:
         cov = json.loads(args.coverage_json.read_text(encoding="utf-8")) if args.coverage_json else None
         tim = json.loads(args.timing_json.read_text(encoding="utf-8")) if args.timing_json else None
