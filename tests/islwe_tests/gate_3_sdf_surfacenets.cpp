@@ -5790,6 +5790,75 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK_MSG(found_dcal_talus, "3.34: attached World::Dcal must record conserved DepositTalus edit");
     }
+
+    // 3.35 Persistent ChunkEvalAccelerator cache coherence across ticks, edits, gate toggle & shift_macro
+    {
+        runtime::InfiniteWorldStreamer st_a(seed, 1u);
+        runtime::InfiniteWorldStreamer st_b(seed, 1u);
+        float ax = 16.0f, ay = 10.0f, az = 16.0f;
+        float bx = 16.0f, by = 10.0f, bz = 16.0f;
+        st_a.teleport_to_chunk(0, 0, 0, ax, ay, az, true);
+        st_b.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
+        runtime::FpsControllerState ca{}, cb{};
+        ca.lantern_lit = true;
+        cb.lantern_lit = true;
+
+        // Warm persistent accelerator cache and verify bit-identical multi-tick entity grounding.
+        for (int t = 0; t < 12; ++t) {
+            st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+            st_b.step_living_entities(bx, by, bz, cb, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        }
+        const auto ea = st_a.snapshot_entities();
+        const auto eb = st_b.snapshot_entities();
+        CHECK_MSG(!ea.empty() && ea.size() == eb.size(), "3.35: entity snapshot counts must match and be non-empty");
+        std::size_t mismatch = 0;
+        for (std::size_t i = 0; i < std::min(ea.size(), eb.size()); ++i) {
+            if (ea[i].id != eb[i].id || ea[i].pos_mm != eb[i].pos_mm || ea[i].vx != eb[i].vx || ea[i].vz != eb[i].vz ||
+                ea[i].yaw != eb[i].yaw) {
+                ++mismatch;
+            }
+        }
+        CHECK_MSG(mismatch == 0u,
+                  "3.35: repeated step_living_entities with persistent terrain accel cache must be bit-identical");
+
+        // Live CarveSphere edit must remain visible after stepping with warm cache.
+        const ChunkCoord3D c0{0, 0, 0};
+        const float px = ax + 1.0f, py = ay + 0.5f, pz = az;
+        const float d_before = st_a.eval_local_sdf(px, py, pz);
+        geometry::SdfEditDelta carve{};
+        carve.kind = geometry::SdfEditKind::CarveSphere;
+        carve.local_center_mm = Vec3Mm{static_cast<std::int64_t>(std::llround(px * 1000.0f)),
+                                       static_cast<std::int64_t>(std::llround(py * 1000.0f)),
+                                       static_cast<std::int64_t>(std::llround(pz * 1000.0f))};
+        carve.radius_mm = 1500;
+        st_a.apply_chunk_edit(c0, carve);
+        st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        const float d_after = st_a.eval_local_sdf(px, py, pz);
+        CHECK_MSG(d_after >= d_before && d_after > 0.5f,
+                  "3.35: CarveSphere edit must immediately be reflected in SDF with warm cache");
+
+        // Portcullis gate toggle must update collision SDF immediately with warm cache.
+        const auto p0 = st_a.ensure_plan(0, 0, 0);
+        if (p0 && p0->has_portcullis_gate) {
+            const float gx = p0->portal_n_u;
+            const float gy = p0->floor_ly + 1.5f;
+            const float gz = 3.2f;
+            st_a.set_portcullis_open_state(c0, false);
+            st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+            const float d_closed = st_a.eval_local_collision_sdf(gx, gy, gz);
+            st_a.set_portcullis_open_state(c0, true);
+            st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+            const float d_open = st_a.eval_local_collision_sdf(gx, gy, gz);
+            CHECK_MSG(d_open > d_closed, "3.35: toggling portcullis gate must immediately update collision SDF");
+        }
+
+        // shift_macro(1,0,0,true) must invalidate terrain accel cache and keep grounding valid.
+        st_a.shift_macro(1, 0, 0, true);
+        const float d_post_shift = st_a.eval_local_sdf(ax, ay, az);
+        st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        const bool shift_ok = std::isfinite(d_post_shift) && (st_a.macro_shift() == MacroCoord{1, 0, 0});
+        CHECK_MSG(shift_ok, "3.35: shift_macro must clear terrain accel cache and keep stepping valid");
+    }
 }
 
 } // namespace islwe::tests
