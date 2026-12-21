@@ -110,7 +110,8 @@ public:
     }
 
     void finalize(int exit_code, std::uint64_t frames_rendered, std::string_view reason = {},
-                  const platform::RawMouseTelemetry* raw_mouse = nullptr, float max_look_delta_rad = 0.0f) {
+                  const platform::RawMouseTelemetry* raw_mouse = nullptr, float max_look_delta_rad = 0.0f,
+                  const game::FrameTimeSummary* frame_stats = nullptr) {
         if (finalized_) return;
         finalized_ = true;
         const std::uint64_t abs_pkts = raw_mouse ? raw_mouse->abs_packets : 0u;
@@ -118,8 +119,20 @@ public:
         const std::string handles = raw_mouse ? raw_mouse->format_device_handles() : std::string("none");
         char look_buf[32];
         std::snprintf(look_buf, sizeof(look_buf), "%.4f", static_cast<double>(max_look_delta_rad));
+        char timing_buf[256];
+        std::snprintf(timing_buf, sizeof(timing_buf),
+                      "frame_time_p50_ms=%.3f frame_time_p99_ms=%.3f sim_p50_ms=%.3f render_p50_ms=%.3f "
+                      "gpu_shadow_p50_ms=%.3f gpu_main_p50_ms=%.3f gpu_hud_p50_ms=%.3f",
+                      frame_stats ? frame_stats->p50_ms : 0.0, frame_stats ? frame_stats->p99_ms : 0.0,
+                      frame_stats ? frame_stats->sim_p50_ms : 0.0, frame_stats ? frame_stats->render_p50_ms : 0.0,
+                      frame_stats ? frame_stats->gpu_shadow_p50_ms : 0.0,
+                      frame_stats ? frame_stats->gpu_main_p50_ms : 0.0,
+                      frame_stats ? frame_stats->gpu_hud_p50_ms : 0.0);
+        const std::string slowest_pass = frame_stats ? sanitize_log_detail(frame_stats->slowest_pass) : "none";
         std::string detail = "exit_code=" + std::to_string(exit_code);
         detail += " frames_rendered=" + std::to_string(frames_rendered);
+        detail += " " + std::string(timing_buf);
+        detail += " slowest_pass=\"" + slowest_pass + "\"";
         detail += " raw_abs_packets=" + std::to_string(abs_pkts);
         detail += " raw_rel_packets=" + std::to_string(rel_pkts);
         detail += " raw_device_handles=\"" + sanitize_log_detail(handles) + "\"";
@@ -2005,7 +2018,24 @@ int run_play(const tools::CliArgs& args) {
     std::uint64_t prev_us = t0_us;
     std::uint32_t last_pbr_size = w.Omega.rules.presentation.pbr_texture_size;
 
+    constexpr std::size_t kMaxFrameSamples = 131'072u;
+    std::vector<std::uint64_t> frame_time_us_samples;
+    std::vector<std::uint64_t> sim_time_us_samples;
+    std::vector<std::uint64_t> render_time_us_samples;
+    std::vector<std::uint64_t> gpu_shadow_us_samples;
+    std::vector<std::uint64_t> gpu_main_us_samples;
+    std::vector<std::uint64_t> gpu_hud_us_samples;
+    std::uint64_t gpu_ts_sample_count = 0u;
+    auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
+        if (vec.size() < kMaxFrameSamples) {
+            vec.push_back(val);
+        } else {
+            vec[static_cast<std::size_t>(total_count % kMaxFrameSamples)] = val;
+        }
+    };
+
     while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0) {
+        const std::uint64_t frame_start_us = platform::Platform::monotonic_time_us();
         if (!offscreen) {
             plat.poll_events();
             if (!no_gpu) {
@@ -2222,6 +2252,7 @@ int run_play(const tools::CliArgs& args) {
         }
 
         audio_dev.pump(offscreen ? 50000u : 0u);
+        const std::uint64_t sim_end_us = platform::Platform::monotonic_time_us();
 
         if (!no_gpu) {
             const float interp_alpha =
@@ -2249,15 +2280,37 @@ int run_play(const tools::CliArgs& args) {
             if (st.frame_num == 0u) {
                 startup_log.log_phase("first_frame", "ok", "frame=1 frames_rendered=1");
             }
+            const auto ftel = vk.telemetry();
+            if (ftel.has_timestamp_queries && ftel.last_gpu_frame_us > 0.0) {
+                const auto round_us = [](double us) noexcept -> std::uint64_t {
+                    return (us > 0.0) ? static_cast<std::uint64_t>(std::llround(us)) : 0u;
+                };
+                record_sample(gpu_shadow_us_samples, gpu_ts_sample_count, round_us(ftel.last_gpu_shadow_us));
+                record_sample(gpu_main_us_samples, gpu_ts_sample_count, round_us(ftel.last_gpu_main_us));
+                record_sample(gpu_hud_us_samples, gpu_ts_sample_count, round_us(ftel.last_gpu_hud_us));
+                ++gpu_ts_sample_count;
+            }
         } else if (st.frame_num == 0u) {
             startup_log.log_phase("first_frame", "skipped", "mode=no-gpu");
         }
+        const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
+        const std::uint64_t frame_us =
+            std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
+        const std::uint64_t sim_us = (sim_end_us >= frame_start_us) ? (sim_end_us - frame_start_us) : 0u;
+        const std::uint64_t render_us = (frame_end_us >= sim_end_us) ? (frame_end_us - sim_end_us) : 0u;
+        record_sample(frame_time_us_samples, st.frame_num, frame_us);
+        record_sample(sim_time_us_samples, st.frame_num, sim_us);
+        record_sample(render_time_us_samples, st.frame_num, render_us);
         ++st.frame_num;
 
         if (max_frames > 0 && static_cast<std::int64_t>(st.frame_num) >= max_frames) {
             break;
         }
     }
+
+    const game::FrameTimeSummary frame_summary =
+        game::summarize_frame_times(frame_time_us_samples, sim_time_us_samples, render_time_us_samples,
+                                    gpu_shadow_us_samples, gpu_main_us_samples, gpu_hud_us_samples);
 
     if (recording_replay) {
         replay_rec.end_tick = w.Omega.now;
@@ -2268,7 +2321,8 @@ int run_play(const tools::CliArgs& args) {
             qa_srv.stop();
             if (!no_gpu) vk.shutdown();
             plat.shutdown();
-            startup_log.finalize(2, st.frame_num, "replay_save_failed", &raw_tel, st.max_look_delta_rad);
+            startup_log.finalize(2, st.frame_num, "replay_save_failed", &raw_tel, st.max_look_delta_rad,
+                                 &frame_summary);
             return 2;
         }
     }
@@ -2279,7 +2333,7 @@ int run_play(const tools::CliArgs& args) {
     if (!no_gpu) vk.shutdown();
     plat.shutdown();
     startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit", &raw_tel,
-                         st.max_look_delta_rad);
+                         st.max_look_delta_rad, &frame_summary);
     return 0;
 }
 

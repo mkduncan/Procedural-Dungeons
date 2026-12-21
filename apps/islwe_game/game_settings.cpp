@@ -492,4 +492,59 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     }
 }
 
+std::uint64_t nearest_rank_percentile_u64(std::vector<std::uint64_t> samples, double pct) {
+    if (samples.empty()) return 0u;
+    std::sort(samples.begin(), samples.end());
+    const double rank_f = std::ceil((pct / 100.0) * static_cast<double>(samples.size()));
+    const std::size_t rank = (rank_f <= 1.0) ? 1u : static_cast<std::size_t>(rank_f);
+    const std::size_t idx = std::min(samples.size() - 1u, rank - 1u);
+    return samples[idx];
+}
+
+FrameTimeSummary
+summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vector<std::uint64_t>& sim_us,
+                      const std::vector<std::uint64_t>& render_us, const std::vector<std::uint64_t>& gpu_shadow_us,
+                      const std::vector<std::uint64_t>& gpu_main_us, const std::vector<std::uint64_t>& gpu_hud_us) {
+    FrameTimeSummary out{};
+    if (frame_us.empty()) return out;
+
+    out.frames = static_cast<std::uint64_t>(frame_us.size());
+    out.p50_ms = static_cast<double>(nearest_rank_percentile_u64(frame_us, 50.0)) * 0.001;
+    out.p99_ms = static_cast<double>(nearest_rank_percentile_u64(frame_us, 99.0)) * 0.001;
+    out.sim_p50_ms = static_cast<double>(nearest_rank_percentile_u64(sim_us, 50.0)) * 0.001;
+    out.render_p50_ms = static_cast<double>(nearest_rank_percentile_u64(render_us, 50.0)) * 0.001;
+    out.gpu_shadow_p50_ms = static_cast<double>(nearest_rank_percentile_u64(gpu_shadow_us, 50.0)) * 0.001;
+    out.gpu_main_p50_ms = static_cast<double>(nearest_rank_percentile_u64(gpu_main_us, 50.0)) * 0.001;
+    out.gpu_hud_p50_ms = static_cast<double>(nearest_rank_percentile_u64(gpu_hud_us, 50.0)) * 0.001;
+
+    double best_ms = out.sim_p50_ms;
+    std::string best_name = "sim";
+    if (!gpu_main_us.empty() || !gpu_shadow_us.empty() || !gpu_hud_us.empty()) {
+        if (out.gpu_shadow_p50_ms > best_ms) {
+            best_ms = out.gpu_shadow_p50_ms;
+            best_name = "gpu_shadow";
+        }
+        if (out.gpu_main_p50_ms > best_ms) {
+            best_ms = out.gpu_main_p50_ms;
+            best_name = "gpu_main";
+        }
+        if (out.gpu_hud_p50_ms > best_ms) {
+            best_ms = out.gpu_hud_p50_ms;
+            best_name = "gpu_hud";
+        }
+        const double present_other_ms =
+            std::max(0.0, out.render_p50_ms - (out.gpu_shadow_p50_ms + out.gpu_main_p50_ms + out.gpu_hud_p50_ms));
+        if (present_other_ms > best_ms) {
+            best_ms = present_other_ms;
+            best_name = "render_present";
+        }
+    } else if (out.render_p50_ms > best_ms) {
+        best_ms = out.render_p50_ms;
+        best_name = "render_present";
+    }
+    (void)best_ms;
+    out.slowest_pass = std::move(best_name);
+    return out;
+}
+
 } // namespace islwe::game

@@ -2092,6 +2092,38 @@ void gate_7_media_audio_klatt_bidi() {
                     CHECK(exp_reloaded.quality_tier == config::QualityTier::Ultra);
                     CHECK(exp_reloaded.quality_tier_explicit);
                 }
+                {
+                    // FrameTimeSummary & nearest_rank_percentile_u64 (Work Item 8)
+                    CHECK(game::nearest_rank_percentile_u64({}, 50.0) == 0u);
+                    CHECK(game::nearest_rank_percentile_u64({42000u}, 50.0) == 42000u);
+                    CHECK(game::nearest_rank_percentile_u64({42000u}, 99.0) == 42000u);
+                    std::vector<std::uint64_t> seq100;
+                    seq100.reserve(100u);
+                    for (std::uint64_t i = 100u; i >= 1u; --i) {
+                        seq100.push_back(i);
+                    }
+                    CHECK(game::nearest_rank_percentile_u64(seq100, 50.0) == 50u);
+                    CHECK(game::nearest_rank_percentile_u64(seq100, 99.0) == 99u);
+                    const std::vector<std::uint64_t> seq10{10u, 3u, 8u, 1u, 6u, 5u, 2u, 9u, 4u, 7u};
+                    CHECK(game::nearest_rank_percentile_u64(seq10, 50.0) == 5u);
+                    CHECK(game::nearest_rank_percentile_u64(seq10, 99.0) == 10u);
+
+                    const auto empty_s = game::summarize_frame_times({}, {}, {}, {}, {}, {});
+                    CHECK(empty_s.frames == 0u && empty_s.slowest_pass == "none");
+
+                    const auto gpu_s = game::summarize_frame_times({30000u, 32000u, 45000u}, {4000u, 5000u, 6000u},
+                                                                   {26000u, 27000u, 39000u}, {3000u, 3000u, 3000u},
+                                                                   {18000u, 19000u, 25000u}, {2000u, 2000u, 2000u});
+                    CHECK(gpu_s.frames == 3u && gpu_s.slowest_pass == "gpu_main" && gpu_s.p99_ms >= gpu_s.p50_ms);
+
+                    const auto sim_s =
+                        game::summarize_frame_times({20000u, 22000u}, {15000u, 16000u}, {5000u, 6000u}, {}, {}, {});
+                    CHECK(sim_s.slowest_pass == "sim" && sim_s.p99_ms >= sim_s.p50_ms);
+
+                    const auto ren_s =
+                        game::summarize_frame_times({20000u, 22000u}, {3000u, 4000u}, {17000u, 18000u}, {}, {}, {});
+                    CHECK(ren_s.slowest_pass == "render_present" && ren_s.p99_ms >= ren_s.p50_ms);
+                }
                 std::filesystem::remove(s_path, sec);
             }
 #endif
