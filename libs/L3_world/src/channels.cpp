@@ -1022,6 +1022,33 @@ Blake3Hash World::compute_authoritative_hash() const {
     }
     append_u64_le(buf, Rho.last_tick_accepted_proposals);
     append_u64_le(buf, Rho.last_tick_rejected_proposals);
+    if (!Rho.pending_collapses.empty()) {
+        append_u32_le(buf, 0x50434F4Cu); // "PCOL" (omitted when empty to preserve pre-5E golden hashes)
+        append_u64_le(buf, Rho.pending_collapses.size());
+        for (const auto& pc : Rho.pending_collapses) {
+            append_stable_id_le(buf, pc.collapse_id);
+            append_i64_le(buf, pc.chunk.x);
+            append_i64_le(buf, pc.chunk.y);
+            append_i64_le(buf, pc.chunk.z);
+            append_i64_le(buf, pc.detached_slab_mm.min.x);
+            append_i64_le(buf, pc.detached_slab_mm.min.y);
+            append_i64_le(buf, pc.detached_slab_mm.min.z);
+            append_i64_le(buf, pc.detached_slab_mm.max.x);
+            append_i64_le(buf, pc.detached_slab_mm.max.y);
+            append_i64_le(buf, pc.detached_slab_mm.max.z);
+            append_i64_le(buf, pc.floor_target_mm.x);
+            append_i64_le(buf, pc.floor_target_mm.y);
+            append_i64_le(buf, pc.floor_target_mm.z);
+            append_i64_le(buf, pc.breakout_local_mm.x);
+            append_i64_le(buf, pc.breakout_local_mm.y);
+            append_i64_le(buf, pc.breakout_local_mm.z);
+            append_i32_le(buf, pc.breakout_radius_mm);
+            append_i32_le(buf, pc.density_kg_m3);
+            append_u32_le(buf, pc.requested_shards);
+            append_i64_le(buf, pc.spawn_tick);
+            buf.push_back(pc.is_rockburst ? 1u : 0u);
+        }
+    }
 
     // Rcal
     append_u64_le(buf, Rcal.regions.size());

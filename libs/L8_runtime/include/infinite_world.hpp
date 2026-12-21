@@ -1027,6 +1027,10 @@ private:
                                                                                        bool require_self_speleothems);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
+    void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
+                                           std::span<const physics::JoltShardState> shards);
+    void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
+                                     Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
     Seed128 master_seed_{};
     WorldKey world_key_{};
@@ -1094,6 +1098,7 @@ private:
     std::map<ChunkCoord3D, bool> chunk_collapsed_;
     struct LiveClusterEntry {
         std::uint32_t cluster_id{0};
+        StableId collapse_id{};
         ChunkCoord3D chunk{};
         Vec3Mm breakout_local_mm{};
         std::int32_t breakout_radius_mm{0};

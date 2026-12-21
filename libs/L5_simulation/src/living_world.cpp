@@ -2753,6 +2753,116 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                                               static_cast<std::uint32_t>(w.Dcal.guidelines.size() + 1u));
         w.Dcal.guidelines.push_back(world::GuidelineAnchor{
             gid, start_mm, end_mm, static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 100'000LL))});
+    } else if (cmd.command_type == "collapse_breakout") {
+        const std::int32_t rad_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 1LL, 8000LL));
+        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
+                                                                     Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2}, Vec3Mm{},
+                                                                     rad_mm, 0, 0, w.Omega.now.ticks});
+        for (auto& sp : w.Rho.spans) {
+            if (sp.chunk == cmd.chunk && !sp.collapsed) {
+                sp.collapsed = true;
+                w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, cmd.chunk,
+                                     Vec3Mm{cmd.chunk.x * kChunkExtentMm + cmd.arg0,
+                                            cmd.chunk.y * kChunkExtentMm + cmd.arg1,
+                                            cmd.chunk.z * kChunkExtentMm + cmd.arg2},
+                                     "Over-excavation Hoek-Brown roof collapse");
+                break;
+            }
+        }
+        if (!cmd.tag.empty()) {
+            std::array<std::int64_t, 15> vals{};
+            std::uint64_t id_hi = 0ull, id_lo = 0ull;
+            std::size_t pos = 0u;
+            bool ok = true;
+            for (std::size_t fi = 0u; fi < 15u; ++fi) {
+                const std::size_t comma = cmd.tag.find(',', pos);
+                const std::size_t end = (comma == std::string::npos) ? cmd.tag.size() : comma;
+                if (fi < 14u && comma == std::string::npos) {
+                    ok = false;
+                    break;
+                }
+                if (fi == 14u && comma != std::string::npos) {
+                    ok = false;
+                    break;
+                }
+                const char* beg = cmd.tag.data() + pos;
+                const char* fin = cmd.tag.data() + end;
+                if (fi == 0u) {
+                    auto [ptr, ec] = std::from_chars(beg, fin, id_hi);
+                    if (ec != std::errc{} || ptr != fin) {
+                        ok = false;
+                        break;
+                    }
+                } else if (fi == 1u) {
+                    auto [ptr, ec] = std::from_chars(beg, fin, id_lo);
+                    if (ec != std::errc{} || ptr != fin) {
+                        ok = false;
+                        break;
+                    }
+                } else {
+                    auto [ptr, ec] = std::from_chars(beg, fin, vals[fi]);
+                    if (ec != std::errc{} || ptr != fin) {
+                        ok = false;
+                        break;
+                    }
+                }
+                pos = end + 1u;
+            }
+            if (ok && vals[2] < vals[5] && vals[3] < vals[6] && vals[4] < vals[7] && vals[11] >= 100LL &&
+                vals[11] <= 20'000LL && vals[12] >= 2LL && vals[12] <= 24LL && vals[13] >= 0LL &&
+                (vals[14] == 0LL || vals[14] == 1LL)) {
+                world::PendingCollapseDebris pc{};
+                pc.collapse_id = StableId{id_hi, id_lo};
+                pc.chunk = cmd.chunk;
+                pc.detached_slab_mm = AabbMm{Vec3Mm{vals[2], vals[3], vals[4]}, Vec3Mm{vals[5], vals[6], vals[7]}};
+                pc.floor_target_mm = Vec3Mm{vals[8], vals[9], vals[10]};
+                pc.breakout_local_mm = Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2};
+                pc.breakout_radius_mm = rad_mm;
+                pc.density_kg_m3 = static_cast<std::int32_t>(vals[11]);
+                pc.requested_shards = static_cast<std::uint32_t>(vals[12]);
+                pc.spawn_tick = vals[13];
+                pc.is_rockburst = (vals[14] != 0LL);
+                const bool exists = std::any_of(w.Rho.pending_collapses.begin(), w.Rho.pending_collapses.end(),
+                                                [&pc](const world::PendingCollapseDebris& e) {
+                                                    return e.collapse_id == pc.collapse_id;
+                                                });
+                if (!exists) {
+                    if (w.Rho.pending_collapses.size() >= 64u) {
+                        w.Rho.pending_collapses.erase(w.Rho.pending_collapses.begin());
+                    }
+                    w.Rho.pending_collapses.push_back(pc);
+                }
+            }
+        }
+    } else if (cmd.command_type == "collapse_talus") {
+        const std::int32_t rad_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 1LL, 8000LL));
+        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus,
+                                                                     Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2}, Vec3Mm{},
+                                                                     rad_mm, 0, 0, w.Omega.now.ticks});
+        if (!cmd.tag.empty()) {
+            const std::size_t comma = cmd.tag.find(',');
+            if (comma != std::string::npos) {
+                std::uint64_t id_hi = 0ull, id_lo = 0ull;
+                auto r1 = std::from_chars(cmd.tag.data(), cmd.tag.data() + comma, id_hi);
+                auto r2 = std::from_chars(cmd.tag.data() + comma + 1u, cmd.tag.data() + cmd.tag.size(), id_lo);
+                if (r1.ec == std::errc{} && r1.ptr == cmd.tag.data() + comma && r2.ec == std::errc{} &&
+                    r2.ptr == cmd.tag.data() + cmd.tag.size()) {
+                    const StableId target_id{id_hi, id_lo};
+                    std::erase_if(w.Rho.pending_collapses, [target_id](const world::PendingCollapseDebris& pc) {
+                        return pc.collapse_id == target_id;
+                    });
+                }
+            }
+        } else {
+            for (auto it = w.Rho.pending_collapses.begin(); it != w.Rho.pending_collapses.end(); ++it) {
+                if (it->chunk == cmd.chunk) {
+                    w.Rho.pending_collapses.erase(it);
+                    break;
+                }
+            }
+        }
     } else if (cmd.command_type == "collapse_pair") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));

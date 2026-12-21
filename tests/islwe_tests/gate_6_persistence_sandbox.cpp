@@ -2650,6 +2650,261 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 }
             }
         }
+        // 6.Z Item 5 (§9.3.2): Mid-fall roof collapse persists breakout CarveSphere + pending falling shards across
+        // save/reload (W5EX tag 4), resumes settling into conserved DepositTalus, bakes on shift_macro, and rejects
+        // corrupt/duplicate W5EX tag 4 payloads.
+        {
+            const Seed128 c_seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+            const auto c_rules = *config::resolve_rule_stack("determinism_reference", c_seed);
+            constexpr ChunkCoord3D c_mine_dry{-1, 0, 0};
+
+            // Marginal span at {-1,0,0}: initial SF >= 1.0, drops below 1.0 after excavation widening/thinning.
+            auto make_marginal_world = [&]() {
+                world::World w = world::World::create(c_seed, c_rules);
+                world::StructuralSpan sp{};
+                sp.id = StableId{0x5E5Eull, 1ull};
+                sp.chunk = c_mine_dry;
+                sp.center_mm = Vec3Mm{c_mine_dry.x * kChunkExtentMm + 16'384LL, 12'000LL, 16'384LL};
+                sp.rock_unit_id = 2u;
+                sp.gsi = 55;
+                sp.sigma_ci_mpa = 55;
+                sp.density_kg_m3 = 2600;
+                sp.span_mm = 7'000;
+                sp.arch_thickness_mm = 1'800;
+                sp.depth_m = 200;
+                sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+                w.Rho.spans.push_back(sp);
+                return w;
+            };
+
+            world::World w_mid = make_marginal_world();
+            runtime::InfiniteWorldStreamer st_mid(c_seed, 1u, 16u, 320u);
+            st_mid.set_attached_world(&w_mid);
+
+            float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+            const auto pmine = st_mid.ensure_plan(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z);
+            CHECK_MSG(pmine && pmine->archetype == runtime::ChunkArchetype::DelverMine && !pmine->has_water,
+                      "6.Z: expected fixed chunk {-1,0,0} to be a dry DelverMine");
+            st_mid.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, lx, ly, lz, false);
+            st_mid.flush_streaming();
+
+            // Two explicit fixed-aim hammer blows (no search loop): blow 1 widens span, blow 2 triggers collapse.
+            runtime::FpsControllerState ctrl{};
+            const auto hr1 = st_mid.strike_survey_hammer(lx, ly - 0.15f, lz, 0.55f, -0.82f, 0.0f, true, ctrl);
+            CHECK_MSG(hr1.hit_rock && !hr1.triggered_collapse,
+                      "6.Z: explicit blow 1 must strike rock without collapsing yet");
+            const auto hr2 = st_mid.strike_survey_hammer(lx, ly - 0.15f, lz, -0.55f, -0.82f, 0.0f, true, ctrl);
+            CHECK_MSG(hr2.triggered_collapse && hr2.fracture_all_watertight && hr2.fracture_shard_count >= 2u &&
+                          hr2.fracture_shard_count <= 24u,
+                      "6.Z: explicit blow 2 must trigger a watertight Voronoi roof collapse");
+
+            // Step 2 ticks (100 ms) so shards are actively falling mid-air.
+            runtime::LivingWorldAudioEvents ev_mid{};
+            for (int t = 0; t < 2; ++t) {
+                w_mid.Omega.now.ticks += 6'000LL;
+                st_mid.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, &ev_mid, 0.0f);
+            }
+            CHECK_MSG(st_mid.active_fracture_cluster_count() == 1u && st_mid.baked_talus_count() == 0u,
+                      "6.Z: shards must still be falling mid-air before save");
+            CHECK_MSG(w_mid.Rho.pending_collapses.size() == 1u && w_mid.Rho.spans[0].collapsed,
+                      "6.Z: World::Rho must record pending collapse and collapsed span immediately on breakout");
+
+            const auto& pending = w_mid.Rho.pending_collapses[0];
+            const Vec3Mm breakout_world_mm{c_mine_dry.x * kChunkExtentMm + pending.breakout_local_mm.x,
+                                           c_mine_dry.y * kChunkExtentMm + pending.breakout_local_mm.y,
+                                           c_mine_dry.z * kChunkExtentMm + pending.breakout_local_mm.z};
+            const Vec3Mm talus_probe_mm{pending.floor_target_mm.x, pending.floor_target_mm.y + 400LL,
+                                        pending.floor_target_mm.z};
+
+            auto count_dcal_kind = [&](const world::World& w, geometry::SdfEditKind kind) {
+                std::size_t n = 0u;
+                if (const auto it = w.Dcal.sdf_edits.find(c_mine_dry); it != w.Dcal.sdf_edits.end()) {
+                    for (const auto& ed : it->second) {
+                        if (ed.kind == kind) ++n;
+                    }
+                }
+                return n;
+            };
+            // 2 excavation CarveSpheres + 1 breakout CarveSphere = 3, and 0 DepositTalus yet.
+            CHECK_MSG(count_dcal_kind(w_mid, geometry::SdfEditKind::CarveSphere) == 3u &&
+                          count_dcal_kind(w_mid, geometry::SdfEditKind::DepositTalus) == 0u,
+                      "6.Z: mid-fall Dcal must hold breakout CarveSphere immediately and 0 DepositTalus");
+
+            // Clean baseline SDF without collapse breakout edit for live SDF comparison.
+            runtime::InfiniteWorldStreamer st_clean(c_seed, 1u, 16u, 320u);
+            float clx = 16.384f, cly = 12.4f, clz = 16.384f;
+            st_clean.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, clx, cly, clz, false);
+            st_clean.flush_streaming();
+            const float d_clean_breakout = st_clean.eval_world_sdf_global_mm(breakout_world_mm);
+
+            // Save mid-fall snapshot to disk.
+            const auto mid_path = tmp_dir / "item5_midfall_collapse.v3.islwe";
+            {
+                auto sc = persistence::SaveContainer::create_new(mid_path, w_mid.Omega.world_id, c_seed);
+                CHECK(sc.has_value());
+                if (sc) CHECK(sc->save_world_snapshot(w_mid, false).has_value());
+            }
+
+            // Reload into fresh World + fresh InfiniteWorldStreamer.
+            world::World w_loaded = world::World::create(c_seed, c_rules);
+            {
+                auto sc = persistence::SaveContainer::open_existing(mid_path);
+                CHECK(sc.has_value());
+                if (sc) {
+                    auto loaded = sc->load_world_snapshot();
+                    CHECK(loaded.has_value());
+                    if (loaded) w_loaded = std::move(*loaded);
+
+                    // Corrupt & duplicate W5EX tag 4 checks (fail closed with SchemaMismatch).
+                    auto ck = sc->read_segment(persistence::SegmentTypeV2::Checkpoint, w_mid.Omega.world_id);
+                    CHECK(ck.has_value());
+                    if (ck) {
+                        const std::array<std::uint8_t, 4u> w5ex{'W', '5', 'E', 'X'};
+                        auto wit = std::search(ck->begin(), ck->end(), w5ex.begin(), w5ex.end());
+                        CHECK(wit != ck->end());
+                        if (wit != ck->end()) {
+                            const std::size_t ext_base = static_cast<std::size_t>(wit - ck->begin());
+                            const std::size_t sec_base = ext_base + 8u;
+                            const std::size_t rec_base = sec_base + 6u + 8u; // 157-byte record start
+                            persistence::SegmentWriteSpec bseg{};
+                            bseg.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                            bseg.scope_id = w_mid.Omega.world_id;
+                            bseg.logical_sequence = 200u;
+                            bseg.state_class = world::StateClass::Authoritative;
+                            bseg.codec = persistence::CodecIdV2::None;
+
+                            auto check_bad_payload = [&](const std::string& fname,
+                                                         std::vector<std::uint8_t> payload) {
+                                persistence::SegmentWriteSpec seg = bseg;
+                                seg.raw_payload = std::move(payload);
+                                const auto p = tmp_dir / fname;
+                                auto bsc = persistence::SaveContainer::create_new(p, w_mid.Omega.world_id, c_seed);
+                                CHECK(bsc.has_value());
+                                if (bsc && bsc->commit_transaction({seg}).has_value()) {
+                                    auto bopen = persistence::SaveContainer::open_existing(p);
+                                    CHECK(bopen.has_value());
+                                    if (bopen) {
+                                        const auto bload = bopen->load_world_snapshot();
+                                        CHECK(!bload.has_value() && bload.error().kind == FailureKind::SchemaMismatch);
+                                    }
+                                }
+                            };
+
+                            if (rec_base + 157u == ck->size()) {
+                                // requested_shards offset: 16 + 24*5 + 4 + 4 = 144 -> 25 (> 24)
+                                auto bad_shards = *ck;
+                                bad_shards[rec_base + 144u] = 25u;
+                                check_bad_payload("item5_bad_shards.v3.islwe", std::move(bad_shards));
+
+                                // is_rockburst offset: 156 -> 2 (> 1)
+                                auto bad_rb = *ck;
+                                bad_rb[rec_base + 156u] = 2u;
+                                check_bad_payload("item5_bad_rockburst.v3.islwe", std::move(bad_rb));
+
+                                // slab min.x (offset 40) >= max.x (offset 64)
+                                auto bad_slab = *ck;
+                                std::memcpy(bad_slab.data() + rec_base + 40u, bad_slab.data() + rec_base + 64u, 8u);
+                                check_bad_payload("item5_bad_slab.v3.islwe", std::move(bad_slab));
+
+                                // duplicate tag 4 section appended
+                                auto dup_tag = *ck;
+                                const std::uint32_t new_cnt = decode_u32_le(dup_tag.data() + ext_base + 4u) + 1u;
+                                encode_u32_le(dup_tag.data() + ext_base + 4u, new_cnt);
+                                dup_tag.insert(dup_tag.end(), ck->begin() + static_cast<std::ptrdiff_t>(sec_base),
+                                               ck->end());
+                                check_bad_payload("item5_dup_tag4.v3.islwe", std::move(dup_tag));
+                            } else {
+                                CHECK_MSG(false, "6.Z: unexpected W5EX tag 4 layout in checkpoint");
+                            }
+                        }
+                    }
+                }
+            }
+
+            CHECK_MSG(w_loaded.compute_authoritative_hash() == w_mid.compute_authoritative_hash(),
+                      "6.Z: mid-fall save/reload must preserve exact authoritative hash");
+            CHECK_MSG(w_loaded.Rho.pending_collapses.size() == 1u && w_loaded.Rho.spans[0].collapsed,
+                      "6.Z: reloaded World::Rho must retain pending collapse and collapsed span");
+            CHECK_MSG(count_dcal_kind(w_loaded, geometry::SdfEditKind::CarveSphere) == 3u &&
+                          count_dcal_kind(w_loaded, geometry::SdfEditKind::DepositTalus) == 0u,
+                      "6.Z: reloaded Dcal must keep breakout CarveSphere and 0 DepositTalus before settling");
+
+            runtime::InfiniteWorldStreamer st_loaded(c_seed, 1u, 16u, 320u);
+            st_loaded.set_attached_world(&w_loaded);
+            float rlx = lx, rly = ly, rlz = lz;
+            st_loaded.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, rlx, rly, rlz, false);
+            st_loaded.sync_world_edits_from_dcal(w_loaded, true);
+
+            const float d_loaded_breakout = st_loaded.eval_world_sdf_global_mm(breakout_world_mm);
+            CHECK_MSG(d_loaded_breakout > d_clean_breakout + 0.5f,
+                      "6.Z: reloaded live SDF must show the broken roof breakout immediately after reload");
+            CHECK_MSG(st_loaded.active_fracture_cluster_count() == 1u &&
+                          st_loaded.active_fracture_shard_count() == hr2.fracture_shard_count &&
+                          st_loaded.baked_talus_count() == 0u,
+                      "6.Z: reload must re-spawn pending falling shards into active Jolt debris");
+            const float d_pre_talus = st_loaded.eval_world_sdf_global_mm(talus_probe_mm);
+            CHECK_MSG(d_pre_talus > 0.0f, "6.Z: floor probe above target must start in open air before talus bakes");
+
+            runtime::LivingWorldAudioEvents ev_load{};
+            for (int s = 0; s < 240 && st_loaded.baked_talus_count() == 0u; ++s) {
+                w_loaded.Omega.now.ticks += 6'000LL;
+                st_loaded.step_living_entities(rlx, rly, rlz, ctrl, 0.05f, nullptr, nullptr, &ev_load, 0.0f);
+            }
+            CHECK_MSG(st_loaded.baked_talus_count() == 1u && st_loaded.active_fracture_cluster_count() == 0u &&
+                          w_loaded.Rho.pending_collapses.empty(),
+                      "6.Z: re-spawned falling shards must settle, bake talus, and drain pending_collapses");
+            const std::int64_t baked_dome_mm3 =
+                simulation::structure::dome_volume_mm3(st_loaded.last_baked_talus_radius_mm());
+            CHECK_MSG(std::llabs(baked_dome_mm3 - hr2.fracture_source_volume_mm3) * 1'000LL <=
+                          hr2.fracture_source_volume_mm3 * 5LL,
+                      "6.Z: post-reload baked DepositTalus radius must conserve slab volume within 0.5%");
+            CHECK_MSG(count_dcal_kind(w_loaded, geometry::SdfEditKind::CarveSphere) == 3u &&
+                          count_dcal_kind(w_loaded, geometry::SdfEditKind::DepositTalus) == 1u,
+                      "6.Z: post-settle Dcal must contain both breakout CarveSphere and baked DepositTalus");
+            const float d_post_talus = st_loaded.eval_world_sdf_global_mm(talus_probe_mm);
+            CHECK_MSG(d_post_talus < d_pre_talus - 0.25f,
+                      "6.Z: settled DepositTalus must visibly raise rubble SDF at floor probe");
+
+            // Save & reload post-settle: both edits persist and pending_collapses remains empty.
+            const auto post_path = tmp_dir / "item5_postsettle_collapse.v3.islwe";
+            {
+                auto sc = persistence::SaveContainer::create_new(post_path, w_loaded.Omega.world_id, c_seed);
+                CHECK(sc.has_value());
+                if (sc) CHECK(sc->save_world_snapshot(w_loaded, false).has_value());
+            }
+            {
+                auto sc = persistence::SaveContainer::open_existing(post_path);
+                CHECK(sc.has_value());
+                if (sc) {
+                    auto loaded2 = sc->load_world_snapshot();
+                    CHECK(loaded2.has_value());
+                    if (loaded2) {
+                        CHECK(loaded2->compute_authoritative_hash() == w_loaded.compute_authoritative_hash());
+                        CHECK(loaded2->Rho.pending_collapses.empty());
+                        CHECK(count_dcal_kind(*loaded2, geometry::SdfEditKind::CarveSphere) == 3u &&
+                              count_dcal_kind(*loaded2, geometry::SdfEditKind::DepositTalus) == 1u);
+                    }
+                }
+            }
+
+            // Verify shift_macro(preserve_state=true) mid-fall bakes conserved DepositTalus instead of dropping shards.
+            world::World w_shift = make_marginal_world();
+            runtime::InfiniteWorldStreamer st_shift(c_seed, 1u, 16u, 320u);
+            st_shift.set_attached_world(&w_shift);
+            float slx = 16.384f, sly = 12.4f, slz = 16.384f;
+            st_shift.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, slx, sly, slz, false);
+            st_shift.flush_streaming();
+            (void)st_shift.strike_survey_hammer(slx, sly - 0.15f, slz, 0.55f, -0.82f, 0.0f, true, ctrl);
+            const auto shr2 = st_shift.strike_survey_hammer(slx, sly - 0.15f, slz, -0.55f, -0.82f, 0.0f, true, ctrl);
+            CHECK_MSG(shr2.triggered_collapse && st_shift.active_fracture_cluster_count() == 1u &&
+                          w_shift.Rho.pending_collapses.size() == 1u,
+                      "6.Z: shift_macro subcase must start with 1 active mid-fall collapse");
+            st_shift.shift_macro(1, 0, 0, true);
+            CHECK_MSG(st_shift.active_fracture_cluster_count() == 0u && st_shift.baked_talus_count() == 1u &&
+                          w_shift.Rho.pending_collapses.empty() &&
+                          count_dcal_kind(w_shift, geometry::SdfEditKind::DepositTalus) == 1u,
+                      "6.Z: shift_macro(preserve_state=true) must bake falling shards into DepositTalus");
+        }
     }
 
     std::filesystem::remove_all(tmp_dir, ec);
