@@ -547,4 +547,46 @@ summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vec
     return out;
 }
 
+std::string format_fatal_startup_dialog_message(std::string_view phase, std::string_view detail,
+                                                render::VulkanInitFailureKind vk_failure,
+                                                std::uint32_t detected_api_version, std::string_view log_path) {
+    std::string body;
+    switch (vk_failure) {
+    case render::VulkanInitFailureKind::NoVulkanDriver:
+        body = "No Vulkan driver was found on this system.\n\n"
+               "Please install or update your graphics driver (Intel, AMD, or NVIDIA) "
+               "with Vulkan 1.2+ support, then restart Procedural Dungeons.";
+        break;
+    case render::VulkanInitFailureKind::VulkanVersionTooOld:
+        if (detected_api_version != 0u) {
+            const unsigned major = (detected_api_version >> 22) & 0x7Fu;
+            const unsigned minor = (detected_api_version >> 12) & 0x3FFu;
+            const unsigned patch = detected_api_version & 0xFFFu;
+            char ver_buf[64];
+            std::snprintf(ver_buf, sizeof(ver_buf), "%u.%u.%u", major, minor, patch);
+            body = "Your Vulkan driver version is too old (detected Vulkan " + std::string(ver_buf) +
+                   "; Vulkan 1.2 or newer is required).\n\n"
+                   "Please update your graphics driver from your GPU vendor, then restart Procedural Dungeons.";
+        } else {
+            body = "Your Vulkan driver version is too old (Vulkan 1.2 or newer is required).\n\n"
+                   "Please update your graphics driver from your GPU vendor, then restart Procedural Dungeons.";
+        }
+        break;
+    case render::VulkanInitFailureKind::NoSuitableDevice:
+        body = "No suitable Vulkan graphics device was found.\n\n"
+               "Make sure your GPU is enabled and has an up-to-date Vulkan 1.2+ driver "
+               "with graphics and presentation support, then restart Procedural Dungeons.";
+        break;
+    case render::VulkanInitFailureKind::None:
+    case render::VulkanInitFailureKind::Other:
+        body = "Procedural Dungeons failed during startup (" + std::string(phase) + ").";
+        break;
+    }
+    body += "\n\nDetails:\n";
+    body += detail;
+    body += "\n\nStartup log:\n";
+    body += log_path;
+    return body;
+}
+
 } // namespace islwe::game

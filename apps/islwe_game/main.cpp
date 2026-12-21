@@ -62,12 +62,27 @@ std::string get_env_string(const char* name) {
 #endif
 }
 
+std::string sanitize_log_line(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        if (ch == '\r' || ch == '\n') {
+            out.push_back(' ');
+        } else {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
 std::string sanitize_log_detail(std::string_view s) {
     std::string out;
     out.reserve(s.size());
     for (char ch : s) {
         if (ch == '\r' || ch == '\n') {
             out.push_back(' ');
+        } else if (ch == '"') {
+            out.push_back('\'');
         } else {
             out.push_back(ch);
         }
@@ -103,7 +118,7 @@ public:
         const std::uint64_t ms = (now_us >= t0_us_) ? ((now_us - t0_us_) / 1000u) : 0u;
         ofs_ << "[+" << ms << "ms] phase=" << phase << " status=" << status;
         if (!detail.empty()) {
-            ofs_ << " " << sanitize_log_detail(detail);
+            ofs_ << " " << sanitize_log_line(detail);
         }
         ofs_ << "\n";
         ofs_.flush();
@@ -156,15 +171,17 @@ private:
 };
 
 int report_fatal_startup_error(StartupLogger& log, std::string_view phase, std::string_view message,
-                               bool suppress_dialog, std::uint64_t frames_rendered = 0u, int exit_code = 1) {
+                               bool suppress_dialog, std::uint64_t frames_rendered = 0u, int exit_code = 1,
+                               render::VulkanInitFailureKind vk_failure = render::VulkanInitFailureKind::None,
+                               std::uint32_t detected_api_version = 0u) {
     const std::string clean_msg = sanitize_log_detail(message);
-    log.log_phase(phase, "error", "error=\"" + clean_msg + "\"");
-    log.finalize(exit_code, frames_rendered, clean_msg);
     const std::string log_path_s = log.path().string();
-    std::cerr << "[islwe_game] Fatal startup error (" << phase << "): " << clean_msg << " (log: " << log_path_s
-              << ")\n";
-    const std::string dialog_body = "Procedural Dungeons failed during startup (" + std::string(phase) + "):\n\n" +
-                                    clean_msg + "\n\nStartup log:\n" + log_path_s;
+    const std::string dialog_body =
+        game::format_fatal_startup_dialog_message(phase, clean_msg, vk_failure, detected_api_version, log_path_s);
+    const std::string clean_dialog = sanitize_log_detail(dialog_body);
+    log.log_phase(phase, "error", "error=\"" + clean_msg + "\" dialog_message=\"" + clean_dialog + "\"");
+    log.finalize(exit_code, frames_rendered, clean_msg);
+    std::cerr << "[islwe_game] Fatal startup error (" << phase << "): " << dialog_body << "\n";
     (void)platform::show_fatal_error_dialog("Procedural Dungeons — Startup Error", dialog_body, suppress_dialog);
     return exit_code;
 }
@@ -1767,7 +1784,8 @@ int run_play(const tools::CliArgs& args) {
             const std::string fail_phase = vtel.failed_phase.empty() ? std::string("vulkan_init") : vtel.failed_phase;
             plat.shutdown();
             return report_fatal_startup_error(startup_log, fail_phase,
-                                              vk_st.message ? vk_st.message : "unknown Vulkan error", suppress_dialog);
+                                              vk_st.message ? vk_st.message : "unknown Vulkan error", suppress_dialog,
+                                              0u, 1, vtel.failure_kind, vtel.detected_api_version);
         }
         const auto vtel = vk.telemetry();
         config::DeviceClass dev_class = config::DeviceClass::Other;

@@ -77,12 +77,33 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
     };
 
-    auto fail = [&](StatusCode code, const char* msg, const char* phase = "vulkan_init") -> Status {
-        emit_phase(phase, false, msg);
+    auto fail = [&](StatusCode code, const char* msg, const char* phase = "vulkan_init",
+                    VulkanInitFailureKind kind = VulkanInitFailureKind::Other, std::uint32_t detected_api = 0u,
+                    const char* detail = nullptr) -> Status {
+        emit_phase(phase, false, detail ? detail : msg);
         shutdown();
         impl_->telem.failed_phase = phase;
+        impl_->telem.failure_kind = kind;
+        impl_->telem.detected_api_version = detected_api;
         return Status{code, msg};
     };
+
+    {
+        auto pfn_enum_ver = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+            vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+        if (!pfn_enum_ver) {
+            return fail(StatusCode::Unsupported, "Vulkan loader reports 1.0.x; Vulkan 1.2 or newer is required",
+                        "vulkan_instance", VulkanInitFailureKind::VulkanVersionTooOld, VK_API_VERSION_1_0);
+        }
+        std::uint32_t loader_api = VK_API_VERSION_1_0;
+        if (pfn_enum_ver(&loader_api) == VK_SUCCESS && loader_api < VK_API_VERSION_1_2) {
+            char ver_buf[128];
+            std::snprintf(ver_buf, sizeof(ver_buf), "Vulkan loader reports %u.%u.%u; Vulkan 1.2 or newer is required",
+                          VK_VERSION_MAJOR(loader_api), VK_VERSION_MINOR(loader_api), VK_VERSION_PATCH(loader_api));
+            return fail(StatusCode::Unsupported, "Vulkan loader version is older than 1.2", "vulkan_instance",
+                        VulkanInitFailureKind::VulkanVersionTooOld, loader_api, ver_buf);
+        }
+    }
 
     auto app = vk_init<VkApplicationInfo>(VK_STRUCTURE_TYPE_APPLICATION_INFO);
     app.pApplicationName = "Procedural Dungeons";
@@ -164,10 +185,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     if (ir != VK_SUCCESS) {
         char err_buf[96];
         std::snprintf(err_buf, sizeof(err_buf), "vkCreateInstance failed (VkResult=%d)", static_cast<int>(ir));
-        emit_phase("vulkan_instance", false, err_buf);
-        shutdown();
-        impl_->telem.failed_phase = "vulkan_instance";
-        return Status{StatusCode::Unavailable, "vkCreateInstance failed"};
+        const auto kind = (ir == VK_ERROR_INCOMPATIBLE_DRIVER || ir == VK_ERROR_INITIALIZATION_FAILED)
+                              ? VulkanInitFailureKind::NoVulkanDriver
+                              : VulkanInitFailureKind::Other;
+        return fail(StatusCode::Unavailable, "vkCreateInstance failed", "vulkan_instance", kind, 0u, err_buf);
     }
     {
         char inst_buf[128];
@@ -254,7 +275,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
     std::uint32_t gpu_count = 0;
     vkEnumeratePhysicalDevices(s.instance, &gpu_count, nullptr);
-    if (gpu_count == 0) return fail(StatusCode::Unavailable, "no Vulkan GPU available", "vulkan_device");
+    if (gpu_count == 0) {
+        return fail(StatusCode::Unavailable, "no Vulkan GPU available", "vulkan_device",
+                    VulkanInitFailureKind::NoSuitableDevice);
+    }
     std::vector<VkPhysicalDevice> gpus(gpu_count);
     vkEnumeratePhysicalDevices(s.instance, &gpu_count, gpus.data());
 
@@ -280,11 +304,20 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (s.phys_device != VK_NULL_HANDLE) break;
     }
     if (s.phys_device == VK_NULL_HANDLE) {
-        return fail(StatusCode::Unavailable, "no graphics/present Vulkan queue family found", "vulkan_device");
+        return fail(StatusCode::Unavailable, "no graphics/present Vulkan queue family found", "vulkan_device",
+                    VulkanInitFailureKind::NoSuitableDevice);
     }
 
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(s.phys_device, &props);
+    if (props.apiVersion < VK_API_VERSION_1_2) {
+        char ver_buf[160];
+        std::snprintf(ver_buf, sizeof(ver_buf), "Vulkan device '%s' supports %u.%u.%u; Vulkan 1.2 or newer is required",
+                      props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+                      VK_VERSION_PATCH(props.apiVersion));
+        return fail(StatusCode::Unsupported, "Vulkan device version is older than 1.2", "vulkan_device",
+                    VulkanInitFailureKind::VulkanVersionTooOld, props.apiVersion, ver_buf);
+    }
     vkGetPhysicalDeviceMemoryProperties(s.phys_device, &s.mem_props);
     s.telem.gpu_name = props.deviceName;
     s.telem.api_version = props.apiVersion;

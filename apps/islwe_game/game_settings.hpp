@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace islwe::game {
@@ -69,6 +70,10 @@ void apply_user_settings_to_mixer(const UserSettings& settings, audio::Mixer& mi
 [[nodiscard]] std::string format_mouse_btn_label(std::uint8_t btn);
 [[nodiscard]] bool is_mouse_button_down(const platform::InputState& in, std::uint8_t btn) noexcept;
 [[nodiscard]] bool is_mouse_button_pressed(const platform::InputState& in, std::uint8_t btn) noexcept;
+[[nodiscard]] std::string format_fatal_startup_dialog_message(std::string_view phase, std::string_view detail,
+                                                              render::VulkanInitFailureKind vk_failure,
+                                                              std::uint32_t detected_api_version,
+                                                              std::string_view log_path);
 
 // Pure HudCanvas Pause & Settings & Key-Rebinding overlay (NEVER links ImmediateDeck, §2.2 #7, Part A §10)
 void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,
