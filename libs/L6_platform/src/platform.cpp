@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -342,54 +343,123 @@ void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_tr
     }
 }
 
+void RawMouseTelemetry::record_device(std::uintptr_t handle) noexcept {
+    for (std::uint32_t i = 0; i < device_handle_count; ++i) {
+        if (device_handles[i] == handle) return;
+    }
+    if (device_handle_count < kMaxTrackedDevices) {
+        device_handles[device_handle_count++] = handle;
+    }
+}
+
+std::string RawMouseTelemetry::format_device_handles() const {
+    if (device_handle_count == 0u) return "none";
+    std::string out;
+    char buf[32];
+    for (std::uint32_t i = 0; i < device_handle_count; ++i) {
+        if (i > 0u) out.push_back(',');
+        std::snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(device_handles[i]));
+        out.append(buf);
+    }
+    return out;
+}
+
 void Win32RawMouseDecoder::reset() noexcept {
     has_last_abs = false;
+    has_last_abs_time = false;
     last_abs_virtual_desktop = false;
     last_abs_device = 0;
     last_abs_x = 0.0f;
     last_abs_y = 0.0f;
+    last_abs_time_us = 0;
+}
+
+void Win32RawMouseDecoder::reset_all() noexcept {
+    reset();
+    telemetry = RawMouseTelemetry{};
 }
 
 void Win32RawMouseDecoder::feed_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
                                           std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
-                                          std::int32_t virtual_w, std::int32_t virtual_h, InputState& out) noexcept {
+                                          std::int32_t virtual_w, std::int32_t virtual_h, InputState& out,
+                                          std::uint64_t now_us) noexcept {
     if ((us_flags & kFlagMoveAbsolute) != 0u) {
-        // Ignore button/wheel/attribute-change absolute packets with (0, 0) coordinates so baseline stays intact.
+        ++telemetry.abs_packets;
+        telemetry.record_device(device_id);
+        // Ignore button/wheel/attribute-change absolute packets with (0, 0) coordinates so baseline and
+        // idle gap timestamps stay intact.
         if (last_x == 0 && last_y == 0) return;
         const bool virt = (us_flags & kFlagVirtualDesktop) != 0u;
         const float sw = static_cast<float>(std::max<std::int32_t>(virt ? virtual_w : primary_w, 1));
         const float sh = static_cast<float>(std::max<std::int32_t>(virt ? virtual_h : primary_h, 1));
         const float px = static_cast<float>(last_x) * (sw / 65535.0f);
         const float py = static_cast<float>(last_y) * (sh / 65535.0f);
-        if (!has_last_abs || last_abs_virtual_desktop != virt || last_abs_device != device_id) {
+        const bool gap_exceeded = (now_us > 0u) && has_last_abs_time && (now_us >= last_abs_time_us) &&
+                                  ((now_us - last_abs_time_us) >= kGapReseedUs);
+        if (!has_last_abs || gap_exceeded || last_abs_virtual_desktop != virt || last_abs_device != device_id) {
             has_last_abs = true;
             last_abs_virtual_desktop = virt;
             last_abs_device = device_id;
             last_abs_x = px;
             last_abs_y = py;
+            if (now_us > 0u) {
+                last_abs_time_us = now_us;
+                has_last_abs_time = true;
+            } else {
+                has_last_abs_time = false;
+            }
             return;
         }
         out.raw_mouse_dx += (px - last_abs_x);
         out.raw_mouse_dy += (py - last_abs_y);
         last_abs_x = px;
         last_abs_y = py;
+        if (now_us > 0u) {
+            last_abs_time_us = now_us;
+            has_last_abs_time = true;
+        }
         return;
     }
+    ++telemetry.rel_packets;
+    telemetry.record_device(device_id);
     has_last_abs = false;
+    has_last_abs_time = false;
     out.raw_mouse_dx += static_cast<float>(last_x);
     out.raw_mouse_dy += static_cast<float>(last_y);
 }
 
+void Platform::record_linux_rel_mouse_packet(std::uintptr_t device_id) noexcept {
+    ++win32_raw_mouse_.telemetry.rel_packets;
+    win32_raw_mouse_.telemetry.record_device(device_id);
+}
+
 void Platform::feed_win32_raw_mouse(std::uintptr_t device_id, std::uint16_t us_flags, std::int32_t last_x,
                                     std::int32_t last_y, std::int32_t primary_w, std::int32_t primary_h,
-                                    std::int32_t virtual_w, std::int32_t virtual_h) noexcept {
+                                    std::int32_t virtual_w, std::int32_t virtual_h, std::uint64_t now_us) noexcept {
     win32_raw_mouse_.feed_raw_mouse(device_id, us_flags, last_x, last_y, primary_w, primary_h, virtual_w, virtual_h,
-                                    input_);
+                                    input_, now_us);
 }
 
 void Platform::reset_win32_raw_mouse() noexcept {
     win32_raw_mouse_.reset();
 }
+
+#ifdef _WIN32
+std::uint64_t Platform::unwrap_win32_msg_time_us(std::uint32_t msg_ms) noexcept {
+    if (!has_last_win32_msg_time_) {
+        has_last_win32_msg_time_ = true;
+        last_win32_msg_time_ms_ = msg_ms;
+        unwrapped_win32_msg_time_us_ = 1'000'000u;
+        return unwrapped_win32_msg_time_us_;
+    }
+    const std::uint32_t delta_ms = msg_ms - last_win32_msg_time_ms_;
+    if (delta_ms < 0x80000000u) {
+        unwrapped_win32_msg_time_us_ += static_cast<std::uint64_t>(delta_ms) * 1000u;
+        last_win32_msg_time_ms_ = msg_ms;
+    }
+    return unwrapped_win32_msg_time_us_;
+}
+#endif
 
 #ifdef _WIN32
 namespace {
@@ -506,12 +576,14 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 sz) { // NOLINT(performance-no-int-to-ptr)
                 const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                 if (raw->header.dwType == RIM_TYPEMOUSE) {
+                    const std::uint64_t pkt_us =
+                        self->unwrap_win32_msg_time_us(static_cast<std::uint32_t>(GetMessageTime()));
                     self->feed_win32_raw_mouse(
                         reinterpret_cast<std::uintptr_t>(raw->header.hDevice), raw->data.mouse.usFlags,
                         static_cast<std::int32_t>(raw->data.mouse.lLastX),
                         static_cast<std::int32_t>(raw->data.mouse.lLastY), GetSystemMetrics(SM_CXSCREEN),
                         GetSystemMetrics(SM_CYSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                        GetSystemMetrics(SM_CYVIRTUALSCREEN));
+                        GetSystemMetrics(SM_CYVIRTUALSCREEN), pkt_us);
                 }
             }
         }
@@ -641,11 +713,13 @@ void wl_ptr_motion(void* data, wl_pointer*, std::uint32_t, wl_fixed_t sx, wl_fix
     if (!st->wl_rel_ptr && st->has_last_mouse) {
         in.raw_mouse_dx += (mx - st->last_mouse_x);
         in.raw_mouse_dy += (my - st->last_mouse_y);
+        st->owner->record_linux_rel_mouse_packet(1u);
     }
 #else
     if (st->has_last_mouse) {
         in.raw_mouse_dx += (mx - st->last_mouse_x);
         in.raw_mouse_dy += (my - st->last_mouse_y);
+        st->owner->record_linux_rel_mouse_packet(1u);
     }
 #endif
     st->last_mouse_x = mx;
@@ -681,6 +755,7 @@ void wl_rel_ptr_motion(void* data, zwp_relative_pointer_v1*, std::uint32_t, std:
     const double ry = wl_fixed_to_double(dy_unaccel != 0 ? dy_unaccel : dy);
     in.raw_mouse_dx += static_cast<float>(rx);
     in.raw_mouse_dy += static_cast<float>(ry);
+    st->owner->record_linux_rel_mouse_packet(1u);
 }
 
 const zwp_relative_pointer_v1_listener& get_wl_rel_ptr_listener() noexcept {
@@ -919,7 +994,12 @@ bool Platform::init(const WindowConfig& cfg) {
     width_ = cfg.width;
     height_ = cfg.height;
     input_ = InputState{};
-    win32_raw_mouse_.reset();
+    win32_raw_mouse_.reset_all();
+#ifdef _WIN32
+    has_last_win32_msg_time_ = false;
+    last_win32_msg_time_ms_ = 0;
+    unwrapped_win32_msg_time_us_ = 0;
+#endif
     handle_ = NativeWindowHandle{};
 
     if (!cfg.video) {
@@ -1272,6 +1352,7 @@ void Platform::poll_events() {
                 if (st->has_last_mouse) {
                     input_.raw_mouse_dx += (mx - st->last_mouse_x);
                     input_.raw_mouse_dy += (my - st->last_mouse_y);
+                    record_linux_rel_mouse_packet(1u);
                 }
                 st->last_mouse_x = mx;
                 st->last_mouse_y = my;
