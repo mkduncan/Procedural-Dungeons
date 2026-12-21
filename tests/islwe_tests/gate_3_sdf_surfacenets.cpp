@@ -5790,6 +5790,36 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK_MSG(found_dcal_talus, "3.34: attached World::Dcal must record conserved DepositTalus edit");
     }
+
+    // 3.36 Low-tier (A0, 48 meshes): crossing (0,0,0) -> (0,0,-1) must NOT eviction-thrash LOD1/LOD2
+    {
+        const auto b0 = hardware_tier_budget(HardwareTier::A0);
+        runtime::InfiniteWorldStreamer st_a0(seed, 1u, b0.max_cached_chunk_meshes, b0.max_cached_chunk_plans);
+        float px = 16.384f, py = 12.4f, pz = 16.384f;
+        st_a0.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        render::SceneLightsUbo l_a0{};
+        std::vector<render::GpuPresentationVertex> v_a0;
+        std::vector<std::uint32_t> i_a0;
+        st_a0.build_render_scene(0.1f, px, py, pz, 0.0f, 0.0f, 0.0f, 0.0f, v_a0, i_a0, l_a0);
+        CHECK_MSG(st_a0.last_lod_stats().lod2_chunks > 0u,
+                  "3.36: A0 (48 meshes) must still build and render LOD2 horizon chunks at origin");
+        CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
+
+        // Cross into chunk (0,0,-1) via negative local Z
+        pz = -1.0f;
+        (void)st_a0.update_player(px, py, pz, 0.0f, 0.0f, -1.0f, true);
+        CHECK_MSG((st_a0.origin_chunk() == ChunkCoord3D{0, 0, -1}),
+                  "3.36: expected player chunk crossing from (0,0,0) to (0,0,-1)");
+        CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
+        const std::uint64_t ev_after_cross = st_a0.evicted_meshes();
+
+        for (int f = 0; f < 10; ++f) {
+            (void)st_a0.update_player(px, py, pz, 0.0f, 0.0f, 0.0f, true);
+        }
+        CHECK_MSG(st_a0.evicted_meshes() == ev_after_cross,
+                  "3.36: Low-tier (48 meshes) must have 0 extra evictions after crossing (0,0,0)->(0,0,-1)");
+        CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
+    }
 }
 
 } // namespace islwe::tests

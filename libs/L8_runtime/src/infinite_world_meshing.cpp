@@ -1634,7 +1634,14 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         return portal_fn(c);
     };
 
+    auto is_current_shell_mesh = [](const MeshKey& mk, std::int64_t r) noexcept -> bool {
+        return (mk.lod == 0u && r <= 1) || (mk.lod == 1u && r == 2) || (mk.lod == 2u && r == 3);
+    };
+
     if (synchronous_fill) {
+        std::size_t active_lod0 = 0u;
+        std::size_t active_lod1 = 0u;
+        std::size_t active_lod2 = 0u;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             (void)director_.prefetch_portal_aware(pq, snap_portal_fn, max_shell >= 3);
@@ -1643,9 +1650,30 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
                 const bool pin = (mk.lod == 0u && r <= 1);
-                if (r <= max_shell) {
+                if (mk.lod == 0u) {
+                    ++active_lod0;
+                } else if (mk.lod == 1u && r == 2) {
+                    ++active_lod1;
+                } else if (mk.lod == 2u && r == 3) {
+                    ++active_lod2;
+                }
+                if (is_current_shell_mesh(mk, r)) {
                     mptr->last_used_frame = fnum;
                     director_.mark_resident(mesh_stream_key(mk.c, mk.lod), mesh_entry_bytes(*mptr), pin);
+                } else {
+                    director_.set_pinned(mesh_stream_key(mk.c, mk.lod), false);
+                }
+            }
+            for (const auto& mk : in_flight_) {
+                if (meshes_.count(mk)) continue;
+                const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
+                                                 std::llabs(mk.c.z - cur_origin.z)});
+                if (mk.lod == 0u) {
+                    ++active_lod0;
+                } else if (mk.lod == 1u && r == 2) {
+                    ++active_lod1;
+                } else if (mk.lod == 2u && r == 3) {
+                    ++active_lod2;
                 }
             }
         }
@@ -1665,6 +1693,8 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                         const std::uint8_t req_lod = (r <= 1) ? 0u : ((r == 2) ? 1u : 2u);
                         const ChunkCoord3D c{cur_origin.x + dx_i, cur_origin.y + dy_i, cur_origin.z + dz_i};
                         const MeshKey mk{c, req_lod};
+                        if (req_lod == 1u && meshes_.count(MeshKey{c, 0u})) continue;
+                        if (req_lod == 2u && (meshes_.count(MeshKey{c, 0u}) || meshes_.count(MeshKey{c, 1u}))) continue;
                         if (meshes_.find(mk) == meshes_.end() && !in_flight_.count(mk)) {
                             missing.push_back({mk, std::abs(dy_i), dx_i * dx_i + dy_i * dy_i + dz_i * dz_i});
                         }
@@ -1678,6 +1708,10 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         });
 
         for (const auto& req : missing) {
+            if (req.mk.lod == 0u) ++active_lod0;
+        }
+
+        for (const auto& req : missing) {
             const bool fill_lod1 =
                 (req.mk.lod == 1u) && ((max_cached_meshes_ >= 96u && req.dy_abs <= 1 && req.dist2 <= 8) ||
                                        (max_cached_meshes_ >= 64u &&
@@ -1687,8 +1721,15 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 (req.mk.lod == 2u) &&
                 ((max_cached_meshes_ >= 96u && req.dy_abs == 0 && req.dist2 <= 10) ||
                  (max_cached_meshes_ >= 48u && max_cached_meshes_ < 96u && req.dy_abs == 0 && req.dist2 <= 9));
-            const bool fill_now = (req.mk.lod == 0u) || fill_lod1 || fill_lod2;
+            bool fill_now = (req.mk.lod == 0u) || fill_lod1 || fill_lod2;
             if (!fill_now) continue;
+            if (req.mk.lod == 1u) {
+                if (active_lod0 + active_lod1 >= max_cached_meshes_) continue;
+                ++active_lod1;
+            } else if (req.mk.lod == 2u) {
+                if (active_lod0 + active_lod1 + active_lod2 >= max_cached_meshes_) continue;
+                ++active_lod2;
+            }
             auto entry =
                 std::make_shared<ChunkMeshEntry>(build_chunk_mesh(req.mk.c.x, req.mk.c.y, req.mk.c.z, req.mk.lod));
             std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -1727,15 +1768,38 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             tok = cancel_token_;
             (void)director_.prefetch_portal_aware(pq, snap_portal_fn, max_shell >= 3);
 
+            std::size_t active_lod0 = 0u;
+            std::size_t active_lod1 = 0u;
+            std::size_t active_lod2 = 0u;
+
             // Pin ONLY inner 3x3x3 LOD0 cube; outer LOD1/LOD2 stay non-pinned for LRU ordering (§7.4 #1)
             for (const auto& [mk, mptr] : meshes_) {
                 if (!mptr) continue;
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
-                if (r <= max_shell) {
+                const bool pin = (mk.lod == 0u && r <= 1);
+                if (mk.lod == 0u) {
+                    ++active_lod0;
+                } else if (mk.lod == 1u && r == 2) {
+                    ++active_lod1;
+                } else if (mk.lod == 2u && r == 3) {
+                    ++active_lod2;
+                }
+                if (is_current_shell_mesh(mk, r)) {
                     mptr->last_used_frame = fnum;
-                    const bool pin = (mk.lod == 0u && r <= 1);
-                    director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
+                }
+                director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
+            }
+            for (const auto& mk : in_flight_) {
+                if (meshes_.count(mk)) continue;
+                const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
+                                                 std::llabs(mk.c.z - cur_origin.z)});
+                if (mk.lod == 0u) {
+                    ++active_lod0;
+                } else if (mk.lod == 1u && r == 2) {
+                    ++active_lod1;
+                } else if (mk.lod == 2u && r == 3) {
+                    ++active_lod2;
                 }
             }
 
@@ -1759,6 +1823,22 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                         if (meshes_.count(mk)) {
                             director_.mark_ready_to_commit(sk, mesh_entry_bytes(*meshes_[mk]));
                         } else if (!in_flight_.count(mk)) {
+                            if (mk.lod == 1u && meshes_.count(MeshKey{mk.c, 0u})) continue;
+                            if (mk.lod == 2u &&
+                                (meshes_.count(MeshKey{mk.c, 0u}) || meshes_.count(MeshKey{mk.c, 1u}))) {
+                                continue;
+                            }
+                            if (mk.lod == 1u && active_lod0 + active_lod1 >= max_cached_meshes_) continue;
+                            if (mk.lod == 2u && active_lod0 + active_lod1 + active_lod2 >= max_cached_meshes_) {
+                                continue;
+                            }
+                            if (mk.lod == 0u) {
+                                ++active_lod0;
+                            } else if (mk.lod == 1u) {
+                                ++active_lod1;
+                            } else {
+                                ++active_lod2;
+                            }
                             in_flight_.insert(mk);
                             meshes_to_dispatch.push_back(mk);
                         }
