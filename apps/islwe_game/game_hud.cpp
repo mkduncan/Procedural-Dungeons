@@ -114,6 +114,19 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         hud.add_text(20.0f, loc_y + 3.0f * ui_sc, 1.05f * ui_sc, text::localize_string(pres.locale, "ui.new_world"),
                      0.98f, 0.88f, 0.54f, 1.0f);
     }
+    if (st.controls_hint.active && !st.pause_menu.open) {
+        const float hint_y = (pres.locale != "en") ? (row3_y + 2.0f * row2_h + 12.0f) : (row3_y + row2_h + 10.0f);
+        const float hint_h = 52.0f * ui_sc;
+        const float hint_w = std::min(max_hud_w, std::min(680.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
+        const float hint_x = 12.0f;
+        hud.add_rect(hint_x, hint_y, hint_w, hint_h, 0.03f, 0.05f, 0.09f, 0.92f);
+        hud.add_rect_outline(hint_x, hint_y, hint_w, hint_h, 2.0f, 0.04f, 0.90f, 0.85f, 1.0f);
+        hud.add_text(hint_x + 12.0f, hint_y + 8.0f * ui_sc, 1.00f * ui_sc,
+                     "CONTROLS: CLICK TO CAPTURE MOUSE | ESC RELEASE CURSOR", 0.72f, 0.98f, 0.94f, 1.0f);
+        hud.add_text(hint_x + 12.0f, hint_y + 29.0f * ui_sc, 0.94f * ui_sc,
+                     "WASD Move | Click/H Hammer | E Interact | L Lamp | ESC (uncaptured) Menu", 0.92f, 0.95f, 0.98f,
+                     1.0f);
+    }
 
     // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7,
     // AP8-C5)

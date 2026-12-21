@@ -789,6 +789,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         bool qa_paused = false, qa_stance_ov = false, qa_crouch = false, qa_crawl = false;
         runtime::FpsControllerState qa_ctrl{};
         int hammer_cb_count = 0;
+        std::string last_screenshot_req;
 
         auto handler = [&](const JsonValue& cmd) {
             runtime::QaDispatchContext qctx{};
@@ -807,10 +808,18 @@ void gate_6_persistence_crash_recovery_sandbox() {
             qctx.look_dy = &qa_look_dy;
             qctx.look_dz = &qa_look_dz;
             qctx.paused = &qa_paused;
+            qctx.controls_hint_visible = true;
             qctx.qa_stance_override = &qa_stance_ov;
             qctx.qa_crouch = &qa_crouch;
             qctx.qa_crawl = &qa_crawl;
             qctx.on_hammer_tap = [&](bool, float, float) { ++hammer_cb_count; };
+            qctx.on_request_screenshot = [&](const std::string& p) {
+                if (p.size() >= 4u && p.substr(p.size() - 4u) == ".bmp") {
+                    last_screenshot_req = p;
+                    return true;
+                }
+                return false;
+            };
             return runtime::dispatch_qa_command(cmd, qctx);
         };
 
@@ -932,7 +941,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                         srv.poll(handler);
                         std::this_thread::sleep_for(std::chrono::milliseconds(3));
                     }
-                    char rbuf[512]{};
+                    char rbuf[1024]{};
 #ifdef _WIN32
                     const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
 #else
@@ -963,8 +972,18 @@ void gate_6_persistence_crash_recovery_sandbox() {
                           "3.T: QA look must update real yaw/pitch/look vector");
                 CHECK_MSG(r_look.find("\"pitch_mrad\":100") != std::string::npos &&
                               r_look.find("\"frame\":") != std::string::npos &&
-                              r_look.find("\"mouse_captured\":") != std::string::npos,
-                          "3.T: QA look reply must expose pitch_mrad, frame, and mouse_captured");
+                              r_look.find("\"mouse_captured\":") != std::string::npos &&
+                              r_look.find("\"controls_hint_visible\":true") != std::string::npos,
+                          "3.T: QA look reply must expose pitch_mrad, frame, mouse_captured, and "
+                          "controls_hint_visible");
+
+                const std::string r_shot_ok = roundtrip("{\"op\":\"screenshot\",\"path\":\"frame.bmp\"}\n");
+                CHECK_MSG(r_shot_ok.find("\"ok\":true") != std::string::npos && last_screenshot_req == "frame.bmp",
+                          "3.T: QA screenshot op must accept .bmp path and invoke callback");
+                const std::string r_shot_bad = roundtrip("{\"op\":\"screenshot\",\"path\":\"bad.txt\"}\n");
+                CHECK_MSG(r_shot_bad.find("\"ok\":false") != std::string::npos &&
+                              r_shot_bad.find("screenshot_rejected") != std::string::npos,
+                          "3.T: QA screenshot op must reject non-.bmp path");
 
                 const std::string r_crouch = roundtrip("{\"op\":\"stance\",\"mode\":\"crouch\"}\n");
                 CHECK_MSG(r_crouch.find("\"stance\":\"crouch\"") != std::string::npos && qa_stance_ov && qa_crouch &&

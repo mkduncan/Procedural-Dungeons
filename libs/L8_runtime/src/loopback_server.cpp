@@ -345,6 +345,17 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
         const bool placed =
             ctx.streamer->place_chalk_blaze(*ctx.lx, *ctx.ly, *ctx.lz, *ctx.look_dx, *ctx.look_dy, *ctx.look_dz, 0u);
         rep["blaze_placed"] = placed;
+    } else if (op == "screenshot") {
+        if (!obj.count("path") || !obj.at("path").is_string() || obj.at("path").as_string().empty()) {
+            rep["ok"] = false;
+            rep["error"] = "invalid_screenshot_path";
+        } else if (!ctx.on_request_screenshot) {
+            rep["ok"] = false;
+            rep["error"] = "screenshot_unsupported";
+        } else if (!ctx.on_request_screenshot(obj.at("path").as_string())) {
+            rep["ok"] = false;
+            rep["error"] = "screenshot_rejected";
+        }
     } else if (op != "status") {
         rep["ok"] = false;
         rep["error"] = "unknown_op";
@@ -360,6 +371,7 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["pitch_mrad"] = static_cast<std::int64_t>(std::llround(static_cast<double>(*ctx.pitch) * 1000.0));
     rep["frame"] = static_cast<std::int64_t>(ctx.frame_num);
     rep["mouse_captured"] = ctx.mouse_captured;
+    rep["controls_hint_visible"] = ctx.controls_hint_visible;
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
     rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");
