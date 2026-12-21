@@ -30,6 +30,17 @@ DEFAULT_REQUIRED_PHASES = (
 
 VALID_QUALITY_TIERS = ("low", "medium", "high", "ultra")
 
+BREAKDOWN_P50_KEYS = (
+    "sim_input_p50_ms",
+    "sim_movement_p50_ms",
+    "sim_creatures_p50_ms",
+    "sim_world_p50_ms",
+    "sim_audio_p50_ms",
+    "render_record_p50_ms",
+    "render_submit_p50_ms",
+    "render_wait_display_p50_ms",
+)
+
 VALIDATION_ERROR_PATTERNS = (
     re.compile(r"\[VK_VALIDATION_ERROR\]"),
     re.compile(r"\bVUID-[A-Za-z0-9_-]+"),
@@ -115,6 +126,8 @@ def check_startup_log(
     max_max_look_delta_rad: Optional[float] = None,
     expect_tier: Optional[str] = None,
     min_loading_progress_steps: int = 3,
+    expect_scene_width: Optional[int] = None,
+    expect_scene_height: Optional[int] = None,
 ) -> List[str]:
     errors: List[str] = []
     try:
@@ -172,6 +185,34 @@ def check_startup_log(
             errors.append(f"{path}: phase=quality_tier invalid/missing tier={got_tier!r} (expected {VALID_QUALITY_TIERS})")
         elif expect_tier and got_tier != expect_tier:
             errors.append(f"{path}: expected quality_tier tier={expect_tier}, got {got_tier!r}")
+        if expect_scene_width is not None:
+            raw_sw = qkv.get("scene_width")
+            if raw_sw is None:
+                errors.append(f"{path}: phase=quality_tier missing scene_width= key")
+            else:
+                try:
+                    sw = int(str(raw_sw))
+                except ValueError:
+                    errors.append(f"{path}: phase=quality_tier invalid scene_width={raw_sw!r}")
+                else:
+                    if sw != expect_scene_width:
+                        errors.append(
+                            f"{path}: expected quality_tier scene_width={expect_scene_width}, got {sw}"
+                        )
+        if expect_scene_height is not None:
+            raw_sh = qkv.get("scene_height")
+            if raw_sh is None:
+                errors.append(f"{path}: phase=quality_tier missing scene_height= key")
+            else:
+                try:
+                    sh = int(str(raw_sh))
+                except ValueError:
+                    errors.append(f"{path}: phase=quality_tier invalid scene_height={raw_sh!r}")
+                else:
+                    if sh != expect_scene_height:
+                        errors.append(
+                            f"{path}: expected quality_tier scene_height={expect_scene_height}, got {sh}"
+                        )
 
     if "loading_screen" in required_phases and min_loading_progress_steps > 0:
         first_frame_idx = len(events)
@@ -259,6 +300,28 @@ def check_startup_log(
                     f"{path}: exit phase frame_time_p99_ms={parsed_ft['frame_time_p99_ms']:.3f} "
                     f"< frame_time_p50_ms={parsed_ft['frame_time_p50_ms']:.3f}"
                 )
+        if expect_exit_code == 0:
+            if "sim_steps_20hz" not in kv:
+                errors.append(f"{path}: exit phase missing sim_steps_20hz")
+            else:
+                try:
+                    steps_val = int(kv["sim_steps_20hz"])
+                except ValueError:
+                    errors.append(f"{path}: exit phase invalid sim_steps_20hz={kv['sim_steps_20hz']!r}")
+                else:
+                    if steps_val < 0:
+                        errors.append(f"{path}: exit phase sim_steps_20hz={steps_val} < 0")
+            for bd_key in BREAKDOWN_P50_KEYS:
+                if bd_key not in kv:
+                    errors.append(f"{path}: exit phase missing {bd_key}")
+                    continue
+                try:
+                    bd_val = float(kv[bd_key])
+                except ValueError:
+                    errors.append(f"{path}: exit phase invalid {bd_key}={kv[bd_key]!r}")
+                    continue
+                if not math.isfinite(bd_val) or bd_val < 0.0:
+                    errors.append(f"{path}: exit phase invalid {bd_key}={bd_val!r}")
         if "raw_abs_packets" not in kv:
             errors.append(f"{path}: exit phase missing raw_abs_packets")
         else:
@@ -473,13 +536,13 @@ def run_self_test() -> int:
                     '[+150ms] phase=vulkan_instance status=ok api=1.3 validation_requested=1 layers=1',
                     '[+240ms] phase=vulkan_device status=ok device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
                     '[+300ms] phase=swapchain status=ok images=3',
-                    '[+310ms] phase=quality_tier status=ok tier=low source=auto_device device_type=cpu software=1',
+                    '[+310ms] phase=quality_tier status=ok tier=low source=auto_device device_type=cpu software=1 render_scale_q8=172 scene_width=968 scene_height=605 display_width=1440 display_height=900',
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis progress=15',
                     '[+600ms] phase=loading_screen status=ok stage=audio_banks progress=40',
                     '[+800ms] phase=loading_screen status=ok stage=pbr_atlas progress=85',
                     '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
                     '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
-                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 frame_time_p50_ms=16.250 frame_time_p99_ms=28.500 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
+                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 frame_time_p50_ms=16.250 frame_time_p99_ms=28.500 sim_steps_20hz=100 sim_input_p50_ms=0.250 sim_movement_p50_ms=0.400 sim_creatures_p50_ms=0.500 sim_world_p50_ms=1.100 sim_audio_p50_ms=0.200 render_record_p50_ms=2.500 render_submit_p50_ms=0.300 render_wait_display_p50_ms=8.000 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
                 ]
             )
             + "\n",
@@ -487,6 +550,8 @@ def run_self_test() -> int:
         )
         assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True) == []
         assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, expect_tier="low") == []
+        assert check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, expect_tier="low", expect_scene_width=968, expect_scene_height=605) == []
+        assert len(check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, expect_scene_width=1440, expect_scene_height=900)) == 2
         assert len(check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True, expect_tier="high")) == 1
         bad_tier_log = d / "bad_tier.log"
         bad_tier_log.write_text(ok_log.read_text(encoding="utf-8").replace("tier=low", "tier=potato"), encoding="utf-8")
@@ -568,6 +633,11 @@ def run_self_test() -> int:
             ('frame_time_p99_ms=28.500', 'frame_time_p99_ms=0.000'),
             ('frame_time_p99_ms=28.500', 'frame_time_p99_ms=10.000'),
             ('frame_time_p50_ms=16.250', 'frame_time_p50_ms=nan'),
+            ('sim_steps_20hz=100 ', ""),
+            ('sim_steps_20hz=100', 'sim_steps_20hz=-1'),
+            ('sim_world_p50_ms=1.100 ', ""),
+            ('sim_world_p50_ms=1.100', 'sim_world_p50_ms=-0.500'),
+            ('render_wait_display_p50_ms=8.000', 'render_wait_display_p50_ms=nan'),
             ('raw_abs_packets=0 ', ""),
             ('raw_abs_packets=0', 'raw_abs_packets=-1'),
             ('raw_rel_packets=0 ', ""),
@@ -723,6 +793,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         choices=VALID_QUALITY_TIERS,
         help="Expected quality tier in phase=quality_tier status=ok",
     )
+    ap.add_argument("--expect-scene-width", type=int, help="Expected scene_width in phase=quality_tier status=ok")
+    ap.add_argument("--expect-scene-height", type=int, help="Expected scene_height in phase=quality_tier status=ok")
     args = ap.parse_args(argv)
 
     if args.self_test:
@@ -754,6 +826,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.min_max_look_delta_rad,
                 args.max_max_look_delta_rad,
                 args.expect_tier,
+                expect_scene_width=args.expect_scene_width,
+                expect_scene_height=args.expect_scene_height,
             )
         )
     if args.check_failure_log:

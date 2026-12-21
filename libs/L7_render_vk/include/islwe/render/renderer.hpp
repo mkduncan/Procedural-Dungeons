@@ -6,6 +6,7 @@
 #include "islwe/render/render_types.hpp"
 #include "islwe/text/text_shaper.hpp"
 
+#include <algorithm>
 #include <array>
 #include <compare>
 #include <cstdint>
@@ -37,6 +38,20 @@ struct RenderFrameDesc {
     std::filesystem::path capture_screenshot_bmp_path; // When non-empty, copies BEFORE vkQueuePresentKHR
 };
 
+struct ScaledExtent2D {
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+};
+
+[[nodiscard]] inline ScaledExtent2D compute_scaled_scene_extent(std::uint32_t display_w, std::uint32_t display_h,
+                                                                std::uint16_t render_scale_q8) noexcept {
+    const std::uint32_t sq8 = std::clamp<std::uint32_t>(render_scale_q8, 128u, 256u);
+    if (sq8 >= 256u) return {display_w, display_h};
+    const std::uint32_t sw = std::clamp<std::uint32_t>((display_w * sq8 + 128u) / 256u, 64u, std::max(64u, display_w));
+    const std::uint32_t sh = std::clamp<std::uint32_t>((display_h * sq8 + 128u) / 256u, 64u, std::max(64u, display_h));
+    return {sw, sh};
+}
+
 struct RendererInitOptions {
     std::uint32_t width{1440};
     std::uint32_t height{900};
@@ -47,6 +62,7 @@ struct RendererInitOptions {
     bool offscreen_non_srgb{false};       // Uses UNORM offscreen format (tests software sRGB gamma encoding)
     bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)
     std::uint32_t shadow_cubemap_size{512};
+    std::uint16_t render_scale_q8{256u};
     platform::NativeWindowHandle window{};
     void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
     void* on_startup_phase_user{nullptr};
@@ -94,6 +110,9 @@ struct RendererTelemetry {
     double last_gpu_shadow_us{0.0};
     double last_gpu_main_us{0.0};
     double last_gpu_hud_us{0.0};
+    double last_cpu_record_us{0.0};
+    double last_cpu_submit_us{0.0};
+    double last_cpu_wait_display_us{0.0};
     bool has_memory_budget_ext{false};
     std::uint64_t device_vram_used_bytes{0};
     std::uint64_t device_vram_budget_bytes{0};
@@ -103,6 +122,9 @@ struct RendererTelemetry {
     bool vsync_active{true};
     std::uint32_t width{0};
     std::uint32_t height{0};
+    std::uint32_t scene_width{0};
+    std::uint32_t scene_height{0};
+    std::uint16_t render_scale_q8{256u};
     std::uint32_t shadow_cubemap_size{512};
     std::uint64_t frames_rendered{0};
 };
@@ -119,6 +141,7 @@ public:
     Status init(const RendererInitOptions& opts);
     Status resize(std::uint32_t width, std::uint32_t height);
     Status reconfigure_shadow_cubemap(std::uint32_t shadow_cubemap_size);
+    Status set_render_scale(std::uint16_t render_scale_q8);
     Status set_vsync(bool enabled);
     void shutdown();
 
