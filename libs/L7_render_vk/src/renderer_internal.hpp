@@ -95,11 +95,18 @@ struct VulkanRenderer::Impl {
     VkFormat depth_format{VK_FORMAT_D32_SFLOAT};
     VkFormat shadow_format{VK_FORMAT_D16_UNORM};
     VkExtent2D extent{1440, 900};
+    VkExtent2D scene_extent{1440, 900};
     bool target_supports_transfer_src{true};
+    bool target_supports_transfer_dst{false};
+    bool color_supports_blit{false};
+    bool color_supports_linear_blit{false};
     std::vector<VkImage> target_images;
     std::vector<VkImageView> target_views;
     std::vector<VkFramebuffer> main_framebuffers;
+    std::vector<VkFramebuffer> hud_framebuffers;
+    VkFramebuffer scene_framebuffer{VK_NULL_HANDLE};
     VkImageRes offscreen_color{};
+    VkImageRes scene_color{};
     VkImageRes main_depth{};
     std::uint32_t last_image_index{0};
 
@@ -117,6 +124,7 @@ struct VulkanRenderer::Impl {
 
     // Main Render Pass & Pipelines
     VkRenderPass main_render_pass{VK_NULL_HANDLE};
+    VkRenderPass hud_render_pass{VK_NULL_HANDLE};
     VkSampler linear_sampler{VK_NULL_HANDLE};
     VkSampler nearest_sampler{VK_NULL_HANDLE};
 
@@ -663,6 +671,140 @@ struct VulkanRenderer::Impl {
         VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, hud_ds,  0,      0, 1,
                                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
         vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
+    }
+
+    void destroy_scene_and_hud_targets() {
+        if (scene_framebuffer) {
+            vkDestroyFramebuffer(device, scene_framebuffer, nullptr);
+            scene_framebuffer = VK_NULL_HANDLE;
+        }
+        for (auto fb : main_framebuffers) {
+            if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+        }
+        main_framebuffers.clear();
+        for (auto fb : hud_framebuffers) {
+            if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+        }
+        hud_framebuffers.clear();
+        destroy_image(scene_color);
+        destroy_image(main_depth);
+    }
+
+    bool rebuild_scene_and_hud_targets() { return rebuild_scene_and_hud_targets(opts.render_scale_q8); }
+
+    bool rebuild_scene_and_hud_targets(std::uint16_t requested_scale_q8) {
+        const std::uint16_t clamped_q8 =
+            static_cast<std::uint16_t>(std::clamp<std::uint32_t>(requested_scale_q8, 128u, 256u));
+        const ScaledExtent2D sc = compute_scaled_scene_extent(extent.width, extent.height, clamped_q8);
+        const bool want_scaled = (sc.width != extent.width || sc.height != extent.height) &&
+                                 target_supports_transfer_dst && color_supports_blit;
+        const VkExtent2D new_scene_extent = want_scaled ? VkExtent2D{sc.width, sc.height} : extent;
+
+        VkImageRes new_scene_color{};
+        VkImageRes new_main_depth{};
+        VkFramebuffer new_scene_fb = VK_NULL_HANDLE;
+        std::vector<VkFramebuffer> new_main_fbs;
+        std::vector<VkFramebuffer> new_hud_fbs;
+
+        auto cleanup_new = [&]() {
+            if (new_scene_fb) {
+                vkDestroyFramebuffer(device, new_scene_fb, nullptr);
+                new_scene_fb = VK_NULL_HANDLE;
+            }
+            for (auto fb : new_main_fbs) {
+                if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+            }
+            new_main_fbs.clear();
+            for (auto fb : new_hud_fbs) {
+                if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+            }
+            new_hud_fbs.clear();
+            destroy_image(new_main_depth);
+            destroy_image(new_scene_color);
+            sync_vram_telemetry();
+        };
+
+        if (want_scaled) {
+            if (!create_image_2d(sc.width, sc.height, color_format,
+                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                 VK_IMAGE_ASPECT_COLOR_BIT, new_scene_color)) {
+                cleanup_new();
+                return false;
+            }
+        }
+        if (!create_image_2d(new_scene_extent.width, new_scene_extent.height, depth_format,
+                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, new_main_depth)) {
+            cleanup_new();
+            return false;
+        }
+        if (!use_vk13_dynamic) {
+            if (main_render_pass) {
+                if (want_scaled) {
+                    VkImageView views[2] = {new_scene_color.view, new_main_depth.view};
+                    auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
+                    fbi.renderPass = main_render_pass;
+                    fbi.attachmentCount = 2u;
+                    fbi.pAttachments = views;
+                    fbi.width = new_scene_extent.width;
+                    fbi.height = new_scene_extent.height;
+                    fbi.layers = 1u;
+                    if (vkCreateFramebuffer(device, &fbi, nullptr, &new_scene_fb) != VK_SUCCESS) {
+                        cleanup_new();
+                        return false;
+                    }
+                } else {
+                    new_main_fbs.resize(target_views.size(), VK_NULL_HANDLE);
+                    for (std::size_t i = 0; i < target_views.size(); ++i) {
+                        VkImageView views[2] = {target_views[i], new_main_depth.view};
+                        auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
+                        fbi.renderPass = main_render_pass;
+                        fbi.attachmentCount = 2u;
+                        fbi.pAttachments = views;
+                        fbi.width = extent.width;
+                        fbi.height = extent.height;
+                        fbi.layers = 1u;
+                        if (vkCreateFramebuffer(device, &fbi, nullptr, &new_main_fbs[i]) != VK_SUCCESS) {
+                            cleanup_new();
+                            return false;
+                        }
+                    }
+                }
+            }
+            if (hud_render_pass) {
+                new_hud_fbs.resize(target_views.size(), VK_NULL_HANDLE);
+                for (std::size_t i = 0; i < target_views.size(); ++i) {
+                    VkImageView hv[1] = {target_views[i]};
+                    auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
+                    fbi.renderPass = hud_render_pass;
+                    fbi.attachmentCount = 1u;
+                    fbi.pAttachments = hv;
+                    fbi.width = extent.width;
+                    fbi.height = extent.height;
+                    fbi.layers = 1u;
+                    if (vkCreateFramebuffer(device, &fbi, nullptr, &new_hud_fbs[i]) != VK_SUCCESS) {
+                        cleanup_new();
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // Commit swap: now safe to destroy previous scene/HUD targets.
+        destroy_scene_and_hud_targets();
+        scene_color = new_scene_color;
+        main_depth = new_main_depth;
+        scene_extent = new_scene_extent;
+        scene_framebuffer = new_scene_fb;
+        main_framebuffers = std::move(new_main_fbs);
+        hud_framebuffers = std::move(new_hud_fbs);
+        opts.render_scale_q8 = clamped_q8;
+        telem.width = extent.width;
+        telem.height = extent.height;
+        telem.scene_width = scene_extent.width;
+        telem.scene_height = scene_extent.height;
+        telem.render_scale_q8 = clamped_q8;
+        sync_vram_telemetry();
+        return true;
     }
 
     static Status write_rgba_or_bgra_bmp(const std::filesystem::path& out_bmp_path, std::uint32_t w, std::uint32_t h,

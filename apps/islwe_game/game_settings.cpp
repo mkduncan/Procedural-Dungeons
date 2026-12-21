@@ -598,6 +598,70 @@ summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vec
     return out;
 }
 
+FrameTimeSummary summarize_frame_times(const FrameTimeSamples& samples) {
+    if (samples.frame_us.empty()) {
+        return FrameTimeSummary{};
+    }
+    const bool has_breakdown = !samples.sim_input_us.empty() || !samples.sim_movement_us.empty() ||
+                               !samples.sim_creatures_us.empty() || !samples.sim_world_us.empty() ||
+                               !samples.sim_audio_us.empty() || !samples.render_record_us.empty() ||
+                               !samples.render_submit_us.empty() || !samples.render_wait_display_us.empty();
+    if (!has_breakdown) {
+        FrameTimeSummary base = summarize_frame_times(samples.frame_us, samples.sim_us, samples.render_us,
+                                                      samples.gpu_shadow_us, samples.gpu_main_us, samples.gpu_hud_us);
+        base.sim_steps_20hz = samples.sim_steps_20hz;
+        return base;
+    }
+
+    FrameTimeSummary out{};
+    out.frames = static_cast<std::uint64_t>(samples.frame_us.size());
+    out.sim_steps_20hz = samples.sim_steps_20hz;
+    out.p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.frame_us, 50.0)) * 0.001;
+    out.p99_ms = static_cast<double>(nearest_rank_percentile_u64(samples.frame_us, 99.0)) * 0.001;
+    out.sim_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_us, 50.0)) * 0.001;
+    out.sim_input_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_input_us, 50.0)) * 0.001;
+    out.sim_movement_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_movement_us, 50.0)) * 0.001;
+    out.sim_creatures_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_creatures_us, 50.0)) * 0.001;
+    out.sim_world_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_world_us, 50.0)) * 0.001;
+    out.sim_audio_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_audio_us, 50.0)) * 0.001;
+    out.render_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.render_us, 50.0)) * 0.001;
+    out.render_record_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.render_record_us, 50.0)) * 0.001;
+    out.render_submit_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.render_submit_us, 50.0)) * 0.001;
+    out.render_wait_display_p50_ms =
+        static_cast<double>(nearest_rank_percentile_u64(samples.render_wait_display_us, 50.0)) * 0.001;
+    out.gpu_shadow_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.gpu_shadow_us, 50.0)) * 0.001;
+    out.gpu_main_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.gpu_main_us, 50.0)) * 0.001;
+    out.gpu_hud_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.gpu_hud_us, 50.0)) * 0.001;
+
+    struct PassEntry {
+        const char* name;
+        double ms;
+    };
+    const PassEntry passes[] = {
+        {"sim_input", out.sim_input_p50_ms},
+        {"sim_movement", out.sim_movement_p50_ms},
+        {"sim_creatures", out.sim_creatures_p50_ms},
+        {"sim_world", out.sim_world_p50_ms},
+        {"sim_audio", out.sim_audio_p50_ms},
+        {"render_record", out.render_record_p50_ms},
+        {"render_submit", out.render_submit_p50_ms},
+        {"render_wait_display", out.render_wait_display_p50_ms},
+        {"gpu_shadow", out.gpu_shadow_p50_ms},
+        {"gpu_main", out.gpu_main_p50_ms},
+        {"gpu_hud", out.gpu_hud_p50_ms},
+    };
+    double best_ms = passes[0].ms;
+    const char* best_name = passes[0].name;
+    for (const auto& p : passes) {
+        if (p.ms > best_ms) {
+            best_ms = p.ms;
+            best_name = p.name;
+        }
+    }
+    out.slowest_pass = best_name;
+    return out;
+}
+
 std::string format_fatal_startup_dialog_message(std::string_view phase, std::string_view detail,
                                                 render::VulkanInitFailureKind vk_failure,
                                                 std::uint32_t detected_api_version, std::string_view log_path) {
