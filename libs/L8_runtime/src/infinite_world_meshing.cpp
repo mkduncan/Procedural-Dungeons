@@ -2174,6 +2174,10 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             last_baked_talus_radius_mm_ = 0;
         }
     }
+    {
+        std::lock_guard<std::mutex> tlk(terrain_accel_mtx_);
+        terrain_accel_cache_.clear();
+    }
     std::lock_guard<std::mutex> lk(cache_mtx_);
     in_flight_.clear();
     in_flight_plans_.clear();
