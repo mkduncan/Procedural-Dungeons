@@ -67,7 +67,7 @@ std::string join_skipped_filenames(const std::vector<SkippedCorruptSave>& skippe
 struct CandidateEntry {
     std::filesystem::path path;
     std::string filename;
-    std::filesystem::file_time_type mtime{};
+    std::filesystem::file_time_type mtime;
 };
 
 std::vector<CandidateEntry> scan_candidate_entries(const std::filesystem::path& saves_dir) {
