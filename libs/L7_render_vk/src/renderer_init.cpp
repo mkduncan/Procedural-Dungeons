@@ -17,22 +17,6 @@
 
 namespace islwe::render {
 
-const char* vulkan_device_type_name(VulkanDeviceType type) noexcept {
-    switch (type) {
-    case VulkanDeviceType::IntegratedGpu:
-        return "integrated";
-    case VulkanDeviceType::DiscreteGpu:
-        return "discrete";
-    case VulkanDeviceType::VirtualGpu:
-        return "virtual";
-    case VulkanDeviceType::Cpu:
-        return "cpu";
-    case VulkanDeviceType::Other:
-        break;
-    }
-    return "other";
-}
-
 VulkanRenderer::VulkanRenderer() : impl_(new Impl()) {}
 VulkanRenderer::~VulkanRenderer() {
     shutdown();
@@ -282,12 +266,64 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     std::vector<VkPhysicalDevice> gpus(gpu_count);
     vkEnumeratePhysicalDevices(s.instance, &gpu_count, gpus.data());
 
-    std::uint32_t selected_ts_valid_bits = 0;
-    for (VkPhysicalDevice pd : gpus) {
+    auto sanitize_vk_label = [](const char* raw) {
+        std::string out;
+        if (!raw) return out;
+        for (const char* p = raw; *p != '\0'; ++p) {
+            if (*p == '\r' || *p == '\n') {
+                out.push_back(' ');
+            } else if (*p == '"') {
+                out.push_back('\'');
+            } else {
+                out.push_back(*p);
+            }
+        }
+        return out;
+    };
+    auto to_vk_dev_type = [](VkPhysicalDeviceType t) noexcept {
+        switch (t) {
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+            return VulkanDeviceType::IntegratedGpu;
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+            return VulkanDeviceType::DiscreteGpu;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+            return VulkanDeviceType::VirtualGpu;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU:
+            return VulkanDeviceType::Cpu;
+        default:
+            return VulkanDeviceType::Other;
+        }
+    };
+    auto is_sw_rasterizer = [](VkPhysicalDeviceType t, const std::string& name) {
+        if (t == VK_PHYSICAL_DEVICE_TYPE_CPU) return true;
+        std::string lower_gpu = name;
+        for (char& ch : lower_gpu) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        return (lower_gpu.find("llvmpipe") != std::string::npos) || (lower_gpu.find("lavapipe") != std::string::npos) ||
+               (lower_gpu.find("swiftshader") != std::string::npos);
+    };
+
+    std::vector<VulkanPhysicalDeviceCandidate> candidates;
+    candidates.reserve(gpu_count);
+    for (std::uint32_t idx = 0u; idx < gpu_count; ++idx) {
+        VkPhysicalDevice pd = gpus[idx];
+        VkPhysicalDeviceProperties p{};
+        vkGetPhysicalDeviceProperties(pd, &p);
+
+        VulkanPhysicalDeviceCandidate cand{};
+        cand.index = idx;
+        cand.name = p.deviceName;
+        cand.api_version = p.apiVersion;
+        cand.device_type = to_vk_dev_type(p.deviceType);
+        cand.is_software_rasterizer = is_sw_rasterizer(p.deviceType, cand.name);
+
         std::uint32_t qf_count = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, nullptr);
         std::vector<VkQueueFamilyProperties> qfs(qf_count);
-        vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, qfs.data());
+        if (qf_count > 0) {
+            vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, qfs.data());
+        }
         for (std::uint32_t qi = 0; qi < qf_count; ++qi) {
             if ((qfs[qi].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0u) continue;
             VkBool32 pres = VK_TRUE;
@@ -295,29 +331,114 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
                 vkGetPhysicalDeviceSurfaceSupportKHR(pd, qi, s.surface, &pres);
             }
             if (pres) {
-                s.phys_device = pd;
-                s.queue_family = qi;
-                selected_ts_valid_bits = qfs[qi].timestampValidBits;
+                cand.has_graphics_present_queue = true;
+                cand.queue_family = qi;
+                cand.timestamp_valid_bits = qfs[qi].timestampValidBits;
                 break;
             }
         }
-        if (s.phys_device != VK_NULL_HANDLE) break;
+
+        std::uint32_t dext_count = 0;
+        vkEnumerateDeviceExtensionProperties(pd, nullptr, &dext_count, nullptr);
+        std::vector<VkExtensionProperties> dexts(dext_count);
+        if (dext_count > 0) {
+            vkEnumerateDeviceExtensionProperties(pd, nullptr, &dext_count, dexts.data());
+        }
+        for (const auto& ep : dexts) {
+            if (std::strcmp(ep.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
+                cand.has_swapchain_extension = true;
+                break;
+            }
+        }
+
+        if (p.apiVersion >= VK_API_VERSION_1_3) {
+            auto pfn_feat2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                vkGetInstanceProcAddr(s.instance, "vkGetPhysicalDeviceFeatures2"));
+            if (pfn_feat2) {
+                auto vk13_probe =
+                    vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
+                auto feat2 = vk_init<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+                feat2.pNext = &vk13_probe;
+                pfn_feat2(pd, &feat2);
+                cand.supports_vk13_dynamic_and_sync2 =
+                    (vk13_probe.dynamicRendering == VK_TRUE && vk13_probe.synchronization2 == VK_TRUE);
+            }
+        }
+
+        const bool elig = cand.has_graphics_present_queue && (opts.offscreen || cand.has_swapchain_extension) &&
+                          cand.api_version >= kMinRequiredVulkanApiVersion;
+        const std::string clean_name = sanitize_vk_label(cand.name.c_str());
+        char enum_buf[512];
+        std::snprintf(enum_buf, sizeof(enum_buf),
+                      "index=%u device=\"%s\" type=%s api=%u.%u.%u software=%d queue=%d swapchain=%d vk13=%d "
+                      "eligible=%d",
+                      cand.index, clean_name.c_str(), vulkan_device_type_name(cand.device_type),
+                      VK_VERSION_MAJOR(cand.api_version), VK_VERSION_MINOR(cand.api_version),
+                      VK_VERSION_PATCH(cand.api_version), cand.is_software_rasterizer ? 1 : 0,
+                      cand.has_graphics_present_queue ? 1 : 0, cand.has_swapchain_extension ? 1 : 0,
+                      cand.supports_vk13_dynamic_and_sync2 ? 1 : 0, elig ? 1 : 0);
+        emit_phase("vulkan_device_enum", true, enum_buf);
+        candidates.push_back(std::move(cand));
     }
-    if (s.phys_device == VK_NULL_HANDLE) {
-        return fail(StatusCode::Unavailable, "no graphics/present Vulkan queue family found", "vulkan_device",
-                    VulkanInitFailureKind::NoSuitableDevice);
+
+    const VulkanDeviceSelectionResult sel =
+        select_vulkan_physical_device(candidates, opts.offscreen, opts.preferred_gpu);
+    if (!sel.ok) {
+        auto static_reason_msg = [](std::string_view r, VulkanInitFailureKind k) noexcept -> const char* {
+            if (r == "no Vulkan GPU available") return "no Vulkan GPU available";
+            if (r == "requested --gpu index out of range") return "requested --gpu index out of range";
+            if (r == "requested --gpu name matched no Vulkan device") {
+                return "requested --gpu name matched no Vulkan device";
+            }
+            if (r == "selected --gpu device has no graphics/present queue") {
+                return "selected --gpu device has no graphics/present queue";
+            }
+            if (r == "selected --gpu device lacks VK_KHR_swapchain") {
+                return "selected --gpu device lacks VK_KHR_swapchain";
+            }
+            if (r == "all compatible Vulkan devices are older than 1.2") {
+                return "all compatible Vulkan devices are older than 1.2";
+            }
+            if (k == VulkanInitFailureKind::VulkanVersionTooOld) return "Vulkan device version is older than 1.2";
+            return "no suitable Vulkan graphics/present device found";
+        };
+        const char* static_msg = static_reason_msg(sel.reason, sel.failure_kind);
+        char detail_buf[512];
+        const std::string clean_override = sanitize_vk_label(opts.preferred_gpu.c_str());
+        if (sel.failure_kind == VulkanInitFailureKind::VulkanVersionTooOld) {
+            if (!opts.preferred_gpu.empty()) {
+                std::snprintf(detail_buf, sizeof(detail_buf),
+                              "override=\"%s\" detected_api=%u.%u.%u; Vulkan 1.2 or newer is required",
+                              clean_override.c_str(), VK_VERSION_MAJOR(sel.highest_rejected_api_version),
+                              VK_VERSION_MINOR(sel.highest_rejected_api_version),
+                              VK_VERSION_PATCH(sel.highest_rejected_api_version));
+            } else {
+                std::snprintf(detail_buf, sizeof(detail_buf), "detected_api=%u.%u.%u; Vulkan 1.2 or newer is required",
+                              VK_VERSION_MAJOR(sel.highest_rejected_api_version),
+                              VK_VERSION_MINOR(sel.highest_rejected_api_version),
+                              VK_VERSION_PATCH(sel.highest_rejected_api_version));
+            }
+            return fail(StatusCode::Unsupported, static_msg, "vulkan_device", sel.failure_kind,
+                        sel.highest_rejected_api_version, detail_buf);
+        }
+        if (!opts.preferred_gpu.empty()) {
+            std::snprintf(detail_buf, sizeof(detail_buf), "%s (override=\"%s\")", static_msg, clean_override.c_str());
+        } else {
+            std::snprintf(detail_buf, sizeof(detail_buf), "%s", static_msg);
+        }
+        return fail(StatusCode::Unavailable, static_msg, "vulkan_device", sel.failure_kind,
+                    sel.highest_rejected_api_version, detail_buf);
     }
+
+    const VulkanPhysicalDeviceCandidate& chosen_cand = candidates[sel.chosen_index];
+    s.phys_device = gpus[sel.chosen_index];
+    s.queue_family = chosen_cand.queue_family;
+    const std::uint32_t selected_ts_valid_bits = chosen_cand.timestamp_valid_bits;
+    s.telem.gpu_index = sel.chosen_index;
+    s.telem.gpu_selection_reason = sel.reason;
 
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(s.phys_device, &props);
-    if (props.apiVersion < VK_API_VERSION_1_2) {
-        char ver_buf[384];
-        std::snprintf(ver_buf, sizeof(ver_buf), "Vulkan device '%s' supports %u.%u.%u; Vulkan 1.2 or newer is required",
-                      props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
-                      VK_VERSION_PATCH(props.apiVersion));
-        return fail(StatusCode::Unsupported, "Vulkan device version is older than 1.2", "vulkan_device",
-                    VulkanInitFailureKind::VulkanVersionTooOld, props.apiVersion, ver_buf);
-    }
     vkGetPhysicalDeviceMemoryProperties(s.phys_device, &s.mem_props);
     s.telem.gpu_name = props.deviceName;
     s.telem.api_version = props.apiVersion;
@@ -340,32 +461,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     s.telem.height = s.extent.height;
     s.telem.shadow_cubemap_size = s.shadow_size;
     s.timestamp_period_ns = props.limits.timestampPeriod;
-    switch (props.deviceType) {
-    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
-        s.telem.device_type = VulkanDeviceType::IntegratedGpu;
-        break;
-    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
-        s.telem.device_type = VulkanDeviceType::DiscreteGpu;
-        break;
-    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
-        s.telem.device_type = VulkanDeviceType::VirtualGpu;
-        break;
-    case VK_PHYSICAL_DEVICE_TYPE_CPU:
-        s.telem.device_type = VulkanDeviceType::Cpu;
-        break;
-    default:
-        s.telem.device_type = VulkanDeviceType::Other;
-        break;
-    }
-    {
-        std::string lower_gpu = s.telem.gpu_name;
-        for (char& ch : lower_gpu) {
-            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-        }
-        s.telem.is_software_rasterizer =
-            (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) || (lower_gpu.find("llvmpipe") != std::string::npos) ||
-            (lower_gpu.find("lavapipe") != std::string::npos) || (lower_gpu.find("swiftshader") != std::string::npos);
-    }
+    s.telem.device_type = chosen_cand.device_type;
+    s.telem.is_software_rasterizer = chosen_cand.is_software_rasterizer;
 
     const float qprio = 1.0f;
     auto qci = vk_init<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
@@ -430,14 +527,31 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     }
     vkGetDeviceQueue(s.device, s.queue_family, 0u, &s.queue);
     {
-        char dev_buf[512];
-        std::snprintf(
-            dev_buf, sizeof(dev_buf),
-            "device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u device_type=%s software=%d vk13_req=%d",
-            s.telem.gpu_name.c_str(), s.telem.driver_name.c_str(), s.telem.driver_info.c_str(),
-            VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
-            VK_VERSION_PATCH(s.telem.api_version), vulkan_device_type_name(s.telem.device_type),
-            s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
+        const std::string clean_dev = sanitize_vk_label(s.telem.gpu_name.c_str());
+        const std::string clean_drv = sanitize_vk_label(s.telem.driver_name.c_str());
+        const std::string clean_info = sanitize_vk_label(s.telem.driver_info.c_str());
+        char dev_buf[640];
+        if (!opts.preferred_gpu.empty()) {
+            const std::string clean_ov = sanitize_vk_label(opts.preferred_gpu.c_str());
+            std::snprintf(
+                dev_buf, sizeof(dev_buf),
+                "index=%u selection=%s override=\"%s\" device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u "
+                "device_type=%s software=%d vk13_req=%d",
+                s.telem.gpu_index, s.telem.gpu_selection_reason.c_str(), clean_ov.c_str(), clean_dev.c_str(),
+                clean_drv.c_str(), clean_info.c_str(), VK_VERSION_MAJOR(s.telem.api_version),
+                VK_VERSION_MINOR(s.telem.api_version), VK_VERSION_PATCH(s.telem.api_version),
+                vulkan_device_type_name(s.telem.device_type), s.telem.is_software_rasterizer ? 1 : 0,
+                want_vk13 ? 1 : 0);
+        } else {
+            std::snprintf(
+                dev_buf, sizeof(dev_buf),
+                "index=%u selection=%s device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u device_type=%s "
+                "software=%d vk13_req=%d",
+                s.telem.gpu_index, s.telem.gpu_selection_reason.c_str(), clean_dev.c_str(), clean_drv.c_str(),
+                clean_info.c_str(), VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
+                VK_VERSION_PATCH(s.telem.api_version), vulkan_device_type_name(s.telem.device_type),
+                s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
+        }
         emit_phase("vulkan_device", true, dev_buf);
     }
 
