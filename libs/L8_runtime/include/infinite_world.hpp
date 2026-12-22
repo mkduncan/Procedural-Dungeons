@@ -34,6 +34,10 @@
 
 namespace islwe::runtime {
 
+namespace detail {
+struct ChunkEvalAccelerator;
+} // namespace detail
+
 enum class ChunkArchetype : std::uint8_t {
     NaturalCavern = 0,
     AncientDungeon = 1,
@@ -1026,6 +1030,8 @@ private:
                                                                                        std::int64_t cz,
                                                                                        const AabbMm* speleo_domain_mm,
                                                                                        bool require_self_speleothems);
+    std::shared_ptr<const detail::ChunkEvalAccelerator> get_or_build_terrain_accel(ChunkCoord3D cc,
+                                                                                   MacroCoord macro_snap);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
     void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
@@ -1083,6 +1089,18 @@ private:
              std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>>
         district_net_cache_;
     std::vector<std::pair<DistrictCoord3D, std::uint32_t>> district_net_lru_;
+
+    static constexpr std::size_t kMaxTerrainAccelCache = 64u;
+    struct CachedTerrainAccelEntry {
+        MacroCoord macro_shift{};
+        std::array<const ChunkPlan*, 27> nb_ptrs{};
+        std::array<std::size_t, 27> nb_speleo_counts{};
+        std::shared_ptr<const detail::ChunkEvalAccelerator> accel;
+        std::uint64_t access_seq{0};
+    };
+    mutable std::mutex terrain_accel_mtx_;
+    std::map<ChunkCoord3D, CachedTerrainAccelEntry> terrain_accel_cache_;
+    std::uint64_t terrain_accel_seq_{0};
 
     mutable std::mutex fracture_mtx_;
     mutable std::mutex cache_mtx_;
