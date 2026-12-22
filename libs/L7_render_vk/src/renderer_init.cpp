@@ -1410,6 +1410,7 @@ void VulkanRenderer::shutdown() {
     auto& s = *impl_;
     if (s.device) {
         vkDeviceWaitIdle(s.device);
+        s.flush_retired_chunk_buffers();
         for (auto& [k, cm] : s.chunk_meshes) {
             (void)k;
             s.destroy_buffer(cm.vbo);
@@ -1533,9 +1534,15 @@ Status VulkanRenderer::upload_chunk_mesh(RenderChunkMeshKey key, std::uint64_t g
         return kStatusOk;
     }
     if (it != s.chunk_meshes.end()) {
-        s.wait_render_fence_if_in_flight();
-        s.destroy_buffer(it->second.vbo);
-        s.destroy_buffer(it->second.ibo);
+        // Defer retiring replaced buffers until the next render fence wait so uploads never stall mid-frame.
+        if (it->second.vbo.buffer != VK_NULL_HANDLE || it->second.vbo.memory != VK_NULL_HANDLE) {
+            s.retired_chunk_buffers.push_back(it->second.vbo);
+            it->second.vbo = VkBufferRes{};
+        }
+        if (it->second.ibo.buffer != VK_NULL_HANDLE || it->second.ibo.memory != VK_NULL_HANDLE) {
+            s.retired_chunk_buffers.push_back(it->second.ibo);
+            it->second.ibo = VkBufferRes{};
+        }
     }
     ChunkMeshGpu cm{};
     const VkDeviceSize vbytes = static_cast<VkDeviceSize>(vertices.size()) * sizeof(GpuPresentationVertex);
@@ -1560,9 +1567,14 @@ void VulkanRenderer::evict_chunk_mesh(RenderChunkMeshKey key) {
     auto& s = *impl_;
     auto it = s.chunk_meshes.find(key);
     if (it == s.chunk_meshes.end()) return;
-    s.wait_render_fence_if_in_flight();
-    s.destroy_buffer(it->second.vbo);
-    s.destroy_buffer(it->second.ibo);
+    if (it->second.vbo.buffer != VK_NULL_HANDLE || it->second.vbo.memory != VK_NULL_HANDLE) {
+        s.retired_chunk_buffers.push_back(it->second.vbo);
+        it->second.vbo = VkBufferRes{};
+    }
+    if (it->second.ibo.buffer != VK_NULL_HANDLE || it->second.ibo.memory != VK_NULL_HANDLE) {
+        s.retired_chunk_buffers.push_back(it->second.ibo);
+        it->second.ibo = VkBufferRes{};
+    }
     s.chunk_meshes.erase(it);
     s.sync_vram_telemetry();
 }
@@ -1570,8 +1582,9 @@ void VulkanRenderer::evict_chunk_mesh(RenderChunkMeshKey key) {
 void VulkanRenderer::clear_chunk_meshes() {
     if (!initialized()) return;
     auto& s = *impl_;
-    if (s.chunk_meshes.empty()) return;
+    if (s.chunk_meshes.empty() && s.retired_chunk_buffers.empty()) return;
     s.wait_render_fence_if_in_flight();
+    s.flush_retired_chunk_buffers();
     for (auto& [k, cm] : s.chunk_meshes) {
         (void)k;
         s.destroy_buffer(cm.vbo);
@@ -1614,6 +1627,7 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     }
 
     vkDeviceWaitIdle(s.device);
+    s.flush_retired_chunk_buffers();
     s.destroy_scene_and_hud_targets();
 
     if (s.opts.offscreen) {

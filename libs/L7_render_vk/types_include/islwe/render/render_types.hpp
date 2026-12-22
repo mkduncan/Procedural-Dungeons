@@ -332,6 +332,10 @@ public:
                                      const std::vector<std::uint32_t>& indices) = 0;
     virtual void evict_chunk_mesh(RenderChunkMeshKey key) = 0;
     virtual void clear_chunk_meshes() = 0;
+    [[nodiscard]] virtual bool has_chunk_mesh(RenderChunkMeshKey /*key*/,
+                                              std::uint64_t /*generation*/ = 0u) const noexcept {
+        return false;
+    }
 };
 
 // Right-handed look-at view matrix (§1.2, §14.1): forward along (c - e), right = normalize(f x u).

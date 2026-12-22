@@ -314,6 +314,8 @@ void InfiniteWorldStreamer::build_render_scene(
         return false;
     };
 
+    std::uint32_t static_uploads_this_frame = 0u;
+    const std::uint32_t max_static_uploads = pres_opts ? pres_opts->max_static_gpu_uploads_per_frame : 0u;
     auto append_chunk_solid = [&](const SelectedChunk& sc, bool is_near_shadow_caster) {
         scene_tpl_mask |= sc.mesh->template_mask;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
@@ -325,8 +327,14 @@ void InfiniteWorldStreamer::build_render_scene(
             const render::RenderChunkMeshKey rkey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x,
                                                   sc.c.y,       sc.c.z,       sc.mesh->lod};
             const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
+            const bool already_on_gpu = pres_opts->static_gpu_renderer->has_chunk_mesh(rkey, gen);
+            if (!already_on_gpu && max_static_uploads > 0u && sc.r > 0 &&
+                static_uploads_this_frame >= max_static_uploads) {
+                return;
+            }
             if (pres_opts->static_gpu_renderer->upload_chunk_mesh(rkey, gen, sc.mesh->vertices, sc.mesh->indices)
                     .ok()) {
+                if (!already_on_gpu) ++static_uploads_this_frame;
                 const render::StaticChunkDraw draw{rkey, {ox, oy, oz}};
                 pres_opts->static_chunk_draws_out->push_back(draw);
                 if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {

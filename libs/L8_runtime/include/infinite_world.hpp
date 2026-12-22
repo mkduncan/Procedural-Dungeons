@@ -274,6 +274,7 @@ struct ScenePresentationOptions {
     bool volumetric_dust_enabled{true};
     bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
+    std::uint32_t max_static_gpu_uploads_per_frame{0u}; // 0 = unlimited (tests/offscreen)
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
@@ -654,6 +655,8 @@ public:
 
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
+    [[nodiscard]] bool has_cached_plan(ChunkCoord3D c, bool require_speleothems = true) const;
+    void warm_plan_async(ChunkCoord3D c);
 
     // Exact binary64 millimeter volumetric terrain SDF across 3x3x3 neighbor ChunkPlans (§2.1, §7.4, AP1-B6)
     [[nodiscard]] double eval_world_sdf_mm_exact(Vec3Mm global_mm,

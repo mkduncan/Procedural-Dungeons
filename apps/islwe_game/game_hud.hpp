@@ -52,6 +52,7 @@ struct PlayState {
                         "| F5/F9 Save/Load | ESC Menu"};
     std::vector<CaptionEntry> caption_queue;
     ChunkCoord3D prev_acoustics_chunk{999999, 999999, 999999};
+    ChunkWorldSyncQueue chunk_sync_queue{};
     std::uint32_t step_cycle{0u};
     std::uint32_t music_section{0u};
     float music_timer_s{0.0f};

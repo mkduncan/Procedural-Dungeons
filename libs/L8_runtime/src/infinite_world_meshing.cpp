@@ -65,6 +65,43 @@ struct ScopedAsyncJobFlag {
 
 } // namespace
 
+bool InfiniteWorldStreamer::has_cached_plan(ChunkCoord3D c, bool require_speleothems) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    const auto it = plans_.find(c);
+    if (it == plans_.end() || !it->second.plan) return false;
+    return !require_speleothems || it->second.plan->speleothems_ready;
+}
+
+void InfiniteWorldStreamer::warm_plan_async(ChunkCoord3D c) {
+    std::shared_ptr<CancellationToken> tok;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (auto it = plans_.find(c); it != plans_.end() && it->second.plan && it->second.plan->speleothems_ready) {
+            return;
+        }
+        if (in_flight_plans_.count(c)) {
+            return;
+        }
+        in_flight_plans_.insert(c);
+        tok = cancel_token_;
+    }
+    jobs_.enqueue([this, c, tok]() {
+        ScopedAsyncJobFlag async_guard;
+        if (tok && tok->stop_requested()) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            in_flight_plans_.erase(c);
+            return;
+        }
+        (void)ensure_plan(c.x, c.y, c.z);
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (tok && tok->stop_requested()) {
+            in_flight_plans_.erase(c);
+            return;
+        }
+        ready_plan_queue_.push_back(c);
+    });
+}
+
 ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                        std::uint8_t lod) {
     if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&

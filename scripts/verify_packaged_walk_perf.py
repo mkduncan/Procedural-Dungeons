@@ -104,17 +104,28 @@ def evaluate_walk_report(
     min_chunks: int = 3,
     max_p50_ms: float = 33.3,
     max_p99_ms: float = 50.0,
+    min_crossings: int = 5,
+    max_frame_ms: float = 100.0,
 ) -> List[str]:
     errs: List[str] = []
     chunks = report.get("distinct_chunks_visited", 0)
     if not isinstance(chunks, int) or chunks < min_chunks:
         errs.append(f"distinct_chunks_visited={chunks} < {min_chunks}")
+    crossings = report.get("chunk_border_crossings", 0)
+    if not isinstance(crossings, int) or crossings < min_crossings:
+        errs.append(f"chunk_border_crossings={crossings} < {min_crossings}")
     p50 = report.get("frame_time_p50_ms")
     p99 = report.get("frame_time_p99_ms")
+    fmax = report.get("frame_time_max_ms")
+    over100 = report.get("frames_over_100ms")
     if not isinstance(p50, (int, float)) or p50 <= 0.0 or p50 > max_p50_ms:
         errs.append(f"frame_time_p50_ms={p50} exceeds <= {max_p50_ms}")
     if not isinstance(p99, (int, float)) or p99 <= 0.0 or p99 > max_p99_ms:
         errs.append(f"frame_time_p99_ms={p99} exceeds <= {max_p99_ms}")
+    if not isinstance(fmax, (int, float)) or fmax <= 0.0 or fmax > max_frame_ms:
+        errs.append(f"frame_time_max_ms={fmax} exceeds <= {max_frame_ms}")
+    if not isinstance(over100, int) or over100 != 0:
+        errs.append(f"frames_over_100ms={over100} != 0")
     pm = report.get("present_mode", "")
     if pm not in vpl.VALID_PRESENT_MODES:
         errs.append(f"invalid present_mode={pm!r}")
@@ -129,8 +140,11 @@ def evaluate_walk_report(
 def run_self_test() -> int:
     ok_rep = {
         "distinct_chunks_visited": 4,
+        "chunk_border_crossings": 5,
         "frame_time_p50_ms": 20.8,
         "frame_time_p99_ms": 35.1,
+        "frame_time_max_ms": 62.4,
+        "frames_over_100ms": 0,
         "present_mode": "fifo",
         "display_refresh_hz": 48,
         "exit_code": 0,
@@ -139,13 +153,16 @@ def run_self_test() -> int:
     bad_rep = dict(
         ok_rep,
         distinct_chunks_visited=2,
+        chunk_border_crossings=4,
         frame_time_p50_ms=34.0,
         frame_time_p99_ms=55.0,
+        frame_time_max_ms=112.0,
+        frames_over_100ms=2,
         present_mode="bad",
         display_refresh_hz=-1,
         exit_code=1,
     )
-    assert len(evaluate_walk_report(bad_rep)) == 6
+    assert len(evaluate_walk_report(bad_rep)) == 9
     s0 = {"cx": 0, "cy": 0, "cz": 0, "lx_mm": 32000, "lz_mm": 1000}
     s1 = {"cx": 1, "cy": 0, "cz": 0, "lx_mm": 2000, "lz_mm": 1000}
     assert abs(_compute_horiz_disp_m(s0, s1) - 2.768) < 1e-6
@@ -262,6 +279,8 @@ def run_walk(args: argparse.Namespace) -> int:
                 st_check = st_init
                 t_start = time.monotonic()
                 last_check_t = t_start
+                last_cross_t = t_start
+                prev_chunk = _chunk_from_status(st_init)
 
                 _post_w_key(hwnd, True)
 
@@ -280,10 +299,20 @@ def run_walk(args: argparse.Namespace) -> int:
                     st_last = st_cur
                     end_pos = _pos_dict(st_cur)
                     record_chunk(st_cur, elapsed_s)
+                    cur_chunk = _chunk_from_status(st_cur)
                     now = time.monotonic()
-                    if now - last_check_t >= 1.0:
+                    if cur_chunk != prev_chunk:
+                        prev_chunk = cur_chunk
+                        last_cross_t = now
+                    if now - last_cross_t >= 10.0:
+                        total_steers += 1
+                        send_qa({"op": "look", "dyaw_mrad": 1571})
+                        last_cross_t = now
+                        st_check = st_cur
+                        last_check_t = now
+                    elif now - last_check_t >= 0.6:
                         disp_m = _compute_horiz_disp_m(st_check, st_cur)
-                        if disp_m < 0.6:
+                        if disp_m < 0.50:
                             total_steers += 1
                             send_qa({"op": "look", "dyaw_mrad": 960})
                         st_check = st_cur
@@ -339,6 +368,8 @@ def run_walk(args: argparse.Namespace) -> int:
         "start_pos": start_pos,
         "end_pos": end_pos,
         "distinct_chunks_visited": len(visited_chunks),
+        "chunk_border_crossings": int(ex_kv.get("chunk_border_crossings", 0)),
+        "timeline_crossings": max(0, len(chunk_timeline) - 1),
         "chunks_visited": visited_chunks,
         "chunk_timeline": chunk_timeline,
         "total_steers": total_steers,
@@ -346,11 +377,23 @@ def run_walk(args: argparse.Namespace) -> int:
         "frames_rendered": int(ex_kv.get("frames_rendered", 0)),
         "frame_time_p50_ms": float(ex_kv.get("frame_time_p50_ms", 0.0)),
         "frame_time_p99_ms": float(ex_kv.get("frame_time_p99_ms", 0.0)),
+        "frame_time_max_ms": float(ex_kv.get("frame_time_max_ms", 0.0)),
+        "frames_over_100ms": int(ex_kv.get("frames_over_100ms", -1)),
+        "chunk_cross_max_ms": float(ex_kv.get("chunk_cross_max_ms", 0.0)),
+        "worst_frame_index": int(ex_kv.get("worst_frame_index", 0)),
+        "worst_frame_pass": str(ex_kv.get("worst_frame_pass", "")),
         "slowest_pass": str(ex_kv.get("slowest_pass", "")),
         "exit_kv": ex_kv,
         "startup_log_errors": log_errs,
     }
-    report["acceptance_errors"] = evaluate_walk_report(report) + log_errs
+    report["acceptance_errors"] = (
+        evaluate_walk_report(
+            report,
+            min_crossings=args.min_crossings,
+            max_frame_ms=args.max_frame_ms,
+        )
+        + log_errs
+    )
     report["ok"] = len(report["acceptance_errors"]) == 0
     (out_dir / "walk_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
@@ -367,6 +410,8 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=1440)
     parser.add_argument("--height", type=int, default=900)
     parser.add_argument("--duration-s", type=float, default=60.0)
+    parser.add_argument("--min-crossings", type=int, default=5)
+    parser.add_argument("--max-frame-ms", type=float, default=100.0)
     args = parser.parse_args()
     if args.self_test:
         return run_self_test()

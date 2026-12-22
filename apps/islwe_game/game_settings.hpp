@@ -4,6 +4,7 @@
 #include "islwe/config/config.hpp"
 #include "islwe/platform/platform.hpp"
 #include "islwe/render/renderer.hpp"
+#include "islwe/world/channels.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -86,6 +87,12 @@ struct FrameTimeSummary {
     std::uint64_t sim_steps_20hz{0};
     double p50_ms{0.0};
     double p99_ms{0.0};
+    double max_ms{0.0};
+    std::uint64_t frames_over_100ms{0};
+    std::uint64_t chunk_border_crossings{0};
+    double chunk_cross_max_ms{0.0};
+    std::uint64_t worst_frame_index{0};
+    std::string worst_frame_pass{"none"};
     double sim_p50_ms{0.0};
     double sim_input_p50_ms{0.0};
     double sim_movement_p50_ms{0.0};
@@ -104,6 +111,8 @@ struct FrameTimeSummary {
 
 struct FrameTimeSamples {
     std::uint64_t sim_steps_20hz{0};
+    std::uint64_t chunk_border_crossings{0};
+    std::uint64_t chunk_cross_max_us{0};
     std::vector<std::uint64_t> frame_us;
     std::vector<std::uint64_t> sim_us;
     std::vector<std::uint64_t> render_us;
@@ -118,6 +127,51 @@ struct FrameTimeSamples {
     std::vector<std::uint64_t> gpu_shadow_us;
     std::vector<std::uint64_t> gpu_main_us;
     std::vector<std::uint64_t> gpu_hud_us;
+};
+
+struct ChunkTierTask {
+    ChunkCoord3D chunk{};
+    world::RealizationTier tier{world::RealizationTier::R0};
+};
+
+// Deterministic amortized chunk-crossing queue so live 20 Hz ticks never stall on 3x3x3
+// synchronous ChunkPlan builds or 5x3x5 tier-transition bursts.
+class ChunkWorldSyncQueue {
+public:
+    void clear() noexcept {
+        tier_tasks_.clear();
+        sync_chunks_.clear();
+    }
+
+    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c);
+
+    [[nodiscard]] std::vector<ChunkTierTask> pop_tier_batch(std::size_t max_count);
+
+    template <typename ReadyPred>
+    [[nodiscard]] std::vector<ChunkCoord3D> pop_ready_sync_chunks(std::size_t max_count, ReadyPred&& is_ready) {
+        std::vector<ChunkCoord3D> out;
+        if (sync_chunks_.empty()) return out;
+        const std::size_t limit = (max_count == 0u) ? sync_chunks_.size() : max_count;
+        auto it = sync_chunks_.begin();
+        while (it != sync_chunks_.end() && out.size() < limit) {
+            if (is_ready(*it)) {
+                out.push_back(*it);
+                it = sync_chunks_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        return out;
+    }
+
+    [[nodiscard]] const std::vector<ChunkCoord3D>& pending_sync_chunks() const noexcept { return sync_chunks_; }
+    [[nodiscard]] std::size_t pending_tier_count() const noexcept { return tier_tasks_.size(); }
+    [[nodiscard]] std::size_t pending_sync_count() const noexcept { return sync_chunks_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return tier_tasks_.empty() && sync_chunks_.empty(); }
+
+private:
+    std::vector<ChunkTierTask> tier_tasks_;
+    std::vector<ChunkCoord3D> sync_chunks_;
 };
 
 [[nodiscard]] std::uint64_t nearest_rank_percentile_u64(std::vector<std::uint64_t> samples, double pct);

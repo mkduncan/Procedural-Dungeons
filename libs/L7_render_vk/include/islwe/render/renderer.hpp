@@ -166,7 +166,7 @@ public:
                              const std::vector<std::uint32_t>& indices) override;
     void evict_chunk_mesh(RenderChunkMeshKey key) override;
     void clear_chunk_meshes() override;
-    [[nodiscard]] bool has_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation = 0u) const noexcept;
+    [[nodiscard]] bool has_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation = 0u) const noexcept override;
     [[nodiscard]] std::size_t uploaded_chunk_count() const noexcept;
 
     // Uploads coupled PBR textures (uAlbedoAo + uNormalRoughMetal) for UV-mode asset shading (§13.2, §14.1)

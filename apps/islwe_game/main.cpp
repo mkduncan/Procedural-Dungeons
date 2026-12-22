@@ -135,15 +135,23 @@ public:
         const std::string handles = raw_mouse ? raw_mouse->format_device_handles() : std::string("none");
         char look_buf[32];
         std::snprintf(look_buf, sizeof(look_buf), "%.4f", static_cast<double>(max_look_delta_rad));
-        char timing_buf[768];
+        char timing_buf[1024];
         std::snprintf(
             timing_buf, sizeof(timing_buf),
-            "frame_time_p50_ms=%.3f frame_time_p99_ms=%.3f sim_p50_ms=%.3f render_p50_ms=%.3f "
+            "frame_time_p50_ms=%.3f frame_time_p99_ms=%.3f frame_time_max_ms=%.3f frames_over_100ms=%llu "
+            "chunk_border_crossings=%llu chunk_cross_max_ms=%.3f worst_frame_index=%llu worst_frame_pass=\"%s\" "
+            "sim_p50_ms=%.3f render_p50_ms=%.3f "
             "gpu_shadow_p50_ms=%.3f gpu_main_p50_ms=%.3f gpu_hud_p50_ms=%.3f "
             "sim_steps_20hz=%llu sim_input_p50_ms=%.3f sim_movement_p50_ms=%.3f "
             "sim_creatures_p50_ms=%.3f sim_world_p50_ms=%.3f sim_audio_p50_ms=%.3f "
             "render_record_p50_ms=%.3f render_submit_p50_ms=%.3f render_wait_display_p50_ms=%.3f",
             frame_stats ? frame_stats->p50_ms : 0.0, frame_stats ? frame_stats->p99_ms : 0.0,
+            frame_stats ? frame_stats->max_ms : 0.0,
+            static_cast<unsigned long long>(frame_stats ? frame_stats->frames_over_100ms : 0u),
+            static_cast<unsigned long long>(frame_stats ? frame_stats->chunk_border_crossings : 0u),
+            frame_stats ? frame_stats->chunk_cross_max_ms : 0.0,
+            static_cast<unsigned long long>(frame_stats ? frame_stats->worst_frame_index : 0u),
+            (frame_stats ? sanitize_log_detail(frame_stats->worst_frame_pass) : std::string("none")).c_str(),
             frame_stats ? frame_stats->sim_p50_ms : 0.0, frame_stats ? frame_stats->render_p50_ms : 0.0,
             frame_stats ? frame_stats->gpu_shadow_p50_ms : 0.0, frame_stats ? frame_stats->gpu_main_p50_ms : 0.0,
             frame_stats ? frame_stats->gpu_hud_p50_ms : 0.0,
@@ -752,6 +760,7 @@ void execute_quickload(world::World& w, runtime::InfiniteWorldStreamer& streamer
         streamer.sync_world_edits_from_dcal(w, true);
     }
     st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
+    st.chunk_sync_queue.clear();
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
     st.push_caption("[QUICKLOAD F9] Restored verified V3 snapshot + PlayerState from " +
                     st.save_file_path.filename().string() + "!");
@@ -1142,68 +1151,80 @@ void step_play_fixed_movement(const MovementWish& mv, const world::World& w, run
                                  mv.crouch, mv.crawl, fixed_dt_s, st.pitch, st.yaw, surge_drag_mN);
 }
 
-void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D prev_c,
-                               ChunkCoord3D cur_c) {
-    auto emit_tier = [&](ChunkCoord3D c, world::RealizationTier tier) {
-        const auto it = w.Rcal.regions.find(c);
-        if (it != w.Rcal.regions.end() && it->second.tier == tier) return;
+void ensure_current_chunk_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D cur_c) {
+    const auto plan = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
+    if (!plan) return;
+    const bool need_gas = (w.Hcal.gas_grids.find(cur_c) == w.Hcal.gas_grids.end());
+    const bool need_surge = (plan->has_water && w.Hcal.surge_grids.find(cur_c) == w.Hcal.surge_grids.end());
+    if (need_gas || need_surge) {
+        std::uint32_t parent_ch = 0u;
+        for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
+            if (w.Hcal.chambers[ci].chunk == cur_c) {
+                parent_ch = ci;
+                break;
+            }
+        }
+        simulation::RecordedCommand gcmd{};
+        gcmd.command_type = "enable_grids";
+        gcmd.chunk = cur_c;
+        gcmd.arg0 = static_cast<std::int64_t>(parent_ch);
+        gcmd.arg1 = static_cast<std::int64_t>(std::llround(plan->wind_vx * 1000.0));
+        gcmd.arg2 = static_cast<std::int64_t>(std::llround(plan->wind_vz * 1000.0));
+        gcmd.arg3 = plan->has_water ? 1LL : 0LL;
+        streamer.dispatch_world_command(w, std::move(gcmd));
+    }
+}
+
+void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
+                                 bool drain_all) {
+    if (st.chunk_sync_queue.empty()) return;
+    const auto tiers = st.chunk_sync_queue.pop_tier_batch(drain_all ? 0u : 6u);
+    for (const auto& t : tiers) {
+        const auto it = w.Rcal.regions.find(t.chunk);
+        if (it != w.Rcal.regions.end() && it->second.tier == t.tier) continue;
         simulation::RecordedCommand tcmd{};
         tcmd.command_type = "set_tier";
-        tcmd.chunk = c;
-        tcmd.arg0 = static_cast<std::int64_t>(tier);
+        tcmd.chunk = t.chunk;
+        tcmd.arg0 = static_cast<std::int64_t>(t.tier);
         streamer.dispatch_world_command(w, std::move(tcmd));
+    }
+    if (drain_all) {
+        const auto all_sync = st.chunk_sync_queue.pop_ready_sync_chunks(0u, [](ChunkCoord3D) { return true; });
+        for (const auto& c : all_sync) {
+            streamer.sync_chunk_to_world(w, c);
+        }
+        return;
+    }
+    auto is_chunk_synced = [&](ChunkCoord3D c) -> bool {
+        if (!w.Gcal.chunk_cache.count(c)) return false;
+        for (const auto& ch : w.Hcal.chambers) {
+            if (ch.chunk == c) return true;
+        }
+        return false;
     };
-    if (prev_c.x != 999999 && prev_c != cur_c) {
-        for (std::int64_t dz = -2; dz <= 2; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -2; dx <= 2; ++dx) {
-                    const ChunkCoord3D old_c{prev_c.x + dx, prev_c.y + dy, prev_c.z + dz};
-                    const std::int64_t dist = std::max(
-                        {std::llabs(old_c.x - cur_c.x), std::llabs(old_c.y - cur_c.y), std::llabs(old_c.z - cur_c.z)});
-                    if (dist > 2) emit_tier(old_c, world::RealizationTier::R0);
-                }
-            }
+    std::size_t warmed = 0u;
+    for (const auto& c : st.chunk_sync_queue.pending_sync_chunks()) {
+        if (warmed >= 6u) break;
+        if (is_chunk_synced(c)) continue;
+        if (!streamer.has_cached_plan(c, true)) {
+            streamer.warm_plan_async(c);
+            ++warmed;
         }
     }
-    for (std::int64_t dz = -2; dz <= 2; ++dz) {
-        for (std::int64_t dy = -1; dy <= 1; ++dy) {
-            for (std::int64_t dx = -2; dx <= 2; ++dx) {
-                const ChunkCoord3D c{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz};
-                const std::int64_t dist = std::max({std::llabs(dx), std::llabs(dy), std::llabs(dz)});
-                const auto tier = (dist <= 1) ? world::RealizationTier::R4 : world::RealizationTier::R3;
-                emit_tier(c, tier);
-            }
+    const auto ready = st.chunk_sync_queue.pop_ready_sync_chunks(
+        1u, [&](ChunkCoord3D c) { return is_chunk_synced(c) || streamer.has_cached_plan(c, true); });
+    for (const auto& c : ready) {
+        if (!is_chunk_synced(c)) {
+            streamer.sync_chunk_to_world(w, c);
         }
     }
-    for (std::int64_t dz = -1; dz <= 1; ++dz) {
-        for (std::int64_t dy = -1; dy <= 1; ++dy) {
-            for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                streamer.sync_chunk_to_world(w, ChunkCoord3D{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz});
-            }
-        }
-    }
-    const auto plan = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
-    if (plan) {
-        const bool need_gas = (w.Hcal.gas_grids.find(cur_c) == w.Hcal.gas_grids.end());
-        const bool need_surge = (plan->has_water && w.Hcal.surge_grids.find(cur_c) == w.Hcal.surge_grids.end());
-        if (need_gas || need_surge) {
-            std::uint32_t parent_ch = 0u;
-            for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
-                if (w.Hcal.chambers[ci].chunk == cur_c) {
-                    parent_ch = ci;
-                    break;
-                }
-            }
-            simulation::RecordedCommand gcmd{};
-            gcmd.command_type = "enable_grids";
-            gcmd.chunk = cur_c;
-            gcmd.arg0 = static_cast<std::int64_t>(parent_ch);
-            gcmd.arg1 = static_cast<std::int64_t>(std::llround(plan->wind_vx * 1000.0));
-            gcmd.arg2 = static_cast<std::int64_t>(std::llround(plan->wind_vz * 1000.0));
-            gcmd.arg3 = plan->has_water ? 1LL : 0LL;
-            streamer.dispatch_world_command(w, std::move(gcmd));
-        }
-    }
+}
+
+void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
+                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all) {
+    ensure_current_chunk_grids(w, streamer, cur_c);
+    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c);
+    drain_play_chunk_sync_queue(w, streamer, st, drain_all);
 }
 
 struct StepWorldTiming {
@@ -1547,14 +1568,18 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     if (post_oc != st.prev_acoustics_chunk) {
         const ChunkCoord3D prev_c = st.prev_acoustics_chunk;
         st.prev_acoustics_chunk = post_oc;
-        streamer.sync_chunk_to_world(w, post_oc);
+        if (!w.Gcal.chunk_cache.count(post_oc)) {
+            streamer.sync_chunk_to_world(w, post_oc);
+        }
         if (auto pit = w.Psi.chunks.find(post_oc); pit != w.Psi.chunks.end()) {
             const std::uint64_t ac_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
             mixer.configure_cavern_acoustics(pit->second.volume_m3, pit->second.surface_area_m2,
                                              pit->second.mean_absorption);
             if (timing_out) add_elapsed(timing_out->audio_us, ac_t0);
         }
-        sync_play_tiers_and_grids(w, streamer, prev_c, st.prev_acoustics_chunk);
+        sync_play_tiers_and_grids(w, streamer, st, prev_c, st.prev_acoustics_chunk, offscreen || recording_replay);
+    } else if (!offscreen && !recording_replay) {
+        drain_play_chunk_sync_queue(w, streamer, st, false);
     }
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
@@ -1578,6 +1603,12 @@ public:
     }
 
     void evict_chunk_mesh(render::RenderChunkMeshKey key) override { uploaded_.erase(key); }
+    [[nodiscard]] bool has_chunk_mesh(render::RenderChunkMeshKey key,
+                                      std::uint64_t generation = 0u) const noexcept override {
+        const auto it = uploaded_.find(key);
+        if (it == uploaded_.end()) return false;
+        return (generation == 0u) || (it->second == generation);
+    }
 
     void clear_chunk_meshes() override { uploaded_.clear(); }
 
@@ -1594,7 +1625,8 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                const platform::InputState& in, text::GlyphAtlas512& atlas, float time_s,
                                float interp_alpha, float look_dx, float look_dy, float look_dz,
                                const std::filesystem::path& capture_screenshot_bmp_path,
-                               render::StaticGpuMeshSink* gpu_sink, render::RenderFrameDesc& frame) {
+                               render::StaticGpuMeshSink* gpu_sink, render::RenderFrameDesc& frame,
+                               std::uint32_t max_static_gpu_uploads_per_frame = 0u) {
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
@@ -1627,6 +1659,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.max_point_lights = pres.max_point_lights;
     sopts.volumetric_dust_enabled = pres.volumetric_dust_enabled;
     sopts.flicker_cap_frac = flicker_cap;
+    sopts.max_static_gpu_uploads_per_frame = max_static_gpu_uploads_per_frame;
     sopts.static_gpu_renderer = gpu_sink;
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
@@ -1668,7 +1701,8 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
     const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
     render::RenderFrameDesc frame{};
     prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
-                              interp_alpha, look_dx, look_dy, look_dz, capture_screenshot_bmp_path, &vk, frame);
+                              interp_alpha, look_dx, look_dy, look_dz, capture_screenshot_bmp_path, &vk, frame,
+                              ropts.offscreen ? 0u : 2u);
     vk.upload_glyph_atlas(atlas);
     if (prep_us_out) {
         const std::uint64_t prep_t1 = platform::Platform::monotonic_time_us();
@@ -2392,6 +2426,7 @@ int run_play(const tools::CliArgs& args) {
     constexpr std::size_t kMaxFrameSamples = 131'072u;
     game::FrameTimeSamples frame_samples{};
     std::uint64_t gpu_ts_sample_count = 0u;
+    int post_cross_frames_rem = 0;
     std::filesystem::path pending_qa_screenshot_path;
     auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
         if (vec.size() < kMaxFrameSamples) {
@@ -2407,6 +2442,7 @@ int run_play(const tools::CliArgs& args) {
 
     while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0) {
         const std::uint64_t frame_start_us = platform::Platform::monotonic_time_us();
+        const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
         std::uint64_t f_sim_input_us = 0u;
         std::uint64_t f_sim_movement_us = 0u;
         std::uint64_t f_sim_creatures_us = 0u;
@@ -2738,6 +2774,14 @@ int run_play(const tools::CliArgs& args) {
         const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
         const std::uint64_t frame_us =
             std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
+        if (streamer.origin_chunk() != frame_oc_before) {
+            ++frame_samples.chunk_border_crossings;
+            post_cross_frames_rem = 3;
+        }
+        if (post_cross_frames_rem > 0) {
+            frame_samples.chunk_cross_max_us = std::max(frame_samples.chunk_cross_max_us, frame_us);
+            --post_cross_frames_rem;
+        }
         const std::uint64_t sim_us = (sim_end_us >= frame_start_us) ? (sim_end_us - frame_start_us) : 0u;
         const std::uint64_t render_us = (frame_end_us >= sim_end_us) ? (frame_end_us - sim_end_us) : 0u;
         record_sample(frame_samples.frame_us, st.frame_num, frame_us);
