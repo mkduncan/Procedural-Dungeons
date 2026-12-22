@@ -440,7 +440,9 @@ def _run_live_playtest(
                         az_idx = 0
                         cand_windups = 0
                         for step_idx in range(48):
-                            if cur_ent is None or not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before:
+                            if cur_ent is None:
+                                break
+                            if not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before:
                                 landed_hit = True
                                 break
                             if step_idx == 0 or (step_idx % 5 == 0):
@@ -476,7 +478,7 @@ def _run_live_playtest(
                                     int(cur_ent["ly_mm"]),
                                     int(cur_ent["lz_mm"]),
                                 ]
-                            if int(st_after.get("melee_hits_total", 0)) >= 1:
+                            if cur_ent is not None and (not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before):
                                 landed_hit = True
                                 break
                             if int(st_after["frame"]) - start_frame > 240:
