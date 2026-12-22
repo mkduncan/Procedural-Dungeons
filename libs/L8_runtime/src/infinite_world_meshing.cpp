@@ -1694,7 +1694,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                         const ChunkCoord3D c{cur_origin.x + dx_i, cur_origin.y + dy_i, cur_origin.z + dz_i};
                         const MeshKey mk{c, req_lod};
                         if (req_lod == 1u && meshes_.count(MeshKey{c, 0u})) continue;
-                        if (req_lod == 2u && (meshes_.count(MeshKey{c, 0u}) || meshes_.count(MeshKey{c, 1u}))) continue;
+                        if (req_lod == 2u && meshes_.count(MeshKey{c, 1u})) continue;
                         if (meshes_.find(mk) == meshes_.end() && !in_flight_.count(mk)) {
                             missing.push_back({mk, std::abs(dy_i), dx_i * dx_i + dy_i * dy_i + dz_i * dz_i});
                         }
@@ -1823,13 +1823,20 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                         if (meshes_.count(mk)) {
                             director_.mark_ready_to_commit(sk, mesh_entry_bytes(*meshes_[mk]));
                         } else if (!in_flight_.count(mk)) {
-                            if (mk.lod == 1u && meshes_.count(MeshKey{mk.c, 0u})) continue;
-                            if (mk.lod == 2u &&
-                                (meshes_.count(MeshKey{mk.c, 0u}) || meshes_.count(MeshKey{mk.c, 1u}))) {
+                            if (mk.lod == 1u && meshes_.count(MeshKey{mk.c, 0u})) {
+                                director_.invalidate(sk);
                                 continue;
                             }
-                            if (mk.lod == 1u && active_lod0 + active_lod1 >= max_cached_meshes_) continue;
+                            if (mk.lod == 2u && meshes_.count(MeshKey{mk.c, 1u})) {
+                                director_.invalidate(sk);
+                                continue;
+                            }
+                            if (mk.lod == 1u && active_lod0 + active_lod1 >= max_cached_meshes_) {
+                                director_.invalidate(sk);
+                                continue;
+                            }
                             if (mk.lod == 2u && active_lod0 + active_lod1 + active_lod2 >= max_cached_meshes_) {
+                                director_.invalidate(sk);
                                 continue;
                             }
                             if (mk.lod == 0u) {
