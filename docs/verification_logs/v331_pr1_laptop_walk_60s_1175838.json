@@ -1,5 +1,5 @@
 {
-  "exe": "C:\\Users\\Mike\\AppData\\Local\\Temp\\islwe_331_p1_fix_clean\\bin\\islwe_game.exe",
+  "exe": "C:\\Users\\Mike\\AppData\\Local\\Temp\\islwe_331_p1_p2fix_clean\\bin\\islwe_game.exe",
   "duration_s": 60.0,
   "seed": "42",
   "tier": "low",
@@ -10,26 +10,26 @@
   "present_mode": "fifo",
   "display_refresh_hz": 48,
   "vsync": 1,
-  "total_distance_m": 241.947,
+  "total_distance_m": 245.516,
   "start_pos": {
     "cx": 0,
     "cy": 0,
     "cz": 0,
     "lx_mm": 16384,
-    "ly_mm": 12680,
+    "ly_mm": 12701,
     "lz_mm": 14384,
     "yaw_mrad": 0
   },
   "end_pos": {
     "cx": 0,
     "cy": 0,
-    "cz": 0,
-    "lx_mm": 17504,
-    "ly_mm": 12498,
-    "lz_mm": 19837,
-    "yaw_mrad": 8901
+    "cz": 1,
+    "lx_mm": 20767,
+    "ly_mm": 12300,
+    "lz_mm": 12670,
+    "yaw_mrad": 10995
   },
-  "distinct_chunks_visited": 3,
+  "distinct_chunks_visited": 4,
   "chunk_border_crossings": 6,
   "timeline_crossings": 6,
   "chunks_visited": [
@@ -44,9 +44,14 @@
       -1
     ],
     [
+      0,
+      0,
+      1
+    ],
+    [
       -1,
       0,
-      -1
+      1
     ]
   ],
   "chunk_timeline": [
@@ -63,72 +68,72 @@
       -1
     ],
     [
-      15.12,
-      -1,
-      0,
-      -1
-    ],
-    [
-      27.19,
+      16.75,
       0,
       0,
       0
     ],
     [
-      31.86,
+      32.92,
       0,
       0,
-      -1
+      1
     ],
     [
-      41.22,
+      42.31,
       -1,
       0,
-      -1
+      1
     ],
     [
-      58.59,
+      48.64,
       0,
       0,
       0
+    ],
+    [
+      55.41,
+      0,
+      0,
+      1
     ]
   ],
-  "total_steers": 15,
+  "total_steers": 14,
   "exit_code": 0,
   "frames_rendered": 2896,
-  "frame_time_p50_ms": 20.83,
-  "frame_time_p99_ms": 21.818,
-  "frame_time_max_ms": 43.53,
+  "frame_time_p50_ms": 20.831,
+  "frame_time_p99_ms": 21.665,
+  "frame_time_max_ms": 42.614,
   "frames_over_100ms": 0,
-  "chunk_cross_max_ms": 32.95,
-  "worst_frame_index": 769,
+  "chunk_cross_max_ms": 33.118,
+  "worst_frame_index": 728,
   "worst_frame_pass": "render_record",
   "slowest_pass": "render_wait_display",
   "exit_kv": {
     "exit_code": "0",
     "frames_rendered": "2896",
-    "frame_time_p50_ms": "20.830",
-    "frame_time_p99_ms": "21.818",
-    "frame_time_max_ms": "43.530",
+    "frame_time_p50_ms": "20.831",
+    "frame_time_p99_ms": "21.665",
+    "frame_time_max_ms": "42.614",
     "frames_over_100ms": "0",
     "chunk_border_crossings": "6",
-    "chunk_cross_max_ms": "32.950",
-    "worst_frame_index": "769",
+    "chunk_cross_max_ms": "33.118",
+    "worst_frame_index": "728",
     "worst_frame_pass": "render_record",
-    "sim_p50_ms": "0.264",
-    "render_p50_ms": "20.368",
+    "sim_p50_ms": "0.259",
+    "render_p50_ms": "20.379",
     "gpu_shadow_p50_ms": "0.000",
-    "gpu_main_p50_ms": "11.879",
+    "gpu_main_p50_ms": "9.302",
     "gpu_hud_p50_ms": "0.065",
     "sim_steps_20hz": "1205",
-    "sim_input_p50_ms": "0.114",
+    "sim_input_p50_ms": "0.116",
     "sim_movement_p50_ms": "0.000",
     "sim_creatures_p50_ms": "0.000",
     "sim_world_p50_ms": "0.001",
-    "sim_audio_p50_ms": "0.084",
-    "render_record_p50_ms": "4.032",
-    "render_submit_p50_ms": "0.041",
-    "render_wait_display_p50_ms": "14.299",
+    "sim_audio_p50_ms": "0.083",
+    "render_record_p50_ms": "4.012",
+    "render_submit_p50_ms": "0.043",
+    "render_wait_display_p50_ms": "14.021",
     "slowest_pass": "render_wait_display",
     "raw_abs_packets": "0",
     "raw_rel_packets": "0",
