@@ -510,7 +510,8 @@ void InfiniteWorldStreamer::build_render_scene(
             if (!should_emit(px, py, pz, 2.5f, true)) continue;
             const float r_sc = (static_cast<float>(pp.body.half_extents_mm.x) * 0.001f) / 0.22f;
             const auto sb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
-            const float roll_yaw = static_cast<float>(pp.body.id) * 0.7f + std::atan2(sb[6], sb[8]);
+            const float roll_yaw =
+                static_cast<float>(pp.body.id & 0x3FFu) * (2.0f * kPiF / 1024.0f) + std::atan2(sb[6], sb[8]);
             const float roll_pitch = std::asin(std::clamp(-sb[7], -0.99f, 0.99f));
             const auto& tpl_ore = subject_templates_[kTplOreLump];
             append_transformed_template(verts_out, indices_out, tpl_ore.verts, tpl_ore.indices, px, py - 0.16f, pz,

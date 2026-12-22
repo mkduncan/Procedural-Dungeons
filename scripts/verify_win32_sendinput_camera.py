@@ -649,7 +649,7 @@ def _run_live_windows_probe(
                             break
                     if proc.poll() is not None:
                         break
-                    time.sleep(0.25)
+                    time.sleep(0.02)
                 if not saw_first_frame:
                     raise RuntimeError(f"islwe_game did not reach first_frame within 90s (rc={proc.poll()})")
 
@@ -686,7 +686,7 @@ def _run_live_windows_probe(
                             raise RuntimeError(f"Timed out waiting for frame {target} (at {cur['frame']})")
                         if proc.poll() is not None:
                             raise RuntimeError(f"islwe_game exited early with rc={proc.poll()}")
-                        time.sleep(0.05)
+                        time.sleep(0.01)
                         cur = query_status()
                     return cur
 
@@ -709,7 +709,7 @@ def _run_live_windows_probe(
                     hwnd = find_window_for_pid(proc.pid)
                     if hwnd:
                         break
-                    time.sleep(0.1)
+                    time.sleep(0.02)
                 if not hwnd:
                     raise RuntimeError(f"Could not find visible HWND for PID {proc.pid}")
 
@@ -719,7 +719,7 @@ def _run_live_windows_probe(
                     if user32.GetForegroundWindow() == hwnd:
                         break
                     user32.SetForegroundWindow(hwnd)
-                    time.sleep(0.05)
+                    time.sleep(0.01)
                 fg = user32.GetForegroundWindow()
                 if fg != hwnd:
                     raise RuntimeError(f"Failed to focus game window (expected HWND={hwnd:#x}, got {int(fg or 0):#x})")

@@ -1,0 +1,129 @@
+{
+  "targets": {
+    "windows-msvc": {
+      "runner": "GitHub Actions 1000018235",
+      "vb_passed": 60,
+      "vb_total": 60,
+      "cb_p99": {
+        "min": 10,
+        "median": 17.5,
+        "p95": 34,
+        "max": 60
+      },
+      "cb_max": {
+        "min": 168,
+        "median": 216.0,
+        "p95": 349,
+        "max": 383
+      },
+      "gate3_with_fix": {
+        "rc": 0,
+        "passed": true,
+        "duration_s": 76.765,
+        "fail_lines": []
+      },
+      "gate3_reverted": {
+        "rc": 1,
+        "killed_337b": true,
+        "duration_s": 72.187,
+        "fail_lines": [
+          "[FAIL] D:\\a\\Procedural-Dungeons\\Procedural-Dungeons\\tests\\islwe_tests\\gate_3_sdf_surfacenets.cpp:5979: new_r1 == 1u (3.37b: async commit barrier must amortize pending spawns to at most 1 chunk per frame (got 26))"
+        ]
+      }
+    },
+    "linux-gcc": {
+      "runner": "GitHub Actions 1000018216",
+      "vb_passed": 60,
+      "vb_total": 60,
+      "cb_p99": {
+        "min": 15,
+        "median": 17.0,
+        "p95": 27,
+        "max": 34
+      },
+      "cb_max": {
+        "min": 203,
+        "median": 219.0,
+        "p95": 240,
+        "max": 253
+      },
+      "gate3_with_fix": {
+        "rc": 0,
+        "passed": true,
+        "duration_s": 86.255,
+        "fail_lines": []
+      },
+      "gate3_reverted": {
+        "rc": 1,
+        "killed_337b": true,
+        "duration_s": 86.309,
+        "fail_lines": [
+          "[FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:5977: new_r1 == 1u (3.37b: async commit barrier must amortize pending spawns to at most 1 chunk per frame (got 26))"
+        ]
+      }
+    },
+    "linux-clang": {
+      "runner": "GitHub Actions 1000018244",
+      "vb_passed": 60,
+      "vb_total": 60,
+      "cb_p99": {
+        "min": 15,
+        "median": 17.0,
+        "p95": 24,
+        "max": 27
+      },
+      "cb_max": {
+        "min": 181,
+        "median": 195.0,
+        "p95": 208,
+        "max": 219
+      },
+      "gate3_with_fix": {
+        "rc": 0,
+        "passed": true,
+        "duration_s": 81.073,
+        "fail_lines": []
+      },
+      "gate3_reverted": {
+        "rc": 1,
+        "killed_337b": true,
+        "duration_s": 81.349,
+        "fail_lines": [
+          "[FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:5979: new_r1 == 1u (3.37b: async commit barrier must amortize pending spawns to at most 1 chunk per frame (got 26))"
+        ]
+      }
+    },
+    "linux-arm64": {
+      "runner": "GitHub Actions 1000018256",
+      "vb_passed": 60,
+      "vb_total": 60,
+      "cb_p99": {
+        "min": 17,
+        "median": 19.0,
+        "p95": 32,
+        "max": 36
+      },
+      "cb_max": {
+        "min": 194,
+        "median": 205.0,
+        "p95": 232,
+        "max": 237
+      },
+      "gate3_with_fix": {
+        "rc": 0,
+        "passed": true,
+        "duration_s": 79.773,
+        "fail_lines": []
+      },
+      "gate3_reverted": {
+        "rc": 1,
+        "killed_337b": true,
+        "duration_s": 79.734,
+        "fail_lines": [
+          "[FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:5977: new_r1 == 1u (3.37b: async commit barrier must amortize pending spawns to at most 1 chunk per frame (got 26))"
+        ]
+      }
+    }
+  },
+  "all_ok": true
+}
