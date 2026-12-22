@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "baseline_gate5_ok": true,
+  "baseline_gate8_ok": true,
+  "cull_revert_kills": 2,
+  "cull_revert_total": 2,
+  "gas_revert_kills": 3,
+  "gas_revert_total": 3,
+  "targets": [
+    {
+      "target": "linux-gcc",
+      "baseline_gate5_rc": 0,
+      "baseline_gate5_summary": "-> Gate 5 (ecology_economy_epistemic_realization): 526/526 assertions passed across 285 distinct check sites (0 failures)",
+      "baseline_gate8_rc": 0,
+      "baseline_gate8_summary": "-> Gate 8 (vulkan_shadowed_ggx_screenshots): 320/320 assertions passed across 141 distinct check sites (0 failures)",
+      "cull_revert_tested": true,
+      "cull_revert_rc": 1,
+      "cull_revert_summary": "-> Gate 8 (vulkan_shadowed_ggx_screenshots): 317/320 assertions passed across 141 distinct check sites (3 failures)",
+      "cull_matched_msg": true,
+      "cull_killed": true,
+      "gas_revert_rc": -6,
+      "gas_revert_summary": "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: Donor balance insufficient for FluxReceipt debit",
+      "gas_matched_msg": true,
+      "gas_killed": true,
+      "ok": true
+    },
+    {
+      "target": "linux-clang",
+      "baseline_gate5_rc": 0,
+      "baseline_gate5_summary": "-> Gate 5 (ecology_economy_epistemic_realization): 526/526 assertions passed across 285 distinct check sites (0 failures)",
+      "baseline_gate8_rc": 0,
+      "baseline_gate8_summary": "-> Gate 8 (vulkan_shadowed_ggx_screenshots): 320/320 assertions passed across 141 distinct check sites (0 failures)",
+      "cull_revert_tested": true,
+      "cull_revert_rc": 1,
+      "cull_revert_summary": "-> Gate 8 (vulkan_shadowed_ggx_screenshots): 317/320 assertions passed across 141 distinct check sites (3 failures)",
+      "cull_matched_msg": true,
+      "cull_killed": true,
+      "gas_revert_rc": -6,
+      "gas_revert_summary": "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: Donor balance insufficient for FluxReceipt debit",
+      "gas_matched_msg": true,
+      "gas_killed": true,
+      "ok": true
+    },
+    {
+      "target": "windows-msvc",
+      "baseline_gate5_rc": 0,
+      "baseline_gate5_summary": "-> Gate 5 (ecology_economy_epistemic_realization): 526/526 assertions passed across 285 distinct check sites (0 failures)",
+      "baseline_gate8_rc": null,
+      "baseline_gate8_summary": "",
+      "cull_revert_tested": false,
+      "cull_revert_rc": null,
+      "cull_revert_summary": "",
+      "cull_matched_msg": false,
+      "cull_killed": false,
+      "gas_revert_rc": 3221226505,
+      "gas_revert_summary": "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: Donor balance insufficient for FluxReceipt debit",
+      "gas_matched_msg": true,
+      "gas_killed": true,
+      "ok": true
+    }
+  ]
+}

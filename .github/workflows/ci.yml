@@ -70,6 +70,7 @@ jobs:
           python3 scripts/extract_release_notes.py --check-backticks CHANGELOG.md
           python3 scripts/verify_release_gate.py --self-test
           python3 scripts/verify_packaged_launch.py --self-test
+          python3 scripts/verify_packaged_walk_perf.py --self-test
           python3 scripts/verify_win32_sendinput_camera.py --self-test
           python3 scripts/verify_linux_loopback_playtest.py --self-test
           python3 scripts/compare_play_loop_bench.py --self-test

@@ -41,7 +41,9 @@
 | Req ID | Requirement Summary | Source (`file:line`) | Guarding Test | Shipping Reachability | Verdict |
 |---|---|---|---|---|---|
 | `9.1-R1a` | Fixed 8-species slot order & centi-molar mass table | `hydro_gas_fire.cpp:16-25`, `hydrology.cpp:85-86` | `gate_4` `2.17`, `4.36(b)` | `step_world_tick` Stage 6 | `verified` |
-| `9.1-R1b` | `16×3×16` `SpatialGasGrid` 6-face `FluxReceipt`s (`W5EX` tag `3`) | `hydro_gas_fire.cpp:1769`, `container_v2.cpp` | `gate_4` `4.36(b)`, `gate_5` `5.15`, `gate_6` `6.Y` | `step_world_tick` Stage 6 | `verified` |
+| `9.1-R1b` | `16×3×16` `SpatialGasGrid` 6-face `FluxReceipt`s (`W5EX` tag `3`) | `hydro_gas_fire.cpp:1769`, `container_v2.cpp`, `living_world.cpp` | `gate_4` `4.36(b)`, `gate_5` `5.15`, `5.18`, `gate_6` `6.Y` | `step_world_tick` Stage 6 | `verified` |
+
+> **Post-Item-4 note on `9.1-R1b` (`5a99842`):** A 60-second packaged moving walk across 3 chunks exposed a real `R0 <-> R4` `SpatialGasGrid` `ConservationGate` abort (`E_GATE_NEG_BAL`) on chunk demotion/re-promotion. Fixed with real `gas_grid_flux_owner` / `hydro_chamber_flux_owner`, 3-zone sums, conserved `grid_heat`, and post-genesis `R4-GAS-IN`/`R4-HEAT-IN`/`R4-HEAT-EXO` receipts (`0/70` golden hash drift); verified by `gate_5` `5.18A`/`5.18B` (`526/526`) and revert-proof `ACCEPT-143` (`51039223448`, `3/3` kills).
 | `9.1-R2a` | Buoyancy (`N2`/`O2` exempt; `H2O_vapor` up, `Radon_Spores` down) | `hydro_gas_fire.cpp:1821,2665,2897` | `gate_4` `2.17`, `4.36(b)` | `step_world_tick` Stage 6 | `verified` |
 | `9.1-R2b` | `Re > 2,300` shear mixing, `1/(1 + 4*max(0, Ri - 0.25))` damping | `hydro_gas_fire.cpp:2909-2910` | `gate_4` `4.36(c)` | `step_world_tick` Stage 6 | `verified` |
 | `9.1-R2c` | `±180 Pa` barometric tide (`mod 411,775`) | `hydro_gas_fire.cpp` | `gate_4` `4.36(c)` | `step_world_tick` Stage 6 | `verified` |
