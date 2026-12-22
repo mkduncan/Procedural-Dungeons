@@ -1138,6 +1138,7 @@ jobs:
           ./build/tsan/apps/islwe_game/islwe_game --determinism-check --seed 42 --threads 4
           ./build/tsan/apps/islwe_game/islwe_game --play --no-gpu --frames 20 --seed 42 --threads 4
           ./build/tsan/apps/islwe_headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
+          ./build/tsan/tests/islwe_tests/islwe_tests --stress-async-streaming 5
 
   cross-config-determinism:
     name: Cross-Config Determinism (Dev == Release == Determinism == Headless)

@@ -1214,9 +1214,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 auto& pp = physics_props_[i];
                 if (!pp.active || pp.jolt_driven || pp.home_chunk != cur_origin) continue;
                 if (pp.kind == PhysicsPropKind::HangingLantern) {
-                    const float gust =
-                        det_sin_f(static_cast<float>(frame_counter_.load(std::memory_order_relaxed)) * 0.045f +
-                                  static_cast<float>(pp.body.id));
+                    const float prop_phase = static_cast<float>(pp.body.id & 0x3FFu) * (2.0f * kPiF / 1024.0f);
+                    const float gust = det_sin_f(
+                        static_cast<float>(frame_counter_.load(std::memory_order_relaxed)) * 0.045f + prop_phase);
                     pp.body.vel_mm_s.x += static_cast<std::int64_t>((cur_p->wind_vx * 180.0f + gust * 95.0f) * dt);
                     pp.body.vel_mm_s.z += static_cast<std::int64_t>((cur_p->wind_vz * 180.0f - gust * 75.0f) * dt);
                 } else if (!ctrl.free_fly && !ctrl.is_dead) {

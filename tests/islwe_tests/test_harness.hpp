@@ -37,6 +37,7 @@ void gate_7_media_audio_klatt_bidi();
 #ifndef ISLWE_HEADLESS_ONLY
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures);
 #endif
+bool run_async_streaming_stress_loops(int loops, int stop_after_failures);
 
 } // namespace islwe::tests
 

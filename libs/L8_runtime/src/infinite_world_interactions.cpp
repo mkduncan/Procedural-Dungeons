@@ -1644,7 +1644,8 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 if (chalk_blazes_.size() >= 64u) chalk_blazes_.erase(chalk_blazes_.begin());
                 chalk_blazes_.push_back(ChalkBlazeMark{cur_origin, bx, by, bz, n[0], n[1], n[2],
-                                                       static_cast<std::uint8_t>(symbol % 7u), sym_tag});
+                                                       static_cast<std::uint8_t>(symbol % 7u), sym_tag, true,
+                                                       next_chalk_blaze_seq_++});
             }
             if (attached_world_ != nullptr) {
                 simulation::RecordedCommand bcmd{};

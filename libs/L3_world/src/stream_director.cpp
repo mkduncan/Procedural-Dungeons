@@ -77,7 +77,7 @@ std::size_t StreamDirector::commit_barrier() {
         auto it = slots_.find(k);
         if (it != slots_.end() && it->second.state == StreamState::ReadyToCommit) {
             it->second.state = StreamState::Resident;
-            it->second.last_touch_frame = frame_;
+            if (it->second.last_touch_frame == 0u) it->second.last_touch_frame = frame_;
             ++committed;
         }
     }

@@ -25,12 +25,15 @@ int main(int argc, char** argv) try {
     std::filesystem::path capture_dir = std::filesystem::temp_directory_path() / "islwe_vk_screenshots";
     bool keep_captures = false;
     bool skip_gpu = false;
+    int stress_async_loops = 0;
+    int stress_stop_after_failures = 0;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help" || arg == "-h") {
             std::cout << "islwe_tests " << kEngineVersion << "\n"
-                      << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu]\n";
+                      << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu] "
+                         "[--stress-async-streaming <N>] [--stop-after-failures <K>]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -44,6 +47,22 @@ int main(int argc, char** argv) try {
         } else if (arg == "--capture-dir" && i + 1 < argc) {
             capture_dir = argv[++i];
             keep_captures = true;
+        } else if (arg == "--stress-async-streaming" && i + 1 < argc) {
+            char* end = nullptr;
+            const long n_long = std::strtol(argv[++i], &end, 10);
+            if (end == nullptr || *end != '\0' || n_long < 1 || n_long > 10000) {
+                std::cerr << "Invalid --stress-async-streaming value (expected 1..10000): " << argv[i] << "\n";
+                return 2;
+            }
+            stress_async_loops = static_cast<int>(n_long);
+        } else if (arg == "--stop-after-failures" && i + 1 < argc) {
+            char* end = nullptr;
+            const long k_long = std::strtol(argv[++i], &end, 10);
+            if (end == nullptr || *end != '\0' || k_long < 0 || k_long > 10000) {
+                std::cerr << "Invalid --stop-after-failures value (expected 0..10000): " << argv[i] << "\n";
+                return 2;
+            }
+            stress_stop_after_failures = static_cast<int>(k_long);
         } else if (arg == "--gate" && i + 1 < argc) {
             char* end = nullptr;
             const long g_long = std::strtol(argv[++i], &end, 10);
@@ -54,6 +73,10 @@ int main(int argc, char** argv) try {
             }
             selected_gates.insert(g);
         }
+    }
+
+    if (stress_async_loops > 0) {
+        return run_async_streaming_stress_loops(stress_async_loops, stress_stop_after_failures) ? 0 : 1;
     }
 
     auto should_run = [&](int gate_num) -> bool { return selected_gates.empty() || selected_gates.contains(gate_num); };

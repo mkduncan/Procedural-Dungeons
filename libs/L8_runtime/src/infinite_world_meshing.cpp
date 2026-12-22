@@ -57,23 +57,10 @@ struct ScopedAsyncJobFlag {
     return b;
 }
 
-[[nodiscard]] std::uint64_t combined_27_epoch(const std::map<ChunkCoord3D, std::uint64_t>& epochs,
-                                              ChunkCoord3D c) noexcept {
-    if (epochs.empty()) return 0ull;
-    std::uint64_t acc = 0ull;
-    std::uint64_t idx = 1ull;
-    for (std::int64_t dz = -1; dz <= 1; ++dz) {
-        for (std::int64_t dy = -1; dy <= 1; ++dy) {
-            for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                if (auto it = epochs.find(ChunkCoord3D{c.x + dx, c.y + dy, c.z + dz}); it != epochs.end()) {
-                    acc ^= (it->second + 0x9E3779B97F4A7C15ull * idx);
-                    acc = (acc << 7) | (acc >> 57);
-                }
-                ++idx;
-            }
-        }
-    }
-    return acc;
+[[nodiscard]] std::uint64_t chunk_self_epoch(const std::map<ChunkCoord3D, std::uint64_t>& epochs,
+                                             ChunkCoord3D c) noexcept {
+    if (auto it = epochs.find(c); it != epochs.end()) return it->second;
+    return 0ull;
 }
 
 } // namespace
@@ -125,7 +112,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         }
-        edit_epoch = combined_27_epoch(chunk_edit_epoch_, self_c);
+        edit_epoch = chunk_self_epoch(chunk_edit_epoch_, self_c);
         if (!sluice_water_deltas_.empty()) {
             if (auto wit = sluice_water_deltas_.find(self_c); wit != sluice_water_deltas_.end()) {
                 water_delta = wit->second;
@@ -1191,6 +1178,16 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     return out;
 }
 
+void InfiniteWorldStreamer::release_in_flight_mesh_locked(const MeshKey& mk) {
+    auto it = in_flight_.find(mk);
+    if (it == in_flight_.end()) return;
+    if (it->second.active_jobs > 1u) {
+        --it->second.active_jobs;
+    } else {
+        in_flight_.erase(it);
+    }
+}
+
 void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes,
                                              std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans) {
     auto is_protected = [&](const MeshKey& mk) -> bool {
@@ -1210,6 +1207,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
             if (auto mit = meshes_.find(MeshKey{ek.chunk, ek.lod}); mit != meshes_.end()) {
                 if (deferred_meshes != nullptr) deferred_meshes->push_back(std::move(mit->second));
                 meshes_.erase(mit);
+                mesh_last_request_frame_.erase(MeshKey{ek.chunk, ek.lod});
                 if (!pending_gpu_clear_all_) {
                     pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
                         macro_shift_.x, macro_shift_.y, macro_shift_.z, ek.chunk.x, ek.chunk.y, ek.chunk.z, ek.lod});
@@ -1255,6 +1253,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
         }
         if (deferred_meshes != nullptr) deferred_meshes->push_back(std::move(victim->second));
         meshes_.erase(victim);
+        mesh_last_request_frame_.erase(vk);
         evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
     }
 
@@ -1284,25 +1283,30 @@ void InfiniteWorldStreamer::enqueue_chunk_mesh_rebuild(ChunkCoord3D c, std::uint
     const MeshKey mk{c, lod};
     const auto skey = mesh_stream_key(c, lod);
     std::shared_ptr<CancellationToken> tok;
+    std::uint64_t dispatch_ep = 0ull;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (in_flight_.count(mk)) return;
-        in_flight_.insert(mk);
+        const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, c);
+        auto& ifs = in_flight_[mk];
+        if (ifs.active_jobs > 0u && ifs.latest_epoch == cur_ep) return;
+        ++ifs.active_jobs;
+        ifs.latest_epoch = cur_ep;
+        dispatch_ep = cur_ep;
         director_.invalidate(skey);
         director_.request(skey, lod == 0u);
         tok = cancel_token_;
     }
-    jobs_.enqueue([this, mk, tok]() {
+    jobs_.enqueue([this, mk, dispatch_ep, tok]() {
         ScopedAsyncJobFlag async_guard;
         if (tok && tok->stop_requested()) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            in_flight_.erase(mk);
+            release_in_flight_mesh_locked(mk);
             return;
         }
         auto entry = std::make_shared<ChunkMeshEntry>(build_chunk_mesh(mk.c.x, mk.c.y, mk.c.z, mk.lod));
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (tok && tok->stop_requested()) {
-            in_flight_.erase(mk);
+        if ((tok && tok->stop_requested()) || entry->edit_epoch != dispatch_ep) {
+            release_in_flight_mesh_locked(mk);
             return;
         }
         ready_queue_.push_back(std::move(entry));
@@ -1348,6 +1352,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             origin_chunk_ = cur_origin;
+            evict_distant_entities_locked();
         }
         rebase_events_.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -1394,9 +1399,14 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         ready_plan_queue_.clear();
         for (auto& m : ready_queue_) {
             const MeshKey mk{m->coord, m->lod};
-            in_flight_.erase(mk);
-            const std::uint64_t cur_ep = combined_27_epoch(chunk_edit_epoch_, m->coord);
+            release_in_flight_mesh_locked(mk);
+            const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, m->coord);
             if (m->edit_epoch == cur_ep) {
+                if (auto req_it = mesh_last_request_frame_.find(mk); req_it != mesh_last_request_frame_.end()) {
+                    m->last_used_frame = req_it->second;
+                } else {
+                    m->last_used_frame = fnum;
+                }
                 const auto bytes = mesh_entry_bytes(*m);
                 const auto skey = mesh_stream_key(m->coord, m->lod);
                 auto& slot = meshes_[mk];
@@ -1408,12 +1418,15 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                     director_.mark_resident(skey, bytes, mk.lod == 0u);
                 }
             } else {
+                if (!meshes_.count(mk) && !in_flight_.count(mk)) {
+                    director_.invalidate(mesh_stream_key(mk.c, mk.lod));
+                }
                 retired_meshes.push_back(std::move(m));
             }
         }
         ready_queue_.clear();
         if (ready_hero_lod_mesh_) {
-            const std::uint64_t h_ep = combined_27_epoch(chunk_edit_epoch_, ready_hero_lod_mesh_->coord);
+            const std::uint64_t h_ep = chunk_self_epoch(chunk_edit_epoch_, ready_hero_lod_mesh_->coord);
             if (ready_hero_lod_mesh_->coord == cur_origin && ready_hero_lod_mesh_->edit_epoch == h_ep) {
                 retired_hero = std::move(hero_lod_mesh_);
                 hero_lod_mesh_ = std::move(ready_hero_lod_mesh_);
@@ -1423,16 +1436,20 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             ready_hero_lod_mesh_.reset();
             hero_lod_in_flight_ = false;
         }
-        const std::uint64_t cur_hero_ep = combined_27_epoch(chunk_edit_epoch_, cur_origin);
-        if (!synchronous_fill && !hero_lod_in_flight_ &&
+        const std::uint64_t cur_hero_ep = chunk_self_epoch(chunk_edit_epoch_, cur_origin);
+        const bool need_hero =
             (!hero_lod_mesh_ || hero_lod_mesh_->coord != cur_origin || hero_lod_mesh_->edit_epoch != cur_hero_ep ||
-             hero_lod_requested_chunk_ != cur_origin || hero_lod_requested_epoch_ != cur_hero_ep)) {
-            hero_lod_in_flight_ = true;
-            hero_lod_requested_chunk_ = cur_origin;
-            hero_lod_requested_epoch_ = cur_hero_ep;
-            dispatch_hero_async = true;
-            hero_dispatch_ep = cur_hero_ep;
-            hero_tok = cancel_token_;
+             hero_lod_requested_chunk_ != cur_origin || hero_lod_requested_epoch_ != cur_hero_ep);
+        if (!synchronous_fill && need_hero) {
+            hero_lod_desired_ = true;
+            if (!hero_lod_in_flight_) {
+                hero_lod_in_flight_ = true;
+                hero_lod_requested_chunk_ = cur_origin;
+                hero_lod_requested_epoch_ = cur_hero_ep;
+                dispatch_hero_async = true;
+                hero_dispatch_ep = cur_hero_ep;
+                hero_tok = cancel_token_;
+            }
         }
         (void)director_.commit_barrier();
         flush_pending_spawns_locked(synchronous_fill);
@@ -1452,10 +1469,9 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 return;
             }
             auto entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin));
-            entry->edit_epoch = hero_dispatch_ep;
             std::shared_ptr<HeroLodMeshEntry> prev_hero;
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            if (hero_tok && hero_tok->stop_requested()) {
+            if ((hero_tok && hero_tok->stop_requested()) || entry->edit_epoch != hero_dispatch_ep) {
                 hero_lod_in_flight_ = false;
                 return;
             }
@@ -1496,8 +1512,12 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         {
             std::lock_guard<std::mutex> rlk(region_net_mtx_);
             std::uint32_t prof = 2u;
-            if (auto pit = region_profile_cache_.find(reg); pit != region_profile_cache_.end()) prof = pit->second;
-            if (auto nit = region_net_cache_.find({reg, prof}); nit != region_net_cache_.end()) {
+            if (auto pit = region_profile_cache_.find(reg);
+                pit != region_profile_cache_.end() && pit->second.main_thread_visible) {
+                prof = pit->second.profile;
+            }
+            if (auto nit = region_net_cache_.find({reg, prof});
+                nit != region_net_cache_.end() && nit->second.main_thread_visible) {
                 net_ptr = nit->second.net;
                 gg_ptr = nit->second.gamma_g;
             }
@@ -1666,7 +1686,8 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                     director_.set_pinned(mesh_stream_key(mk.c, mk.lod), false);
                 }
             }
-            for (const auto& mk : in_flight_) {
+            for (const auto& entry : in_flight_) {
+                const MeshKey& mk = entry.first;
                 if (meshes_.count(mk)) continue;
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
@@ -1735,7 +1756,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             auto entry =
                 std::make_shared<ChunkMeshEntry>(build_chunk_mesh(req.mk.c.x, req.mk.c.y, req.mk.c.z, req.mk.lod));
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            const std::uint64_t cur_ep = combined_27_epoch(chunk_edit_epoch_, req.mk.c);
+            const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, req.mk.c);
             if (entry->edit_epoch == cur_ep) {
                 const auto bytes = mesh_entry_bytes(*entry);
                 const bool pin = (req.mk.lod == 0u);
@@ -1748,21 +1769,21 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         std::uint64_t sync_hero_ep = 0u;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            sync_hero_ep = combined_27_epoch(chunk_edit_epoch_, cur_origin);
+            sync_hero_ep = chunk_self_epoch(chunk_edit_epoch_, cur_origin);
             need_sync_hero =
                 !hero_lod_mesh_ || hero_lod_mesh_->coord != cur_origin || hero_lod_mesh_->edit_epoch != sync_hero_ep;
         }
         if (need_sync_hero) {
             auto h_entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin));
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            if (h_entry->edit_epoch == combined_27_epoch(chunk_edit_epoch_, cur_origin)) {
+            if (h_entry->edit_epoch == chunk_self_epoch(chunk_edit_epoch_, cur_origin)) {
                 hero_lod_mesh_ = std::move(h_entry);
             }
         }
     } else {
         // Async real-time path: StreamDirector owns every request, batch pop, and eviction!
         std::vector<ChunkCoord3D> plans_to_warm;
-        std::vector<MeshKey> meshes_to_dispatch;
+        std::vector<std::pair<MeshKey, std::uint64_t>> meshes_to_dispatch;
         std::shared_ptr<CancellationToken> tok;
 
         {
@@ -1789,13 +1810,18 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 }
                 if (is_current_shell_mesh(mk, r)) {
                     mptr->last_used_frame = fnum;
+                    mesh_last_request_frame_[mk] = fnum;
                 }
                 director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
             }
-            for (const auto& mk : in_flight_) {
+            for (const auto& entry : in_flight_) {
+                const MeshKey& mk = entry.first;
                 if (meshes_.count(mk)) continue;
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
+                if (is_current_shell_mesh(mk, r)) {
+                    mesh_last_request_frame_[mk] = fnum;
+                }
                 if (mk.lod == 0u) {
                     ++active_lod0;
                 } else if (mk.lod == 1u && r == 2) {
@@ -1822,34 +1848,46 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                                sk.kind == world::streaming::StreamableKind::ChunkMeshLod1 ||
                                sk.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
                         const MeshKey mk{sk.chunk, sk.lod};
+                        const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, mk.c);
+                        const auto if_it = in_flight_.find(mk);
+                        const bool already_any_in_flight = (if_it != in_flight_.end());
+                        const bool cur_in_flight = (already_any_in_flight && if_it->second.latest_epoch == cur_ep);
                         if (meshes_.count(mk)) {
+                            mesh_last_request_frame_[mk] = fnum;
                             director_.mark_ready_to_commit(sk, mesh_entry_bytes(*meshes_[mk]));
-                        } else if (!in_flight_.count(mk)) {
-                            if (mk.lod == 1u && meshes_.count(MeshKey{mk.c, 0u})) {
+                        } else if (!cur_in_flight) {
+                            if (mk.lod == 1u &&
+                                (meshes_.count(MeshKey{mk.c, 0u}) || in_flight_.count(MeshKey{mk.c, 0u}))) {
                                 director_.invalidate(sk);
                                 continue;
                             }
-                            if (mk.lod == 2u && meshes_.count(MeshKey{mk.c, 1u})) {
+                            if (mk.lod == 2u &&
+                                (meshes_.count(MeshKey{mk.c, 1u}) || in_flight_.count(MeshKey{mk.c, 1u}))) {
                                 director_.invalidate(sk);
                                 continue;
                             }
-                            if (mk.lod == 1u && active_lod0 + active_lod1 >= max_cached_meshes_) {
-                                director_.invalidate(sk);
-                                continue;
+                            if (!already_any_in_flight) {
+                                if (mk.lod == 1u && active_lod0 + active_lod1 >= max_cached_meshes_) {
+                                    director_.invalidate(sk);
+                                    continue;
+                                }
+                                if (mk.lod == 2u && active_lod0 + active_lod1 + active_lod2 >= max_cached_meshes_) {
+                                    director_.invalidate(sk);
+                                    continue;
+                                }
+                                if (mk.lod == 0u) {
+                                    ++active_lod0;
+                                } else if (mk.lod == 1u) {
+                                    ++active_lod1;
+                                } else {
+                                    ++active_lod2;
+                                }
                             }
-                            if (mk.lod == 2u && active_lod0 + active_lod1 + active_lod2 >= max_cached_meshes_) {
-                                director_.invalidate(sk);
-                                continue;
-                            }
-                            if (mk.lod == 0u) {
-                                ++active_lod0;
-                            } else if (mk.lod == 1u) {
-                                ++active_lod1;
-                            } else {
-                                ++active_lod2;
-                            }
-                            in_flight_.insert(mk);
-                            meshes_to_dispatch.push_back(mk);
+                            auto& ifs = in_flight_[mk];
+                            ++ifs.active_jobs;
+                            ifs.latest_epoch = cur_ep;
+                            mesh_last_request_frame_[mk] = fnum;
+                            meshes_to_dispatch.emplace_back(mk, cur_ep);
                         }
                     }
                 }
@@ -1875,18 +1913,18 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             });
         }
 
-        for (const auto& mk : meshes_to_dispatch) {
-            jobs_.enqueue([this, mk, tok]() {
+        for (const auto& [mk, dispatch_ep] : meshes_to_dispatch) {
+            jobs_.enqueue([this, mk, dispatch_ep, tok]() {
                 ScopedAsyncJobFlag async_guard;
                 if (tok && tok->stop_requested()) {
                     std::lock_guard<std::mutex> lk(cache_mtx_);
-                    in_flight_.erase(mk);
+                    release_in_flight_mesh_locked(mk);
                     return;
                 }
                 auto entry = std::make_shared<ChunkMeshEntry>(build_chunk_mesh(mk.c.x, mk.c.y, mk.c.z, mk.lod));
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                if (tok && tok->stop_requested()) {
-                    in_flight_.erase(mk);
+                if ((tok && tok->stop_requested()) || entry->edit_epoch != dispatch_ep) {
+                    release_in_flight_mesh_locked(mk);
                     return;
                 }
                 ready_queue_.push_back(std::move(entry));
@@ -1907,40 +1945,74 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
 void InfiniteWorldStreamer::flush_streaming() {
     jobs_.wait_idle();
+    bool build_hero_sync = false;
+    ChunkCoord3D hero_origin{};
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        in_flight_.clear();
+        in_flight_plans_.clear();
+        hero_lod_in_flight_ = false;
+        for (const auto& pc : ready_plan_queue_) {
+            const auto skey =
+                world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, StableId{}, pc, 0u};
+            const std::int64_t r = std::max({std::llabs(pc.x - origin_chunk_.x), std::llabs(pc.y - origin_chunk_.y),
+                                             std::llabs(pc.z - origin_chunk_.z)});
+            if (director_.state_of(skey) == world::streaming::StreamState::Loading) {
+                director_.mark_ready_to_commit(skey, sizeof(ChunkPlan));
+                director_.set_pinned(skey, r <= 1);
+            } else {
+                director_.mark_resident(skey, sizeof(ChunkPlan), r <= 1);
+            }
+        }
+        ready_plan_queue_.clear();
+        for (auto& m : ready_queue_) {
+            const MeshKey mk{m->coord, m->lod};
+            const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, m->coord);
+            if (m->edit_epoch == cur_ep) {
+                if (auto req_it = mesh_last_request_frame_.find(mk); req_it != mesh_last_request_frame_.end()) {
+                    m->last_used_frame = req_it->second;
+                }
+                const auto skey = mesh_stream_key(m->coord, m->lod);
+                const auto bytes = mesh_entry_bytes(*m);
+                const std::int64_t r =
+                    std::max({std::llabs(m->coord.x - origin_chunk_.x), std::llabs(m->coord.y - origin_chunk_.y),
+                              std::llabs(m->coord.z - origin_chunk_.z)});
+                meshes_[mk] = std::move(m);
+                if (director_.state_of(skey) == world::streaming::StreamState::Loading) {
+                    director_.mark_ready_to_commit(skey, bytes);
+                    director_.set_pinned(skey, skey.lod == 0u && r <= 1);
+                } else {
+                    director_.mark_resident(skey, bytes, skey.lod == 0u && r <= 1);
+                }
+            } else if (!meshes_.count(mk) && !in_flight_.count(mk)) {
+                director_.invalidate(mesh_stream_key(mk.c, mk.lod));
+            }
+        }
+        ready_queue_.clear();
+        if (ready_hero_lod_mesh_) {
+            const std::uint64_t h_ep = chunk_self_epoch(chunk_edit_epoch_, ready_hero_lod_mesh_->coord);
+            if (ready_hero_lod_mesh_->coord == origin_chunk_ && ready_hero_lod_mesh_->edit_epoch == h_ep) {
+                hero_lod_mesh_ = std::move(ready_hero_lod_mesh_);
+            }
+            ready_hero_lod_mesh_.reset();
+        }
+        const std::uint64_t cur_hero_ep = chunk_self_epoch(chunk_edit_epoch_, origin_chunk_);
+        if (hero_lod_desired_ &&
+            (!hero_lod_mesh_ || hero_lod_mesh_->coord != origin_chunk_ || hero_lod_mesh_->edit_epoch != cur_hero_ep)) {
+            build_hero_sync = true;
+            hero_origin = origin_chunk_;
+        }
+    }
+    if (build_hero_sync) {
+        auto h_entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(hero_origin));
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (origin_chunk_ == hero_origin && h_entry->edit_epoch == chunk_self_epoch(chunk_edit_epoch_, hero_origin)) {
+            hero_lod_mesh_ = std::move(h_entry);
+        }
+    }
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    in_flight_.clear();
-    in_flight_plans_.clear();
-    hero_lod_in_flight_ = false;
-    for (const auto& pc : ready_plan_queue_) {
-        const auto skey =
-            world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, StableId{}, pc, 0u};
-        const std::int64_t r = std::max({std::llabs(pc.x - origin_chunk_.x), std::llabs(pc.y - origin_chunk_.y),
-                                         std::llabs(pc.z - origin_chunk_.z)});
-        director_.mark_resident(skey, sizeof(ChunkPlan), r <= 1);
-    }
-    ready_plan_queue_.clear();
-    for (auto& m : ready_queue_) {
-        const std::uint64_t cur_ep = combined_27_epoch(chunk_edit_epoch_, m->coord);
-        if (m->edit_epoch == cur_ep) {
-            const auto skey = mesh_stream_key(m->coord, m->lod);
-            const auto bytes = mesh_entry_bytes(*m);
-            const std::int64_t r =
-                std::max({std::llabs(m->coord.x - origin_chunk_.x), std::llabs(m->coord.y - origin_chunk_.y),
-                          std::llabs(m->coord.z - origin_chunk_.z)});
-            meshes_[MeshKey{m->coord, m->lod}] = std::move(m);
-            director_.mark_resident(skey, bytes, skey.lod == 0u && r <= 1);
-        }
-    }
-    ready_queue_.clear();
-    if (ready_hero_lod_mesh_) {
-        const std::uint64_t h_ep = combined_27_epoch(chunk_edit_epoch_, ready_hero_lod_mesh_->coord);
-        if (ready_hero_lod_mesh_->coord == origin_chunk_ && ready_hero_lod_mesh_->edit_epoch == h_ep) {
-            hero_lod_mesh_ = std::move(ready_hero_lod_mesh_);
-        }
-        ready_hero_lod_mesh_.reset();
-    }
     (void)director_.commit_barrier();
-    flush_pending_spawns_locked(true);
+    reconcile_spawn_window_locked();
     evict_lru_locked();
 }
 
@@ -2275,6 +2347,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     hero_lod_mesh_.reset();
     ready_hero_lod_mesh_.reset();
     hero_lod_in_flight_ = false;
+    hero_lod_desired_ = false;
     director_.clear();
     pending_gpu_clear_all_ = true;
     pending_gpu_evictions_.clear();
@@ -2282,6 +2355,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     if (!preserve_state) {
         plans_.clear();
         meshes_.clear();
+        mesh_last_request_frame_.clear();
         spawned_entity_chunks_.clear();
         pending_spawn_chunks_.clear();
         chunk_edit_epoch_.clear();
@@ -2466,6 +2540,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
     const std::int64_t ez0 = floor_div(g_center.z - (ez + kEditPadMm), kChunkExtentMm);
     const std::int64_t ez1 = floor_div(g_center.z + (ez + kEditPadMm), kChunkExtentMm);
 
+    std::vector<std::pair<ChunkCoord3D, std::shared_ptr<geometry::SparseChunkVolume>>> staged_edits;
     for (std::int64_t ecz = ez0; ecz <= ez1; ++ecz) {
         for (std::int64_t ecy = ey0; ecy <= ey1; ++ecy) {
             for (std::int64_t ecx = ex0; ecx <= ex1; ++ecx) {
@@ -2494,8 +2569,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                     const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
                     return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d_impl<false>(g_mm)));
                 });
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                sparse_edits_[ec] = std::move(next_vol);
+                staged_edits.emplace_back(ec, std::move(next_vol));
             }
         }
     }
@@ -2510,6 +2584,9 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
     const std::int64_t iz1 = floor_div(g_center.z + (ez + kHaloPadMm), kChunkExtentMm);
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (auto& [ec, vol] : staged_edits) {
+        sparse_edits_[ec] = std::move(vol);
+    }
     for (std::int64_t icz = iz0; icz <= iz1; ++icz) {
         for (std::int64_t icy = iy0; icy <= iy1; ++icy) {
             for (std::int64_t icx = ix0; icx <= ix1; ++icx) {
@@ -2532,14 +2609,21 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         sparse_edits_.erase(c);
-        ++chunk_edit_epoch_[c];
         if (hero_lod_mesh_ && hero_lod_mesh_->coord == c) hero_lod_mesh_.reset();
-        for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-            if (meshes_.erase(MeshKey{c, lod}) > 0u && !pending_gpu_clear_all_) {
-                pending_gpu_evictions_.push_back(
-                    render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z, c.x, c.y, c.z, lod});
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    const ChunkCoord3D nc{c.x + dx, c.y + dy, c.z + dz};
+                    ++chunk_edit_epoch_[nc];
+                    for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
+                        if (meshes_.erase(MeshKey{nc, lod}) > 0u && !pending_gpu_clear_all_) {
+                            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
+                                macro_shift_.x, macro_shift_.y, macro_shift_.z, nc.x, nc.y, nc.z, lod});
+                        }
+                        director_.invalidate(mesh_stream_key(nc, lod));
+                    }
+                }
             }
-            director_.invalidate(mesh_stream_key(c, lod));
         }
     }
     for (const auto& delta : edits) {
@@ -2649,7 +2733,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             for (const auto& [vcc, vvol] : w.V.chunks) {
                 if (vvol && vvol->compaction_count() > 0u) {
                     sparse_edits_[vcc] = vvol->clone();
-                    ++chunk_edit_epoch_[vcc];
+                    cleared.push_back(vcc);
                 }
             }
             applied_dcal_counts_.clear();
@@ -2657,6 +2741,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             hero_lod_mesh_.reset();
             ready_hero_lod_mesh_.reset();
             hero_lod_in_flight_ = false;
+            hero_lod_desired_ = false;
             pending_gpu_clear_all_ = true;
             pending_gpu_evictions_.clear();
             talus_mounds_.clear();
@@ -2681,11 +2766,21 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             sluice_water_deltas_.clear();
             sluice_target_deltas_.clear();
             sluice_built_deltas_.clear();
+            std::set<ChunkCoord3D> touched_nb;
             for (const auto& cc : cleared) {
-                ++chunk_edit_epoch_[cc];
+                for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                            touched_nb.insert(ChunkCoord3D{cc.x + dx, cc.y + dy, cc.z + dz});
+                        }
+                    }
+                }
+            }
+            for (const auto& nc : touched_nb) {
+                ++chunk_edit_epoch_[nc];
                 for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-                    meshes_.erase(MeshKey{cc, lod});
-                    director_.invalidate(mesh_stream_key(cc, lod));
+                    meshes_.erase(MeshKey{nc, lod});
+                    director_.invalidate(mesh_stream_key(nc, lod));
                 }
             }
         }
@@ -2704,6 +2799,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 m.nz = 1.0f;
                 m.symbol = chalk_blaze_symbol_from_name(cb.symbol);
                 m.symbol_tag = cb.symbol;
+                m.player_placed = true;
+                m.placement_seq = next_chalk_blaze_seq_++;
                 chalk_blazes_.push_back(m);
             }
             for (const auto& gl : w.Dcal.guidelines) {
@@ -3309,13 +3406,20 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
         std::lock_guard<std::mutex> lk(cache_mtx_);
         sparse_edits_[c] = std::move(vol);
         applied_dcal_counts_[c] = 0u;
-        ++chunk_edit_epoch_[c];
-        for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-            if (meshes_.erase(MeshKey{c, lod}) > 0u && !pending_gpu_clear_all_) {
-                pending_gpu_evictions_.push_back(
-                    render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z, c.x, c.y, c.z, lod});
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    const ChunkCoord3D nc{c.x + dx, c.y + dy, c.z + dz};
+                    ++chunk_edit_epoch_[nc];
+                    for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
+                        if (meshes_.erase(MeshKey{nc, lod}) > 0u && !pending_gpu_clear_all_) {
+                            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
+                                macro_shift_.x, macro_shift_.y, macro_shift_.z, nc.x, nc.y, nc.z, lod});
+                        }
+                        director_.invalidate(mesh_stream_key(nc, lod));
+                    }
+                }
             }
-            director_.invalidate(mesh_stream_key(c, lod));
         }
     }
     return true;
@@ -3340,7 +3444,7 @@ InfiniteWorldStreamer::HeroLodMeshEntry InfiniteWorldStreamer::build_hero_lod_me
     entry.coord = c;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        entry.edit_epoch = combined_27_epoch(chunk_edit_epoch_, c);
+        entry.edit_epoch = chunk_self_epoch(chunk_edit_epoch_, c);
     }
     const auto plan = ensure_plan(c.x, c.y, c.z);
     if (!plan) return entry;

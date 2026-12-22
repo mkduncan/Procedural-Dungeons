@@ -319,6 +319,8 @@ struct ChalkBlazeMark {
     float nx{}, ny{}, nz{};
     std::uint8_t symbol{0}; // 0=ARROW_N, 1=GAS, 2=SUMP, 3=UNSTABLE, 4=CLAN_DELVER, 5=CLAN_DEEPFOLK, 6=CLAN_WARDEN
     std::string symbol_tag{"ARROW_N"};
+    bool player_placed{false};
+    std::uint64_t placement_seq{0};
 };
 
 struct MegaCavernVaultSpec {
@@ -1016,7 +1018,10 @@ private:
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
     void evict_distant_entities_locked();
+    void sort_canonical_entities_and_props_locked();
+    void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
+    void release_in_flight_mesh_locked(const MeshKey& mk);
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> ensure_plan_impl(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1077,10 +1082,15 @@ private:
         std::size_t gamma_s_edges{0};
         std::size_t gamma_g_edges{0};
         std::size_t gamma_n_walk_edges{0};
+        bool main_thread_visible{false};
+    };
+    struct RegionProfileEntry {
+        std::uint32_t profile{0};
+        bool main_thread_visible{false};
     };
     std::map<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>, CachedRegionEntry> region_net_cache_;
     std::vector<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>> region_net_lru_;
-    std::map<generation::speleogenesis::RegionCoord, std::uint32_t> region_profile_cache_;
+    std::map<generation::speleogenesis::RegionCoord, RegionProfileEntry> region_profile_cache_;
 
     mutable std::mutex district_net_mtx_;
     std::map<std::pair<DistrictCoord3D, std::uint32_t>,
@@ -1139,6 +1149,7 @@ private:
     std::vector<WorldInteractiveEntity> entities_;
     std::vector<ThrownProjectile> projectiles_;
     std::vector<ChalkBlazeMark> chalk_blazes_;
+    std::uint64_t next_chalk_blaze_seq_{1};
     std::vector<GuidelineAnchor> guideline_anchors_;
 
     // Epistemic Explored-Space Graph + Checkpoint Breadcrumb & Return Beacon
@@ -1155,7 +1166,12 @@ private:
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
     std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
     bool pending_gpu_clear_all_{false};
-    std::set<MeshKey> in_flight_;
+    struct InFlightMeshState {
+        std::uint64_t latest_epoch{0};
+        std::uint32_t active_jobs{0};
+    };
+    std::map<MeshKey, InFlightMeshState> in_flight_;
+    std::map<MeshKey, std::uint64_t> mesh_last_request_frame_;
     std::set<ChunkCoord3D> in_flight_plans_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
@@ -1168,6 +1184,7 @@ private:
     std::shared_ptr<HeroLodMeshEntry> hero_lod_mesh_;
     std::shared_ptr<HeroLodMeshEntry> ready_hero_lod_mesh_;
     bool hero_lod_in_flight_{false};
+    bool hero_lod_desired_{false};
     ChunkCoord3D hero_lod_requested_chunk_{};
     std::uint64_t hero_lod_requested_epoch_{0};
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
