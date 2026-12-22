@@ -130,6 +130,17 @@ def evaluate_autosave_report(report: Dict[str, object], max_median_delta_ms: flo
         as_max = ov.get("autosave_max_ms")
         if not isinstance(as_max, (int, float)) or as_max <= 0.0 or as_max > 100.0:
             errs.append(f"overhead.autosave_max_ms={as_max} out of (0, 100.0]")
+        as_snap_cnt = ov.get("autosave_snap_count")
+        if not isinstance(as_snap_cnt, int) or isinstance(as_snap_cnt, bool) or as_snap_cnt < 2:
+            errs.append(f"overhead.autosave_snap_count={as_snap_cnt} < 2")
+        as_snap_max = ov.get("autosave_snap_max_ms")
+        if (
+            not isinstance(as_snap_max, (int, float))
+            or isinstance(as_snap_max, bool)
+            or as_snap_max < 0.0
+            or as_snap_max >= max_median_delta_ms
+        ):
+            errs.append(f"overhead.autosave_snap_max_ms={as_snap_max} >= {max_median_delta_ms}")
         over100 = ov.get("autosave_frames_over_100ms")
         if not isinstance(over100, int) or over100 != 0:
             errs.append(f"overhead.autosave_frames_over_100ms={over100} != 0")
@@ -138,6 +149,17 @@ def evaluate_autosave_report(report: Dict[str, object], max_median_delta_ms: flo
     if not isinstance(kr, dict):
         errs.append("missing kill_continue subtest")
     else:
+        walk_snap_cnt = kr.get("walk_snap_count")
+        if not isinstance(walk_snap_cnt, int) or isinstance(walk_snap_cnt, bool) or walk_snap_cnt < 2:
+            errs.append(f"kill_continue.walk_snap_count={walk_snap_cnt} < 2")
+        walk_snap_max = kr.get("walk_snap_max_ms")
+        if (
+            not isinstance(walk_snap_max, (int, float))
+            or isinstance(walk_snap_max, bool)
+            or walk_snap_max < 0.0
+            or walk_snap_max >= max_median_delta_ms
+        ):
+            errs.append(f"kill_continue.walk_snap_max_ms={walk_snap_max} >= {max_median_delta_ms}")
         if not kr.get("continue_prompt_shown"):
             errs.append("kill_continue.continue_prompt_shown is not True")
         if not kr.get("continue_menu_closed"):
@@ -196,9 +218,13 @@ def run_self_test() -> int:
             "delta_p50_ms": 0.1,
             "autosave_count": 2,
             "autosave_max_ms": 42.0,
+            "autosave_snap_count": 2,
+            "autosave_snap_max_ms": 1.25,
             "autosave_frames_over_100ms": 0,
         },
         "kill_continue": {
+            "walk_snap_count": 3,
+            "walk_snap_max_ms": 1.80,
             "continue_prompt_shown": True,
             "continue_menu_closed": True,
             "autosave_files_after_kill": 3,
@@ -220,12 +246,34 @@ def run_self_test() -> int:
         },
     }
     assert evaluate_autosave_report(ok_rep) == []
+    empty_snap_rep = {
+        "overhead": {**ok_rep["overhead"], "autosave_snap_count": 0, "autosave_snap_max_ms": None},
+        "kill_continue": {**ok_rep["kill_continue"], "walk_snap_count": 0, "walk_snap_max_ms": None},
+        "corrupt_newest_skip": ok_rep["corrupt_newest_skip"],
+    }
+    assert len(evaluate_autosave_report(empty_snap_rep)) >= 4
     bad_rep = {
-        "overhead": {"delta_p50_ms": 5.5, "autosave_count": 0, "autosave_p50_ms": 26.0, "autosave_max_ms": 110.0, "autosave_frames_over_100ms": 1},
-        "kill_continue": {"continue_prompt_shown": False, "continue_menu_closed": False, "autosave_files_after_kill": 1, "trajectory_match": stale_m, "exit_code": 1},
+        "overhead": {
+            "delta_p50_ms": 5.5,
+            "autosave_count": 0,
+            "autosave_p50_ms": 26.0,
+            "autosave_max_ms": 110.0,
+            "autosave_snap_count": 1,
+            "autosave_snap_max_ms": 6.0,
+            "autosave_frames_over_100ms": 1,
+        },
+        "kill_continue": {
+            "walk_snap_count": 1,
+            "walk_snap_max_ms": 12.0,
+            "continue_prompt_shown": False,
+            "continue_menu_closed": False,
+            "autosave_files_after_kill": 1,
+            "trajectory_match": stale_m,
+            "exit_code": 1,
+        },
         "corrupt_newest_skip": {"continue_prompt_shown": True, "skipped_corrupt_count": 0, "corrupted_file": "autosave_2.islwe", "expected_fallback_file": "autosave_1.islwe", "chosen_file": "autosave_2.islwe", "startup_log_message": "", "continue_message": "", "last_caption": "", "stderr_text": "", "trajectory_match": stale_m, "exit_code": 0},
     }
-    assert len(evaluate_autosave_report(bad_rep)) >= 12
+    assert len(evaluate_autosave_report(bad_rep)) >= 14
     print("OK: verify_packaged_autosave_continue.py self-test passed.")
     return 0
 
@@ -588,7 +636,8 @@ def run_acceptance(args: argparse.Namespace) -> int:
         "autosave_p99_ms": on_p99,
         "delta_p50_ms": round(on_p50 - base_p50, 3),
         "autosave_max_ms": on_max,
-        "autosave_snap_max_ms": max(on_snap_vals) if on_snap_vals else 0.0,
+        "autosave_snap_count": len(on_snap_vals),
+        "autosave_snap_max_ms": max(on_snap_vals) if on_snap_vals else None,
         "autosave_frames_over_100ms": on_over100,
         "autosave_count": int(on_res["autosave_count"]),  # type: ignore[arg-type]
         "baseline_distinct_chunks": int(base_res["distinct_chunks"]),  # type: ignore[arg-type]
@@ -624,11 +673,18 @@ def run_acceptance(args: argparse.Namespace) -> int:
             float(walk2m["kill_elapsed_s"]),  # type: ignore[arg-type]
             int(walk2m["final_tick"]),  # type: ignore[arg-type]
         )
+        walk_snap_vals = [
+            float(e["kv"]["snap_ms"])  # type: ignore[index]
+            for e in walk2m["events"]  # type: ignore[union-attr]
+            if e["phase"] == "autosave" and isinstance(e["kv"], dict) and "snap_ms" in e["kv"]
+        ]
         kill_report = {
             "walk_duration_s": float(walk2m["kill_elapsed_s"]),  # type: ignore[arg-type]
             "distinct_chunks": int(walk2m["distinct_chunks"]),  # type: ignore[arg-type]
             "autosave_count_before_kill": int(walk2m["autosave_count"]),  # type: ignore[arg-type]
             "autosave_files_after_kill": len(autosaves),
+            "walk_snap_count": len(walk_snap_vals),
+            "walk_snap_max_ms": max(walk_snap_vals) if walk_snap_vals else None,
             "newest_autosave_file": autosaves[0].name,
             "second_autosave_file": autosaves[1].name,
             "kill_returncode": int(walk2m["exit_code"]),  # type: ignore[arg-type]

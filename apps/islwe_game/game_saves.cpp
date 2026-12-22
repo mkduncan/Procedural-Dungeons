@@ -153,12 +153,34 @@ bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noe
 }
 
 world::World clone_world_for_async_save(const world::World& src) {
-    world::World snap = src;
-    for (auto& kv : snap.V.chunks) {
-        if (kv.second) {
-            kv.second = kv.second->clone();
+    // Copy only channels read by SaveContainer::save_world_snapshot(w, true, &ps, profile);
+    // intentionally omit unbounded unserialized flux_gate.ledger_, Phi/Gamma/L/N/Psi/id_registry,
+    // and uncompacted V.chunks (compaction_count() == 0u).
+    world::World snap{};
+    snap.Omega = src.Omega;
+    snap.Gcal = src.Gcal;
+    snap.H = src.H;
+    snap.Hcal = src.Hcal;
+    for (const auto& [cc, vol] : src.V.chunks) {
+        if (vol && vol->compaction_count() > 0u) {
+            snap.V.chunks.emplace(cc, vol->clone());
         }
     }
+    snap.Dcal = src.Dcal;
+    snap.A = src.A;
+    snap.E = src.E;
+    snap.Theta = src.Theta;
+    snap.Kappa = src.Kappa;
+    snap.Lambda = src.Lambda;
+    snap.Xi = src.Xi;
+    snap.Sigma = src.Sigma;
+    snap.Rho = src.Rho;
+    snap.M = src.M;
+    snap.S = src.S;
+    snap.Rcal = src.Rcal;
+    snap.T = src.T;
+    snap.last_upgx_batch = src.last_upgx_batch;
+    snap.next_flux_tx_ordinal = src.next_flux_tx_ordinal;
     return snap;
 }
 

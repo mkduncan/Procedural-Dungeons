@@ -2757,33 +2757,65 @@ void gate_7_media_audio_klatt_bidi() {
                 CHECK(res_all_bad.skipped_corrupt.size() == 3u);
                 CHECK(res_all_bad.user_message.find("Skipped corrupt save(s)") != std::string::npos);
 
-                // AsyncAutosaver concurrency + SparseChunkVolume deep-clone TSan test
+                // AsyncAutosaver concurrency + selective clone (omits flux_gate & uncompacted V.chunks) TSan test
                 std::filesystem::remove_all(saves_dir, ec);
                 std::filesystem::create_directories(saves_dir, ec);
                 world::World live_w = world::World::create(seed, *rules_res);
                 live_w.Omega.now.ticks = 48000;
-                auto vol = std::make_shared<geometry::SparseChunkVolume>();
+                const StableId fg_from{10ull, 1ull};
+                const StableId fg_to{10ull, 2ull};
+                CHECK(live_w.flux_gate.set_balance(fg_from, tx::ConservedQuantity::MassMg, 0u, 1000).has_value());
+                CHECK(live_w.flux_gate.set_balance(fg_to, tx::ConservedQuantity::MassMg, 0u, 0).has_value());
+                const tx::FluxReceipt fg_rcpt{StableId{20ull, 1ull},
+                                              StableId{20ull, 2ull},
+                                              fg_from,
+                                              fg_to,
+                                              48000,
+                                              tx::ConservedQuantity::MassMg,
+                                              0u,
+                                              250};
+                CHECK(live_w.flux_gate
+                          .commit_batch(std::span<const tx::FluxReceipt>(&fg_rcpt, 1u), live_w.flux_gate.revision(), 0u)
+                          .has_value());
+                CHECK(!live_w.flux_gate.committed_receipts().empty());
+
+                auto vol_uncomp = std::make_shared<geometry::SparseChunkVolume>();
+                auto vol_comp = std::make_shared<geometry::SparseChunkVolume>();
                 const auto base_eval = [](Vec3Mm) -> std::int64_t { return -500; };
                 geometry::SdfEditDelta edit1{};
                 edit1.kind = geometry::SdfEditKind::CarveSphere;
                 edit1.local_center_mm = Vec3Mm{16384, 16384, 16384};
                 edit1.radius_mm = 1024;
-                vol->apply_edit(edit1, base_eval);
-                live_w.V.chunks[ChunkCoord3D{0, 0, 0}] = vol;
+                vol_uncomp->apply_edit(edit1, base_eval);
+                vol_comp->apply_edit(edit1, base_eval);
+                vol_comp->compact_delta_chain();
+                CHECK(vol_uncomp->compaction_count() == 0u && vol_comp->compaction_count() > 0u);
+                live_w.V.chunks[ChunkCoord3D{0, 0, 0}] = vol_uncomp;
+                live_w.V.chunks[ChunkCoord3D{1, 0, 0}] = vol_comp;
+
                 const auto ps_async = make_ps(20000, 12000, 20000, 88, 90000);
+                game::update_player_entity_for_save(live_w, ps_async);
+
+                world::World snap_w = game::clone_world_for_async_save(live_w);
+                CHECK(snap_w.flux_gate.committed_receipts().empty());
+                CHECK(snap_w.V.chunks.count(ChunkCoord3D{0, 0, 0}) == 0u);
+                CHECK(snap_w.V.chunks.count(ChunkCoord3D{1, 0, 0}) == 1u);
+                CHECK(snap_w.V.chunks.at(ChunkCoord3D{1, 0, 0}).get() != vol_comp.get());
+                const Blake3Hash expected_hash = live_w.compute_authoritative_hash();
+                CHECK(snap_w.compute_authoritative_hash() == expected_hash);
 
                 game::AsyncAutosaver saver(saves_dir, 0u);
                 CHECK(!saver.submit(game::clone_world_for_async_save(live_w), ps_async, OperatingProfile::ULab));
-                const bool submitted =
-                    saver.submit(game::clone_world_for_async_save(live_w), ps_async, OperatingProfile::ULive);
+                const bool submitted = saver.submit(std::move(snap_w), ps_async, OperatingProfile::ULive);
                 CHECK(submitted);
-                // Concurrently mutate live_w and its SparseChunkVolume while worker serializes the cloned snapshot
+                // Concurrently mutate live_w and its SparseChunkVolumes while worker serializes the cloned snapshot
                 live_w.Omega.now.ticks = 99999;
                 geometry::SdfEditDelta edit2{};
                 edit2.kind = geometry::SdfEditKind::DepositTalus;
                 edit2.local_center_mm = Vec3Mm{8192, 8192, 8192};
                 edit2.radius_mm = 768;
-                vol->apply_edit(edit2, base_eval);
+                vol_uncomp->apply_edit(edit2, base_eval);
+                vol_comp->apply_edit(edit2, base_eval);
                 saver.wait_idle();
                 game::AutosaveCompletion comp{};
                 CHECK(saver.take_completion(comp));
@@ -2791,6 +2823,7 @@ void gate_7_media_audio_klatt_bidi() {
                 const auto res_async = game::resolve_continue_save(saves_dir);
                 CHECK(res_async.found_valid);
                 CHECK(res_async.world.Omega.now.ticks == 48000);
+                CHECK(res_async.world.compute_authoritative_hash() == expected_hash);
                 CHECK(res_async.player_state.auth_body_pos.x_mm == 20000);
                 CHECK(res_async.player_state.health_hp == 88);
             }
