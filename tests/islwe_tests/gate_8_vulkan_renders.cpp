@@ -1283,6 +1283,114 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         }
     }
 
+    // 6. 8-heading frustum-culling pixel-identity proof (culled vs unculled BMPs identical across 8 headings,
+    //    both Low-tier shadowless and shadows-enabled paths, non-vacuous vertex reduction).
+    {
+        constexpr std::uint32_t kCW = 640u;
+        constexpr std::uint32_t kCH = 360u;
+        render::VulkanRenderer cvk;
+        render::RendererInitOptions copts{};
+        copts.width = kCW;
+        copts.height = kCH;
+        copts.offscreen = true;
+        copts.enable_validation = true;
+        copts.shadow_cubemap_size = 256u;
+        const Status cis = cvk.init(copts);
+        CHECK_MSG(cis.ok(), std::string("culling renderer init failed: ") + (cis.message ? cis.message : "unknown"));
+        if (cis.ok()) {
+            text::GlyphAtlas512 catlas;
+            CHECK(cvk.upload_glyph_atlas(catlas).ok());
+
+            // Fixed real Delver Mine hoist chunk with counterweight hoist lowered down the 32.8 m shaft
+            runtime::InfiniteWorldStreamer cull_vis(seed, 0u);
+            constexpr ChunkCoord3D kCullChunk{3, -3, -1};
+            float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+            cull_vis.teleport_to_chunk(kCullChunk.x, kCullChunk.y, kCullChunk.z, lx, ly, lz, true);
+            const auto pc = cull_vis.ensure_plan(kCullChunk.x, kCullChunk.y, kCullChunk.z);
+            CHECK(pc && pc->archetype == runtime::ChunkArchetype::DelverMine && pc->portal_down && pc->has_mine_plan &&
+                  pc->mine_plan_v3.base.has_counterweight_hoist);
+            if (pc) {
+                const float ix = pc->down_shaft_lx - 1.8f;
+                const float iy = pc->floor_ly + 1.5f;
+                const float iz = pc->down_shaft_lz - 1.8f;
+                const auto ir = cull_vis.try_interact(ix, iy, iz, 0.7071f, -0.15f, 0.7071f, nullptr);
+                CHECK_MSG(ir.triggered && ir.gate_toggled,
+                          "8-heading culling setup: failed to release hoist counterweight");
+                runtime::FpsControllerState dummy_ctrl{};
+                for (int step = 0; step < 200; ++step) {
+                    cull_vis.step_living_entities(ix, iy, iz, dummy_ctrl, 0.05f);
+                }
+            }
+            const float cam_x = pc ? (pc->down_shaft_lx - 3.8f) : lx;
+            const float cam_y = pc ? (pc->floor_ly + 1.85f) : (ly + 1.2f);
+            const float cam_z = pc ? (pc->down_shaft_lz - 3.6f) : lz;
+            const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kCW) / static_cast<float>(kCH),
+                                                              0.10f, 256.0f);
+
+            for (int shadow_mode = 0; shadow_mode < 2; ++shadow_mode) {
+                const bool use_shadows = (shadow_mode == 1);
+                bool any_skipped_verts = false;
+                for (int heading = 0; heading < 8; ++heading) {
+                    constexpr float kPi = 3.14159265358979323846f;
+                    const float yaw = static_cast<float>(heading) * (kPi * 0.25f);
+                    const float dx = std::sin(yaw);
+                    const float dz = -std::cos(yaw);
+                    const auto view = render::make_look_at(cam_x, cam_y, cam_z, cam_x + dx * 6.0f, cam_y,
+                                                           cam_z + dz * 6.0f, 0.0f, 1.0f, 0.0f);
+                    const auto mvp = render::mul_mat4(proj, view);
+
+                    auto render_cull_variant = [&](bool enable_obj_cull, std::size_t& out_verts) -> BmpStats {
+                        runtime::ScenePresentationOptions popt{};
+                        popt.enable_object_frustum_culling = enable_obj_cull;
+                        render::RenderFrameDesc fr{};
+                        cull_vis.build_render_scene(
+                            2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices, fr.world_indices,
+                            fr.lights, use_shadows ? &fr.shadow_index_count : nullptr, &mvp, nullptr, yaw, 0.0f, &popt);
+                        out_verts = fr.world_vertices.size();
+                        fr.push.mvp = mvp;
+                        fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
+                        fr.push.light_pos_radius = {cam_x, cam_y + 0.35f, cam_z, 18.0f};
+                        fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
+                        fr.push.key_color_shade = {1.00f, 0.85f, 0.62f, 0.0f};
+                        fr.render_shadows = use_shadows;
+                        const auto p_out =
+                            capture_dir / ("cull_h" + std::to_string(heading) + "_s" + std::to_string(shadow_mode) +
+                                           "_c" + std::to_string(enable_obj_cull ? 1 : 0) + ".bmp");
+                        fr.capture_screenshot_bmp_path = p_out;
+                        CHECK(cvk.render_frame(fr).ok());
+                        const auto st = inspect_bmp_file(p_out, kCW, kCH);
+                        std::filesystem::remove(p_out, ec);
+                        CHECK(st.valid_header);
+                        return st;
+                    };
+
+                    std::size_t verts_culled = 0u;
+                    std::size_t verts_unculled = 0u;
+                    const auto img_culled = render_cull_variant(true, verts_culled);
+                    const auto img_unculled = render_cull_variant(false, verts_unculled);
+                    if (verts_culled < verts_unculled) any_skipped_verts = true;
+
+                    std::uint64_t diff_bytes = 0u;
+                    const std::size_t nbytes = std::min(img_culled.rgb.size(), img_unculled.rgb.size());
+                    for (std::size_t i = 0; i < nbytes; ++i) {
+                        if (img_culled.rgb[i] != img_unculled.rgb[i]) ++diff_bytes;
+                    }
+                    CHECK_MSG(img_culled.rgb.size() == img_unculled.rgb.size() && diff_bytes == 0u,
+                              "8-heading frustum culling pixel mismatch at heading=" + std::to_string(heading) +
+                                  " shadows=" + std::to_string(shadow_mode) +
+                                  " diff_bytes=" + std::to_string(diff_bytes) +
+                                  " verts=" + std::to_string(verts_culled) + "/" + std::to_string(verts_unculled));
+                }
+                CHECK_MSG(
+                    any_skipped_verts,
+                    "8-heading frustum culling test must skip dynamic vertices on at least one heading (shadows=" +
+                        std::to_string(shadow_mode) + ")");
+            }
+            CHECK(cvk.telemetry().validation_errors == 0u);
+            cvk.shutdown();
+        }
+    }
+
     if (!keep_captures) {
         std::filesystem::remove_all(capture_dir, ec);
     }

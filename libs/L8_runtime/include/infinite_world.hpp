@@ -272,6 +272,7 @@ struct StalactiteDripAudioSpec {
 struct ScenePresentationOptions {
     std::uint32_t max_point_lights{16};
     bool volumetric_dust_enabled{true};
+    bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};

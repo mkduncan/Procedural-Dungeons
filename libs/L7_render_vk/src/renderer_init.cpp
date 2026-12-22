@@ -630,6 +630,21 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         return fail(StatusCode::Unsupported, "no supported shadow cubemap depth format");
     }
 
+    auto to_present_mode = [](VkPresentModeKHR m) noexcept -> VulkanPresentMode {
+        switch (m) {
+        case VK_PRESENT_MODE_IMMEDIATE_KHR:
+            return VulkanPresentMode::Immediate;
+        case VK_PRESENT_MODE_MAILBOX_KHR:
+            return VulkanPresentMode::Mailbox;
+        case VK_PRESENT_MODE_FIFO_KHR:
+            return VulkanPresentMode::Fifo;
+        case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
+            return VulkanPresentMode::FifoRelaxed;
+        default:
+            return VulkanPresentMode::Unknown;
+        }
+    };
+
     auto pick_present_mode = [&](bool vsync) -> VkPresentModeKHR {
         if (vsync) return VK_PRESENT_MODE_FIFO_KHR;
         std::uint32_t pm_n = 0;
@@ -703,6 +718,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.telem.target_supports_transfer_src = s.target_supports_transfer_src;
         const VkPresentModeKHR pm = pick_present_mode(opts.vsync);
         s.telem.vsync_active = (pm == VK_PRESENT_MODE_FIFO_KHR);
+        s.telem.present_mode = to_present_mode(pm);
+        s.telem.display_refresh_hz = opts.display_refresh_hz;
 
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
         sw.surface = s.surface;
@@ -764,11 +781,13 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
                 ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
                 : ScaledExtent2D{s.extent.width, s.extent.height};
         {
-            char sw_buf[224];
+            char sw_buf[288];
             std::snprintf(sw_buf, sizeof(sw_buf),
-                          "mode=swapchain width=%u height=%u scene_width=%u scene_height=%u images=%u srgb=%d vsync=%d",
+                          "mode=swapchain width=%u height=%u scene_width=%u scene_height=%u images=%u srgb=%d vsync=%d "
+                          "present_mode=%s display_refresh_hz=%u",
                           s.extent.width, s.extent.height, init_sc.width, init_sc.height, actual_n,
-                          s.telem.is_srgb ? 1 : 0, s.telem.vsync_active ? 1 : 0);
+                          s.telem.is_srgb ? 1 : 0, s.telem.vsync_active ? 1 : 0,
+                          vulkan_present_mode_name(s.telem.present_mode), s.telem.display_refresh_hz);
             emit_phase("swapchain", true, sw_buf);
         }
     } else {
@@ -782,6 +801,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.target_supports_transfer_dst = true;
         s.telem.target_supports_transfer_src = true;
         s.telem.vsync_active = false;
+        s.telem.present_mode = VulkanPresentMode::Offscreen;
+        s.telem.display_refresh_hz = 0u;
         s.swapchain_est_bytes = 0u;
         if (!s.create_image_2d(s.extent.width, s.extent.height, s.color_format,
                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
@@ -803,9 +824,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             s.color_supports_blit ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
                                   : ScaledExtent2D{s.extent.width, s.extent.height};
         {
-            char sw_buf[224];
+            char sw_buf[288];
             std::snprintf(sw_buf, sizeof(sw_buf),
-                          "mode=offscreen width=%u height=%u scene_width=%u scene_height=%u images=1 srgb=%d vsync=0",
+                          "mode=offscreen width=%u height=%u scene_width=%u scene_height=%u images=1 srgb=%d vsync=0 "
+                          "present_mode=offscreen display_refresh_hz=0",
                           s.extent.width, s.extent.height, init_sc.width, init_sc.height, s.telem.is_srgb ? 1 : 0);
             emit_phase("swapchain", true, sw_buf);
         }
@@ -1675,6 +1697,24 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
             }
         }
         s.telem.vsync_active = (pm == VK_PRESENT_MODE_FIFO_KHR);
+        switch (pm) {
+        case VK_PRESENT_MODE_IMMEDIATE_KHR:
+            s.telem.present_mode = VulkanPresentMode::Immediate;
+            break;
+        case VK_PRESENT_MODE_MAILBOX_KHR:
+            s.telem.present_mode = VulkanPresentMode::Mailbox;
+            break;
+        case VK_PRESENT_MODE_FIFO_KHR:
+            s.telem.present_mode = VulkanPresentMode::Fifo;
+            break;
+        case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
+            s.telem.present_mode = VulkanPresentMode::FifoRelaxed;
+            break;
+        default:
+            s.telem.present_mode = VulkanPresentMode::Unknown;
+            break;
+        }
+        s.telem.display_refresh_hz = s.opts.display_refresh_hz;
         s.target_supports_transfer_src = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u);
         s.target_supports_transfer_dst = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0u);
         s.telem.target_supports_transfer_src = s.target_supports_transfer_src;

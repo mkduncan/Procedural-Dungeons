@@ -52,6 +52,33 @@ struct ScaledExtent2D {
     return {sw, sh};
 }
 
+enum class VulkanPresentMode : std::uint8_t {
+    Offscreen = 0,
+    Immediate = 1,
+    Mailbox = 2,
+    Fifo = 3,
+    FifoRelaxed = 4,
+    Unknown = 5,
+};
+
+[[nodiscard]] constexpr const char* vulkan_present_mode_name(VulkanPresentMode m) noexcept {
+    switch (m) {
+    case VulkanPresentMode::Offscreen:
+        return "offscreen";
+    case VulkanPresentMode::Immediate:
+        return "immediate";
+    case VulkanPresentMode::Mailbox:
+        return "mailbox";
+    case VulkanPresentMode::Fifo:
+        return "fifo";
+    case VulkanPresentMode::FifoRelaxed:
+        return "fifo_relaxed";
+    case VulkanPresentMode::Unknown:
+        return "unknown";
+    }
+    return "unknown";
+}
+
 struct RendererInitOptions {
     std::uint32_t width{1440};
     std::uint32_t height{900};
@@ -63,6 +90,7 @@ struct RendererInitOptions {
     bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)
     std::uint32_t shadow_cubemap_size{512};
     std::uint16_t render_scale_q8{256u};
+    std::uint32_t display_refresh_hz{0u};
     std::string preferred_gpu;
     platform::NativeWindowHandle window{};
     void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
@@ -105,6 +133,8 @@ struct RendererTelemetry {
     std::uint32_t uploaded_chunk_meshes{0};
     bool target_supports_transfer_src{true};
     bool vsync_active{true};
+    VulkanPresentMode present_mode{VulkanPresentMode::Offscreen};
+    std::uint32_t display_refresh_hz{0u};
     std::uint32_t width{0};
     std::uint32_t height{0};
     std::uint32_t scene_width{0};

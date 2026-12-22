@@ -235,6 +235,7 @@ public:
     [[nodiscard]] bool has_window() const noexcept { return has_window_; }
     [[nodiscard]] bool is_fullscreen() const noexcept { return fullscreen_; }
     [[nodiscard]] float dpi_scale() const noexcept { return dpi_scale_; }
+    [[nodiscard]] std::uint32_t display_refresh_hz() const noexcept;
     [[nodiscard]] std::uint32_t width() const noexcept { return width_; }
     [[nodiscard]] std::uint32_t height() const noexcept { return height_; }
     [[nodiscard]] NativeWindowHandle native_handle() const noexcept { return handle_; }

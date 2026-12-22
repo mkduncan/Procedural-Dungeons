@@ -2093,6 +2093,169 @@ void gate_5_ecology_economy_epistemic_realization() {
                       w4.Hcal.conduits[2].conductance >= 160LL && w4.Hcal.conduits[2].air_conductance >= 40LL,
                   "Stage 4 must breach DarcySeepage conduit into SubmergedOrifice on live excavation");
     }
+
+    // 5.18 SpatialGasGrid R0 <-> R4 ConservationGate accounting across shared-parent demotions,
+    // re-promotion, AMD-warmed R3 -> R4 promotion, and multi-chunk walk/revisit loops.
+    {
+        const Seed128 seed_w = seed128_from_u64(42ull, 0u);
+        const auto rules_w = *config::resolve_rule_stack("default", seed_w);
+
+        // Sub-case A: exact 0 umol gas & 0 mJ thermal conservation across shared-parent demotion + re-promotion
+        world::World w_cons = world::World::create(seed_w, rules_w);
+        simulation::run_world_genesis(w_cons, 120u);
+        for (auto& ch : w_cons.Hcal.chambers) {
+            ch.exposes_coal = false;
+            ch.exposes_sulfide = false;
+            ch.temperature_mK = std::max<std::int32_t>(ch.temperature_mK, 273'150);
+            ch.wall_temperature_mK = std::max<std::int32_t>(ch.wall_temperature_mK, 273'150);
+            ch.ice_mass_mg = 0LL;
+            ch.freeze_thaw_was_frozen = false;
+        }
+        for (auto& [cc, gg] : w_cons.Hcal.gas_grids) {
+            (void)cc;
+            if (gg.parent_chamber_idx < w_cons.Hcal.chambers.size()) {
+                const auto& ch = w_cons.Hcal.chambers[gg.parent_chamber_idx];
+                const std::int64_t min_e = simulation::chamber_gas_heat_capacity_mJ_per_mK(ch) * 273'150LL;
+                std::int64_t cur_e = 0LL;
+                for (std::int64_t q : gg.thermal_mJ) {
+                    if (q > 0LL) cur_e += q;
+                }
+                if (cur_e < min_e) {
+                    const std::int64_t per = min_e / static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+                    const std::int64_t rem = min_e - per * static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+                    gg.thermal_mJ.fill(per);
+                    gg.thermal_mJ[0] += rem;
+                }
+            }
+        }
+        w_cons.Rho.fires.clear();
+
+        std::array<std::int64_t, 8> init_gas{};
+        for (std::size_t s = 0u; s < 8u; ++s) {
+            init_gas[s] = simulation::total_world_gas_umol(w_cons, static_cast<world::GasSpecies>(s));
+        }
+        const std::int64_t init_thermal = simulation::total_hydro_thermal_energy_mJ(w_cons);
+
+        simulation::step_world_tick(w_cons, kEnvStepTicks20Hz);
+
+        // Enable sibling grids sharing parent_chamber_idx = 0u and spill gas + heat {0,0,0} -> {1,0,0} -> {2,0,0}
+        (void)simulation::enable_spatial_gas_grid(w_cons, ChunkCoord3D{1, 0, 0}, 0u, 300, 0);
+        (void)simulation::enable_spatial_gas_grid(w_cons, ChunkCoord3D{2, 0, 0}, 0u, 300, 0);
+        for (int t = 0; t < 6; ++t) {
+            simulation::step_world_tick(w_cons, kEnvStepTicks20Hz);
+        }
+
+        // Demote {0,0,0} -> flush into {1,0,0}
+        simulation::transition_region_tier(w_cons, ChunkCoord3D{0, 0, 0}, world::RealizationTier::R0);
+        for (int t = 0; t < 3; ++t) {
+            simulation::step_world_tick(w_cons, kEnvStepTicks20Hz);
+        }
+
+        // Demote {1,0,0} (second shared-parent demotion) -> flush into {2,0,0}
+        simulation::transition_region_tier(w_cons, ChunkCoord3D{1, 0, 0}, world::RealizationTier::R0);
+        for (int t = 0; t < 3; ++t) {
+            simulation::step_world_tick(w_cons, kEnvStepTicks20Hz);
+        }
+
+        // Demote {2,0,0} (last active grid for pidx=0) -> return gas & heat to chambers[0]
+        simulation::transition_region_tier(w_cons, ChunkCoord3D{2, 0, 0}, world::RealizationTier::R0);
+        for (int t = 0; t < 3; ++t) {
+            simulation::step_world_tick(w_cons, kEnvStepTicks20Hz);
+        }
+
+        // Re-promote {0,0,0} and enable {1,0,0} (pidx=0)
+        simulation::transition_region_tier(w_cons, ChunkCoord3D{0, 0, 0}, world::RealizationTier::R4);
+        (void)simulation::enable_spatial_gas_grid(w_cons, ChunkCoord3D{1, 0, 0}, 0u, 300, 0);
+        for (int t = 0; t < 6; ++t) {
+            simulation::step_world_tick(w_cons, kEnvStepTicks20Hz);
+        }
+
+        for (std::size_t s = 0u; s < 8u; ++s) {
+            CHECK_MSG(simulation::total_world_gas_umol(w_cons, static_cast<world::GasSpecies>(s)) == init_gas[s],
+                      "5.18A: gas species drifted across shared-parent R4 <-> R0 demotion/re-promotion");
+        }
+        CHECK_MSG(simulation::total_hydro_thermal_energy_mJ(w_cons) == init_thermal,
+                  "5.18A: thermal energy drifted across shared-parent R4 <-> R0 demotion/re-promotion");
+        const ChunkCoord3D c000{0, 0, 0};
+        CHECK_MSG(w_cons.Hcal.gas_grids.count(c000) == 1u, "5.18A: {0,0,0} gas grid must be resident after re-promo");
+        if (auto it0 = w_cons.Hcal.gas_grids.find(c000); it0 != w_cons.Hcal.gas_grids.end()) {
+            std::int64_t grid_o2_sum = 0LL;
+            const auto o2_idx = static_cast<std::size_t>(world::GasSpecies::O2);
+            for (const auto& cell : it0->second.gas_umol) {
+                if (cell[o2_idx] > 0LL) grid_o2_sum += cell[o2_idx];
+            }
+            std::int64_t grid_heat_sum = 0LL;
+            for (std::int64_t q : it0->second.thermal_mJ) {
+                if (q > 0LL) grid_heat_sum += q;
+            }
+            const StableId gg0 = simulation::gas_grid_flux_owner(c000);
+            CHECK_MSG(w_cons.flux_gate.balance(gg0, tx::ConservedQuantity::GasMicromoles,
+                                               static_cast<std::uint32_t>(o2_idx)) == grid_o2_sum,
+                      "5.18A: flux_gate O2 balance diverged from {0,0,0} SpatialGasGrid sum");
+            CHECK_MSG(w_cons.flux_gate.balance(gg0, tx::ConservedQuantity::EnergyMilliJ,
+                                               simulation::kEnergySubtypeThermal) == grid_heat_sum,
+                      "5.18A: flux_gate thermal balance diverged from {0,0,0} SpatialGasGrid sum");
+        }
+        CHECK_MSG(w_cons.flux_gate.revision() > 0u, "5.18A: flux_gate revision must advance");
+
+        // Sub-case B: untouched genesis + AMD-warmed R3 -> R4 promotion + 6-chunk walk/revisit determinism parity
+        auto run_walk_loop = [&]() -> Blake3Hash {
+            world::World wl = world::World::create(seed_w, rules_w);
+            simulation::run_world_genesis(wl, 120u);
+            if (wl.Hcal.chambers.size() > 1u) {
+                wl.Hcal.chambers[1].exposes_sulfide = true;
+                wl.Hcal.chambers[1].water_mL = std::max<std::int64_t>(wl.Hcal.chambers[1].water_mL, 500'000LL);
+            }
+            for (int t = 0; t < 10; ++t) {
+                simulation::step_world_tick(wl, kEnvStepTicks20Hz);
+            }
+            if (wl.Hcal.chambers.size() > 1u) {
+                simulation::transition_region_tier(wl, wl.Hcal.chambers[1].chunk, world::RealizationTier::R4);
+            }
+            for (int t = 0; t < 10; ++t) {
+                simulation::step_world_tick(wl, kEnvStepTicks20Hz);
+            }
+            const std::array<ChunkCoord3D, 7> path = {{
+                {0, 0, 0},
+                {1, 0, 0},
+                {2, 0, 0},
+                {3, 0, 0},
+                {4, 0, 0},
+                {1, 0, 0},
+                {0, 0, 0},
+            }};
+            for (const ChunkCoord3D& cur_c : path) {
+                std::vector<ChunkCoord3D> to_demote;
+                for (const auto& [gc, gg] : wl.Hcal.gas_grids) {
+                    (void)gg;
+                    const std::int64_t dist =
+                        std::max({std::llabs(gc.x - cur_c.x), std::llabs(gc.y - cur_c.y), std::llabs(gc.z - cur_c.z)});
+                    if (dist > 2) to_demote.push_back(gc);
+                }
+                for (const ChunkCoord3D& dc : to_demote) {
+                    simulation::transition_region_tier(wl, dc, world::RealizationTier::R0);
+                }
+                simulation::transition_region_tier(wl, cur_c, world::RealizationTier::R4);
+                if (wl.Hcal.gas_grids.find(cur_c) == wl.Hcal.gas_grids.end()) {
+                    std::uint32_t parent_ch = 0u;
+                    for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(wl.Hcal.chambers.size()); ++ci) {
+                        if (wl.Hcal.chambers[ci].chunk == cur_c) {
+                            parent_ch = ci;
+                            break;
+                        }
+                    }
+                    (void)simulation::enable_spatial_gas_grid(wl, cur_c, parent_ch, 240, -120);
+                }
+                for (int t = 0; t < 5; ++t) {
+                    simulation::step_world_tick(wl, kEnvStepTicks20Hz);
+                }
+            }
+            return wl.compute_authoritative_hash();
+        };
+        const Blake3Hash h1 = run_walk_loop();
+        const Blake3Hash h2 = run_walk_loop();
+        CHECK_MSG(h1 == h2, "5.18B: walk/revisit loop must be bit-identical across runs");
+    }
 }
 
 } // namespace islwe::tests
