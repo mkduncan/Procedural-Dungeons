@@ -15,7 +15,11 @@ using namespace detail;
 // =============================================================================
 std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                               MacroCoord macro_snap) {
-    const auto nb = gather_neighbors_3x3x3(cc.x, cc.y, cc.z);
+    const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
+    const AabbMm dom_mm{Vec3Mm{orig_mm.x - 256LL, orig_mm.y - 256LL, orig_mm.z - 256LL},
+                        Vec3Mm{orig_mm.x + kChunkExtentMm + 256LL, orig_mm.y + kChunkExtentMm + 256LL,
+                               orig_mm.z + kChunkExtentMm + 256LL}};
+    const auto nb = gather_neighbors_3x3x3_for_domain(cc.x, cc.y, cc.z, &dom_mm, true);
     std::array<const ChunkPlan*, 27> nb_ptrs{};
     std::array<std::size_t, 27> nb_speleo_counts{};
     for (std::size_t i = 0; i < 27u; ++i) {
@@ -34,10 +38,6 @@ std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_
         }
     }
 
-    const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
-    const AabbMm dom_mm{Vec3Mm{orig_mm.x - 256LL, orig_mm.y - 256LL, orig_mm.z - 256LL},
-                        Vec3Mm{orig_mm.x + kChunkExtentMm + 256LL, orig_mm.y + kChunkExtentMm + 256LL,
-                               orig_mm.z + kChunkExtentMm + 256LL}};
     auto built = std::make_shared<ChunkEvalAccelerator>();
     built->build(world_key_, macro_snap, nb, dom_mm);
 

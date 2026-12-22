@@ -2582,7 +2582,8 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
         for (std::int64_t ecy = ey0; ecy <= ey1; ++ecy) {
             for (std::int64_t ecx = ex0; ecx <= ex1; ++ecx) {
                 const ChunkCoord3D ec{ecx, ecy, ecz};
-                const auto nb = gather_neighbors_3x3x3(ec.x, ec.y, ec.z);
+                const AabbMm no_speleo{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+                const auto nb = gather_neighbors_3x3x3_for_domain(ec.x, ec.y, ec.z, &no_speleo, false);
                 const Vec3Mm origin_mm{ec.x * kChunkExtentMm, ec.y * kChunkExtentMm, ec.z * kChunkExtentMm};
                 geometry::SdfEditDelta translated = delta;
                 translated.local_center_mm =

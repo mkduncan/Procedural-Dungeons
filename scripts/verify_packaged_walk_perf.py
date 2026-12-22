@@ -99,6 +99,13 @@ def _compute_horiz_disp_m(a: Dict[str, object], b: Dict[str, object]) -> float:
     return math.hypot(bx - ax, bz - az) * 0.001
 
 
+def _border_dist_mm(rep: Dict[str, object]) -> int:
+    """Distance in mm from the nearest horizontal chunk boundary."""
+    lx = int(rep.get("lx_mm", 0))
+    lz = int(rep.get("lz_mm", 0))
+    return min(lx, 32768 - lx, lz, 32768 - lz)
+
+
 def _wrap_mrad(diff_mrad: int) -> int:
     """Wrap yaw delta in milliradians into [-3142, +3142]."""
     two_pi = 6283
@@ -183,6 +190,9 @@ def run_self_test() -> int:
     assert -3142 <= _wrap_mrad(4712) <= 3142
     assert -3142 <= _wrap_mrad(-4712) <= 3142
     assert _wrap_mrad(4712) < 0
+    assert _border_dist_mm({"lx_mm": 16384, "lz_mm": 16384}) == 16384
+    assert _border_dist_mm({"lx_mm": 1200, "lz_mm": 16384}) == 1200
+    assert _border_dist_mm({"lx_mm": 30000, "lz_mm": 2500}) == 2500
     print("OK: verify_packaged_walk_perf.py self-test passed.")
     return 0
 
@@ -298,6 +308,7 @@ def run_walk(args: argparse.Namespace) -> int:
                 last_check_t = t_start
                 last_retarget_t = t_start
                 prev_chunk = _chunk_from_status(st_init)
+                prev_border_dist_mm = _border_dist_mm(st_init)
                 cardinal_yaws = (0, 4712, 1571, 3142)  # N (-Z), W (-X), E (+X), S (+Z)
                 cardinal_idx = 0
                 stall_streak = 0
@@ -320,15 +331,19 @@ def run_walk(args: argparse.Namespace) -> int:
                     end_pos = _pos_dict(st_cur)
                     record_chunk(st_cur, elapsed_s)
                     cur_chunk = _chunk_from_status(st_cur)
+                    cur_border_dist_mm = _border_dist_mm(st_cur)
                     now = time.monotonic()
                     if cur_chunk != prev_chunk:
                         prev_chunk = cur_chunk
+                        prev_border_dist_mm = cur_border_dist_mm
                         last_retarget_t = now
                         stall_streak = 0
                         st_check = st_cur
                         last_check_t = now
                         continue
-                    if now - last_retarget_t >= 6.0:
+                    retarget_elapsed = now - last_retarget_t
+                    approaching_border = cur_border_dist_mm <= prev_border_dist_mm - 1200
+                    if retarget_elapsed >= 7.0 or (retarget_elapsed >= 4.0 and not approaching_border):
                         cur_yaw = int(st_cur.get("yaw_mrad", 0))
                         # Pick next cardinal heading, avoiding immediate 180-deg reversal on first attempt
                         cardinal_idx = (cardinal_idx + 1) % len(cardinal_yaws)
@@ -341,6 +356,7 @@ def run_walk(args: argparse.Namespace) -> int:
                             total_steers += 1
                             send_qa({"op": "look", "dyaw_mrad": dyaw})
                         last_retarget_t = now
+                        prev_border_dist_mm = cur_border_dist_mm
                         stall_streak = 0
                         st_check = st_cur
                         last_check_t = now
@@ -349,7 +365,7 @@ def run_walk(args: argparse.Namespace) -> int:
                         if disp_m < 0.45:
                             stall_streak += 1
                             total_steers += 1
-                            turn = 785 if (stall_streak % 2 == 1) else -1047
+                            turn = 1047 if stall_streak == 1 else 1571
                             send_qa({"op": "look", "dyaw_mrad": turn})
                         else:
                             stall_streak = 0
