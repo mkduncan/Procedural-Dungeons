@@ -7,6 +7,8 @@
 #include <cmath>
 #include <compare>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace islwe::render {
@@ -70,6 +72,217 @@ struct StaticChunkDraw {
     RenderChunkMeshKey key{};
     std::array<float, 3> offset_m{}; // Origin-chunk-relative translation applied in vertex shader
 };
+
+enum class VulkanDeviceType : std::uint8_t {
+    Other = 0,
+    IntegratedGpu = 1,
+    DiscreteGpu = 2,
+    VirtualGpu = 3,
+    Cpu = 4,
+};
+
+enum class VulkanInitFailureKind : std::uint8_t {
+    None = 0,
+    NoVulkanDriver = 1,
+    VulkanVersionTooOld = 2,
+    NoSuitableDevice = 3,
+    Other = 4,
+};
+
+[[nodiscard]] inline const char* vulkan_device_type_name(VulkanDeviceType type) noexcept {
+    switch (type) {
+    case VulkanDeviceType::IntegratedGpu:
+        return "integrated";
+    case VulkanDeviceType::DiscreteGpu:
+        return "discrete";
+    case VulkanDeviceType::VirtualGpu:
+        return "virtual";
+    case VulkanDeviceType::Cpu:
+        return "cpu";
+    case VulkanDeviceType::Other:
+        break;
+    }
+    return "other";
+}
+
+[[nodiscard]] constexpr std::uint32_t make_vulkan_api_version(std::uint32_t major, std::uint32_t minor,
+                                                              std::uint32_t patch = 0u) noexcept {
+    return (major << 22u) | (minor << 12u) | patch;
+}
+
+inline constexpr std::uint32_t kMinRequiredVulkanApiVersion = make_vulkan_api_version(1u, 2u, 0u);
+
+struct VulkanPhysicalDeviceCandidate {
+    std::uint32_t index{0};
+    std::string name;
+    std::uint32_t api_version{0};
+    VulkanDeviceType device_type{VulkanDeviceType::Other};
+    bool is_software_rasterizer{false};
+    bool has_graphics_present_queue{false};
+    std::uint32_t queue_family{0xFFFFFFFFu};
+    std::uint32_t timestamp_valid_bits{0};
+    bool has_swapchain_extension{false};
+    bool supports_vk13_dynamic_and_sync2{false};
+};
+
+struct VulkanDeviceSelectionResult {
+    bool ok{false};
+    std::uint32_t chosen_index{0xFFFFFFFFu};
+    VulkanInitFailureKind failure_kind{VulkanInitFailureKind::None};
+    std::uint32_t highest_rejected_api_version{0};
+    std::string reason;
+};
+
+[[nodiscard]] inline int vulkan_device_type_rank(VulkanDeviceType type, bool is_software_rasterizer) noexcept {
+    if (is_software_rasterizer || type == VulkanDeviceType::Cpu) return 10;
+    switch (type) {
+    case VulkanDeviceType::DiscreteGpu:
+        return 40;
+    case VulkanDeviceType::IntegratedGpu:
+        return 30;
+    case VulkanDeviceType::VirtualGpu:
+        return 20;
+    case VulkanDeviceType::Other:
+        return 15;
+    case VulkanDeviceType::Cpu:
+        return 10;
+    }
+    return 10;
+}
+
+[[nodiscard]] inline VulkanDeviceSelectionResult
+select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& candidates, bool offscreen,
+                              std::string_view gpu_override = {}) {
+    auto ascii_lower = [](std::string_view sv) {
+        std::string out;
+        out.reserve(sv.size());
+        for (char ch : sv) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            out.push_back(ch);
+        }
+        return out;
+    };
+    auto trim_ws = [](std::string_view sv) noexcept {
+        while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+            sv.remove_prefix(1u);
+        }
+        while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+            sv.remove_suffix(1u);
+        }
+        return sv;
+    };
+    auto is_better_rank = [](const VulkanPhysicalDeviceCandidate& cand, const VulkanPhysicalDeviceCandidate& best) {
+        const int cr = vulkan_device_type_rank(cand.device_type, cand.is_software_rasterizer);
+        const int br = vulkan_device_type_rank(best.device_type, best.is_software_rasterizer);
+        if (cr != br) return cr > br;
+        const int cv13 = cand.supports_vk13_dynamic_and_sync2 ? 1 : 0;
+        const int bv13 = best.supports_vk13_dynamic_and_sync2 ? 1 : 0;
+        if (cv13 != bv13) return cv13 > bv13;
+        if (cand.api_version != best.api_version) return cand.api_version > best.api_version;
+        return cand.index < best.index;
+    };
+    auto is_eligible = [&](const VulkanPhysicalDeviceCandidate& c) noexcept {
+        return c.has_graphics_present_queue && (offscreen || c.has_swapchain_extension) &&
+               c.api_version >= kMinRequiredVulkanApiVersion;
+    };
+
+    if (candidates.empty()) {
+        return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u, "no Vulkan GPU available"};
+    }
+
+    const std::string_view ov = trim_ws(gpu_override);
+    if (!ov.empty()) {
+        bool is_numeric = true;
+        std::uint64_t parsed = 0u;
+        for (char ch : ov) {
+            if (ch < '0' || ch > '9') {
+                is_numeric = false;
+                break;
+            }
+            if (parsed < 0xFFFFFFFFull) {
+                parsed = parsed * 10ull + static_cast<std::uint64_t>(ch - '0');
+                if (parsed > 0xFFFFFFFFull) parsed = 0xFFFFFFFFull;
+            }
+        }
+        const VulkanPhysicalDeviceCandidate* matched = nullptr;
+        if (is_numeric) {
+            const auto target_idx = static_cast<std::uint32_t>(parsed);
+            for (const auto& c : candidates) {
+                if (c.index == target_idx) {
+                    matched = &c;
+                    break;
+                }
+            }
+            if (!matched && parsed < candidates.size()) {
+                matched = &candidates[static_cast<std::size_t>(parsed)];
+            }
+            if (!matched) {
+                return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
+                        "requested --gpu index out of range"};
+            }
+        } else {
+            const std::string ov_low = ascii_lower(ov);
+            for (const auto& c : candidates) {
+                if (ascii_lower(c.name) == ov_low) {
+                    matched = &c;
+                    break;
+                }
+            }
+            if (!matched) {
+                const VulkanPhysicalDeviceCandidate* first_sub = nullptr;
+                const VulkanPhysicalDeviceCandidate* best_elig_sub = nullptr;
+                for (const auto& c : candidates) {
+                    if (ascii_lower(c.name).find(ov_low) == std::string::npos) continue;
+                    if (!first_sub) first_sub = &c;
+                    if (is_eligible(c) && (!best_elig_sub || is_better_rank(c, *best_elig_sub))) {
+                        best_elig_sub = &c;
+                    }
+                }
+                matched = best_elig_sub ? best_elig_sub : first_sub;
+            }
+            if (!matched) {
+                return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
+                        "requested --gpu name matched no Vulkan device"};
+            }
+        }
+        if (!matched->has_graphics_present_queue) {
+            return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
+                    "selected --gpu device has no graphics/present queue"};
+        }
+        if (!offscreen && !matched->has_swapchain_extension) {
+            return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
+                    "selected --gpu device lacks VK_KHR_swapchain"};
+        }
+        if (matched->api_version < kMinRequiredVulkanApiVersion) {
+            return {false, 0xFFFFFFFFu, VulkanInitFailureKind::VulkanVersionTooOld, matched->api_version,
+                    "Vulkan device version is older than 1.2"};
+        }
+        return {true, matched->index, VulkanInitFailureKind::None, 0u, is_numeric ? "override_index" : "override_name"};
+    }
+
+    const VulkanPhysicalDeviceCandidate* best = nullptr;
+    std::uint32_t highest_old_api = 0u;
+    for (const auto& c : candidates) {
+        if (!c.has_graphics_present_queue) continue;
+        if (!offscreen && !c.has_swapchain_extension) continue;
+        if (c.api_version < kMinRequiredVulkanApiVersion) {
+            if (c.api_version > highest_old_api) highest_old_api = c.api_version;
+            continue;
+        }
+        if (!best || is_better_rank(c, *best)) {
+            best = &c;
+        }
+    }
+    if (best) {
+        return {true, best->index, VulkanInitFailureKind::None, 0u, "auto_ranked"};
+    }
+    if (highest_old_api > 0u) {
+        return {false, 0xFFFFFFFFu, VulkanInitFailureKind::VulkanVersionTooOld, highest_old_api,
+                "all compatible Vulkan devices are older than 1.2"};
+    }
+    return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
+            "no suitable Vulkan graphics/present device found"};
+}
 
 // Pure-CPU testable Vulkan helper functions (memory type selection, resize & screenshot guards)
 struct MemoryTypeProbe {

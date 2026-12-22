@@ -97,6 +97,7 @@ Every `Windows x64 (MSVC Determinism)` `push`-event workflow run on `main` since
 | 85 | [`50905487717` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50905487717/attempts/1) | 2026-12-21 21:39:44 | `0b33dd5` | `157136503638` | `success` | `51,575` | 11,585 | 125 | 120 | 16 | 58 | — | `INTEL(R) XEON(R) PLATINUM 8573C` (`vctip=1 mspdbsrv=0`) |
 | 86 | [`50916022332` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50916022332/attempts/1) | 2026-12-21 22:35:59 | `df61a83` | `157172517351` | `success` | `44,574` | 11,585 | 103 | 101 | 15 | 80 | — | `AMD EPYC 9V74 80-Core Processor` (`vctip=1 mspdbsrv=0`) |
 | 87 | [`50928665417` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50928665417/attempts/1) | 2026-12-21 23:47:53 | `acbfef6` | `157215161686` | `success` | `59,149` | 11,585 | 127 | 120 | 17 | 54 | — | `INTEL(R) XEON(R) PLATINUM 8573C` (`vctip=1 mspdbsrv=0`) |
+| 88 | [`50944721708` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50944721708/attempts/1) | 2026-12-22 01:27:09 | `c6e7b0d` | `157269242389` | `success` | `52,492` | 11,585 | 130 | 121 | 19 | 48 | — | `AMD EPYC 7763 64-Core Processor` (`vctip=1 mspdbsrv=0`) |
 
 ## Root-Cause Analysis: `fcbb6f0` (`85,766 us`) vs. Neighbors and `WIN-20` (`44,103.5 us`)
 
