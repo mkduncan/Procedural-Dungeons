@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -5988,6 +5989,255 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(p_c1 != nullptr && p_c1->speleothems_ready,
                   "3.37c: ensure_plan(1,0,0) must return speleothems_ready plan after non-speleothem SDF probe");
     }
+
+    // 3.38 Forced-order async streaming determinism (entities, physics props, render scene)
+    {
+        auto compare_streamers = [](runtime::InfiniteWorldStreamer& sa, float ax, float ay, float az,
+                                    runtime::InfiniteWorldStreamer& sb, float bx, float by, float bz,
+                                    const char* label) {
+            const auto ea = sa.snapshot_entities();
+            const auto eb = sb.snapshot_entities();
+            bool ent_ok = !ea.empty() && ea.size() == eb.size();
+            for (std::size_t i = 0; ent_ok && i < ea.size(); ++i) {
+                if (ea[i].id != eb[i].id || ea[i].pos_mm != eb[i].pos_mm) ent_ok = false;
+            }
+            CHECK_MSG(ent_ok, std::string(label) + ": entities diverged (ea=" + std::to_string(ea.size()) +
+                                  " eb=" + std::to_string(eb.size()) + ")");
+
+            const auto pa = sa.snapshot_physics_props();
+            const auto pb = sb.snapshot_physics_props();
+            bool prop_ok = !pa.empty() && pa.size() == pb.size();
+            for (std::size_t i = 0; prop_ok && i < pa.size(); ++i) {
+                if (pa[i].body.id != pb[i].body.id || pa[i].body.pos_mm != pb[i].body.pos_mm) prop_ok = false;
+            }
+            CHECK_MSG(prop_ok, std::string(label) + ": physics_props diverged (pa=" + std::to_string(pa.size()) +
+                                   " pb=" + std::to_string(pb.size()) + ")");
+
+            std::vector<render::GpuPresentationVertex> va, vb;
+            std::vector<std::uint32_t> ia, ib;
+            render::SceneLightsUbo la{}, lb{};
+            sa.build_render_scene(1.0f, ax, ay, az, 0.0f, 0.0f, 0.0f, 0.0f, va, ia, la);
+            sb.build_render_scene(1.0f, bx, by, bz, 0.0f, 0.0f, 0.0f, 0.0f, vb, ib, lb);
+            CHECK_MSG(!va.empty() && va.size() == vb.size() && ia == ib,
+                      std::string(label) + ": render scene diverged (va=" + std::to_string(va.size()) +
+                          " vb=" + std::to_string(vb.size()) + " ia=" + std::to_string(ia.size()) +
+                          " ib=" + std::to_string(ib.size()) + ")");
+        };
+
+        // 3.38a: Forced reversed chunk arrival + cross-hop boundary (0,0,+2) spawned before vs planned after hop
+        {
+            runtime::InfiniteWorldStreamer st_fwd(seed, 1u);
+            runtime::InfiniteWorldStreamer st_rev(seed, 1u);
+            float fx = 16.384f, fy = 12.4f, fz = 16.384f;
+            float rx = 16.384f, ry = 12.4f, rz = 16.384f;
+            st_fwd.teleport_to_chunk(0, 0, 0, fx, fy, fz, false);
+            st_rev.teleport_to_chunk(0, 0, 0, rx, ry, rz, false);
+            for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                        (void)st_fwd.ensure_plan(dx, dy, dz);
+                    }
+                }
+            }
+            (void)st_fwd.ensure_plan(0, 0, 2);
+            for (std::int64_t dz = 1; dz >= -1; --dz) {
+                for (std::int64_t dy = 1; dy >= -1; --dy) {
+                    for (std::int64_t dx = 1; dx >= -1; --dx) {
+                        (void)st_rev.ensure_plan(dx, dy, dz);
+                    }
+                }
+            }
+            for (int f = 0; f < 30; ++f) {
+                (void)st_fwd.update_player(fx, fy, fz, 0.0f, 0.0f, 0.0f, false);
+                (void)st_rev.update_player(rx, ry, rz, 0.0f, 0.0f, 0.0f, false);
+            }
+            for (int hop = 0; hop < 4; ++hop) {
+                fz -= 32.768f;
+                rz -= 32.768f;
+                (void)st_fwd.update_player(fx, fy, fz, 0.0f, 0.0f, -4.0f, false);
+                (void)st_rev.update_player(rx, ry, rz, 0.0f, 0.0f, -4.0f, false);
+            }
+            (void)st_rev.ensure_plan(0, 0, 2);
+            st_fwd.flush_streaming();
+            st_rev.flush_streaming();
+            compare_streamers(st_fwd, fx, fy, fz, st_rev, rx, ry, rz, "3.38a");
+        }
+
+        // 3.38b: Forced fast-flush (4T) vs slow-in-flight (1T) across 4-hop walk
+        {
+            runtime::InfiniteWorldStreamer st_fast(seed, 4u);
+            runtime::InfiniteWorldStreamer st_slow(seed, 1u);
+            float fx = 16.384f, fy = 12.4f, fz = 16.384f;
+            float sx = 16.384f, sy = 12.4f, sz = 16.384f;
+            st_fast.teleport_to_chunk(0, 0, 0, fx, fy, fz, false);
+            st_fast.flush_streaming();
+            st_slow.teleport_to_chunk(0, 0, 0, sx, sy, sz, false);
+            for (int hop = 0; hop < 4; ++hop) {
+                fz -= 32.768f;
+                sz -= 32.768f;
+                (void)st_fast.update_player(fx, fy, fz, 0.0f, 0.0f, -4.0f, false);
+                st_fast.flush_streaming();
+                (void)st_slow.update_player(sx, sy, sz, 0.0f, 0.0f, -4.0f, false);
+            }
+            st_slow.flush_streaming();
+            compare_streamers(st_fast, fx, fy, fz, st_slow, sx, sy, sz, "3.38b");
+        }
+
+        // 3.38c: Forced fast-flush (1T) vs slow-in-flight (2T) across 6 CoW edits
+        {
+            runtime::InfiniteWorldStreamer st_e1(seed, 1u);
+            runtime::InfiniteWorldStreamer st_e2(seed, 2u);
+            float x1 = 16.384f, y1 = 12.4f, z1 = 16.384f;
+            float x2 = 16.384f, y2 = 12.4f, z2 = 16.384f;
+            st_e1.teleport_to_chunk(0, 0, 0, x1, y1, z1, false);
+            st_e1.flush_streaming();
+            st_e2.teleport_to_chunk(0, 0, 0, x2, y2, z2, false);
+            for (int iter = 0; iter < 6; ++iter) {
+                geometry::SdfEditDelta cow_ed{};
+                cow_ed.kind = geometry::SdfEditKind::CarveSphere;
+                cow_ed.local_center_mm = Vec3Mm{16384 + iter * 256, 12000, 16384};
+                cow_ed.radius_mm = 700;
+                cow_ed.tick = static_cast<std::int64_t>(iter) + 1LL;
+                st_e1.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
+                st_e2.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
+                (void)st_e1.update_player(x1, y1, z1, 1.0f, 0.0f, 0.0f, false);
+                st_e1.flush_streaming();
+                (void)st_e2.update_player(x2, y2, z2, 1.0f, 0.0f, 0.0f, false);
+            }
+            st_e2.flush_streaming();
+            compare_streamers(st_e1, x1, y1, z1, st_e2, x2, y2, z2, "3.38c");
+        }
+    }
+}
+
+bool run_async_streaming_stress_loops(int loops, int stop_after_failures) {
+    const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+    std::atomic<bool> stop_load{false};
+    std::vector<std::thread> load_threads;
+    load_threads.reserve(2u);
+    for (int t = 0; t < 2; ++t) {
+        load_threads.emplace_back([&stop_load, t]() {
+            volatile std::uint64_t acc = 0x9E3779B97F4A7C15ULL + static_cast<std::uint64_t>(t);
+            while (!stop_load.load(std::memory_order_relaxed)) {
+                std::uint64_t x = acc;
+                for (int i = 0; i < 4096; ++i) {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                }
+                acc = x;
+            }
+        });
+    }
+
+    auto verify_pair = [](runtime::InfiniteWorldStreamer& sa, float ax, float ay, float az,
+                          runtime::InfiniteWorldStreamer& sb, float bx, float by, float bz, const char* tag,
+                          int iter_idx) -> bool {
+        const auto ea = sa.snapshot_entities();
+        const auto eb = sb.snapshot_entities();
+        if (ea.empty() || ea.size() != eb.size()) {
+            std::cerr << "[FAIL] stress iter " << iter_idx << " " << tag << " entities size ea=" << ea.size()
+                      << " eb=" << eb.size() << "\n";
+            return false;
+        }
+        for (std::size_t i = 0; i < ea.size(); ++i) {
+            if (ea[i].id != eb[i].id || ea[i].pos_mm != eb[i].pos_mm) {
+                std::cerr << "[FAIL] stress iter " << iter_idx << " " << tag << " entity mismatch at " << i << "\n";
+                return false;
+            }
+        }
+        const auto pa = sa.snapshot_physics_props();
+        const auto pb = sb.snapshot_physics_props();
+        if (pa.empty() || pa.size() != pb.size()) {
+            std::cerr << "[FAIL] stress iter " << iter_idx << " " << tag << " props size pa=" << pa.size()
+                      << " pb=" << pb.size() << "\n";
+            return false;
+        }
+        for (std::size_t i = 0; i < pa.size(); ++i) {
+            if (pa[i].body.id != pb[i].body.id || pa[i].body.pos_mm != pb[i].body.pos_mm) {
+                std::cerr << "[FAIL] stress iter " << iter_idx << " " << tag << " prop mismatch at " << i << "\n";
+                return false;
+            }
+        }
+        std::vector<render::GpuPresentationVertex> va, vb;
+        std::vector<std::uint32_t> ia, ib;
+        render::SceneLightsUbo la{}, lb{};
+        sa.build_render_scene(1.0f, ax, ay, az, 0.0f, 0.0f, 0.0f, 0.0f, va, ia, la);
+        sb.build_render_scene(1.0f, bx, by, bz, 0.0f, 0.0f, 0.0f, 0.0f, vb, ib, lb);
+        if (va.empty() || va.size() != vb.size() || ia != ib) {
+            std::cerr << "[FAIL] stress iter " << iter_idx << " " << tag << " scene mismatch va=" << va.size()
+                      << " vb=" << vb.size() << " ia=" << ia.size() << " ib=" << ib.size() << "\n";
+            return false;
+        }
+        return true;
+    };
+
+    const auto t_start = std::chrono::steady_clock::now();
+    int completed = 0;
+    int failures = 0;
+    for (int iter = 1; iter <= loops; ++iter) {
+        bool ok = true;
+        // 3.18: 1T vs 2T CoW edits
+        {
+            runtime::InfiniteWorldStreamer st_a(seed, 1u);
+            runtime::InfiniteWorldStreamer st_b(seed, 2u);
+            float ax = 16.384f, ay = 12.4f, az = 16.384f;
+            float bx = 16.384f, by = 12.4f, bz = 16.384f;
+            st_a.teleport_to_chunk(0, 0, 0, ax, ay, az, false);
+            st_b.teleport_to_chunk(0, 0, 0, bx, by, bz, false);
+            for (int e = 0; e < 6; ++e) {
+                geometry::SdfEditDelta cow_ed{};
+                cow_ed.kind = geometry::SdfEditKind::CarveSphere;
+                cow_ed.local_center_mm = Vec3Mm{16384 + e * 256, 12000, 16384};
+                cow_ed.radius_mm = 700;
+                cow_ed.tick = static_cast<std::int64_t>(e) + 1LL;
+                st_a.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
+                st_b.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
+                (void)st_a.update_player(ax, ay, az, 1.0f, 0.0f, 0.0f, false);
+                (void)st_b.update_player(bx, by, bz, 1.0f, 0.0f, 0.0f, false);
+            }
+            st_a.flush_streaming();
+            st_b.flush_streaming();
+            if (!verify_pair(st_a, ax, ay, az, st_b, bx, by, bz, "3.18", iter)) ok = false;
+        }
+        // F.: 1T vs 4T 4-hop walk
+        {
+            runtime::InfiniteWorldStreamer aw1(seed, 1u);
+            runtime::InfiniteWorldStreamer aw4(seed, 4u);
+            float x1 = 16.384f, y1 = 12.4f, z1 = 16.384f;
+            float x4 = 16.384f, y4 = 12.4f, z4 = 16.384f;
+            aw1.teleport_to_chunk(0, 0, 0, x1, y1, z1, false);
+            aw4.teleport_to_chunk(0, 0, 0, x4, y4, z4, false);
+            for (int hop = 0; hop < 4; ++hop) {
+                z1 -= 32.768f;
+                z4 -= 32.768f;
+                (void)aw1.update_player(x1, y1, z1, 0.0f, 0.0f, -4.0f, false);
+                (void)aw4.update_player(x4, y4, z4, 0.0f, 0.0f, -4.0f, false);
+            }
+            aw1.flush_streaming();
+            aw4.flush_streaming();
+            if (!verify_pair(aw1, x1, y1, z1, aw4, x4, y4, z4, "F", iter)) ok = false;
+        }
+        ++completed;
+        if (!ok) ++failures;
+        if (iter % 20 == 0 || iter == loops) {
+            const double elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+            std::cout << "STRESS_PROGRESS " << completed << "/" << loops << " failures=" << failures
+                      << " elapsed_s=" << elapsed_s << "\n"
+                      << std::flush;
+        }
+        if (stop_after_failures > 0 && failures >= stop_after_failures) {
+            break;
+        }
+    }
+
+    stop_load.store(true, std::memory_order_relaxed);
+    for (auto& th : load_threads) {
+        if (th.joinable()) th.join();
+    }
+    std::cout << "STRESS_ASYNC_STREAMING: completed=" << completed << "/" << loops << " failures=" << failures << "\n"
+              << std::flush;
+    return failures == 0 && completed == loops;
 }
 
 } // namespace islwe::tests

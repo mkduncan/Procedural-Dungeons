@@ -346,9 +346,11 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
     static GlobalRegionCache g_reg_cache;
 
     const std::pair<generation::speleogenesis::RegionCoord, std::uint32_t> local_key{region, vertical_profile_id};
+    const bool on_main = !detail::g_in_async_job_dispatch;
     {
         std::lock_guard<std::mutex> lk(region_net_mtx_);
         if (auto it = region_net_cache_.find(local_key); it != region_net_cache_.end()) {
+            if (on_main) it->second.main_thread_visible = true;
             gamma_s_edges_out = it->second.gamma_s_edges;
             gamma_g_edges_out = it->second.gamma_g_edges;
             gamma_n_walk_edges_out = it->second.gamma_n_walk_edges;
@@ -408,7 +410,10 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
         std::lock_guard<std::mutex> lk(region_net_mtx_);
         auto [it, inserted] = region_net_cache_.emplace(
             local_key, CachedRegionEntry{shared_entry.net, shared_entry.gamma_g, shared_entry.gamma_s_edges,
-                                         shared_entry.gamma_g_edges, shared_entry.gamma_n_walk_edges});
+                                         shared_entry.gamma_g_edges, shared_entry.gamma_n_walk_edges, on_main});
+        if (!inserted && on_main) {
+            it->second.main_thread_visible = true;
+        }
         if (inserted) {
             region_net_lru_.push_back(local_key);
             if (region_net_lru_.size() > 16u) {
@@ -599,9 +604,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             it->second.last_access_seq = ++plan_access_seq_;
             const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                              std::llabs(key.z - origin_chunk_.z)});
-            if (!spawned_entity_chunks_.count(key) &&
-                (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
-                pending_spawn_chunks_.insert(key);
+            if (!spawned_entity_chunks_.count(key)) {
+                if (detail::g_in_async_job_dispatch || r <= 2LL) {
+                    pending_spawn_chunks_.insert(key);
+                }
             }
             if (it->second.plan->speleothems_ready || !speleo_domain_intersects(*it->second.plan, speleo_domain_mm)) {
                 return it->second.plan;
@@ -960,7 +966,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         {
             std::lock_guard<std::mutex> lk(region_net_mtx_);
             if (auto pit = region_profile_cache_.find(parent_region); pit != region_profile_cache_.end()) {
-                reg_profile = pit->second;
+                reg_profile = pit->second.profile;
+                if (!detail::g_in_async_job_dispatch) pit->second.main_thread_visible = true;
             }
         }
         if (reg_profile == 0u) {
@@ -988,7 +995,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             }
             std::lock_guard<std::mutex> lk(region_net_mtx_);
             if (region_profile_cache_.size() >= 64u) region_profile_cache_.clear();
-            region_profile_cache_.emplace(parent_region, reg_profile);
+            auto [pit, ins] = region_profile_cache_.emplace(
+                parent_region, RegionProfileEntry{reg_profile, !detail::g_in_async_job_dispatch});
+            if (!ins && !detail::g_in_async_job_dispatch) {
+                pit->second.main_thread_visible = true;
+            }
         }
         plan->region_profile_id = reg_profile;
         std::size_t gs_cnt = 0u, gg_cnt = 0u, gn_cnt = 0u;
@@ -2165,9 +2176,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         slot.plan = plan;
         const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                          std::llabs(key.z - origin_chunk_.z)});
-        if (!spawned_entity_chunks_.count(key) &&
-            (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
-            pending_spawn_chunks_.insert(key);
+        if (!spawned_entity_chunks_.count(key)) {
+            if (detail::g_in_async_job_dispatch || r <= 2LL) {
+                pending_spawn_chunks_.insert(key);
+            }
         }
         total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
         if (!detail::g_in_async_job_dispatch) {

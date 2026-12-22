@@ -8,47 +8,111 @@ namespace islwe::runtime {
 
 using namespace detail;
 
-void InfiniteWorldStreamer::evict_distant_entities_locked() {
-    // Evict entities and physics props progressively beyond streaming radius (never evicting active 3x3x3 r<=1)
-    // so exploring arbitrarily many chunks never hits a permanent entity cap stall (AP2-E34).
-    const ChunkCoord3D oc = origin_chunk_;
-    auto evict_beyond = [&](std::int64_t keep_r) {
-        auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
-            return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > keep_r;
-        };
-        std::set<ChunkCoord3D> evicted_chunks;
-        entities_.erase(std::remove_if(entities_.begin(), entities_.end(),
-                                       [&](const WorldInteractiveEntity& e) {
-                                           if (is_far(e.home_chunk)) {
-                                               evicted_chunks.insert(e.home_chunk);
-                                               return true;
-                                           }
-                                           return false;
-                                       }),
-                        entities_.end());
-        physics_props_.erase(std::remove_if(physics_props_.begin(), physics_props_.end(),
-                                            [&](const LivePhysicsProp& pp) { return is_far(pp.home_chunk); }),
-                             physics_props_.end());
-        for (const auto& ec : evicted_chunks) {
-            spawned_entity_chunks_.erase(ec);
-        }
-    };
+namespace {
 
-    evict_beyond(4LL);
-    if (entities_.size() > 512u || physics_props_.size() > 384u) evict_beyond(3LL);
-    if (entities_.size() > 512u || physics_props_.size() > 384u) evict_beyond(2LL);
+[[nodiscard]] bool canonical_chunk_less(ChunkCoord3D a, ChunkCoord3D b) noexcept {
+    const std::int64_t ra = std::max({std::llabs(a.x), std::llabs(a.y), std::llabs(a.z)});
+    const std::int64_t rb = std::max({std::llabs(b.x), std::llabs(b.y), std::llabs(b.z)});
+    if (ra != rb) return ra < rb;
+    return a < b;
+}
+
+[[nodiscard]] std::uint32_t deterministic_chunk_prop_id(std::int64_t gcx, std::int64_t gcy, std::int64_t gcz,
+                                                        std::uint32_t local_slot) noexcept {
+    auto mix64 = [](std::uint64_t x) noexcept -> std::uint64_t {
+        x += 0x9E3779B97F4A7C15ULL;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+        return x ^ (x >> 31);
+    };
+    std::uint64_t h = mix64(static_cast<std::uint64_t>(gcx) ^ 0x100000001B3ULL);
+    h = mix64(h ^ static_cast<std::uint64_t>(gcy));
+    h = mix64(h ^ static_cast<std::uint64_t>(gcz));
+    h = mix64(h ^ static_cast<std::uint64_t>(local_slot));
+    return 0x80000000u | static_cast<std::uint32_t>(h & 0x7FFFFFFFULL);
+}
+
+} // namespace
+
+void InfiniteWorldStreamer::evict_distant_entities_locked() {
+    // Keep strictly the deterministic Chebyshev r <= 2 chunk window around origin_chunk_ so
+    // entity/prop/blaze residency never depends on worker completion timing or vector-size caps.
+    const ChunkCoord3D oc = origin_chunk_;
+    auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
+        return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > 2LL;
+    };
+    std::set<ChunkCoord3D> evicted_chunks;
+    entities_.erase(std::remove_if(entities_.begin(), entities_.end(),
+                                   [&](const WorldInteractiveEntity& e) {
+                                       if (is_far(e.home_chunk)) {
+                                           evicted_chunks.insert(e.home_chunk);
+                                           return true;
+                                       }
+                                       return false;
+                                   }),
+                    entities_.end());
+    physics_props_.erase(std::remove_if(physics_props_.begin(), physics_props_.end(),
+                                        [&](const LivePhysicsProp& pp) { return is_far(pp.home_chunk); }),
+                         physics_props_.end());
+    chalk_blazes_.erase(std::remove_if(chalk_blazes_.begin(), chalk_blazes_.end(),
+                                       [&](const ChalkBlazeMark& b) { return !b.player_placed && is_far(b.chunk); }),
+                        chalk_blazes_.end());
+    for (const auto& ec : evicted_chunks) {
+        spawned_entity_chunks_.erase(ec);
+    }
+    for (auto it = spawned_entity_chunks_.begin(); it != spawned_entity_chunks_.end();) {
+        if (is_far(it->first)) {
+            it = spawned_entity_chunks_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void InfiniteWorldStreamer::sort_canonical_entities_and_props_locked() {
+    std::sort(entities_.begin(), entities_.end(), [](const WorldInteractiveEntity& a, const WorldInteractiveEntity& b) {
+        if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
+        return a.id < b.id;
+    });
+    std::sort(physics_props_.begin(), physics_props_.end(), [](const LivePhysicsProp& a, const LivePhysicsProp& b) {
+        if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
+        return a.body.id < b.body.id;
+    });
+    std::sort(chalk_blazes_.begin(), chalk_blazes_.end(), [](const ChalkBlazeMark& a, const ChalkBlazeMark& b) {
+        if (a.player_placed != b.player_placed) return a.player_placed;
+        if (a.player_placed) return a.placement_seq < b.placement_seq;
+        if (!(a.chunk == b.chunk)) return canonical_chunk_less(a.chunk, b.chunk);
+        if (a.symbol != b.symbol) return a.symbol < b.symbol;
+        if (a.lx != b.lx) return a.lx < b.lx;
+        if (a.ly != b.ly) return a.ly < b.ly;
+        return a.lz < b.lz;
+    });
+}
+
+void InfiniteWorldStreamer::reconcile_spawn_window_locked() {
+    evict_distant_entities_locked();
+    const ChunkCoord3D oc = origin_chunk_;
+    for (const auto& [cc, slot] : plans_) {
+        if (!slot.plan) continue;
+        const std::int64_t r = std::max({std::llabs(cc.x - oc.x), std::llabs(cc.y - oc.y), std::llabs(cc.z - oc.z)});
+        if (r <= 2LL && !spawned_entity_chunks_.count(cc)) {
+            pending_spawn_chunks_.insert(cc);
+        }
+    }
+    flush_pending_spawns_locked(true);
+    sort_canonical_entities_and_props_locked();
 }
 
 void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     if (pending_spawn_chunks_.empty()) return;
-    if (entities_.size() > 512u || physics_props_.size() > 384u) {
-        evict_distant_entities_locked();
-    }
     const ChunkCoord3D oc = origin_chunk_;
     auto radius_from_origin = [&](const ChunkCoord3D& cc) noexcept -> std::int64_t {
         return std::max({std::llabs(cc.x - oc.x), std::llabs(cc.y - oc.y), std::llabs(cc.z - oc.z)});
     };
     const bool limit_async = in_async_frame_loop_.load(std::memory_order_relaxed) && !drain_all;
+    if (!limit_async) {
+        evict_distant_entities_locked();
+    }
     if (limit_async) {
         // Zero-allocation O(pending) scan: pick the single nearest unspawned chunk (tie-broken by ChunkCoord3D)
         // so every async commit barrier spawns at most 1 chunk total (§7.4 #2).
@@ -58,8 +122,7 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
         for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
             const ChunkCoord3D cc = *it;
             const std::int64_t r = radius_from_origin(cc);
-            if (spawned_entity_chunks_.count(cc) || r > 4LL ||
-                (r > 2LL && (entities_.size() > 512u || physics_props_.size() > 384u))) {
+            if (spawned_entity_chunks_.count(cc) || r > 2LL) {
                 it = pending_spawn_chunks_.erase(it);
                 continue;
             }
@@ -70,14 +133,17 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
             }
             ++it;
         }
+        bool spawned_any = false;
         if (found_best) {
             pending_spawn_chunks_.erase(best_cc);
             if (!spawned_entity_chunks_.count(best_cc)) {
                 if (auto it = plans_.find(best_cc); it != plans_.end() && it->second.plan) {
                     spawn_chunk_entities_locked(*it->second.plan);
+                    spawned_any = true;
                 }
             }
         }
+        if (spawned_any) sort_canonical_entities_and_props_locked();
         return;
     }
 
@@ -85,7 +151,7 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     ordered.reserve(pending_spawn_chunks_.size());
     for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
         const ChunkCoord3D cc = *it;
-        if (spawned_entity_chunks_.count(cc) || radius_from_origin(cc) > 4LL) {
+        if (spawned_entity_chunks_.count(cc) || radius_from_origin(cc) > 2LL) {
             it = pending_spawn_chunks_.erase(it);
         } else {
             ordered.push_back(cc);
@@ -98,19 +164,17 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
         if (ra != rb) return ra < rb;
         return a < b;
     });
+    bool spawned_any = false;
     for (const auto& cc : ordered) {
-        const std::int64_t r = radius_from_origin(cc);
-        if (r > 2LL && (entities_.size() > 512u || physics_props_.size() > 384u)) {
-            pending_spawn_chunks_.erase(cc);
-            continue;
-        }
         if (!spawned_entity_chunks_.count(cc)) {
             if (auto it = plans_.find(cc); it != plans_.end() && it->second.plan) {
                 spawn_chunk_entities_locked(*it->second.plan);
+                spawned_any = true;
             }
         }
         pending_spawn_chunks_.erase(cc);
     }
+    if (spawned_any) sort_canonical_entities_and_props_locked();
 }
 
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
@@ -118,10 +182,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     const std::int64_t r =
         std::max({std::llabs(plan.coord.x - origin_chunk_.x), std::llabs(plan.coord.y - origin_chunk_.y),
                   std::llabs(plan.coord.z - origin_chunk_.z)});
-    if (entities_.size() > 700u) {
-        evict_distant_entities_locked();
-    }
-    if (r > 1LL && entities_.size() > 768u) return;
+    if (r > 2LL) return;
     spawned_entity_chunks_[plan.coord] = true;
     const std::size_t first_new_entity = entities_.size();
 
@@ -205,7 +266,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
 
         // NPC Surveyors leave deterministic mineral chalk blazes on nearby solid prop surfaces in Dcal (§12.3, AP3-A8).
         // Never float mid-air blazes or invoke locking SDF queries while holding cache_mtx_.
-        if (chalk_blazes_.size() < 64u) {
+        {
             const float blaze_y = ny_l + 1.25f;
             float best_d = 3.0f;
             bool found_wall = false;
@@ -248,8 +309,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             if (found_wall) {
                 const std::uint8_t npc_sym =
                     plan.gas_hazard ? 1u : (plan.has_water ? 2u : (npc.subtype == 0u ? 4u : 0u));
-                chalk_blazes_.push_back(
-                    ChalkBlazeMark{c, bx, blaze_y, bz, bnx, 0.0f, bnz, npc_sym, chalk_blaze_symbol_name(npc_sym)});
+                chalk_blazes_.push_back(ChalkBlazeMark{c, bx, blaze_y, bz, bnx, 0.0f, bnz, npc_sym,
+                                                       chalk_blaze_symbol_name(npc_sym), false, 0u});
             }
         }
     }
@@ -723,7 +784,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     }
 
     // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§9.3.2)
-    if (physics_props_.size() < 512u) {
+    {
         auto safe_alcove = [&](float& px, float& pz) {
             if (plan.portal_down) {
                 const float sdx = px - plan.down_shaft_lx, sdz = pz - plan.down_shaft_lz;
@@ -751,7 +812,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             lamp.home_chunk = c;
             lamp.kind = PhysicsPropKind::HangingLantern;
             lamp.lit = true;
-            lamp.body.id = next_phys_prop_id_++;
+            lamp.body.id = deterministic_chunk_prop_id(gcx, gcy, gcz, 0u);
             lamp.body.shape = physics::RigidShapeKind::Sphere;
             lamp.body.half_extents_mm = {180, 180, 180};
             lamp.body.mass_g = 4'800;
@@ -779,7 +840,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 crate.home_chunk = c;
                 crate.kind = PhysicsPropKind::SupplyCrate;
                 crate.yaw = 0.18f * static_cast<float>(st_i);
-                crate.body.id = next_phys_prop_id_++;
+                crate.body.id = deterministic_chunk_prop_id(gcx, gcy, gcz, 1u + static_cast<std::uint32_t>(st_i));
                 crate.body.shape = physics::RigidShapeKind::Box;
                 crate.body.half_extents_mm = {310, 280, 310};
                 crate.body.mass_g = 14'500;
@@ -801,7 +862,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             LivePhysicsProp bld{};
             bld.home_chunk = c;
             bld.kind = PhysicsPropKind::SpallBoulder;
-            bld.body.id = next_phys_prop_id_++;
+            bld.body.id = deterministic_chunk_prop_id(gcx, gcy, gcz, 3u);
             bld.body.shape = physics::RigidShapeKind::Sphere;
             bld.body.half_extents_mm = {290, 290, 290};
             // Real rock density ~2,600 kg/m^3 * (4/3 pi 0.29^3 = 102.16 L) = 265,600 g (sinks in water, 2.14)
