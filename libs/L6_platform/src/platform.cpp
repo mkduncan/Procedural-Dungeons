@@ -1464,11 +1464,27 @@ void Platform::poll_events() {
 #endif
 #ifdef ISLWE_HAS_LINUX_JOYSTICK
         if (st->pad_fd < 0) {
-            const int fd = open("/dev/input/js0", O_RDONLY | O_NONBLOCK);
-            if (fd >= 0) {
-                st->pad_decoder.reset();
-                st->pad_fd = fd;
-                st->pad_is_evdev = false;
+            for (int idx = 0; idx < 4 && st->pad_fd < 0; ++idx) {
+                char js_path[32];
+                std::snprintf(js_path, sizeof(js_path), "/dev/input/js%d", idx);
+                const int fd = open(js_path, O_RDONLY | O_NONBLOCK);
+                if (fd < 0) continue;
+                std::uint8_t num_axes = 0u;
+                std::uint8_t num_buttons = 0u;
+                std::array<std::uint16_t, static_cast<std::size_t>(KEY_MAX - BTN_MISC + 1)> btn_map{};
+                bool is_pad = false;
+                if (ioctl(fd, JSIOCGAXES, &num_axes) >= 0 && ioctl(fd, JSIOCGBUTTONS, &num_buttons) >= 0 &&
+                    ioctl(fd, JSIOCGBTNMAP, btn_map.data()) >= 0) {
+                    is_pad = is_linux_js_gamepad_device(num_axes, num_buttons, btn_map.data(), btn_map.size());
+                }
+                if (is_pad) {
+                    st->pad_decoder.reset();
+                    st->pad_decoder.set_button_map(pad_button_map_);
+                    st->pad_fd = fd;
+                    st->pad_is_evdev = false;
+                } else {
+                    close(fd);
+                }
             }
         }
 #endif
@@ -1713,6 +1729,32 @@ std::uint64_t Platform::monotonic_time_us() noexcept {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(clock::now().time_since_epoch()).count());
 #endif
+}
+
+bool is_linux_js_gamepad_device(std::uint8_t num_axes, std::uint8_t num_buttons, const std::uint16_t* btn_map,
+                                std::size_t btn_map_count) noexcept {
+    if (num_axes < 2u || num_buttons < 4u || btn_map == nullptr) return false;
+    constexpr std::uint16_t kBtnMouseMin = 0x110u;    // BTN_LEFT
+    constexpr std::uint16_t kBtnMouseMax = 0x117u;    // BTN_TASK
+    constexpr std::uint16_t kBtnJoystickMin = 0x120u; // BTN_TRIGGER
+    constexpr std::uint16_t kBtnJoystickMax = 0x12fu; // BTN_DEAD
+    constexpr std::uint16_t kBtnGamepadMin = 0x130u;  // BTN_SOUTH / BTN_GAMEPAD
+    constexpr std::uint16_t kBtnGamepadMax = 0x13eu;  // BTN_THUMBR
+    constexpr std::uint16_t kBtnDigiMin = 0x140u;     // BTN_TOOL_PEN
+    constexpr std::uint16_t kBtnDigiMax = 0x14fu;     // BTN_TOOL_QUADTAP
+    const std::size_t count = std::min<std::size_t>(num_buttons, btn_map_count);
+    bool has_pad_or_joy = false;
+    for (std::size_t i = 0u; i < count; ++i) {
+        const std::uint16_t code = btn_map[i];
+        if ((code >= kBtnMouseMin && code <= kBtnMouseMax) || (code >= kBtnDigiMin && code <= kBtnDigiMax)) {
+            return false;
+        }
+        if ((code >= kBtnGamepadMin && code <= kBtnGamepadMax) ||
+            (code >= kBtnJoystickMin && code <= kBtnJoystickMax)) {
+            has_pad_or_joy = true;
+        }
+    }
+    return has_pad_or_joy;
 }
 
 void LinuxGamepadDecoder::set_evdev_axis_range(std::uint16_t abs_code, std::int32_t min_val,

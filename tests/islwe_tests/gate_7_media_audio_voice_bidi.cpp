@@ -1665,6 +1665,23 @@ void gate_7_media_audio_klatt_bidi() {
         ev_reader.eof_at_end = true;
         CHECK(!ev_dec.poll_evdev(ev_reader, ev_in));
 
+        // Linux /dev/input/js* non-gamepad rejection (e.g. Hyper-V synthetic absolute mouse bound to js0)
+        {
+            const std::array<std::uint16_t, 6> pad_btns{0x130u, 0x131u, 0x133u, 0x134u, 0x136u, 0x137u};
+            const std::array<std::uint16_t, 4> joy_btns{0x120u, 0x121u, 0x122u, 0x123u};
+            const std::array<std::uint16_t, 5> hyperv_mouse_btns{0x110u, 0x111u, 0x112u, 0x113u, 0x114u};
+            const std::array<std::uint16_t, 4> tablet_btns{0x110u, 0x111u, 0x112u, 0x14au};
+            const std::array<std::uint16_t, 4> mixed_digi_btns{0x140u, 0x130u, 0x131u, 0x133u};
+            CHECK(platform::is_linux_js_gamepad_device(6u, 6u, pad_btns.data(), pad_btns.size()));
+            CHECK(platform::is_linux_js_gamepad_device(2u, 4u, joy_btns.data(), joy_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(2u, 5u, hyperv_mouse_btns.data(), hyperv_mouse_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(2u, 4u, tablet_btns.data(), tablet_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(2u, 4u, mixed_digi_btns.data(), mixed_digi_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(3u, 0u, pad_btns.data(), pad_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(1u, 4u, pad_btns.data(), pad_btns.size()) &&
+                  !platform::is_linux_js_gamepad_device(2u, 4u, nullptr, 0u));
+        }
+
         // Cross-platform XInput decoder parity with Linux evdev + triggers/LB/RB + custom button map (AP7-A3, AP7-B11)
         {
             platform::InputState xi_in{};

@@ -3,6 +3,7 @@
 #include "islwe/core/types.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -169,6 +170,12 @@ struct EvdevAxisRange {
     std::int32_t min_val{-32768};
     std::int32_t max_val{32767};
 };
+
+// Classifies a Linux /dev/input/js* device from its JSIOCGAXES / JSIOCGBUTTONS / JSIOCGBTNMAP
+// metadata, rejecting synthetic mice/tablets (BTN_MOUSE / BTN_DIGI) and accelerometers that Linux
+// joydev exposes as /dev/input/js0 without gamepad or joystick buttons.
+[[nodiscard]] bool is_linux_js_gamepad_device(std::uint8_t num_axes, std::uint8_t num_buttons,
+                                              const std::uint16_t* btn_map, std::size_t btn_map_count) noexcept;
 
 // Decodes Linux evdev (/dev/input/event*) and legacy joystick (/dev/input/js*) packets into InputState
 class LinuxGamepadDecoder {
