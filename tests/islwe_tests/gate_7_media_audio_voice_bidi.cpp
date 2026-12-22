@@ -2259,6 +2259,20 @@ void gate_7_media_audio_klatt_bidi() {
                     CHECK(r_ov_name.ok && r_ov_name.chosen_index == 0u && r_ov_name.reason == "override_name");
                     const auto r_ov_miss = render::select_vulkan_physical_device(ov_list, false, "nonexistent");
                     CHECK(!r_ov_miss.ok && r_ov_miss.failure_kind == render::VulkanInitFailureKind::NoSuitableDevice);
+
+                    // VulkanPresentMode string mapping coverage
+                    CHECK(std::string_view(render::vulkan_present_mode_name(render::VulkanPresentMode::Offscreen)) ==
+                          "offscreen");
+                    CHECK(std::string_view(render::vulkan_present_mode_name(render::VulkanPresentMode::Immediate)) ==
+                          "immediate");
+                    CHECK(std::string_view(render::vulkan_present_mode_name(render::VulkanPresentMode::Mailbox)) ==
+                          "mailbox");
+                    CHECK(std::string_view(render::vulkan_present_mode_name(render::VulkanPresentMode::Fifo)) ==
+                          "fifo");
+                    CHECK(std::string_view(render::vulkan_present_mode_name(render::VulkanPresentMode::FifoRelaxed)) ==
+                          "fifo_relaxed");
+                    CHECK(std::string_view(render::vulkan_present_mode_name(render::VulkanPresentMode::Unknown)) ==
+                          "unknown");
                     const auto r_ov_old = render::select_vulkan_physical_device(
                         {mk(0u, "Old Integrated", v11, render::VulkanDeviceType::IntegratedGpu),
                          mk(1u, "New Discrete", v13, render::VulkanDeviceType::DiscreteGpu)},

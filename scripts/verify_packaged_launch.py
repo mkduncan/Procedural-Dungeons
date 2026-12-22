@@ -29,6 +29,7 @@ DEFAULT_REQUIRED_PHASES = (
 )
 
 VALID_QUALITY_TIERS = ("low", "medium", "high", "ultra")
+VALID_PRESENT_MODES = ("immediate", "mailbox", "fifo", "fifo_relaxed", "offscreen")
 
 BREAKDOWN_P50_KEYS = (
     "sim_input_p50_ms",
@@ -190,6 +191,21 @@ def check_startup_log(
                     errors.append(f"{path}: phase=vulkan_device_enum missing numeric index= key")
                 if not ekv.get("device"):
                     errors.append(f"{path}: phase=vulkan_device_enum missing non-empty device= key")
+
+    sw_ok = [e for e in by_phase.get("swapchain", []) if e["status"] == "ok"]
+    if sw_ok:
+        skv = sw_ok[0]["kv"]
+        assert isinstance(skv, dict)
+        pm = str(skv.get("present_mode", ""))
+        if pm not in VALID_PRESENT_MODES:
+            errors.append(
+                f"{path}: phase=swapchain invalid/missing present_mode={pm!r} (expected {VALID_PRESENT_MODES})"
+            )
+        raw_hz = skv.get("display_refresh_hz")
+        if raw_hz is None or not str(raw_hz).isdigit():
+            errors.append(
+                f"{path}: phase=swapchain invalid/missing display_refresh_hz={raw_hz!r} (expected non-negative integer)"
+            )
 
     qt_ok = [e for e in by_phase.get("quality_tier", []) if e["status"] == "ok"]
     if qt_ok:
@@ -551,7 +567,7 @@ def run_self_test() -> int:
                     '[+150ms] phase=vulkan_instance status=ok api=1.3 validation_requested=1 layers=1',
                     '[+230ms] phase=vulkan_device_enum status=ok index=0 device="llvmpipe" type=cpu api=1.3.0 software=1 queue=1 swapchain=1 vk13=1 eligible=1',
                     '[+240ms] phase=vulkan_device status=ok index=0 selection=auto_ranked device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
-                    '[+300ms] phase=swapchain status=ok images=3',
+                    '[+300ms] phase=swapchain status=ok images=3 present_mode=fifo display_refresh_hz=60',
                     '[+310ms] phase=quality_tier status=ok tier=low source=auto_device device_type=cpu software=1 render_scale_q8=172 scene_width=968 scene_height=605 display_width=1440 display_height=900',
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis progress=15',
                     '[+600ms] phase=loading_screen status=ok stage=audio_banks progress=40',
@@ -572,6 +588,18 @@ def run_self_test() -> int:
         bad_tier_log = d / "bad_tier.log"
         bad_tier_log.write_text(ok_log.read_text(encoding="utf-8").replace("tier=low", "tier=potato"), encoding="utf-8")
         assert len(check_startup_log(bad_tier_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+        bad_pm_log = d / "bad_pm.log"
+        bad_pm_log.write_text(ok_log.read_text(encoding="utf-8").replace("present_mode=fifo", "present_mode=bogus"), encoding="utf-8")
+        assert len(check_startup_log(bad_pm_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+        no_pm_log = d / "no_pm.log"
+        no_pm_log.write_text(ok_log.read_text(encoding="utf-8").replace(" present_mode=fifo", ""), encoding="utf-8")
+        assert len(check_startup_log(no_pm_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+        bad_hz_log = d / "bad_hz.log"
+        bad_hz_log.write_text(ok_log.read_text(encoding="utf-8").replace("display_refresh_hz=60", "display_refresh_hz=-1"), encoding="utf-8")
+        assert len(check_startup_log(bad_hz_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
+        no_hz_log = d / "no_hz.log"
+        no_hz_log.write_text(ok_log.read_text(encoding="utf-8").replace(" display_refresh_hz=60", ""), encoding="utf-8")
+        assert len(check_startup_log(no_hz_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000, True)) == 1
         no_tier_log = d / "no_tier.log"
         no_tier_log.write_text(
             "\n".join(ln for ln in ok_log.read_text(encoding="utf-8").splitlines() if "phase=quality_tier" not in ln) + "\n",

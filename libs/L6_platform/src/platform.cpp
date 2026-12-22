@@ -1678,6 +1678,29 @@ void Platform::set_fullscreen(bool fullscreen) {
 #endif
 }
 
+std::uint32_t Platform::display_refresh_hz() const noexcept {
+#ifdef _WIN32
+    HWND hwnd = has_window_ ? static_cast<HWND>(handle_.native_window) : nullptr;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    const wchar_t* dev_name = nullptr;
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        dev_name = mi.szDevice;
+    }
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsW(dev_name, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1u) {
+        return static_cast<std::uint32_t>(dm.dmDisplayFrequency);
+    }
+    if (dev_name != nullptr && EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) &&
+        dm.dmDisplayFrequency > 1u) {
+        return static_cast<std::uint32_t>(dm.dmDisplayFrequency);
+    }
+#endif
+    return 0u;
+}
+
 std::uint64_t Platform::monotonic_time_us() noexcept {
 #ifdef _WIN32
     LARGE_INTEGER freq{}, now{};

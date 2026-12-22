@@ -300,10 +300,12 @@ void InfiniteWorldStreamer::build_render_scene(
     }
 
     const FrustumPlanes dyn_frustum = view_proj_cull ? make_frustum_planes(*view_proj_cull) : FrustumPlanes{};
+    const bool cull_objects =
+        (view_proj_cull != nullptr) && (pres_opts == nullptr || pres_opts->enable_object_frustum_culling);
     const bool shadows_active = (shadow_index_count_out != nullptr) || (pres_opts == nullptr) ||
                                 (pres_opts->static_shadow_chunk_draws_out != nullptr);
     auto should_emit = [&](float lx, float ly, float lz, float rad, bool casts_shadow) noexcept -> bool {
-        if (!view_proj_cull) return true;
+        if (!cull_objects) return true;
         if (dyn_frustum.intersects_sphere(lx, ly, lz, rad + 0.75f)) return true;
         if (casts_shadow && shadows_active) {
             const float dx = lx - cam_lx, dy = ly - cam_ly, dz = lz - cam_lz;

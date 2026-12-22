@@ -214,10 +214,13 @@ inline void credit_recipe_completion(world::World& w, std::size_t hold_index, co
             }
             const auto co2_idx = static_cast<std::size_t>(world::GasSpecies::CO2);
             const std::int64_t co2_umol = r.hcal_co2_sink_g * 22'727LL;
-            const StableId ch_id = w.Hcal.chambers[target_ch].id;
+            const auto& target_ch_ref = w.Hcal.chambers[target_ch];
+            const StableId ch_id = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(target_ch));
+            const std::int64_t ch_co2_pre = std::max<std::int64_t>(0LL, target_ch_ref.gas_umol[0][co2_idx]) +
+                                            std::max<std::int64_t>(0LL, target_ch_ref.gas_umol[1][co2_idx]) +
+                                            std::max<std::int64_t>(0LL, target_ch_ref.gas_umol[2][co2_idx]);
             ensure_zero_balance_seeded(w, ch_id, tx::ConservedQuantity::GasMicromoles,
-                                       static_cast<std::uint32_t>(co2_idx),
-                                       w.Hcal.chambers[target_ch].gas_umol[0][co2_idx]);
+                                       static_cast<std::uint32_t>(co2_idx), ch_co2_pre);
             w.Hcal.chambers[target_ch].gas_umol[0][co2_idx] += co2_umol;
             receipts.push_back(tx::FluxReceipt{
                 make_flux_tx(w, "ISLWE/FLUX/RECIPE-CO2", h.hold_id), h.hold_id, StableId{}, ch_id, w.Omega.now.ticks,
@@ -491,9 +494,12 @@ void sync_world_flux_gate(world::World& w) {
             const auto co2_idx = static_cast<std::size_t>(world::GasSpecies::CO2);
             if (!w.flux_gate.has_balance(ch_oid, tx::ConservedQuantity::GasMicromoles,
                                          static_cast<std::uint32_t>(co2_idx))) {
+                const std::int64_t ch_co2_tot = std::max<std::int64_t>(0LL, ch.gas_umol[0][co2_idx]) +
+                                                std::max<std::int64_t>(0LL, ch.gas_umol[1][co2_idx]) +
+                                                std::max<std::int64_t>(0LL, ch.gas_umol[2][co2_idx]);
                 if (!w.flux_gate
                          .set_balance(ch_oid, tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(co2_idx),
-                                      std::max<std::int64_t>(0LL, ch.gas_umol[0][co2_idx]))
+                                      ch_co2_tot)
                          .has_value()) {
                     continue;
                 }
@@ -1752,11 +1758,13 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
             }
             w.Hcal.surge_grids.erase(sit);
         }
-        // Demote SpatialGasGrid -> collapse 16x3x16 cells back into parent 3-zone chamber (exact 1 umol conservation)
+        // Demote SpatialGasGrid -> collapse 16x3x16 cells back into parent 3-zone chamber (exact 1 umol & 1 mJ
+        // conservation)
         if (auto git = w.Hcal.gas_grids.find(region); git != w.Hcal.gas_grids.end()) {
             const std::uint32_t pidx = (git->second.parent_chamber_idx < w.Hcal.chambers.size())
                                            ? git->second.parent_chamber_idx
                                            : region_ch_idx;
+            bool has_other_grid = false;
             if (pidx < w.Hcal.chambers.size()) {
                 std::array<std::array<std::int64_t, 8>, 3> layer_sums{};
                 for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
@@ -1770,18 +1778,24 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
                         }
                     }
                 }
-                const StableId gg_id{0x47475244ull, static_cast<std::uint64_t>(pidx) + 1ull};
-                const StableId ch_id = w.Hcal.chambers[pidx].id;
+                std::int64_t grid_heat = 0LL;
+                for (std::int64_t q : git->second.thermal_mJ) {
+                    if (q > 0LL) grid_heat += q;
+                }
+                const StableId gg_id = gas_grid_flux_owner(region);
+                const StableId ch_id = hydro_chamber_flux_owner(w, pidx);
                 for (int s = 0; s < 8; ++s) {
-                    const std::int64_t s_tot = layer_sums[0][static_cast<std::size_t>(s)] +
-                                               layer_sums[1][static_cast<std::size_t>(s)] +
-                                               layer_sums[2][static_cast<std::size_t>(s)];
+                    const auto us = static_cast<std::size_t>(s);
+                    const std::int64_t s_tot = layer_sums[0][us] + layer_sums[1][us] + layer_sums[2][us];
                     if (s_tot > 0 && !ch_id.is_null()) {
+                        const std::int64_t ch_pre_s =
+                            std::max<std::int64_t>(0LL, w.Hcal.chambers[pidx].gas_umol[0][us]) +
+                            std::max<std::int64_t>(0LL, w.Hcal.chambers[pidx].gas_umol[1][us]) +
+                            std::max<std::int64_t>(0LL, w.Hcal.chambers[pidx].gas_umol[2][us]);
                         ensure_zero_balance_seeded(w, gg_id, tx::ConservedQuantity::GasMicromoles,
                                                    static_cast<std::uint32_t>(s), s_tot);
                         ensure_zero_balance_seeded(w, ch_id, tx::ConservedQuantity::GasMicromoles,
-                                                   static_cast<std::uint32_t>(s),
-                                                   w.Hcal.chambers[pidx].gas_umol[0][static_cast<std::size_t>(s)]);
+                                                   static_cast<std::uint32_t>(s), ch_pre_s);
                         demote_flux.push_back(tx::FluxReceipt{
                             make_flux_tx(w, "ISLWE/FLUX/R4-GAS", ch_id), ch_id, gg_id, ch_id, w.Omega.now.ticks,
                             tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(s), s_tot});
@@ -1793,8 +1807,71 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
                             layer_sums[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)];
                     }
                 }
+                auto other_it = w.Hcal.gas_grids.end();
+                for (auto it = w.Hcal.gas_grids.begin(); it != w.Hcal.gas_grids.end(); ++it) {
+                    if (it != git && it->second.active && it->second.parent_chamber_idx == pidx) {
+                        other_it = it;
+                        has_other_grid = true;
+                        break;
+                    }
+                }
+                if (grid_heat > 0LL) {
+                    if (other_it != w.Hcal.gas_grids.end()) {
+                        std::int64_t pre_other_heat = 0LL;
+                        for (std::int64_t q : other_it->second.thermal_mJ) {
+                            if (q > 0LL) pre_other_heat += q;
+                        }
+                        constexpr std::int64_t kCells = static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
+                        const std::int64_t per = grid_heat / kCells;
+                        const std::int64_t rem = grid_heat - per * kCells;
+                        if (per > 0LL) {
+                            for (std::int64_t& q : other_it->second.thermal_mJ)
+                                q += per;
+                        }
+                        other_it->second.thermal_mJ[0] += rem;
+                        const StableId other_id = gas_grid_flux_owner(other_it->first);
+                        ensure_zero_balance_seeded(w, gg_id, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                                   grid_heat);
+                        ensure_zero_balance_seeded(w, other_id, tx::ConservedQuantity::EnergyMilliJ,
+                                                   kEnergySubtypeThermal, pre_other_heat);
+                        demote_flux.push_back(tx::FluxReceipt{
+                            make_flux_tx(w, "ISLWE/FLUX/R4-HEAT", other_id), other_id, gg_id, other_id,
+                            w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, grid_heat});
+                    } else if (!ch_id.is_null()) {
+                        auto& ch = w.Hcal.chambers[pidx];
+                        const std::int64_t cap = chamber_gas_heat_capacity_mJ_per_mK(ch);
+                        const std::int64_t t_clamped =
+                            std::clamp<std::int64_t>(floor_div(grid_heat, cap), 1'000LL, 5'000'000LL);
+                        ch.temperature_mK = static_cast<std::int32_t>(t_clamped);
+                        ch.gas_heat_rem_mJ = std::clamp<std::int64_t>(grid_heat - cap * t_clamped, 0LL, cap - 1LL);
+                        ensure_zero_balance_seeded(w, gg_id, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                                   grid_heat);
+                        ensure_zero_balance_seeded(w, ch_id, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                                   0LL);
+                        demote_flux.push_back(tx::FluxReceipt{
+                            make_flux_tx(w, "ISLWE/FLUX/R4-HEAT", ch_id), ch_id, gg_id, ch_id, w.Omega.now.ticks,
+                            tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, grid_heat});
+                    }
+                }
             }
             w.Hcal.gas_grids.erase(git);
+            if (pidx < w.Hcal.chambers.size() && has_other_grid) {
+                std::int64_t sum_q = 0LL;
+                for (const auto& [cc, gg] : w.Hcal.gas_grids) {
+                    (void)cc;
+                    if (!gg.active || gg.parent_chamber_idx != pidx) continue;
+                    for (std::int64_t q : gg.thermal_mJ) {
+                        if (q > 0LL) sum_q += q;
+                    }
+                }
+                if (sum_q > 0LL) {
+                    auto& ch = w.Hcal.chambers[pidx];
+                    const std::int64_t cap = chamber_gas_heat_capacity_mJ_per_mK(ch);
+                    ch.temperature_mK = static_cast<std::int32_t>(
+                        std::clamp<std::int64_t>(floor_div(sum_q, cap), 1'000LL, 5'000'000LL));
+                    ch.gas_heat_rem_mJ = floor_mod(sum_q, cap);
+                }
+            }
         }
         commit_or_append_flux(w, demote_flux, nullptr);
         // Demote R3 -> R2/R1/R0: freeze fine 3D velocities on non-player entities in region while conserving stocks
@@ -2151,6 +2228,22 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
         if (!gate_res.has_value() || !upgx_res.has_value()) {
             std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",
                          !gate_res ? gate_res.error().message.c_str() : upgx_res.error().message.c_str());
+            if (!gate_res.has_value()) {
+                for (const auto& r : tick_flux) {
+                    if (r.from_owner.is_null()) continue;
+                    const std::int64_t bal = w.flux_gate.balance(r.from_owner, r.quantity, r.subtype_id);
+                    if (bal < r.amount) {
+                        std::fprintf(stderr,
+                                     "  first insufficient receipt: qty=%u subtype=%u from_owner=%016llx:%016llx "
+                                     "amount=%lld balance=%lld\n",
+                                     static_cast<unsigned>(r.quantity), static_cast<unsigned>(r.subtype_id),
+                                     static_cast<unsigned long long>(r.from_owner.hi),
+                                     static_cast<unsigned long long>(r.from_owner.lo), static_cast<long long>(r.amount),
+                                     static_cast<long long>(bal));
+                        break;
+                    }
+                }
+            }
             std::abort();
         }
 #endif

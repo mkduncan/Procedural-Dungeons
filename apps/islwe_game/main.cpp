@@ -1882,10 +1882,12 @@ int run_play_loop_bench(const tools::CliArgs& args) {
 
     const ChunkCoord3D final_oc = streamer.origin_chunk();
     const Blake3Hash world_hash = w.compute_authoritative_hash();
-    const std::string digest_input = hex_encode(world_hash) + "|" + std::to_string(final_oc.x) + "," +
-                                     std::to_string(final_oc.y) + "," + std::to_string(final_oc.z) + "|" +
-                                     std::to_string(total_world_vertices) + "|" + std::to_string(total_world_indices) +
-                                     "|" + std::to_string(total_hud_vertices);
+    const std::string digest_input =
+        hex_encode(world_hash) + "|" + std::to_string(final_oc.x) + "," + std::to_string(final_oc.y) + "," +
+        std::to_string(final_oc.z) + "|" + std::to_string(sim_clock.total_steps()) + "|" +
+        std::to_string(st.frame_num) + "|" + std::to_string(std::llround(st.lx * 1000.0f)) + "," +
+        std::to_string(std::llround(st.ly * 1000.0f)) + "," + std::to_string(std::llround(st.lz * 1000.0f)) + "|" +
+        std::to_string(std::llround(st.yaw * 1000.0f)) + "," + std::to_string(std::llround(st.pitch * 1000.0f));
     const Blake3Hash state_digest = blake3_hash(digest_input);
 
     const std::uint64_t step_p50_us = game::nearest_rank_percentile_u64(step_us_samples, 50.0);
@@ -2105,6 +2107,7 @@ int run_play(const tools::CliArgs& args) {
     ropts.vsync = st.user_settings.vsync;
     ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
     ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;
+    ropts.display_refresh_hz = plat.display_refresh_hz();
     ropts.preferred_gpu = preferred_gpu;
     ropts.window = plat.native_handle();
     ropts.on_startup_phase = StartupLogger::vulkan_phase_cb;

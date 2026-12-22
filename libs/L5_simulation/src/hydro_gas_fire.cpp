@@ -1706,12 +1706,13 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
     grid.active = true;
 
     std::array<std::array<std::int64_t, 8>, 3> base_zones{};
+    std::int64_t e_gas = 0LL;
     if (parent_chamber_idx < w.Hcal.chambers.size()) {
         // Move parent chamber gas into the R4 spatial grid without duplicating moles (exact 1 umol conservation).
         base_zones = w.Hcal.chambers[parent_chamber_idx].gas_umol;
         w.Hcal.chambers[parent_chamber_idx].gas_umol = {};
         if (!parent_already_has_grid) {
-            const std::int64_t e_gas = chamber_gas_energy_mJ_exact(w.Hcal.chambers[parent_chamber_idx]);
+            e_gas = chamber_gas_energy_mJ_exact(w.Hcal.chambers[parent_chamber_idx]);
             const std::int64_t per = e_gas / static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
             const std::int64_t rem = e_gas - per * static_cast<std::int64_t>(world::SpatialGasGrid::kCellCount);
             grid.thermal_mJ.fill(per);
@@ -1738,6 +1739,50 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
                 (void)add_umol_to_grid_layer(grid, y, s, total);
             }
         }
+    }
+
+    const bool gate_active = (w.Omega.now.ticks > 0LL || w.flux_gate.revision() > 0u);
+    if (gate_active && parent_chamber_idx < w.Hcal.chambers.size()) {
+        const StableId ch_oid = hydro_chamber_flux_owner(w, parent_chamber_idx);
+        const StableId gg_oid = gas_grid_flux_owner(chunk);
+        std::vector<tx::FluxReceipt> promo_flux;
+        for (std::size_t s = 0u; s < 8u; ++s) {
+            const std::int64_t s_tot = std::max<std::int64_t>(0LL, base_zones[0][s]) +
+                                       std::max<std::int64_t>(0LL, base_zones[1][s]) +
+                                       std::max<std::int64_t>(0LL, base_zones[2][s]);
+            if (s_tot > 0LL && !ch_oid.is_null()) {
+                (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
+                                               static_cast<std::uint32_t>(s), s_tot);
+                (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
+                                               static_cast<std::uint32_t>(s), 0LL);
+                emit_gas_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-GAS-IN", parent_chamber_idx, ch_oid, gg_oid,
+                                      static_cast<world::GasSpecies>(s), s_tot);
+            }
+        }
+        if (!parent_already_has_grid && e_gas > 0LL && !ch_oid.is_null()) {
+            (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                           e_gas);
+            (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, 0LL);
+            const std::int64_t ch_bal =
+                w.flux_gate.balance(ch_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal);
+            const bool has_exo_or_latent =
+                (w.flux_gate.balance(ch_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeAmdExotherm) > 0LL ||
+                 w.flux_gate.balance(ch_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion) > 0LL);
+            if (ch_bal < e_gas && has_exo_or_latent) {
+                if (ch_bal > 0LL) {
+                    emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
+                                           ch_bal);
+                }
+                emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-EXO", parent_chamber_idx, StableId{}, gg_oid,
+                                       e_gas - ch_bal);
+            } else {
+                emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
+                                       e_gas);
+            }
+        } else if (parent_already_has_grid) {
+            (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, 0LL);
+        }
+        commit_local_flux_if_needed(w, nullptr, promo_flux);
     }
     return grid;
 }
