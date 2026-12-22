@@ -2251,17 +2251,44 @@ void gate_7_media_audio_klatt_bidi() {
                         const float d_after = defer_st.eval_world_sdf_global_mm(probe_mm);
                         CHECK(d_before < -0.2f && d_after > d_before + 0.5f);
 
-                        // v3.3.1 PR 1 (Fix E1): async background baking for neighbor Dcal edits (cc != cur_oc)
+                        // v3.3.1 PR 1 (Fix E1): async background baking for neighbor Dcal edits (cc != cur_oc),
+                        // including crossing into nb_c immediately while its batch is still in flight (zero replay /
+                        // duplicate DepositTalus).
                         const ChunkCoord3D nb_c{11, 0, 10};
                         const Vec3Mm nb_probe_mm{11LL * kChunkExtentMm + 2'000LL, 2'000LL,
                                                  10LL * kChunkExtentMm + 2'000LL};
                         const float nb_before = defer_st.eval_world_sdf_global_mm(nb_probe_mm);
+                        geometry::SdfEditDelta talus_edit{};
+                        talus_edit.kind = geometry::SdfEditKind::DepositTalus;
+                        talus_edit.local_center_mm = Vec3Mm{16'000LL, 11'000LL, 16'000LL};
+                        talus_edit.radius_mm = 1'200;
+                        talus_edit.tick = 6000;
                         dcal_world.Dcal.sdf_edits[nb_c].push_back(far_edit);
+                        dcal_world.Dcal.sdf_edits[nb_c].push_back(talus_edit);
                         (void)defer_st.update_player(dlx, dly, dlz, 0.0f, 0.0f, 0.0f, false);
                         defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        dlx += 32.768f;
+                        (void)defer_st.update_player(dlx, dly, dlz, 0.0f, 0.0f, 0.0f, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
                         defer_st.flush_streaming();
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
                         const float nb_after = defer_st.eval_world_sdf_global_mm(nb_probe_mm);
+                        CHECK(defer_st.origin_chunk() == nb_c);
                         CHECK(nb_before < -0.2f && nb_after > nb_before + 0.5f);
+                        CHECK(defer_st.talus_mound_count() == 1u);
+
+                        // A 3rd newly appended edit on nb_c still applies cleanly without replaying DepositTalus.
+                        geometry::SdfEditDelta edit3 = far_edit;
+                        edit3.local_center_mm = Vec3Mm{6'000LL, 2'000LL, 2'000LL};
+                        const Vec3Mm nb_probe3_mm{11LL * kChunkExtentMm + 6'000LL, 2'000LL,
+                                                  10LL * kChunkExtentMm + 2'000LL};
+                        const float nb3_before = defer_st.eval_world_sdf_global_mm(nb_probe3_mm);
+                        dcal_world.Dcal.sdf_edits[nb_c].push_back(edit3);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        const float nb3_after = defer_st.eval_world_sdf_global_mm(nb_probe3_mm);
+                        CHECK(nb3_before < -0.2f && nb3_after > nb3_before + 0.5f &&
+                              defer_st.talus_mound_count() == 1u);
                     }
 
                     // Work Item 2B: compute_scaled_scene_extent math & clamping

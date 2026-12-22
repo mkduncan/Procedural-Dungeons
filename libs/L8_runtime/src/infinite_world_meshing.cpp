@@ -2041,6 +2041,7 @@ void InfiniteWorldStreamer::flush_streaming() {
             hero_origin = origin_chunk_;
         }
     }
+    dcal_cv_.notify_all();
     if (build_hero_sync) {
         auto h_entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(hero_origin));
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2825,6 +2826,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 }
             }
         }
+        dcal_cv_.notify_all();
         // Re-apply chalk blazes and guidelines from persistent Dcal (AP2-A1, AP5-A4)
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2990,17 +2992,23 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
         std::size_t already = 0;
         bool near_or_resident = true;
+        bool cc_in_flight = false;
         {
-            std::lock_guard<std::mutex> lk(cache_mtx_);
+            std::unique_lock<std::mutex> lk(cache_mtx_);
+            if (!live_async && in_flight_dcal_chunks_.count(cc) > 0u) {
+                dcal_cv_.wait(lk, [&]() { return in_flight_dcal_chunks_.count(cc) == 0u; });
+            }
             if (auto it = applied_dcal_counts_.find(cc); it != applied_dcal_counts_.end()) {
                 already = it->second;
             }
+            cc_in_flight = (in_flight_dcal_chunks_.count(cc) > 0u);
             if (live_async && cheb_dist(cc, cur_oc) > 2) {
                 near_or_resident = (sparse_edits_.count(cc) > 0u) || (meshes_.count(MeshKey{cc, 0u}) > 0u);
             }
         }
         if (live_async && !near_or_resident) continue;
         if (edits.size() <= already) continue;
+        if (cc_in_flight) continue;
         if (live_async && cc != cur_oc && jobs_.worker_count() > 1u) {
             std::shared_ptr<CancellationToken> tok;
             bool launch = false;
@@ -3015,35 +3023,41 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             if (launch) {
                 std::vector<geometry::SdfEditDelta> pending(edits.begin() + static_cast<std::ptrdiff_t>(already),
                                                             edits.end());
-                const std::size_t new_count = edits.size();
-                jobs_.enqueue([this, cc, pending = std::move(pending), new_count, tok, cheb_dist]() {
+                const std::size_t base_count = already;
+                jobs_.enqueue([this, cc, pending = std::move(pending), base_count, tok, cheb_dist]() {
                     ScopedAsyncJobFlag async_guard;
-                    if (tok && tok->stop_requested()) {
-                        std::lock_guard<std::mutex> lk(cache_mtx_);
-                        in_flight_dcal_chunks_.erase(cc);
-                        return;
-                    }
-                    for (const auto& ed : pending) {
-                        apply_chunk_edit(cc, ed);
-                        if (ed.kind == geometry::SdfEditKind::DepositTalus) {
+                    std::size_t applied_now = 0u;
+                    bool stopped = (tok && tok->stop_requested());
+                    if (!stopped) {
+                        for (std::size_t idx = 0u; idx < pending.size(); ++idx) {
+                            if (tok && tok->stop_requested()) {
+                                stopped = true;
+                                break;
+                            }
+                            const auto& ed = pending[idx];
+                            apply_chunk_edit(cc, ed);
                             std::lock_guard<std::mutex> lk(cache_mtx_);
-                            const Vec3Mm g_pos{cc.x * kChunkExtentMm + ed.local_center_mm.x,
-                                               cc.y * kChunkExtentMm + ed.local_center_mm.y,
-                                               cc.z * kChunkExtentMm + ed.local_center_mm.z};
-                            talus_mounds_.push_back(TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, ed.radius_mm)});
-                            chunk_collapsed_[cc] = true;
+                            if (ed.kind == geometry::SdfEditKind::DepositTalus) {
+                                const Vec3Mm g_pos{cc.x * kChunkExtentMm + ed.local_center_mm.x,
+                                                   cc.y * kChunkExtentMm + ed.local_center_mm.y,
+                                                   cc.z * kChunkExtentMm + ed.local_center_mm.z};
+                                talus_mounds_.push_back(
+                                    TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, ed.radius_mm)});
+                                chunk_collapsed_[cc] = true;
+                            }
+                            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], base_count + idx + 1u);
+                            applied_now = idx + 1u;
                         }
                     }
                     bool want_rebuild = false;
                     {
                         std::lock_guard<std::mutex> lk(cache_mtx_);
-                        const bool stopped = (tok && tok->stop_requested());
-                        if (!stopped) {
-                            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], new_count);
-                            want_rebuild = (cheb_dist(cc, origin_chunk_) <= 2) || (meshes_.count(MeshKey{cc, 0u}) > 0u);
-                        }
+                        stopped = stopped || (tok && tok->stop_requested());
+                        want_rebuild = (!stopped && applied_now > 0u) &&
+                                       ((cheb_dist(cc, origin_chunk_) <= 2) || (meshes_.count(MeshKey{cc, 0u}) > 0u));
                         in_flight_dcal_chunks_.erase(cc);
                     }
+                    dcal_cv_.notify_all();
                     if (want_rebuild) {
                         enqueue_chunk_mesh_rebuild(cc, 0u);
                     }
@@ -3065,7 +3079,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
         }
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            applied_dcal_counts_[cc] = edits.size();
+            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], edits.size());
         }
     }
 

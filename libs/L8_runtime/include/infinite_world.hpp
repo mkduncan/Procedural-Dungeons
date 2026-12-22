@@ -21,6 +21,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -924,6 +925,10 @@ public:
     [[nodiscard]] std::size_t cached_mesh_count() const;
     [[nodiscard]] std::size_t cached_plan_count() const;
     [[nodiscard]] std::size_t active_entity_count() const;
+    [[nodiscard]] std::size_t talus_mound_count() const {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        return talus_mounds_.size();
+    }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
@@ -1117,6 +1122,7 @@ private:
     mutable std::mutex fracture_mtx_;
     mutable std::mutex edit_apply_mtx_;
     mutable std::mutex cache_mtx_;
+    mutable std::condition_variable dcal_cv_;
     struct PlanCacheSlot {
         std::shared_ptr<const ChunkPlan> plan;
         std::uint64_t last_used_frame{0};
