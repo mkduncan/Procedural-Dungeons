@@ -10,11 +10,58 @@ using namespace detail;
 
 namespace {
 
+[[nodiscard]] constexpr std::int64_t abs64(std::int64_t v) noexcept {
+    return v < 0 ? -v : v;
+}
+
+[[nodiscard]] constexpr std::int64_t max3_i64(std::int64_t a, std::int64_t b, std::int64_t c) noexcept {
+    const std::int64_t ab = a > b ? a : b;
+    return ab > c ? ab : c;
+}
+
+[[nodiscard]] constexpr std::int64_t chebyshev_radius(ChunkCoord3D a, ChunkCoord3D b) noexcept {
+    return max3_i64(abs64(a.x - b.x), abs64(a.y - b.y), abs64(a.z - b.z));
+}
+
 [[nodiscard]] bool canonical_chunk_less(ChunkCoord3D a, ChunkCoord3D b) noexcept {
-    const std::int64_t ra = std::max({std::llabs(a.x), std::llabs(a.y), std::llabs(a.z)});
-    const std::int64_t rb = std::max({std::llabs(b.x), std::llabs(b.y), std::llabs(b.z)});
+    const std::int64_t ra = max3_i64(abs64(a.x), abs64(a.y), abs64(a.z));
+    const std::int64_t rb = max3_i64(abs64(b.x), abs64(b.y), abs64(b.z));
     if (ra != rb) return ra < rb;
     return a < b;
+}
+
+[[nodiscard]] bool entity_canonical_less(const WorldInteractiveEntity& a, const WorldInteractiveEntity& b) noexcept {
+    if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
+    return a.id < b.id;
+}
+
+[[nodiscard]] bool prop_canonical_less(const LivePhysicsProp& a, const LivePhysicsProp& b) noexcept {
+    if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
+    return a.body.id < b.body.id;
+}
+
+[[nodiscard]] bool blaze_canonical_less(const ChalkBlazeMark& a, const ChalkBlazeMark& b) noexcept {
+    if (a.player_placed != b.player_placed) return a.player_placed;
+    if (a.player_placed) return a.placement_seq < b.placement_seq;
+    if (!(a.chunk == b.chunk)) return canonical_chunk_less(a.chunk, b.chunk);
+    if (a.symbol != b.symbol) return a.symbol < b.symbol;
+    if (a.lx != b.lx) return a.lx < b.lx;
+    if (a.ly != b.ly) return a.ly < b.ly;
+    return a.lz < b.lz;
+}
+
+template <typename T, typename Cmp> void merge_appended_canonical(std::vector<T>& vec, std::size_t old_n, Cmp cmp) {
+    if (vec.size() <= old_n) return;
+    auto mid = vec.begin() + static_cast<std::ptrdiff_t>(old_n);
+    std::sort(mid, vec.end(), cmp);
+    if (old_n == 0u || !cmp(*mid, vec[old_n - 1u])) return;
+    auto pos = std::lower_bound(vec.begin(), mid, *mid, cmp);
+    if (pos == mid) return;
+    if (!cmp(*pos, vec.back())) {
+        std::rotate(pos, mid, vec.end());
+    } else {
+        std::inplace_merge(vec.begin(), mid, vec.end(), cmp);
+    }
 }
 
 [[nodiscard]] std::uint32_t deterministic_chunk_prop_id(std::int64_t gcx, std::int64_t gcy, std::int64_t gcz,
@@ -70,23 +117,9 @@ void InfiniteWorldStreamer::evict_distant_entities_locked() {
 }
 
 void InfiniteWorldStreamer::sort_canonical_entities_and_props_locked() {
-    std::sort(entities_.begin(), entities_.end(), [](const WorldInteractiveEntity& a, const WorldInteractiveEntity& b) {
-        if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
-        return a.id < b.id;
-    });
-    std::sort(physics_props_.begin(), physics_props_.end(), [](const LivePhysicsProp& a, const LivePhysicsProp& b) {
-        if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
-        return a.body.id < b.body.id;
-    });
-    std::sort(chalk_blazes_.begin(), chalk_blazes_.end(), [](const ChalkBlazeMark& a, const ChalkBlazeMark& b) {
-        if (a.player_placed != b.player_placed) return a.player_placed;
-        if (a.player_placed) return a.placement_seq < b.placement_seq;
-        if (!(a.chunk == b.chunk)) return canonical_chunk_less(a.chunk, b.chunk);
-        if (a.symbol != b.symbol) return a.symbol < b.symbol;
-        if (a.lx != b.lx) return a.lx < b.lx;
-        if (a.ly != b.ly) return a.ly < b.ly;
-        return a.lz < b.lz;
-    });
+    std::sort(entities_.begin(), entities_.end(), entity_canonical_less);
+    std::sort(physics_props_.begin(), physics_props_.end(), prop_canonical_less);
+    std::sort(chalk_blazes_.begin(), chalk_blazes_.end(), blaze_canonical_less);
 }
 
 void InfiniteWorldStreamer::reconcile_spawn_window_locked() {
@@ -106,9 +139,7 @@ void InfiniteWorldStreamer::reconcile_spawn_window_locked() {
 void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     if (pending_spawn_chunks_.empty()) return;
     const ChunkCoord3D oc = origin_chunk_;
-    auto radius_from_origin = [&](const ChunkCoord3D& cc) noexcept -> std::int64_t {
-        return std::max({std::llabs(cc.x - oc.x), std::llabs(cc.y - oc.y), std::llabs(cc.z - oc.z)});
-    };
+    auto radius_from_origin = [&](const ChunkCoord3D& cc) noexcept -> std::int64_t { return chebyshev_radius(cc, oc); };
     const bool limit_async = in_async_frame_loop_.load(std::memory_order_relaxed) && !drain_all;
     if (!limit_async) {
         evict_distant_entities_locked();
@@ -134,6 +165,9 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
             ++it;
         }
         bool spawned_any = false;
+        const std::size_t n_ent0 = entities_.size();
+        const std::size_t n_prop0 = physics_props_.size();
+        const std::size_t n_blaze0 = chalk_blazes_.size();
         if (found_best) {
             pending_spawn_chunks_.erase(best_cc);
             if (!spawned_entity_chunks_.count(best_cc)) {
@@ -143,7 +177,11 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
                 }
             }
         }
-        if (spawned_any) sort_canonical_entities_and_props_locked();
+        if (spawned_any) {
+            merge_appended_canonical(entities_, n_ent0, entity_canonical_less);
+            merge_appended_canonical(physics_props_, n_prop0, prop_canonical_less);
+            merge_appended_canonical(chalk_blazes_, n_blaze0, blaze_canonical_less);
+        }
         return;
     }
 
