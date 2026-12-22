@@ -591,40 +591,41 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                                                                          const AabbMm* speleo_domain_mm) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
-    std::shared_ptr<ChunkPlan> upgraded;
+    std::shared_ptr<const ChunkPlan> base_plan;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (auto it = plans_.find(key); it != plans_.end()) {
-            it->second->last_used_frame = cur_frame;
-            it->second->last_access_seq = ++plan_access_seq_;
+        if (auto it = plans_.find(key); it != plans_.end() && it->second.plan) {
+            it->second.last_used_frame = cur_frame;
+            it->second.last_access_seq = ++plan_access_seq_;
             const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                              std::llabs(key.z - origin_chunk_.z)});
             if (!spawned_entity_chunks_.count(key) &&
                 (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
                 pending_spawn_chunks_.insert(key);
             }
-            if (it->second->speleothems_ready || !speleo_domain_intersects(*it->second, speleo_domain_mm)) {
-                return it->second;
+            if (it->second.plan->speleothems_ready || !speleo_domain_intersects(*it->second.plan, speleo_domain_mm)) {
+                return it->second.plan;
             }
-            // Copy under cache_mtx_ so we never race with concurrent last_used_frame/last_access_seq writes.
-            upgraded = std::make_shared<ChunkPlan>(*it->second);
+            // Published ChunkPlans are immutable; hold a refcount copy and deep-copy outside cache_mtx_.
+            base_plan = it->second.plan;
         }
     }
-    if (upgraded) {
+    if (base_plan) {
+        auto upgraded = std::make_shared<ChunkPlan>(*base_plan);
         populate_plan_speleothems(*upgraded);
-        std::shared_ptr<ChunkPlan> prev_plan;
+        std::shared_ptr<const ChunkPlan> prev_plan;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (macro_shift_ != upgraded->macro_shift) {
             return upgraded;
         }
         auto& slot = plans_[key];
-        if (slot && slot->speleothems_ready) {
-            return slot;
+        if (slot.plan && slot.plan->speleothems_ready) {
+            return slot.plan;
         }
-        upgraded->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
-        upgraded->last_access_seq = ++plan_access_seq_;
-        prev_plan = std::move(slot);
-        slot = upgraded;
+        slot.last_used_frame = frame_counter_.load(std::memory_order_relaxed);
+        slot.last_access_seq = ++plan_access_seq_;
+        prev_plan = std::move(slot.plan);
+        slot.plan = upgraded;
         return upgraded;
     }
     if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&
@@ -635,7 +636,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
     auto plan = std::make_shared<ChunkPlan>();
     plan->coord = key;
     plan->macro_shift = macro_shift_;
-    plan->last_used_frame = cur_frame;
 
     const WorldPosition wp = chunk_world_position(cx, cy, cz);
     const auto prov = generation::geology::sample_province(geo_ctx_, wp);
@@ -2147,18 +2147,22 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
     }
 
     {
-        std::shared_ptr<ChunkPlan> prev_plan;
+        std::shared_ptr<const ChunkPlan> prev_plan;
         std::vector<std::shared_ptr<ChunkMeshEntry>> evicted_meshes;
-        std::vector<std::shared_ptr<ChunkPlan>> evicted_plans;
+        std::vector<std::shared_ptr<const ChunkPlan>> evicted_plans;
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        plan->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
-        plan->last_access_seq = ++plan_access_seq_;
+        const std::uint64_t pub_frame = frame_counter_.load(std::memory_order_relaxed);
+        const std::uint64_t pub_seq = ++plan_access_seq_;
         auto& slot = plans_[key];
-        if (slot && slot->speleothems_ready && !plan->speleothems_ready) {
-            return slot;
+        if (slot.plan && slot.plan->speleothems_ready && !plan->speleothems_ready) {
+            slot.last_used_frame = pub_frame;
+            slot.last_access_seq = pub_seq;
+            return slot.plan;
         }
-        prev_plan = std::move(slot);
-        slot = plan;
+        slot.last_used_frame = pub_frame;
+        slot.last_access_seq = pub_seq;
+        prev_plan = std::move(slot.plan);
+        slot.plan = plan;
         const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                          std::llabs(key.z - origin_chunk_.z)});
         if (!spawned_entity_chunks_.count(key) &&

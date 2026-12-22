@@ -5918,6 +5918,76 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                   "3.36: Low-tier (48 meshes) must have 0 extra evictions after crossing (0,0,0)->(0,0,-1)");
         CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
     }
+
+    // 3.37 Commit-barrier O(ready) StreamDirector, 1-chunk async spawn amortization & immutable ChunkPlan upgrade
+    {
+        // 3.37a: StreamDirector::commit_barrier promotes only ReadyToCommit items and ignores invalidated keys
+        world::streaming::StreamDirector sd_cb(256u, 256u);
+        sd_cb.begin_frame(1u);
+        for (int i = 0; i < 200; ++i) {
+            sd_cb.request(
+                world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, {}, {i, 0, 0}, 0u}, false);
+        }
+        const auto popped_cb = sd_cb.pop_queued(3u);
+        CHECK(popped_cb.size() == 3u);
+        if (popped_cb.size() == 3u) {
+            sd_cb.mark_ready_to_commit(popped_cb[0], 1024u);
+            sd_cb.mark_ready_to_commit(popped_cb[1], 1024u);
+            sd_cb.mark_ready_to_commit(popped_cb[2], 1024u);
+            sd_cb.invalidate(popped_cb[1]);
+            const std::size_t committed1 = sd_cb.commit_barrier();
+            CHECK_MSG(committed1 == 2u,
+                      "3.37a: expected commit_barrier() == 2 after invalidating 1 of 3 ready items (got " +
+                          std::to_string(committed1) + ")");
+            CHECK(sd_cb.state_of(popped_cb[0]) == world::streaming::StreamState::Resident);
+            CHECK(sd_cb.state_of(popped_cb[1]) == world::streaming::StreamState::Unloaded);
+            CHECK(sd_cb.state_of(popped_cb[2]) == world::streaming::StreamState::Resident);
+            CHECK(sd_cb.commit_barrier() == 0u);
+        }
+
+        // 3.37b: Async commit barrier spawns at most 1 pending chunk per frame (zero burst stall on crossing)
+        runtime::InfiniteWorldStreamer st_cb(seed, 1u);
+        float cbx = 16.384f, cby = 12.4f, cbz = 16.384f;
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    (void)st_cb.ensure_plan(dx, dy, dz);
+                }
+            }
+        }
+        auto collect_r1_chunks = [](const std::vector<runtime::WorldInteractiveEntity>& ents) {
+            std::set<ChunkCoord3D> s;
+            for (const auto& e : ents) {
+                const std::int64_t r =
+                    std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y), std::llabs(e.home_chunk.z)});
+                if (r == 1) s.insert(e.home_chunk);
+            }
+            return s;
+        };
+        const auto before_r1 = collect_r1_chunks(st_cb.snapshot_entities());
+        CHECK_MSG(before_r1.empty(), "3.37b: precondition expected no r==1 chunks spawned yet (already spawned " +
+                                         std::to_string(before_r1.size()) + ")");
+        (void)st_cb.update_player(cbx, cby, cbz, 0.0f, 0.0f, 0.0f, false);
+        const auto after_one_r1 = collect_r1_chunks(st_cb.snapshot_entities());
+        std::size_t new_r1 = 0u;
+        for (const auto& cc : after_one_r1) {
+            if (!before_r1.count(cc)) ++new_r1;
+        }
+        CHECK_MSG(new_r1 == 1u,
+                  "3.37b: async commit barrier must amortize pending spawns to at most 1 chunk per frame (got " +
+                      std::to_string(new_r1) + ")");
+        st_cb.flush_streaming();
+        const auto after_drain_r1 = collect_r1_chunks(st_cb.snapshot_entities());
+        CHECK_MSG(after_drain_r1.size() == 26u, "3.37b: flush_streaming must drain all 26 r==1 pending spawns (after=" +
+                                                    std::to_string(after_drain_r1.size()) + ")");
+
+        // 3.37c: Immutable ChunkPlan speleothem upgrade on fixed chunk (1,0,0) preserves speleothems_ready
+        (void)st_cb.eval_world_sdf_global_mm(Vec3Mm{32'768LL + 16'384LL, 16'384LL, 16'384LL}, nullptr, false);
+        const auto p_c1 = st_cb.ensure_plan(1, 0, 0);
+        CHECK_MSG(p_c1 != nullptr && p_c1->speleothems_ready,
+                  "3.37c: ensure_plan(1,0,0) must return speleothems_ready plan after non-speleothem SDF probe");
+    }
 }
 
 } // namespace islwe::tests

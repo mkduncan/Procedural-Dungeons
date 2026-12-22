@@ -38,6 +38,7 @@ void StreamDirector::invalidate(const StreamItemKey& key) {
 
 void StreamDirector::clear() {
     slots_.clear();
+    ready_to_commit_keys_.clear();
 }
 
 void StreamDirector::mark_resident(const StreamItemKey& key, std::size_t bytes_used, bool pin) {
@@ -66,18 +67,21 @@ void StreamDirector::mark_ready_to_commit(const StreamItemKey& key, std::size_t 
     if (it != slots_.end() && it->second.state == StreamState::Loading) {
         it->second.state = StreamState::ReadyToCommit;
         it->second.bytes_used = bytes_used;
+        ready_to_commit_keys_.push_back(key);
     }
 }
 
 std::size_t StreamDirector::commit_barrier() {
     std::size_t committed = 0;
-    for (auto& [k, slot] : slots_) {
-        if (slot.state == StreamState::ReadyToCommit) {
-            slot.state = StreamState::Resident;
-            slot.last_touch_frame = frame_;
+    for (const auto& k : ready_to_commit_keys_) {
+        auto it = slots_.find(k);
+        if (it != slots_.end() && it->second.state == StreamState::ReadyToCommit) {
+            it->second.state = StreamState::Resident;
+            it->second.last_touch_frame = frame_;
             ++committed;
         }
     }
+    ready_to_commit_keys_.clear();
     return committed;
 }
 

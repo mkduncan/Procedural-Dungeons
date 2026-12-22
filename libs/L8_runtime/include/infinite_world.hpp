@@ -434,8 +434,6 @@ struct ChunkPlan {
     std::vector<generation::speleogenesis::SpeleothemInstance> speleothems;
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
-    std::uint64_t last_used_frame{0};
-    std::uint64_t last_access_seq{0};
 };
 
 // Sealed rock bulkhead cap closing an outer-frontier portal when its neighbor mesh isn't resident
@@ -1020,7 +1018,7 @@ private:
     void evict_distant_entities_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
-                          std::vector<std::shared_ptr<ChunkPlan>>* deferred_plans = nullptr);
+                          std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> ensure_plan_impl(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                       const AabbMm* speleo_domain_mm);
     void populate_plan_speleothems(ChunkPlan& plan) const;
@@ -1104,7 +1102,12 @@ private:
 
     mutable std::mutex fracture_mtx_;
     mutable std::mutex cache_mtx_;
-    std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
+    struct PlanCacheSlot {
+        std::shared_ptr<const ChunkPlan> plan;
+        std::uint64_t last_used_frame{0};
+        std::uint64_t last_access_seq{0};
+    };
+    std::map<ChunkCoord3D, PlanCacheSlot> plans_;
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
     std::map<ChunkCoord3D, bool> gate_open_states_;

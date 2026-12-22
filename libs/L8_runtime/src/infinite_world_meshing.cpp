@@ -1192,7 +1192,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 }
 
 void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes,
-                                             std::vector<std::shared_ptr<ChunkPlan>>* deferred_plans) {
+                                             std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans) {
     auto is_protected = [&](const MeshKey& mk) -> bool {
         if (mk.lod != 0u) return false;
         const std::int64_t adx = std::llabs(mk.c.x - origin_chunk_.x);
@@ -1222,7 +1222,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
                           std::llabs(ek.chunk.z - origin_chunk_.z)});
             if (r > 1) {
                 if (auto pit = plans_.find(ek.chunk); pit != plans_.end()) {
-                    if (deferred_plans != nullptr) deferred_plans->push_back(std::move(pit->second));
+                    if (deferred_plans != nullptr) deferred_plans->push_back(std::move(pit->second.plan));
                     plans_.erase(pit);
                 }
             }
@@ -1267,7 +1267,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
                           std::llabs(it->first.z - origin_chunk_.z)});
             if (r <= 1) continue;
             if (victim == plans_.end() || r > victim_r ||
-                (r == victim_r && it->second->last_access_seq < victim->second->last_access_seq)) {
+                (r == victim_r && it->second.last_access_seq < victim->second.last_access_seq)) {
                 victim = it;
                 victim_r = r;
             }
@@ -1275,7 +1275,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
         if (victim == plans_.end()) break;
         director_.invalidate(world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, StableId{},
                                                              victim->first, 0u});
-        if (deferred_plans != nullptr) deferred_plans->push_back(std::move(victim->second));
+        if (deferred_plans != nullptr) deferred_plans->push_back(std::move(victim->second.plan));
         plans_.erase(victim);
     }
 }
@@ -1453,11 +1453,13 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             }
             auto entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin));
             entry->edit_epoch = hero_dispatch_ep;
+            std::shared_ptr<HeroLodMeshEntry> prev_hero;
             std::lock_guard<std::mutex> lk(cache_mtx_);
             if (hero_tok && hero_tok->stop_requested()) {
                 hero_lod_in_flight_ = false;
                 return;
             }
+            prev_hero = std::move(ready_hero_lod_mesh_);
             ready_hero_lod_mesh_ = std::move(entry);
         });
     }
@@ -1895,7 +1897,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
     // 3. Enforce per-tier residency budgets via unified StreamDirector + LRU eviction
     {
         std::vector<std::shared_ptr<ChunkMeshEntry>> retired_meshes;
-        std::vector<std::shared_ptr<ChunkPlan>> retired_plans;
+        std::vector<std::shared_ptr<const ChunkPlan>> retired_plans;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         evict_lru_locked(&retired_meshes, &retired_plans);
     }
@@ -2326,13 +2328,14 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     origin_chunk_ = shift_c(origin_chunk_);
 
     {
-        std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> next_plans;
+        std::map<ChunkCoord3D, PlanCacheSlot> next_plans;
         for (const auto& [k, v] : plans_) {
-            if (!v) continue;
-            auto copy = std::make_shared<ChunkPlan>(*v);
-            copy->coord = shift_c(k);
+            if (!v.plan) continue;
+            auto copy = std::make_shared<ChunkPlan>(*v.plan);
+            const ChunkCoord3D shifted_c = shift_c(k);
+            copy->coord = shifted_c;
             copy->macro_shift = macro_shift_;
-            next_plans[copy->coord] = std::move(copy);
+            next_plans[shifted_c] = PlanCacheSlot{std::move(copy), v.last_used_frame, v.last_access_seq};
         }
         plans_ = std::move(next_plans);
     }
