@@ -826,9 +826,10 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
         }
         st.fps_ctrl.is_dead = false;
         st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
+        streamer_ptr->sync_world_edits_from_dcal(w, true);
     }
     streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
-    streamer_ptr->sync_world_edits_from_dcal(w, true);
+    streamer_ptr->sync_world_edits_from_dcal(w, false);
     st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
     st.chunk_sync_queue.clear();
     st.autosave_timer_s = 0.0;
