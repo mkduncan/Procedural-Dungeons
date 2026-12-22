@@ -1,0 +1,1478 @@
+name: Probe Item 1 Commit Barrier (Temporary, With vs Without PR 132)
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-item1-commit-barrier-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  build-windows-msvc:
+    name: Build Windows x64 MSVC (with and without PR 132)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install and verify pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) {
+            throw "Vulkan SDK SHA256 mismatch: expected $($env:VULKAN_SDK_SHA256), got $actual"
+          }
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          if (-not (Test-Path "$sdk\Include\vulkan\vulkan.h")) {
+            throw "Expected pinned Vulkan SDK headers at $sdk\Include\vulkan\vulkan.h"
+          }
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+
+      - name: Verify and install Vulkan Runtime loader (even on SDK cache hit)
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $rt = "$sdk\Helpers\VulkanRT.exe"
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $rt).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_RT_SHA256) {
+            throw "VulkanRT.exe SHA256 mismatch: expected $($env:VULKAN_RT_SHA256), got $actual"
+          }
+          $dll = "C:\Windows\System32\vulkan-1.dll"
+          $needRt = -not (Test-Path $dll)
+          if (-not $needRt) {
+            $pv = (Get-Item $dll).VersionInfo.ProductVersion
+            try {
+              $parsed = [version](($pv -split '[-\s]')[0])
+              if ($parsed -lt [version]"1.4.363.0") { $needRt = $true }
+            } catch {
+              $needRt = $true
+            }
+          }
+          if ($needRt) {
+            $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
+            if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited with code $($proc.ExitCode)" }
+          }
+          if (-not (Test-Path $dll)) { throw "$dll missing after VulkanRT install" }
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Record toolchain versions and ensure Ninja is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          cl 2>&1 | Select-Object -First 2
+          cmake --version
+          ninja --version
+
+      - name: Build with_pr132 and without_pr132 binaries
+        shell: pwsh
+        run: |
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/determinism --target islwe_game islwe_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path out_bins | Out-Null
+          Copy-Item -Force build\determinism\apps\islwe_game\islwe_game.exe out_bins\islwe_game_with_pr132.exe
+          Copy-Item -Force build\determinism\tests\islwe_tests\islwe_tests.exe out_bins\islwe_tests_with_pr132.exe
+
+          $diffOut = git diff 482860c HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not [string]::IsNullOrWhiteSpace(($diffOut -join ""))) {
+            throw "Expected infinite_world_meshing.cpp at HEAD to match 482860c"
+          }
+          git checkout "482860c~1" -- libs/L8_runtime/src/infinite_world_meshing.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import os, time; now = time.time() + 1.0; os.utime('libs/L8_runtime/src/infinite_world_meshing.cpp', (now, now))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build build/determinism --target islwe_game islwe_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Force build\determinism\apps\islwe_game\islwe_game.exe out_bins\islwe_game_without_pr132.exe
+          Copy-Item -Force build\determinism\tests\islwe_tests\islwe_tests.exe out_bins\islwe_tests_without_pr132.exe
+
+          git checkout HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          @'
+          import hashlib, json, pathlib, platform, subprocess
+
+          def sha256(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          gw = sha256("out_bins/islwe_game_with_pr132.exe")
+          gwo = sha256("out_bins/islwe_game_without_pr132.exe")
+          tw = sha256("out_bins/islwe_tests_with_pr132.exe")
+          two = sha256("out_bins/islwe_tests_without_pr132.exe")
+          assert gw != gwo, "islwe_game with_pr132 and without_pr132 hashes match!"
+          assert tw != two, "islwe_tests with_pr132 and without_pr132 hashes match!"
+          meta = {
+              "target": "windows-msvc",
+              "head_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "revert_ref": "482860c~1",
+              "platform": platform.platform(),
+              "islwe_game_with_pr132_sha256": gw,
+              "islwe_game_without_pr132_sha256": gwo,
+              "islwe_tests_with_pr132_sha256": tw,
+              "islwe_tests_without_pr132_sha256": two,
+          }
+          pathlib.Path("out_bins/build_meta_windows-msvc.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows MSVC probe binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-bins-windows-msvc
+          retention-days: 7
+          path: out_bins
+
+  build-linux-gcc:
+    name: Build Linux x64 GCC 14 (with and without PR 132)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build with_pr132 and without_pr132 binaries
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_game islwe_tests
+          mkdir -p out_bins
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_with_pr132
+          cp build/determinism/tests/islwe_tests/islwe_tests out_bins/islwe_tests_with_pr132
+
+          test -z "$(git diff 482860c HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp)"
+          git checkout "482860c~1" -- libs/L8_runtime/src/infinite_world_meshing.cpp
+          python3 -c "import os, time; now = time.time() + 1.0; os.utime('libs/L8_runtime/src/infinite_world_meshing.cpp', (now, now))"
+
+          cmake --build build/determinism --target islwe_game islwe_tests
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_without_pr132
+          cp build/determinism/tests/islwe_tests/islwe_tests out_bins/islwe_tests_without_pr132
+          git checkout HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp
+
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+
+          def sha256(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          gw = sha256("out_bins/islwe_game_with_pr132")
+          gwo = sha256("out_bins/islwe_game_without_pr132")
+          tw = sha256("out_bins/islwe_tests_with_pr132")
+          two = sha256("out_bins/islwe_tests_without_pr132")
+          assert gw != gwo, "islwe_game with_pr132 and without_pr132 hashes match!"
+          assert tw != two, "islwe_tests with_pr132 and without_pr132 hashes match!"
+          meta = {
+              "target": "linux-gcc",
+              "head_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "revert_ref": "482860c~1",
+              "compiler": subprocess.check_output(["g++-14", "--version"], text=True).splitlines()[0].strip(),
+              "uname": subprocess.check_output(["uname", "-a"], text=True).strip(),
+              "islwe_game_with_pr132_sha256": gw,
+              "islwe_game_without_pr132_sha256": gwo,
+              "islwe_tests_with_pr132_sha256": tw,
+              "islwe_tests_without_pr132_sha256": two,
+          }
+          pathlib.Path("out_bins/build_meta_linux-gcc.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          PY
+
+      - name: Upload Linux GCC probe binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-bins-linux-gcc
+          retention-days: 7
+          path: out_bins
+
+  build-linux-clang:
+    name: Build Linux x64 Clang 18 (with and without PR 132)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake curl ca-certificates libvulkan-dev \
+            mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build with_pr132 and without_pr132 binaries
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_game islwe_tests
+          mkdir -p out_bins
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_with_pr132
+          cp build/determinism/tests/islwe_tests/islwe_tests out_bins/islwe_tests_with_pr132
+
+          test -z "$(git diff 482860c HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp)"
+          git checkout "482860c~1" -- libs/L8_runtime/src/infinite_world_meshing.cpp
+          python3 -c "import os, time; now = time.time() + 1.0; os.utime('libs/L8_runtime/src/infinite_world_meshing.cpp', (now, now))"
+
+          cmake --build build/determinism --target islwe_game islwe_tests
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_without_pr132
+          cp build/determinism/tests/islwe_tests/islwe_tests out_bins/islwe_tests_without_pr132
+          git checkout HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp
+
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+
+          def sha256(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          gw = sha256("out_bins/islwe_game_with_pr132")
+          gwo = sha256("out_bins/islwe_game_without_pr132")
+          tw = sha256("out_bins/islwe_tests_with_pr132")
+          two = sha256("out_bins/islwe_tests_without_pr132")
+          assert gw != gwo, "islwe_game with_pr132 and without_pr132 hashes match!"
+          assert tw != two, "islwe_tests with_pr132 and without_pr132 hashes match!"
+          meta = {
+              "target": "linux-clang",
+              "head_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "revert_ref": "482860c~1",
+              "compiler": subprocess.check_output(["clang++-18", "--version"], text=True).splitlines()[0].strip(),
+              "uname": subprocess.check_output(["uname", "-a"], text=True).strip(),
+              "islwe_game_with_pr132_sha256": gw,
+              "islwe_game_without_pr132_sha256": gwo,
+              "islwe_tests_with_pr132_sha256": tw,
+              "islwe_tests_without_pr132_sha256": two,
+          }
+          pathlib.Path("out_bins/build_meta_linux-clang.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          PY
+
+      - name: Upload Linux Clang probe binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-bins-linux-clang
+          retention-days: 7
+          path: out_bins
+
+  build-linux-arm64:
+    name: Build Linux ARM64 GCC 14 (with and without PR 132)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build with_pr132 and without_pr132 binaries
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_game islwe_tests
+          mkdir -p out_bins
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_with_pr132
+          cp build/determinism/tests/islwe_tests/islwe_tests out_bins/islwe_tests_with_pr132
+
+          test -z "$(git diff 482860c HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp)"
+          git checkout "482860c~1" -- libs/L8_runtime/src/infinite_world_meshing.cpp
+          python3 -c "import os, time; now = time.time() + 1.0; os.utime('libs/L8_runtime/src/infinite_world_meshing.cpp', (now, now))"
+
+          cmake --build build/determinism --target islwe_game islwe_tests
+          cp build/determinism/apps/islwe_game/islwe_game out_bins/islwe_game_without_pr132
+          cp build/determinism/tests/islwe_tests/islwe_tests out_bins/islwe_tests_without_pr132
+          git checkout HEAD -- libs/L8_runtime/src/infinite_world_meshing.cpp
+
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+
+          def sha256(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          gw = sha256("out_bins/islwe_game_with_pr132")
+          gwo = sha256("out_bins/islwe_game_without_pr132")
+          tw = sha256("out_bins/islwe_tests_with_pr132")
+          two = sha256("out_bins/islwe_tests_without_pr132")
+          assert gw != gwo, "islwe_game with_pr132 and without_pr132 hashes match!"
+          assert tw != two, "islwe_tests with_pr132 and without_pr132 hashes match!"
+          meta = {
+              "target": "linux-arm64",
+              "head_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "revert_ref": "482860c~1",
+              "compiler": subprocess.check_output(["g++-14", "--version"], text=True).splitlines()[0].strip(),
+              "uname": subprocess.check_output(["uname", "-a"], text=True).strip(),
+              "islwe_game_with_pr132_sha256": gw,
+              "islwe_game_without_pr132_sha256": gwo,
+              "islwe_tests_with_pr132_sha256": tw,
+              "islwe_tests_without_pr132_sha256": two,
+          }
+          pathlib.Path("out_bins/build_meta_linux-arm64.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          PY
+
+      - name: Upload Linux ARM64 probe binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-bins-linux-arm64
+          retention-days: 7
+          path: out_bins
+
+  vb-windows-msvc:
+    name: verify-budgets 60v60 (Windows x64 MSVC)
+    needs: build-windows-msvc
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install Vulkan SDK if cache miss
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) { throw "Vulkan SDK SHA256 mismatch" }
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Ensure Vulkan Runtime loader present
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $rt = "$sdk\Helpers\VulkanRT.exe"
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $rt).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_RT_SHA256) { throw "VulkanRT.exe SHA256 mismatch" }
+          $dll = "C:\Windows\System32\vulkan-1.dll"
+          $needRt = -not (Test-Path $dll)
+          if (-not $needRt) {
+            $pv = (Get-Item $dll).VersionInfo.ProductVersion
+            try {
+              $parsed = [version](($pv -split '[-\s]')[0])
+              if ($parsed -lt [version]"1.4.363.0") { $needRt = $true }
+            } catch {
+              $needRt = $true
+            }
+          }
+          if ($needRt) {
+            $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
+            if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited $($proc.ExitCode)" }
+          }
+
+      - name: Download Windows MSVC probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-windows-msvc
+          path: bin
+
+      - name: Run 60 interleaved verify-budgets pairs
+        shell: pwsh
+        run: |
+          @'
+          import json, os, pathlib, subprocess, time
+
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_game_with_pr132.exe").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_game_without_pr132.exe").resolve()),
+          }
+          trials = []
+          for pair in range(1, 61):
+              order = ("with_pr132", "without_pr132") if (pair % 2 == 1) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--verify-budgets", "--runs", "3", "--frames", "20", "--threads", "4"],
+                          capture_output=True, text=True, check=False, timeout=180,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  data = None
+                  for line in out.splitlines():
+                      s = line.strip()
+                      if s.startswith("{") and s.endswith("}"):
+                          try:
+                              cand = json.loads(s)
+                              if isinstance(cand, dict) and "ok" in cand:
+                                  data = cand
+                                  break
+                          except json.JSONDecodeError:
+                              pass
+                  cb_p99 = data.get("commit_barrier_p99_us") if data else None
+                  ok = bool(data is not None and data.get("ok") is True)
+                  rec = {
+                      "target": "windows-msvc",
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "ok": ok,
+                      "passed": (rc == 0 and ok),
+                      "duration_s": dt,
+                      "commit_barrier_p99_us": cb_p99,
+                      "commit_barrier_max_us": data.get("commit_barrier_max_us") if data else None,
+                      "cb_p99_miss": (cb_p99 is not None and cb_p99 > 2000),
+                      "sim_tick_avg_us": data.get("sim_tick_avg_us") if data else None,
+                      "sim_tick_max_us": data.get("sim_tick_max_us") if data else None,
+                      "main_thread_mesh_stalls": data.get("main_thread_mesh_stalls") if data else None,
+                      "main_thread_plan_stalls": data.get("main_thread_plan_stalls") if data else None,
+                  }
+                  trials.append(rec)
+                  if not rec["passed"] or pair % 10 == 0:
+                      print(f"p{pair:02d}.{pos} {variant}: rc={rc} ok={ok} cb_p99={cb_p99} cb_max={rec['commit_barrier_max_us']} dt={dt}s", flush=True)
+          pathlib.Path("vb_windows-msvc.json").write_text(json.dumps({"target": "windows-msvc", "trials": trials}, indent=2) + "\n", encoding="utf-8")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows MSVC verify-budgets results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-vb-windows-msvc
+          retention-days: 7
+          path: vb_windows-msvc.json
+
+  vb-linux-gcc:
+    name: verify-budgets 60v60 (Linux x64 GCC 14)
+    needs: build-linux-gcc
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Install runtime libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download Linux GCC probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-linux-gcc
+          path: bin
+
+      - name: Run 60 interleaved verify-budgets pairs
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          chmod +x bin/islwe_game_with_pr132 bin/islwe_game_without_pr132
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_game_with_pr132").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_game_without_pr132").resolve()),
+          }
+          trials = []
+          for pair in range(1, 61):
+              order = ("with_pr132", "without_pr132") if (pair % 2 == 1) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--verify-budgets", "--runs", "3", "--frames", "20", "--threads", "4", "--offscreen-render"],
+                          capture_output=True, text=True, check=False, timeout=180,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  data = None
+                  for line in out.splitlines():
+                      s = line.strip()
+                      if s.startswith("{") and s.endswith("}"):
+                          try:
+                              cand = json.loads(s)
+                              if isinstance(cand, dict) and "ok" in cand:
+                                  data = cand
+                                  break
+                          except json.JSONDecodeError:
+                              pass
+                  cb_p99 = data.get("commit_barrier_p99_us") if data else None
+                  ok = bool(data is not None and data.get("ok") is True)
+                  rec = {
+                      "target": "linux-gcc",
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "ok": ok,
+                      "passed": (rc == 0 and ok),
+                      "duration_s": dt,
+                      "commit_barrier_p99_us": cb_p99,
+                      "commit_barrier_max_us": data.get("commit_barrier_max_us") if data else None,
+                      "cb_p99_miss": (cb_p99 is not None and cb_p99 > 2000),
+                      "sim_tick_avg_us": data.get("sim_tick_avg_us") if data else None,
+                      "sim_tick_max_us": data.get("sim_tick_max_us") if data else None,
+                      "main_thread_mesh_stalls": data.get("main_thread_mesh_stalls") if data else None,
+                      "main_thread_plan_stalls": data.get("main_thread_plan_stalls") if data else None,
+                  }
+                  trials.append(rec)
+                  if not rec["passed"] or pair % 10 == 0:
+                      print(f"p{pair:02d}.{pos} {variant}: rc={rc} ok={ok} cb_p99={cb_p99} cb_max={rec['commit_barrier_max_us']} dt={dt}s", flush=True)
+          pathlib.Path("vb_linux-gcc.json").write_text(json.dumps({"target": "linux-gcc", "trials": trials}, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload Linux GCC verify-budgets results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-vb-linux-gcc
+          retention-days: 7
+          path: vb_linux-gcc.json
+
+  vb-linux-clang:
+    name: verify-budgets 60v60 (Linux x64 Clang 18)
+    needs: build-linux-clang
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Install runtime libs (incl. libc++1-18 and libc++abi1-18)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libc++1-18 libc++abi1-18 libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download Linux Clang probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-linux-clang
+          path: bin
+
+      - name: Run 60 interleaved verify-budgets pairs
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          chmod +x bin/islwe_game_with_pr132 bin/islwe_game_without_pr132
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_game_with_pr132").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_game_without_pr132").resolve()),
+          }
+          trials = []
+          for pair in range(1, 61):
+              order = ("with_pr132", "without_pr132") if (pair % 2 == 1) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--verify-budgets", "--runs", "3", "--frames", "20", "--threads", "4", "--offscreen-render"],
+                          capture_output=True, text=True, check=False, timeout=180,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  data = None
+                  for line in out.splitlines():
+                      s = line.strip()
+                      if s.startswith("{") and s.endswith("}"):
+                          try:
+                              cand = json.loads(s)
+                              if isinstance(cand, dict) and "ok" in cand:
+                                  data = cand
+                                  break
+                          except json.JSONDecodeError:
+                              pass
+                  cb_p99 = data.get("commit_barrier_p99_us") if data else None
+                  ok = bool(data is not None and data.get("ok") is True)
+                  rec = {
+                      "target": "linux-clang",
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "ok": ok,
+                      "passed": (rc == 0 and ok),
+                      "duration_s": dt,
+                      "commit_barrier_p99_us": cb_p99,
+                      "commit_barrier_max_us": data.get("commit_barrier_max_us") if data else None,
+                      "cb_p99_miss": (cb_p99 is not None and cb_p99 > 2000),
+                      "sim_tick_avg_us": data.get("sim_tick_avg_us") if data else None,
+                      "sim_tick_max_us": data.get("sim_tick_max_us") if data else None,
+                      "main_thread_mesh_stalls": data.get("main_thread_mesh_stalls") if data else None,
+                      "main_thread_plan_stalls": data.get("main_thread_plan_stalls") if data else None,
+                  }
+                  trials.append(rec)
+                  if not rec["passed"] or pair % 10 == 0:
+                      print(f"p{pair:02d}.{pos} {variant}: rc={rc} ok={ok} cb_p99={cb_p99} cb_max={rec['commit_barrier_max_us']} dt={dt}s", flush=True)
+          pathlib.Path("vb_linux-clang.json").write_text(json.dumps({"target": "linux-clang", "trials": trials}, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload Linux Clang verify-budgets results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-vb-linux-clang
+          retention-days: 7
+          path: vb_linux-clang.json
+
+  vb-linux-arm64:
+    name: verify-budgets 60v60 (Linux ARM64 GCC 14)
+    needs: build-linux-arm64
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - name: Install runtime libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download Linux ARM64 probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-linux-arm64
+          path: bin
+
+      - name: Run 60 interleaved verify-budgets pairs
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          chmod +x bin/islwe_game_with_pr132 bin/islwe_game_without_pr132
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_game_with_pr132").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_game_without_pr132").resolve()),
+          }
+          trials = []
+          for pair in range(1, 61):
+              order = ("with_pr132", "without_pr132") if (pair % 2 == 1) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--verify-budgets", "--runs", "3", "--frames", "20", "--threads", "4", "--offscreen-render"],
+                          capture_output=True, text=True, check=False, timeout=180,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  data = None
+                  for line in out.splitlines():
+                      s = line.strip()
+                      if s.startswith("{") and s.endswith("}"):
+                          try:
+                              cand = json.loads(s)
+                              if isinstance(cand, dict) and "ok" in cand:
+                                  data = cand
+                                  break
+                          except json.JSONDecodeError:
+                              pass
+                  cb_p99 = data.get("commit_barrier_p99_us") if data else None
+                  ok = bool(data is not None and data.get("ok") is True)
+                  rec = {
+                      "target": "linux-arm64",
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "ok": ok,
+                      "passed": (rc == 0 and ok),
+                      "duration_s": dt,
+                      "commit_barrier_p99_us": cb_p99,
+                      "commit_barrier_max_us": data.get("commit_barrier_max_us") if data else None,
+                      "cb_p99_miss": (cb_p99 is not None and cb_p99 > 2000),
+                      "sim_tick_avg_us": data.get("sim_tick_avg_us") if data else None,
+                      "sim_tick_max_us": data.get("sim_tick_max_us") if data else None,
+                      "main_thread_mesh_stalls": data.get("main_thread_mesh_stalls") if data else None,
+                      "main_thread_plan_stalls": data.get("main_thread_plan_stalls") if data else None,
+                  }
+                  trials.append(rec)
+                  if not rec["passed"] or pair % 10 == 0:
+                      print(f"p{pair:02d}.{pos} {variant}: rc={rc} ok={ok} cb_p99={cb_p99} cb_max={rec['commit_barrier_max_us']} dt={dt}s", flush=True)
+          pathlib.Path("vb_linux-arm64.json").write_text(json.dumps({"target": "linux-arm64", "trials": trials}, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload Linux ARM64 verify-budgets results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-vb-linux-arm64
+          retention-days: 7
+          path: vb_linux-arm64.json
+
+  gate3-windows-msvc:
+    name: gate3 16v16 s${{ matrix.shard }} (Windows x64 MSVC)
+    needs: build-windows-msvc
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install Vulkan SDK if cache miss
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) { throw "Vulkan SDK SHA256 mismatch" }
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Ensure Vulkan Runtime loader present
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $rt = "$sdk\Helpers\VulkanRT.exe"
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $rt).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_RT_SHA256) { throw "VulkanRT.exe SHA256 mismatch" }
+          $dll = "C:\Windows\System32\vulkan-1.dll"
+          $needRt = -not (Test-Path $dll)
+          if (-not $needRt) {
+            $pv = (Get-Item $dll).VersionInfo.ProductVersion
+            try {
+              $parsed = [version](($pv -split '[-\s]')[0])
+              if ($parsed -lt [version]"1.4.363.0") { $needRt = $true }
+            } catch {
+              $needRt = $true
+            }
+          }
+          if ($needRt) {
+            $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
+            if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited $($proc.ExitCode)" }
+          }
+
+      - name: Download Windows MSVC probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-windows-msvc
+          path: bin
+
+      - name: Run 8 interleaved gate 3 pairs
+        shell: pwsh
+        run: |
+          @'
+          import json, os, pathlib, subprocess, time
+
+          shard = int("${{ matrix.shard }}")
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_tests_with_pr132.exe").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_tests_without_pr132.exe").resolve()),
+          }
+          trials = []
+          for pair in range(1, 9):
+              order = ("with_pr132", "without_pr132") if ((pair + shard) % 2 == 0) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--gate", "3"],
+                          capture_output=True, text=True, check=False, timeout=300,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "[FAIL] TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  fail_lines = [l.strip() for l in out.splitlines() if "[FAIL]" in l]
+                  rec = {
+                      "target": "windows-msvc",
+                      "shard": shard,
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "passed": (rc == 0),
+                      "duration_s": dt,
+                      "cb_fail": any("7.4-R6: Async commit barrier" in l for l in fail_lines),
+                      "async_1t4t_fail": any("Async 1T vs 4T" in l for l in fail_lines),
+                      "fail_lines": fail_lines,
+                  }
+                  trials.append(rec)
+                  print(f"s{shard}.p{pair}.{pos} {variant}: rc={rc} dt={dt}s fails={len(fail_lines)} {' | '.join(fail_lines)}", flush=True)
+          pathlib.Path(f"gate3_windows-msvc_s{shard}.json").write_text(
+              json.dumps({"target": "windows-msvc", "shard": shard, "trials": trials}, indent=2) + "\n", encoding="utf-8"
+          )
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows MSVC gate 3 results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-gate3-windows-msvc-s${{ matrix.shard }}
+          retention-days: 7
+          path: gate3_windows-msvc_s${{ matrix.shard }}.json
+
+  gate3-linux-gcc:
+    name: gate3 16v16 s${{ matrix.shard }} (Linux x64 GCC 14)
+    needs: build-linux-gcc
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Install runtime libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download Linux GCC probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-linux-gcc
+          path: bin
+
+      - name: Run 8 interleaved gate 3 pairs
+        run: |
+          chmod +x bin/islwe_tests_with_pr132 bin/islwe_tests_without_pr132
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+
+          shard = int("${{ matrix.shard }}")
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_tests_with_pr132").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_tests_without_pr132").resolve()),
+          }
+          trials = []
+          for pair in range(1, 9):
+              order = ("with_pr132", "without_pr132") if ((pair + shard) % 2 == 0) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--gate", "3"],
+                          capture_output=True, text=True, check=False, timeout=300,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "[FAIL] TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  fail_lines = [l.strip() for l in out.splitlines() if "[FAIL]" in l]
+                  rec = {
+                      "target": "linux-gcc",
+                      "shard": shard,
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "passed": (rc == 0),
+                      "duration_s": dt,
+                      "cb_fail": any("7.4-R6: Async commit barrier" in l for l in fail_lines),
+                      "async_1t4t_fail": any("Async 1T vs 4T" in l for l in fail_lines),
+                      "fail_lines": fail_lines,
+                  }
+                  trials.append(rec)
+                  print(f"s{shard}.p{pair}.{pos} {variant}: rc={rc} dt={dt}s fails={len(fail_lines)} {' | '.join(fail_lines)}", flush=True)
+          pathlib.Path(f"gate3_linux-gcc_s{shard}.json").write_text(
+              json.dumps({"target": "linux-gcc", "shard": shard, "trials": trials}, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Upload Linux GCC gate 3 results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-gate3-linux-gcc-s${{ matrix.shard }}
+          retention-days: 7
+          path: gate3_linux-gcc_s${{ matrix.shard }}.json
+
+  gate3-linux-clang:
+    name: gate3 16v16 s${{ matrix.shard }} (Linux x64 Clang 18)
+    needs: build-linux-clang
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Install runtime libs (incl. libc++1-18 and libc++abi1-18)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libc++1-18 libc++abi1-18 libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download Linux Clang probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-linux-clang
+          path: bin
+
+      - name: Run 8 interleaved gate 3 pairs
+        run: |
+          chmod +x bin/islwe_tests_with_pr132 bin/islwe_tests_without_pr132
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+
+          shard = int("${{ matrix.shard }}")
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_tests_with_pr132").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_tests_without_pr132").resolve()),
+          }
+          trials = []
+          for pair in range(1, 9):
+              order = ("with_pr132", "without_pr132") if ((pair + shard) % 2 == 0) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--gate", "3"],
+                          capture_output=True, text=True, check=False, timeout=300,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "[FAIL] TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  fail_lines = [l.strip() for l in out.splitlines() if "[FAIL]" in l]
+                  rec = {
+                      "target": "linux-clang",
+                      "shard": shard,
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "passed": (rc == 0),
+                      "duration_s": dt,
+                      "cb_fail": any("7.4-R6: Async commit barrier" in l for l in fail_lines),
+                      "async_1t4t_fail": any("Async 1T vs 4T" in l for l in fail_lines),
+                      "fail_lines": fail_lines,
+                  }
+                  trials.append(rec)
+                  print(f"s{shard}.p{pair}.{pos} {variant}: rc={rc} dt={dt}s fails={len(fail_lines)} {' | '.join(fail_lines)}", flush=True)
+          pathlib.Path(f"gate3_linux-clang_s{shard}.json").write_text(
+              json.dumps({"target": "linux-clang", "shard": shard, "trials": trials}, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Upload Linux Clang gate 3 results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-gate3-linux-clang-s${{ matrix.shard }}
+          retention-days: 7
+          path: gate3_linux-clang_s${{ matrix.shard }}.json
+
+  gate3-linux-arm64:
+    name: gate3 16v16 s${{ matrix.shard }} (Linux ARM64 GCC 14)
+    needs: build-linux-arm64
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Install runtime libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 mesa-vulkan-drivers libwayland-client0 libxcb1 libasound2t64 python3
+
+      - name: Download Linux ARM64 probe binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe-item1-bins-linux-arm64
+          path: bin
+
+      - name: Run 8 interleaved gate 3 pairs
+        run: |
+          chmod +x bin/islwe_tests_with_pr132 bin/islwe_tests_without_pr132
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+
+          shard = int("${{ matrix.shard }}")
+          runner = os.environ.get("RUNNER_NAME", "")
+          bins = {
+              "with_pr132": str(pathlib.Path("bin/islwe_tests_with_pr132").resolve()),
+              "without_pr132": str(pathlib.Path("bin/islwe_tests_without_pr132").resolve()),
+          }
+          trials = []
+          for pair in range(1, 9):
+              order = ("with_pr132", "without_pr132") if ((pair + shard) % 2 == 0) else ("without_pr132", "with_pr132")
+              for pos, variant in enumerate(order, 1):
+                  t0 = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          [bins[variant], "--gate", "3"],
+                          capture_output=True, text=True, check=False, timeout=300,
+                      )
+                      rc = res.returncode
+                      out = res.stdout + "\n" + res.stderr
+                  except subprocess.TimeoutExpired:
+                      rc = -1
+                      out = "[FAIL] TIMEOUT"
+                  dt = round(time.monotonic() - t0, 3)
+                  fail_lines = [l.strip() for l in out.splitlines() if "[FAIL]" in l]
+                  rec = {
+                      "target": "linux-arm64",
+                      "shard": shard,
+                      "pair": pair,
+                      "pos": pos,
+                      "variant": variant,
+                      "runner": runner,
+                      "rc": rc,
+                      "passed": (rc == 0),
+                      "duration_s": dt,
+                      "cb_fail": any("7.4-R6: Async commit barrier" in l for l in fail_lines),
+                      "async_1t4t_fail": any("Async 1T vs 4T" in l for l in fail_lines),
+                      "fail_lines": fail_lines,
+                  }
+                  trials.append(rec)
+                  print(f"s{shard}.p{pair}.{pos} {variant}: rc={rc} dt={dt}s fails={len(fail_lines)} {' | '.join(fail_lines)}", flush=True)
+          pathlib.Path(f"gate3_linux-arm64_s{shard}.json").write_text(
+              json.dumps({"target": "linux-arm64", "shard": shard, "trials": trials}, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Upload Linux ARM64 gate 3 results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-gate3-linux-arm64-s${{ matrix.shard }}
+          retention-days: 7
+          path: gate3_linux-arm64_s${{ matrix.shard }}.json
+
+  summarize:
+    name: Summarize Item 1 Probe (4 targets)
+    needs:
+      - build-windows-msvc
+      - build-linux-gcc
+      - build-linux-clang
+      - build-linux-arm64
+      - vb-windows-msvc
+      - vb-linux-gcc
+      - vb-linux-clang
+      - vb-linux-arm64
+      - gate3-windows-msvc
+      - gate3-linux-gcc
+      - gate3-linux-clang
+      - gate3-linux-arm64
+    if: always() && (github.event_name == 'workflow_dispatch' || github.head_ref == 'probe/3.3.0-item1-commit-barrier-pr132')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download all probe artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all_artifacts
+
+      - name: Compute statistics and write summary
+        run: |
+          python3 - <<'PY'
+          import json, math, pathlib, statistics
+
+          root = pathlib.Path("all_artifacts")
+          targets = ["windows-msvc", "linux-gcc", "linux-clang", "linux-arm64"]
+
+          def fisher_two_sided(a, b, c, d):
+              n = a + b + c + d
+              if n == 0:
+                  return 1.0
+              r1 = a + b
+              c1 = a + c
+              def hyper(k):
+                  return (math.comb(r1, k) * math.comb(n - r1, c1 - k)) / math.comb(n, c1)
+              p_obs = hyper(a)
+              lo = max(0, r1 + c1 - n)
+              hi = min(r1, c1)
+              return min(1.0, sum(hyper(k) for k in range(lo, hi + 1) if hyper(k) <= p_obs + 1e-12))
+
+          def mann_whitney_u(xs, ys):
+              nx, ny = len(xs), len(ys)
+              if nx == 0 or ny == 0:
+                  return None, None, None
+              combined = sorted([(v, 0) for v in xs] + [(v, 1) for v in ys], key=lambda t: t[0])
+              n = nx + ny
+              ranks = [0.0] * n
+              tie_sum = 0.0
+              i = 0
+              while i < n:
+                  j = i
+                  while j < n and combined[j][0] == combined[i][0]:
+                      j += 1
+                  avg_rank = 0.5 * (i + 1 + j)
+                  for k in range(i, j):
+                      ranks[k] = avg_rank
+                  t = j - i
+                  if t > 1:
+                      tie_sum += t ** 3 - t
+                  i = j
+              r1 = sum(ranks[k] for k in range(n) if combined[k][1] == 0)
+              u1 = r1 - nx * (nx + 1) / 2.0
+              mu = nx * ny / 2.0
+              denom = n * (n - 1)
+              var = (nx * ny / 12.0) * ((n + 1) - (tie_sum / denom if denom > 0 else 0.0))
+              if var <= 0:
+                  return u1, 0.0, 1.0
+              z = (u1 - mu) / math.sqrt(var)
+              p = math.erfc(abs(z) / math.sqrt(2.0))
+              return round(u1, 2), round(z, 4), float(f"{p:.6g}")
+
+          def pct(vals, p):
+              if not vals:
+                  return None
+              s = sorted(vals)
+              idx = min(len(s) - 1, max(0, math.ceil((p / 100.0) * len(s)) - 1))
+              return s[idx]
+
+          def stats_dict(vals):
+              if not vals:
+                  return {"n": 0, "min": None, "median": None, "p95": None, "max": None}
+              return {
+                  "n": len(vals),
+                  "min": min(vals),
+                  "median": statistics.median(vals),
+                  "p95": pct(vals, 95.0),
+                  "max": max(vals),
+              }
+
+          build_meta = {}
+          for p in sorted(root.rglob("build_meta_*.json")):
+              d = json.loads(p.read_text(encoding="utf-8"))
+              build_meta[d["target"]] = d
+
+          vb_by_target = {t: [] for t in targets}
+          for p in sorted(root.rglob("vb_*.json")):
+              d = json.loads(p.read_text(encoding="utf-8"))
+              t = d.get("target")
+              if t in vb_by_target:
+                  vb_by_target[t].extend(d.get("trials", []))
+
+          g3_by_target = {t: [] for t in targets}
+          for p in sorted(root.rglob("gate3_*.json")):
+              d = json.loads(p.read_text(encoding="utf-8"))
+              t = d.get("target")
+              if t in g3_by_target:
+                  g3_by_target[t].extend(d.get("trials", []))
+
+          summary = {"build_meta": build_meta, "verify_budgets": {}, "gate3": {}, "failures": []}
+          md = ["# Item 1 Probe Summary: With vs Without PR #132", ""]
+          md.append("## Build Metadata")
+          md.append("| Target | `islwe_game` with SHA-256 | without SHA-256 | `islwe_tests` with SHA-256 | without SHA-256 |")
+          md.append("|---|---|---|---|---|")
+          for t in targets:
+              m = build_meta.get(t, {})
+              md.append(
+                  f"| `{t}` | `{m.get('islwe_game_with_pr132_sha256', '')[:12]}` | `{m.get('islwe_game_without_pr132_sha256', '')[:12]}` "
+                  f"| `{m.get('islwe_tests_with_pr132_sha256', '')[:12]}` | `{m.get('islwe_tests_without_pr132_sha256', '')[:12]}` |"
+              )
+
+          md.extend(["", "## `islwe_game --verify-budgets` (60 vs 60 interleaved per target)", ""])
+          md.append("| Target | Variant | Trials | Pass | Miss | cb_p99>2000 | cb_p99 min/med/p95/max (us) | cb_max min/med/p95/max (us) |")
+          md.append("|---|---|---:|---:|---:|---:|---|---|")
+          all_vb = {"with_pr132": [], "without_pr132": []}
+          for t in targets:
+              ts = vb_by_target[t]
+              per_v = {}
+              for v in ("with_pr132", "without_pr132"):
+                  vt = [r for r in ts if r["variant"] == v]
+                  all_vb[v].extend(vt)
+                  passed = sum(1 for r in vt if r["passed"])
+                  missed = len(vt) - passed
+                  cb_miss = sum(1 for r in vt if r.get("cb_p99_miss"))
+                  p99s = [r["commit_barrier_p99_us"] for r in vt if r.get("commit_barrier_p99_us") is not None]
+                  maxs = [r["commit_barrier_max_us"] for r in vt if r.get("commit_barrier_max_us") is not None]
+                  sp99 = stats_dict(p99s)
+                  smax = stats_dict(maxs)
+                  per_v[v] = {"trials": len(vt), "passed": passed, "missed": missed, "cb_p99_miss": cb_miss, "cb_p99": sp99, "cb_max": smax, "p99s": p99s, "maxs": maxs}
+                  md.append(
+                      f"| `{t}` | `{v}` | {len(vt)} | {passed} | {missed} | {cb_miss} "
+                      f"| {sp99['min']}/{sp99['median']}/{sp99['p95']}/{sp99['max']} "
+                      f"| {smax['min']}/{smax['median']}/{smax['p95']}/{smax['max']} |"
+                  )
+                  for r in vt:
+                      if not r["passed"]:
+                          summary["failures"].append({"kind": "verify_budgets", "target": t, **r})
+              w = per_v["with_pr132"]
+              wo = per_v["without_pr132"]
+              fp = fisher_two_sided(w["missed"], w["passed"], wo["missed"], wo["passed"])
+              up99 = mann_whitney_u(w["p99s"], wo["p99s"])
+              umax = mann_whitney_u(w["maxs"], wo["maxs"])
+              for d in (w, wo):
+                  d.pop("p99s", None)
+                  d.pop("maxs", None)
+              summary["verify_budgets"][t] = {"with_pr132": w, "without_pr132": wo, "fisher_p": fp, "mwu_cb_p99": up99, "mwu_cb_max": umax}
+              md.append(f"| `{t}` stats | Fisher p={fp:.6g} | | | | | MWU p99 U={up99[0]} z={up99[1]} p={up99[2]} | MWU max U={umax[0]} z={umax[1]} p={umax[2]} |")
+
+          # Pooled verify-budgets
+          pw_m = sum(1 for r in all_vb["with_pr132"] if not r["passed"])
+          pw_p = len(all_vb["with_pr132"]) - pw_m
+          pwo_m = sum(1 for r in all_vb["without_pr132"] if not r["passed"])
+          pwo_p = len(all_vb["without_pr132"]) - pwo_m
+          pool_vb_fp = fisher_two_sided(pw_m, pw_p, pwo_m, pwo_p)
+          summary["verify_budgets"]["pooled"] = {
+              "with_pr132_missed": pw_m, "with_pr132_passed": pw_p,
+              "without_pr132_missed": pwo_m, "without_pr132_passed": pwo_p,
+              "fisher_p": pool_vb_fp,
+          }
+          md.append(f"| **POOLED** | with {pw_m}/{pw_m+pw_p} miss | without {pwo_m}/{pwo_m+pwo_p} miss | | | | Fisher p={pool_vb_fp:.6g} | |")
+
+          md.extend(["", "## `islwe_tests --gate 3` (16 vs 16 interleaved per target)", ""])
+          md.append("| Target | Variant | Trials | Pass | Fail | 7.4-R6 cb fails | Async 1T vs 4T fails | duration med/max (s) |")
+          md.append("|---|---|---:|---:|---:|---:|---:|---|")
+          all_g3 = {"with_pr132": [], "without_pr132": []}
+          for t in targets:
+              ts = g3_by_target[t]
+              per_v = {}
+              for v in ("with_pr132", "without_pr132"):
+                  vt = [r for r in ts if r["variant"] == v]
+                  all_g3[v].extend(vt)
+                  passed = sum(1 for r in vt if r["passed"])
+                  failed = len(vt) - passed
+                  cb_f = sum(1 for r in vt if r.get("cb_fail"))
+                  a14_f = sum(1 for r in vt if r.get("async_1t4t_fail"))
+                  durs = [r["duration_s"] for r in vt]
+                  sdur = stats_dict(durs)
+                  per_v[v] = {"trials": len(vt), "passed": passed, "failed": failed, "cb_fail": cb_f, "async_1t4t_fail": a14_f, "duration_s": sdur}
+                  md.append(f"| `{t}` | `{v}` | {len(vt)} | {passed} | {failed} | {cb_f} | {a14_f} | {sdur['median']}/{sdur['max']} |")
+                  for r in vt:
+                      if not r["passed"]:
+                          summary["failures"].append({"kind": "gate3", "target": t, **r})
+              w = per_v["with_pr132"]
+              wo = per_v["without_pr132"]
+              fp = fisher_two_sided(w["failed"], w["passed"], wo["failed"], wo["passed"])
+              summary["gate3"][t] = {"with_pr132": w, "without_pr132": wo, "fisher_p": fp}
+              md.append(f"| `{t}` stats | Fisher p={fp:.6g} | | | | | | |")
+
+          gw_f = sum(1 for r in all_g3["with_pr132"] if not r["passed"])
+          gw_p = len(all_g3["with_pr132"]) - gw_f
+          gwo_f = sum(1 for r in all_g3["without_pr132"] if not r["passed"])
+          gwo_p = len(all_g3["without_pr132"]) - gwo_f
+          pool_g3_fp = fisher_two_sided(gw_f, gw_p, gwo_f, gwo_p)
+          summary["gate3"]["pooled"] = {
+              "with_pr132_failed": gw_f, "with_pr132_passed": gw_p,
+              "without_pr132_failed": gwo_f, "without_pr132_passed": gwo_p,
+              "fisher_p": pool_g3_fp,
+          }
+          md.append(f"| **POOLED** | with {gw_f}/{gw_f+gw_p} fail | without {gwo_f}/{gwo_f+gwo_p} fail | | | | Fisher p={pool_g3_fp:.6g} | |")
+
+          md.extend(["", "## All Failed Trials", ""])
+          if not summary["failures"]:
+              md.append("None.")
+          else:
+              for f in summary["failures"]:
+                  if f["kind"] == "verify_budgets":
+                      md.append(
+                          f"- `vb` `{f['target']}` p{f['pair']}.{f['pos']} `{f['variant']}` runner=`{f['runner']}` "
+                          f"rc={f['rc']} ok={f['ok']} cb_p99={f['commit_barrier_p99_us']} cb_max={f['commit_barrier_max_us']} "
+                          f"mesh_stalls={f['main_thread_mesh_stalls']} plan_stalls={f['main_thread_plan_stalls']}"
+                      )
+                  else:
+                      md.append(
+                          f"- `g3` `{f['target']}` s{f['shard']}.p{f['pair']}.{f['pos']} `{f['variant']}` runner=`{f['runner']}` "
+                          f"rc={f['rc']} dt={f['duration_s']}s fails={f['fail_lines']}"
+                      )
+
+          pathlib.Path("probe_item1_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          md_text = "\n".join(md) + "\n"
+          pathlib.Path("probe_item1_summary.md").write_text(md_text, encoding="utf-8")
+          print(md_text)
+          import os
+          gs = os.environ.get("GITHUB_STEP_SUMMARY")
+          if gs:
+              with open(gs, "a", encoding="utf-8") as fh:
+                  fh.write(md_text)
+          PY
+
+      - name: Upload Item 1 probe summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-item1-summary
+          retention-days: 7
+          path: |
+            probe_item1_summary.json
+            probe_item1_summary.md
