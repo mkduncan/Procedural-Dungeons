@@ -8980,7 +8980,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 geometry::SdfEditDelta ed{};
                 ed.kind = geometry::SdfEditKind::DepositTalus;
                 ed.local_center_mm = Vec3Mm{16'384, y0_mm, 16'384};
-                ed.radius_mm = static_cast<std::uint32_t>(r_mm);
+                ed.radius_mm = static_cast<std::int32_t>(r_mm);
                 dv.apply_edit(ed, fl);
                 std::int64_t count = 0;
                 const std::int64_t rb = r_mm + 256LL;
@@ -8999,7 +8999,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             constexpr std::int64_t kTestRadiiMm[8] = {1'000, 1'030, 1'100, 1'200, 1'500, 2'000, 2'500, 3'000};
             constexpr std::int64_t kFloorPhasesMm[3] = {0, 32, 64};
             for (const std::int64_t r_mm : kTestRadiiMm) {
-                const std::int64_t v_dome_r = simulation::structure::dome_volume_mm3(static_cast<std::uint32_t>(r_mm));
+                const std::int64_t v_dome_r = simulation::structure::dome_volume_mm3(static_cast<std::int32_t>(r_mm));
                 bool all_phases_ok = (v_dome_r > 0LL);
                 for (const std::int64_t y_off : kFloorPhasesMm) {
                     const std::int64_t vv = measure_vox_dome(r_mm, 10'000LL + y_off);
