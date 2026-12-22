@@ -8,7 +8,7 @@
 ## Headline Verdict
 - **`1` previously-`verified` parent row reverted (`§9.2` -> `open`); `4` honest splits/rows added (`8.1-R2e2` `open` Ph 9 audio consumer, `9.2-R1f2` `open` Ph 6–7/9 Jolt blast & `Psi` shockwave consumers, `9.2-R1i` `open` Ph 7 pick-on-pyrite ignition, and `9.3-R2e` `open` Ph 6–7 no-op `SemanticEventKind` consumers in `rock_mechanics.cpp:371-376`).**
 - **Ledger rollup (`121` parent units):** **`6` `verified`** (`§3.3`, `§8.2`, `§9.1`, `§14.5`, `GATE-1`, `ALG-ENCOUNTER-NWAY-v3`), **`0` `implemented`**, **`109` `open`**, **`3` `hardware-gated`**, **`3` `deferred`**.
-- **Requirement-line counts (`451` total across `part-01.md`..`part-16.md`):** **`243` `verified`**, **`196` `open`**, **`9` `deferred`**, **`3` `hardware-gated`**, with **`0` unassigned `open` lines**.
+- **Requirement-line counts (`452` total across `part-01.md`..`part-16.md`):** **`243` `verified`**, **`197` `open`**, **`9` `deferred`**, **`3` `hardware-gated`**, with **`0` unassigned `open` lines**.
 - **Spec-vs-code note:** `libs/L5_simulation/src/hydro_gas_fire.cpp:2909` carries an outdated comment `1/(1 + 4*Ri)`, while line `2910` implements the exact `§9.1` formula `1/(1 + 4*max(0, Ri - 0.25))`.
 
 ## Part 8 Walk (`§8.1`–`§8.2`, `20` lines: `18` `verified`, `2` `open`)
@@ -36,7 +36,7 @@
 | `8.2-R2c` | Cyclic `Rho` freeze-thaw `GSI -2` (floor `>= 15`) | `hydro_gas_fire.cpp:2418`, `rock_mechanics.cpp` | `gate_4` `4.35(d)`, `4.38(d)` | `step_world_tick` Stage 6 | `verified` |
 | `8.2-R2d` | `1T == 4T` parallel dispatch (`n >= 64`) freeze-thaw | `hydro_gas_fire.cpp:2418` | `gate_5` `5.15` | `islwe_headless simulate-heavy` | `verified` |
 
-## Part 9 Walk (`§9.1`–`§9.3`, `31` lines: `24` `verified`, `7` `open`)
+## Part 9 Walk (`§9.1`–`§9.3`, `31` lines: `25` `verified`, `6` `open`)
 
 | Req ID | Requirement Summary | Source (`file:line`) | Guarding Test | Shipping Reachability | Verdict |
 |---|---|---|---|---|---|
