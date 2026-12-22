@@ -33,6 +33,51 @@ def _wrap_angle_mrad(mrad: int) -> int:
     return mrad
 
 
+def _sort_creatures_3d(
+    creatures: List[Dict[str, object]],
+    spawn_lx: int,
+    spawn_ly: int,
+    spawn_lz: int,
+) -> List[Dict[str, object]]:
+    """Sort creatures by 3D squared distance from player feet (id_lo tie-break)."""
+    player_feet_y = spawn_ly - 1620
+    return sorted(
+        creatures,
+        key=lambda c: (
+            (int(c["lx_mm"]) - spawn_lx) ** 2
+            + (int(c["ly_mm"]) - player_feet_y) ** 2
+            + (int(c["lz_mm"]) - spawn_lz) ** 2,
+            int(c["id_lo"]),
+        ),
+    )
+
+
+def _compute_approach_point(
+    tx: int,
+    tz: int,
+    ref_x: int,
+    ref_z: int,
+    standoff_mm: float = 1050.0,
+    azimuth_deg: float = 0.0,
+) -> tuple[int, int]:
+    """Compute a horizontal approach point standoff_mm from (tx, tz), rotated by azimuth_deg."""
+    vx = float(ref_x - tx)
+    vz = float(ref_z - tz)
+    dist_h = math.hypot(vx, vz)
+    if dist_h < 100.0:
+        vx = 0.0
+        vz = 1.0
+        dist_h = 1.0
+    ux = vx / dist_h
+    uz = vz / dist_h
+    rad = math.radians(azimuth_deg)
+    ca = math.cos(rad)
+    sa = math.sin(rad)
+    rx = ux * ca - uz * sa
+    rz = ux * sa + uz * ca
+    return (int(round(tx + rx * standoff_mm)), int(round(tz + rz * standoff_mm)))
+
+
 def evaluate_playtest_report(report: Dict[str, object], min_frames: int = 600) -> List[str]:
     """Validate spawn clearance, live creature hammer hit, mid-run BMP, frame count, and clean exit."""
     errors: List[str] = []
@@ -160,6 +205,20 @@ def run_self_test() -> int:
     bad_run["run"]["exit_code"] = 1
     errs = evaluate_playtest_report(bad_run)
     assert len(errs) == 4, errs
+
+    # Pure helper checks: 3D creature sorting & rotated approach point calculation
+    c_elev_offset = {"id_lo": 1, "lx_mm": 1000, "ly_mm": 5000, "lz_mm": 0}
+    c_same_elev = {"id_lo": 2, "lx_mm": 2000, "ly_mm": 0, "lz_mm": 0}
+    sorted_cr = _sort_creatures_3d([c_elev_offset, c_same_elev], 0, 1620, 0)
+    assert int(sorted_cr[0]["id_lo"]) == 2, sorted_cr
+
+    # Standoff from (tx=1000, tz=2000) toward ref=(1000, 4000) -> unit (0, 1)
+    assert _compute_approach_point(1000, 2000, 1000, 4000, 1050.0, 0.0) == (1000, 3050)
+    assert _compute_approach_point(1000, 2000, 1000, 4000, 1050.0, 90.0) == (-50, 2000)
+    assert _compute_approach_point(1000, 2000, 1000, 4000, 1050.0, 180.0) == (1000, 950)
+    assert _compute_approach_point(1000, 2000, 1000, 4000, 1050.0, -90.0) == (2050, 2000)
+    # Coincident fallback uses (0, 1)
+    assert _compute_approach_point(1000, 2000, 1020, 2020, 1050.0, 0.0) == (1000, 3050)
 
     print("OK: verify_linux_loopback_playtest.py self-test passed.")
     return 0
@@ -302,58 +361,56 @@ def _run_live_playtest(
                     "melee_hits_total": int(spawn_st.get("melee_hits_total", 0)),
                     "defeated_predators": int(spawn_st.get("defeated_predators", 0)),
                     "swings_sent": 0,
+                    "pending_windups": 0,
+                    "azimuth_switches": 0,
+                    "target_pos_mm": None,
+                    "player_pos_mm": [
+                        int(spawn_st["lx_mm"]),
+                        int(spawn_st["ly_mm"]),
+                        int(spawn_st["lz_mm"]),
+                    ],
                 }
                 if cr_list:
                     spawn_lx = int(spawn_st["lx_mm"])
+                    spawn_ly = int(spawn_st["ly_mm"])
                     spawn_lz = int(spawn_st["lz_mm"])
-                    cr_list_sorted = sorted(
-                        cr_list,
-                        key=lambda c: (
-                            (int(c["lx_mm"]) - spawn_lx) ** 2 + (int(c["lz_mm"]) - spawn_lz) ** 2,
-                            int(c["id_lo"]),
-                        ),
-                    )
-                    target = cr_list_sorted[0]
-                    t_id_lo = int(target["id_lo"])
-                    hp_before = int(target["hp_milli"])
-                    combat["target_id_lo"] = t_id_lo
-                    combat["target_name"] = str(target["name"])
-                    combat["hp_before_milli"] = hp_before
-                    combat["hp_after_milli"] = hp_before
-                    combat["active_after"] = bool(target["active"])
+                    cr_list_sorted = _sort_creatures_3d(cr_list, spawn_lx, spawn_ly, spawn_lz)
 
-                    def aim_at(ent: Dict[str, object], allow_move: bool = True) -> Dict[str, object]:
+                    azimuths = (0.0, 90.0, 180.0, -90.0)
+                    total_swings = 0
+                    total_pending_windups = 0
+                    total_az_switches = 0
+                    start_frame = int(spawn_st["frame"])
+                    landed_hit = False
+
+                    def aim_at(ent: Dict[str, object], allow_move: bool = True, azimuth_deg: float = 0.0) -> Dict[str, object]:
                         st_now = send_qa({"op": "status"})
                         tx = int(ent["lx_mm"])
                         ty = int(ent["ly_mm"])
                         tz = int(ent["lz_mm"])
                         px_cur = int(st_now["lx_mm"])
+                        py_cur = int(st_now["ly_mm"])
                         pz_cur = int(st_now["lz_mm"])
-                        vx = px_cur - tx
-                        vz = pz_cur - tz
-                        dist_h = math.hypot(vx, vz)
-                        if dist_h < 100.0:
-                            vx = spawn_lx - tx
-                            vz = spawn_lz - tz
-                            dist_h = math.hypot(vx, vz)
-                        if dist_h < 100.0:
-                            vx = 0.0
-                            vz = 1000.0
-                            dist_h = 1000.0
-                        if allow_move and dist_h > 1500.0:
-                            target_px = int(round(tx + (vx / dist_h) * 1050.0))
-                            target_pz = int(round(tz + (vz / dist_h) * 1050.0))
+                        dist_h = math.hypot(px_cur - tx, pz_cur - tz)
+                        dy_eye = (ty + 1620) - py_cur
+                        if allow_move and (dist_h > 1400.0 or azimuth_deg != 0.0 or abs(dy_eye) > 900):
+                            if dist_h >= 100.0:
+                                ref_x, ref_z = px_cur, pz_cur
+                            else:
+                                ref_x, ref_z = spawn_lx, spawn_lz
+                            target_px, target_pz = _compute_approach_point(tx, tz, ref_x, ref_z, 1050.0, azimuth_deg)
                             send_qa(
                                 {
                                     "op": "move",
                                     "dx": target_px - px_cur,
-                                    "dy": 0,
+                                    "dy": dy_eye if abs(dy_eye) > 900 else 0,
                                     "dz": target_pz - pz_cur,
                                 }
                             )
                             st_now = send_qa({"op": "status"})
+                        # Note: st_now["ly_mm"] is already eye height (*ctx.ly * 1000).
                         adx = float(tx - int(st_now["lx_mm"]))
-                        ady = float((ty + 250) - int(st_now["ly_mm"]))
+                        ady = float((ty + 300) - int(st_now["ly_mm"]))
                         adz = float(tz - int(st_now["lz_mm"]))
                         horiz = max(1.0, math.hypot(adx, adz))
                         want_yaw = int(round(math.atan2(adx, -adz) * 1000.0))
@@ -362,36 +419,83 @@ def _run_live_playtest(
                         dpitch = want_pitch - int(st_now["pitch_mrad"])
                         return send_qa({"op": "look", "dyaw_mrad": dyaw, "dpitch_mrad": dpitch})
 
-                    def query_tracked() -> Optional[Dict[str, object]]:
-                        tr = send_qa({"op": "creatures", "track_id_lo": t_id_lo})
-                        for item in tr.get("creatures", []):
-                            if int(item["id_lo"]) == t_id_lo:
-                                return item
-                        return None
+                    for target in cr_list_sorted[:4]:
+                        t_id_lo = int(target["id_lo"])
+                        hp_before = int(target["hp_milli"])
+                        combat["target_id_lo"] = t_id_lo
+                        combat["target_name"] = str(target["name"])
+                        combat["hp_before_milli"] = hp_before
+                        combat["hp_after_milli"] = hp_before
+                        combat["active_after"] = bool(target["active"])
+                        combat["target_pos_mm"] = [int(target["lx_mm"]), int(target["ly_mm"]), int(target["lz_mm"])]
 
-                    swings = 0
-                    cur_ent = target
-                    start_frame = int(spawn_st["frame"])
-                    for step_idx in range(48):
-                        if cur_ent is None or not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before:
-                            break
-                        if step_idx == 0 or (step_idx % 8 == 0):
-                            aim_at(cur_ent, allow_move=True)
-                            send_qa({"op": "hammer_tap"})
-                            swings += 1
-                        else:
-                            aim_at(cur_ent, allow_move=False)
-                        st_after = wait_frames(1)
-                        cur_ent = query_tracked()
-                        if cur_ent is not None:
-                            combat["hp_after_milli"] = int(cur_ent["hp_milli"])
-                            combat["active_after"] = bool(cur_ent["active"])
-                        if int(st_after["frame"]) - start_frame > 90:
+                        def query_tracked(tracked_id: int = t_id_lo) -> Optional[Dict[str, object]]:
+                            tr = send_qa({"op": "creatures", "track_id_lo": tracked_id})
+                            for item in tr.get("creatures", []):
+                                if int(item["id_lo"]) == tracked_id:
+                                    return item
+                            return None
+
+                        cur_ent: Optional[Dict[str, object]] = target
+                        az_idx = 0
+                        cand_windups = 0
+                        for step_idx in range(48):
+                            if cur_ent is None:
+                                break
+                            if not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before:
+                                landed_hit = True
+                                break
+                            if step_idx == 0 or (step_idx % 5 == 0):
+                                st_aim = aim_at(
+                                    cur_ent,
+                                    allow_move=True,
+                                    azimuth_deg=azimuths[az_idx % len(azimuths)],
+                                )
+                                combat["player_pos_mm"] = [
+                                    int(st_aim["lx_mm"]),
+                                    int(st_aim["ly_mm"]),
+                                    int(st_aim["lz_mm"]),
+                                ]
+                                ham_rep = send_qa({"op": "hammer_tap"})
+                                total_swings += 1
+                                if ham_rep.get("pending_windup"):
+                                    total_pending_windups += 1
+                                    cand_windups += 1
+                                elif not ham_rep.get("hit_enemy"):
+                                    az_idx += 1
+                                    total_az_switches += 1
+                                    if az_idx >= len(azimuths) and cand_windups == 0:
+                                        break
+                            else:
+                                aim_at(cur_ent, allow_move=False)
+                            st_after = wait_frames(1)
+                            cur_ent = query_tracked()
+                            if cur_ent is not None:
+                                combat["hp_after_milli"] = int(cur_ent["hp_milli"])
+                                combat["active_after"] = bool(cur_ent["active"])
+                                combat["target_pos_mm"] = [
+                                    int(cur_ent["lx_mm"]),
+                                    int(cur_ent["ly_mm"]),
+                                    int(cur_ent["lz_mm"]),
+                                ]
+                            if cur_ent is not None and (not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before):
+                                landed_hit = True
+                                break
+                            if int(st_after["frame"]) - start_frame > 240:
+                                break
+                        if landed_hit:
                             break
                     st_post = send_qa({"op": "status"})
                     combat["melee_hits_total"] = int(st_post.get("melee_hits_total", 0))
                     combat["defeated_predators"] = int(st_post.get("defeated_predators", 0))
-                    combat["swings_sent"] = swings
+                    combat["swings_sent"] = total_swings
+                    combat["pending_windups"] = total_pending_windups
+                    combat["azimuth_switches"] = total_az_switches
+                    combat["player_pos_mm"] = [
+                        int(st_post["lx_mm"]),
+                        int(st_post["ly_mm"]),
+                        int(st_post["lz_mm"]),
+                    ]
                 report["combat"] = combat
 
                 # 3. Capture and validate mid-run BMP
