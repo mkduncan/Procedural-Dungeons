@@ -1,6 +1,6 @@
-# Part 07 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`)
+# Part 07 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`).
 
 ## §7.1 Sparse Volumetric Page Table & Certified SDF Bricks (`L2_geometry`)
 

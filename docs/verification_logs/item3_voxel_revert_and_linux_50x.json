@@ -1,0 +1,318 @@
+{
+  "ok": true,
+  "voxel_revert_kills": 4,
+  "voxel_revert_total": 4,
+  "linux_playtest_passed": 50,
+  "linux_playtest_failed": 0,
+  "linux_playtest_total": 50,
+  "reverts": [
+    {
+      "target": "windows-msvc",
+      "baseline_rc": 0,
+      "baseline_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117388/117388 assertions passed across 1078 distinct check sites (0 failures)",
+      "revert_rc": 1,
+      "revert_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117378/117388 assertions passed across 1078 distinct check sites (10 failures)",
+      "matched_437c": true,
+      "matched_5h4r": true,
+      "killed": true
+    },
+    {
+      "target": "linux-gcc",
+      "baseline_rc": 0,
+      "baseline_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117388/117388 assertions passed across 1078 distinct check sites (0 failures)",
+      "revert_rc": 1,
+      "revert_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117378/117388 assertions passed across 1078 distinct check sites (10 failures)",
+      "matched_437c": true,
+      "matched_5h4r": true,
+      "killed": true
+    },
+    {
+      "target": "linux-clang",
+      "baseline_rc": 0,
+      "baseline_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117388/117388 assertions passed across 1078 distinct check sites (0 failures)",
+      "revert_rc": 1,
+      "revert_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117378/117388 assertions passed across 1078 distinct check sites (10 failures)",
+      "matched_437c": true,
+      "matched_5h4r": true,
+      "killed": true
+    },
+    {
+      "target": "linux-arm64",
+      "baseline_rc": 0,
+      "baseline_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117388/117388 assertions passed across 1078 distinct check sites (0 failures)",
+      "revert_rc": 1,
+      "revert_summary": "Gate 4 (geology_hydro_gas_structure_dungeons): 117378/117388 assertions passed across 1078 distinct check sites (10 failures)",
+      "matched_437c": true,
+      "matched_5h4r": true,
+      "killed": true
+    }
+  ],
+  "shards": [
+    {
+      "shard": 1,
+      "total": 25,
+      "passed": 25,
+      "failed": 0,
+      "runs": [
+        {
+          "iter": 1,
+          "rc": 0,
+          "seconds": 60.73
+        },
+        {
+          "iter": 2,
+          "rc": 0,
+          "seconds": 59.28
+        },
+        {
+          "iter": 3,
+          "rc": 0,
+          "seconds": 57.33
+        },
+        {
+          "iter": 4,
+          "rc": 0,
+          "seconds": 53.47
+        },
+        {
+          "iter": 5,
+          "rc": 0,
+          "seconds": 58.45
+        },
+        {
+          "iter": 6,
+          "rc": 0,
+          "seconds": 57.24
+        },
+        {
+          "iter": 7,
+          "rc": 0,
+          "seconds": 57.42
+        },
+        {
+          "iter": 8,
+          "rc": 0,
+          "seconds": 53.84
+        },
+        {
+          "iter": 9,
+          "rc": 0,
+          "seconds": 60.37
+        },
+        {
+          "iter": 10,
+          "rc": 0,
+          "seconds": 57.6
+        },
+        {
+          "iter": 11,
+          "rc": 0,
+          "seconds": 58.61
+        },
+        {
+          "iter": 12,
+          "rc": 0,
+          "seconds": 56.87
+        },
+        {
+          "iter": 13,
+          "rc": 0,
+          "seconds": 56.78
+        },
+        {
+          "iter": 14,
+          "rc": 0,
+          "seconds": 57.18
+        },
+        {
+          "iter": 15,
+          "rc": 0,
+          "seconds": 57.68
+        },
+        {
+          "iter": 16,
+          "rc": 0,
+          "seconds": 57.39
+        },
+        {
+          "iter": 17,
+          "rc": 0,
+          "seconds": 57.31
+        },
+        {
+          "iter": 18,
+          "rc": 0,
+          "seconds": 56.89
+        },
+        {
+          "iter": 19,
+          "rc": 0,
+          "seconds": 56.45
+        },
+        {
+          "iter": 20,
+          "rc": 0,
+          "seconds": 57.47
+        },
+        {
+          "iter": 21,
+          "rc": 0,
+          "seconds": 57.13
+        },
+        {
+          "iter": 22,
+          "rc": 0,
+          "seconds": 57.1
+        },
+        {
+          "iter": 23,
+          "rc": 0,
+          "seconds": 57.42
+        },
+        {
+          "iter": 24,
+          "rc": 0,
+          "seconds": 57.62
+        },
+        {
+          "iter": 25,
+          "rc": 0,
+          "seconds": 59.13
+        }
+      ]
+    },
+    {
+      "shard": 2,
+      "total": 25,
+      "passed": 25,
+      "failed": 0,
+      "runs": [
+        {
+          "iter": 1,
+          "rc": 0,
+          "seconds": 62.0
+        },
+        {
+          "iter": 2,
+          "rc": 0,
+          "seconds": 55.8
+        },
+        {
+          "iter": 3,
+          "rc": 0,
+          "seconds": 55.41
+        },
+        {
+          "iter": 4,
+          "rc": 0,
+          "seconds": 56.52
+        },
+        {
+          "iter": 5,
+          "rc": 0,
+          "seconds": 55.57
+        },
+        {
+          "iter": 6,
+          "rc": 0,
+          "seconds": 54.51
+        },
+        {
+          "iter": 7,
+          "rc": 0,
+          "seconds": 54.0
+        },
+        {
+          "iter": 8,
+          "rc": 0,
+          "seconds": 55.29
+        },
+        {
+          "iter": 9,
+          "rc": 0,
+          "seconds": 50.76
+        },
+        {
+          "iter": 10,
+          "rc": 0,
+          "seconds": 54.3
+        },
+        {
+          "iter": 11,
+          "rc": 0,
+          "seconds": 55.1
+        },
+        {
+          "iter": 12,
+          "rc": 0,
+          "seconds": 54.61
+        },
+        {
+          "iter": 13,
+          "rc": 0,
+          "seconds": 55.19
+        },
+        {
+          "iter": 14,
+          "rc": 0,
+          "seconds": 53.5
+        },
+        {
+          "iter": 15,
+          "rc": 0,
+          "seconds": 53.87
+        },
+        {
+          "iter": 16,
+          "rc": 0,
+          "seconds": 54.72
+        },
+        {
+          "iter": 17,
+          "rc": 0,
+          "seconds": 54.04
+        },
+        {
+          "iter": 18,
+          "rc": 0,
+          "seconds": 54.9
+        },
+        {
+          "iter": 19,
+          "rc": 0,
+          "seconds": 54.4
+        },
+        {
+          "iter": 20,
+          "rc": 0,
+          "seconds": 53.79
+        },
+        {
+          "iter": 21,
+          "rc": 0,
+          "seconds": 51.1
+        },
+        {
+          "iter": 22,
+          "rc": 0,
+          "seconds": 54.16
+        },
+        {
+          "iter": 23,
+          "rc": 0,
+          "seconds": 55.31
+        },
+        {
+          "iter": 24,
+          "rc": 0,
+          "seconds": 54.55
+        },
+        {
+          "iter": 25,
+          "rc": 0,
+          "seconds": 53.47
+        }
+      ]
+    }
+  ]
+}
