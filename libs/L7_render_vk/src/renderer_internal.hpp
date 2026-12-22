@@ -147,6 +147,7 @@ struct VulkanRenderer::Impl {
     VkBufferRes instance_offset_vbo{};
     VkBufferRes hud_vbo{};
     std::map<RenderChunkMeshKey, ChunkMeshGpu> chunk_meshes;
+    std::vector<VkBufferRes> retired_chunk_buffers;
     VkImageRes albedo_ao_tex{};
     VkImageRes normal_rm_tex{};
     VkImageRes glyph_atlas_tex{};
@@ -210,6 +211,13 @@ struct VulkanRenderer::Impl {
             vkWaitForFences(device, 1u, &render_fence, VK_TRUE, UINT64_MAX);
             render_fence_in_flight = false;
         }
+    }
+
+    void flush_retired_chunk_buffers() {
+        for (auto& b : retired_chunk_buffers) {
+            destroy_buffer(b);
+        }
+        retired_chunk_buffers.clear();
     }
 
     bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBufferRes& out,

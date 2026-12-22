@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +36,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace islwe::tests {
@@ -1663,6 +1665,23 @@ void gate_7_media_audio_klatt_bidi() {
         ev_reader.eof_at_end = true;
         CHECK(!ev_dec.poll_evdev(ev_reader, ev_in));
 
+        // Linux /dev/input/js* non-gamepad rejection (e.g. Hyper-V synthetic absolute mouse bound to js0)
+        {
+            const std::array<std::uint16_t, 6> pad_btns{0x130u, 0x131u, 0x133u, 0x134u, 0x136u, 0x137u};
+            const std::array<std::uint16_t, 4> joy_btns{0x120u, 0x121u, 0x122u, 0x123u};
+            const std::array<std::uint16_t, 5> hyperv_mouse_btns{0x110u, 0x111u, 0x112u, 0x113u, 0x114u};
+            const std::array<std::uint16_t, 4> tablet_btns{0x110u, 0x111u, 0x112u, 0x14au};
+            const std::array<std::uint16_t, 4> mixed_digi_btns{0x140u, 0x130u, 0x131u, 0x133u};
+            CHECK(platform::is_linux_js_gamepad_device(6u, 6u, pad_btns.data(), pad_btns.size()));
+            CHECK(platform::is_linux_js_gamepad_device(2u, 4u, joy_btns.data(), joy_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(2u, 5u, hyperv_mouse_btns.data(), hyperv_mouse_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(2u, 4u, tablet_btns.data(), tablet_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(2u, 4u, mixed_digi_btns.data(), mixed_digi_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(3u, 0u, pad_btns.data(), pad_btns.size()));
+            CHECK(!platform::is_linux_js_gamepad_device(1u, 4u, pad_btns.data(), pad_btns.size()) &&
+                  !platform::is_linux_js_gamepad_device(2u, 4u, nullptr, 0u));
+        }
+
         // Cross-platform XInput decoder parity with Linux evdev + triggers/LB/RB + custom button map (AP7-A3, AP7-B11)
         {
             platform::InputState xi_in{};
@@ -2159,6 +2178,118 @@ void gate_7_media_audio_klatt_bidi() {
                     bd_empty_parts.render_us = {5000u, 6000u};
                     const auto bd_fb = game::summarize_frame_times(bd_empty_parts);
                     CHECK(bd_fb.sim_steps_20hz == 7u && bd_fb.slowest_pass == "sim");
+
+                    // v3.3.1 PR 1: max_ms, frames_over_100ms, chunk_border_crossings, worst_frame_index/pass
+                    game::FrameTimeSamples hitch_s{};
+                    hitch_s.chunk_border_crossings = 5u;
+                    hitch_s.chunk_cross_max_us = 48'500u;
+                    hitch_s.frame_us = {18'000u, 115'000u, 22'000u, 102'000u};
+                    hitch_s.sim_us = {1'000u, 95'000u, 1'000u, 2'000u};
+                    hitch_s.render_us = {17'000u, 20'000u, 21'000u, 100'000u};
+                    hitch_s.sim_input_us = {100u, 200u, 100u, 100u};
+                    hitch_s.sim_movement_us = {100u, 300u, 100u, 100u};
+                    hitch_s.sim_creatures_us = {100u, 400u, 100u, 100u};
+                    hitch_s.sim_world_us = {200u, 92'000u, 200u, 500u};
+                    hitch_s.sim_audio_us = {100u, 200u, 100u, 100u};
+                    hitch_s.render_record_us = {3'000u, 4'000u, 3'000u, 3'000u};
+                    hitch_s.render_submit_us = {100u, 100u, 100u, 100u};
+                    hitch_s.render_wait_display_us = {12'000u, 14'000u, 15'000u, 95'000u};
+                    const auto hitch_sum = game::summarize_frame_times(hitch_s);
+                    CHECK(hitch_sum.max_ms == 115.0 && hitch_sum.frames_over_100ms == 2u &&
+                          hitch_sum.chunk_border_crossings == 5u && hitch_sum.chunk_cross_max_ms == 48.5 &&
+                          hitch_sum.worst_frame_index == 1u && hitch_sum.worst_frame_pass == "sim_world");
+
+                    // v3.3.1 PR 1: ChunkWorldSyncQueue dedup, deterministic radius order, bounded batching & drain_all
+                    game::ChunkWorldSyncQueue csq{};
+                    csq.enqueue_crossing(ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0});
+                    CHECK(csq.pending_sync_count() == 26u);
+                    CHECK(csq.pending_tier_count() > 75u);
+                    const auto tb1 = csq.pop_tier_batch(6u);
+                    CHECK(tb1.size() == 6u);
+                    const auto s1 =
+                        csq.pop_ready_sync_chunks(1u, [](ChunkCoord3D c) { return c.x == 1 && c.y == 0 && c.z == 1; });
+                    CHECK(s1.size() == 1u && s1[0].x == 1 && s1[0].y == 0 && s1[0].z == 1);
+                    const auto s_all = csq.pop_ready_sync_chunks(0u, [](ChunkCoord3D) { return true; });
+                    CHECK(s_all.size() == 25u && csq.pending_sync_count() == 0u);
+                    const auto tb_all = csq.pop_tier_batch(0u);
+                    CHECK(!tb_all.empty() && csq.empty());
+
+                    // v3.3.1 PR 1: warm_plan_async / has_cached_plan
+                    runtime::InfiniteWorldStreamer warm_st(seed128_from_u64(0x1517E2026ull, 42ull), 2u);
+                    const ChunkCoord3D warm_c{2, 0, -1};
+                    CHECK(!warm_st.has_cached_plan(warm_c, true));
+                    warm_st.warm_plan_async(warm_c);
+                    for (int wi = 0; wi < 200 && !warm_st.has_cached_plan(warm_c, true); ++wi) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    CHECK(warm_st.has_cached_plan(warm_c, true));
+
+                    // v3.3.1 PR 1 (Fix C): live async sync_world_edits_from_dcal defers distant edits until near
+                    {
+                        const Seed128 dcal_seed = seed128_from_u64(0x1517E2026ull, 42ull);
+                        auto dcal_rules = config::resolve_rule_stack("default", dcal_seed);
+                        CHECK(dcal_rules.has_value());
+                        auto dcal_world = world::World::create(dcal_seed, *dcal_rules);
+                        const ChunkCoord3D far_c{10, 0, 10};
+                        geometry::SdfEditDelta far_edit{};
+                        far_edit.kind = geometry::SdfEditKind::CarveSphere;
+                        far_edit.local_center_mm = Vec3Mm{2'000LL, 2'000LL, 2'000LL};
+                        far_edit.radius_mm = 1'600;
+                        far_edit.tick = 6000;
+                        dcal_world.Dcal.sdf_edits[far_c].push_back(far_edit);
+                        runtime::InfiniteWorldStreamer defer_st(dcal_world.Omega.master_seed, 2u);
+                        float dlx = 16.0f, dly = 12.0f, dlz = 16.0f;
+                        defer_st.teleport_to_chunk(0, 0, 0, dlx, dly, dlz, true);
+                        (void)defer_st.update_player(dlx, dly, dlz, 0.0f, 0.0f, 0.0f, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        CHECK(!defer_st.has_cached_plan(far_c, false));
+                        defer_st.teleport_to_chunk(10, 0, 10, dlx, dly, dlz, true);
+                        const Vec3Mm probe_mm{10LL * kChunkExtentMm + 2'000LL, 2'000LL,
+                                              10LL * kChunkExtentMm + 2'000LL};
+                        const float d_before = defer_st.eval_world_sdf_global_mm(probe_mm);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        const float d_after = defer_st.eval_world_sdf_global_mm(probe_mm);
+                        CHECK(d_before < -0.2f && d_after > d_before + 0.5f);
+
+                        // v3.3.1 PR 1 (Fix E1): async background baking for neighbor Dcal edits (cc != cur_oc),
+                        // including crossing into nb_c immediately while its batch is still in flight (zero replay /
+                        // duplicate DepositTalus).
+                        const ChunkCoord3D nb_c{11, 0, 10};
+                        const Vec3Mm nb_probe_mm{11LL * kChunkExtentMm + 2'000LL, 2'000LL,
+                                                 10LL * kChunkExtentMm + 2'000LL};
+                        const float nb_before = defer_st.eval_world_sdf_global_mm(nb_probe_mm);
+                        geometry::SdfEditDelta talus_edit{};
+                        talus_edit.kind = geometry::SdfEditKind::DepositTalus;
+                        talus_edit.local_center_mm = Vec3Mm{16'000LL, 11'000LL, 16'000LL};
+                        talus_edit.radius_mm = 1'200;
+                        talus_edit.tick = 6000;
+                        dcal_world.Dcal.sdf_edits[nb_c].push_back(far_edit);
+                        dcal_world.Dcal.sdf_edits[nb_c].push_back(talus_edit);
+                        (void)defer_st.update_player(dlx, dly, dlz, 0.0f, 0.0f, 0.0f, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        dlx += 32.768f;
+                        (void)defer_st.update_player(dlx, dly, dlz, 0.0f, 0.0f, 0.0f, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        defer_st.flush_streaming();
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        const float nb_after = defer_st.eval_world_sdf_global_mm(nb_probe_mm);
+                        CHECK(defer_st.origin_chunk() == nb_c);
+                        CHECK(nb_before < -0.2f && nb_after > nb_before + 0.5f);
+                        CHECK(defer_st.talus_mound_count() == 1u);
+
+                        // A 3rd newly appended edit on nb_c still applies cleanly without replaying DepositTalus.
+                        geometry::SdfEditDelta edit3 = far_edit;
+                        edit3.local_center_mm = Vec3Mm{6'000LL, 2'000LL, 2'000LL};
+                        const Vec3Mm nb_probe3_mm{11LL * kChunkExtentMm + 6'000LL, 2'000LL,
+                                                  10LL * kChunkExtentMm + 2'000LL};
+                        const float nb3_before = defer_st.eval_world_sdf_global_mm(nb_probe3_mm);
+                        dcal_world.Dcal.sdf_edits[nb_c].push_back(edit3);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        const float nb3_after = defer_st.eval_world_sdf_global_mm(nb_probe3_mm);
+                        CHECK(nb3_before < -0.2f && nb3_after > nb3_before + 0.5f &&
+                              defer_st.talus_mound_count() == 1u);
+                    }
 
                     // Work Item 2B: compute_scaled_scene_extent math & clamping
                     const auto sc_low = render::compute_scaled_scene_extent(1440u, 900u, 172u);

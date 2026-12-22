@@ -21,6 +21,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -274,6 +275,7 @@ struct ScenePresentationOptions {
     bool volumetric_dust_enabled{true};
     bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
+    std::uint32_t max_static_gpu_uploads_per_frame{0u}; // 0 = unlimited (tests/offscreen)
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
@@ -654,6 +656,8 @@ public:
 
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
+    [[nodiscard]] bool has_cached_plan(ChunkCoord3D c, bool require_speleothems = true) const;
+    void warm_plan_async(ChunkCoord3D c);
 
     // Exact binary64 millimeter volumetric terrain SDF across 3x3x3 neighbor ChunkPlans (§2.1, §7.4, AP1-B6)
     [[nodiscard]] double eval_world_sdf_mm_exact(Vec3Mm global_mm,
@@ -921,6 +925,10 @@ public:
     [[nodiscard]] std::size_t cached_mesh_count() const;
     [[nodiscard]] std::size_t cached_plan_count() const;
     [[nodiscard]] std::size_t active_entity_count() const;
+    [[nodiscard]] std::size_t talus_mound_count() const {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        return talus_mounds_.size();
+    }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
@@ -1112,7 +1120,9 @@ private:
     std::uint64_t terrain_accel_seq_{0};
 
     mutable std::mutex fracture_mtx_;
+    mutable std::mutex edit_apply_mtx_;
     mutable std::mutex cache_mtx_;
+    mutable std::condition_variable dcal_cv_;
     struct PlanCacheSlot {
         std::shared_ptr<const ChunkPlan> plan;
         std::uint64_t last_used_frame{0};
@@ -1174,6 +1184,7 @@ private:
     std::map<MeshKey, InFlightMeshState> in_flight_;
     std::map<MeshKey, std::uint64_t> mesh_last_request_frame_;
     std::set<ChunkCoord3D> in_flight_plans_;
+    std::set<ChunkCoord3D> in_flight_dcal_chunks_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;

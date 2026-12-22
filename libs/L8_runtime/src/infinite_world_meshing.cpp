@@ -65,6 +65,43 @@ struct ScopedAsyncJobFlag {
 
 } // namespace
 
+bool InfiniteWorldStreamer::has_cached_plan(ChunkCoord3D c, bool require_speleothems) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    const auto it = plans_.find(c);
+    if (it == plans_.end() || !it->second.plan) return false;
+    return !require_speleothems || it->second.plan->speleothems_ready;
+}
+
+void InfiniteWorldStreamer::warm_plan_async(ChunkCoord3D c) {
+    std::shared_ptr<CancellationToken> tok;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (auto it = plans_.find(c); it != plans_.end() && it->second.plan && it->second.plan->speleothems_ready) {
+            return;
+        }
+        if (in_flight_plans_.count(c)) {
+            return;
+        }
+        in_flight_plans_.insert(c);
+        tok = cancel_token_;
+    }
+    jobs_.enqueue([this, c, tok]() {
+        ScopedAsyncJobFlag async_guard;
+        if (tok && tok->stop_requested()) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            in_flight_plans_.erase(c);
+            return;
+        }
+        (void)ensure_plan(c.x, c.y, c.z);
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (tok && tok->stop_requested()) {
+            in_flight_plans_.erase(c);
+            return;
+        }
+        ready_plan_queue_.push_back(c);
+    });
+}
+
 ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                        std::uint8_t lod) {
     if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&
@@ -1951,6 +1988,7 @@ void InfiniteWorldStreamer::flush_streaming() {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         in_flight_.clear();
         in_flight_plans_.clear();
+        in_flight_dcal_chunks_.clear();
         hero_lod_in_flight_ = false;
         for (const auto& pc : ready_plan_queue_) {
             const auto skey =
@@ -2003,6 +2041,7 @@ void InfiniteWorldStreamer::flush_streaming() {
             hero_origin = origin_chunk_;
         }
     }
+    dcal_cv_.notify_all();
     if (build_hero_sync) {
         auto h_entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(hero_origin));
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2517,6 +2556,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
 }
 
 void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta) {
+    std::lock_guard<std::mutex> edit_lk(edit_apply_mtx_);
     // Global edit center & radius/extents so edits straddling chunk borders update BOTH neighbor chunks + halos
     // (AP2-B6)
     const Vec3Mm g_center{c.x * kChunkExtentMm + delta.local_center_mm.x,
@@ -2545,7 +2585,8 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
         for (std::int64_t ecy = ey0; ecy <= ey1; ++ecy) {
             for (std::int64_t ecx = ex0; ecx <= ex1; ++ecx) {
                 const ChunkCoord3D ec{ecx, ecy, ecz};
-                const auto nb = gather_neighbors_3x3x3(ec.x, ec.y, ec.z);
+                const AabbMm no_speleo{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+                const auto nb = gather_neighbors_3x3x3_for_domain(ec.x, ec.y, ec.z, &no_speleo, false);
                 const Vec3Mm origin_mm{ec.x * kChunkExtentMm, ec.y * kChunkExtentMm, ec.z * kChunkExtentMm};
                 geometry::SdfEditDelta translated = delta;
                 translated.local_center_mm =
@@ -2737,6 +2778,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 }
             }
             applied_dcal_counts_.clear();
+            in_flight_dcal_chunks_.clear();
             synced_speleothem_chunks_.clear();
             hero_lod_mesh_.reset();
             ready_hero_lod_mesh_.reset();
@@ -2784,6 +2826,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 }
             }
         }
+        dcal_cv_.notify_all();
         // Re-apply chalk blazes and guidelines from persistent Dcal (AP2-A1, AP5-A4)
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2935,16 +2978,93 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     }
 
     // Apply any newly appended Dcal.sdf_edits (including simulation RoofCollapse breakouts/talus, AP4-D3)
+    ChunkCoord3D cur_oc{};
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        cur_oc = origin_chunk_;
+    }
+    const bool live_async = !force_reset && in_async_frame_loop_.load(std::memory_order_relaxed);
+    auto cheb_dist = [](ChunkCoord3D a, ChunkCoord3D b) noexcept -> std::int64_t {
+        return std::max({std::llabs(a.x - b.x), std::llabs(a.y - b.y), std::llabs(a.z - b.z)});
+    };
+
     std::set<ChunkCoord3D> dirty_chunks;
     for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
         std::size_t already = 0;
+        bool near_or_resident = true;
+        bool cc_in_flight = false;
         {
-            std::lock_guard<std::mutex> lk(cache_mtx_);
+            std::unique_lock<std::mutex> lk(cache_mtx_);
+            if (!live_async && in_flight_dcal_chunks_.count(cc) > 0u) {
+                dcal_cv_.wait(lk, [&]() { return in_flight_dcal_chunks_.count(cc) == 0u; });
+            }
             if (auto it = applied_dcal_counts_.find(cc); it != applied_dcal_counts_.end()) {
                 already = it->second;
             }
+            cc_in_flight = (in_flight_dcal_chunks_.count(cc) > 0u);
+            if (live_async && cheb_dist(cc, cur_oc) > 2) {
+                near_or_resident = (sparse_edits_.count(cc) > 0u) || (meshes_.count(MeshKey{cc, 0u}) > 0u);
+            }
         }
+        if (live_async && !near_or_resident) continue;
         if (edits.size() <= already) continue;
+        if (cc_in_flight) continue;
+        if (live_async && cc != cur_oc && jobs_.worker_count() > 1u) {
+            std::shared_ptr<CancellationToken> tok;
+            bool launch = false;
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                if (in_flight_dcal_chunks_.empty()) {
+                    in_flight_dcal_chunks_.insert(cc);
+                    tok = cancel_token_;
+                    launch = true;
+                }
+            }
+            if (launch) {
+                std::vector<geometry::SdfEditDelta> pending(edits.begin() + static_cast<std::ptrdiff_t>(already),
+                                                            edits.end());
+                const std::size_t base_count = already;
+                jobs_.enqueue([this, cc, pending = std::move(pending), base_count, tok, cheb_dist]() {
+                    ScopedAsyncJobFlag async_guard;
+                    std::size_t applied_now = 0u;
+                    bool stopped = (tok && tok->stop_requested());
+                    if (!stopped) {
+                        for (std::size_t idx = 0u; idx < pending.size(); ++idx) {
+                            if (tok && tok->stop_requested()) {
+                                stopped = true;
+                                break;
+                            }
+                            const auto& ed = pending[idx];
+                            apply_chunk_edit(cc, ed);
+                            std::lock_guard<std::mutex> lk(cache_mtx_);
+                            if (ed.kind == geometry::SdfEditKind::DepositTalus) {
+                                const Vec3Mm g_pos{cc.x * kChunkExtentMm + ed.local_center_mm.x,
+                                                   cc.y * kChunkExtentMm + ed.local_center_mm.y,
+                                                   cc.z * kChunkExtentMm + ed.local_center_mm.z};
+                                talus_mounds_.push_back(
+                                    TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, ed.radius_mm)});
+                                chunk_collapsed_[cc] = true;
+                            }
+                            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], base_count + idx + 1u);
+                            applied_now = idx + 1u;
+                        }
+                    }
+                    bool want_rebuild = false;
+                    {
+                        std::lock_guard<std::mutex> lk(cache_mtx_);
+                        stopped = stopped || (tok && tok->stop_requested());
+                        want_rebuild = (!stopped && applied_now > 0u) &&
+                                       ((cheb_dist(cc, origin_chunk_) <= 2) || (meshes_.count(MeshKey{cc, 0u}) > 0u));
+                        in_flight_dcal_chunks_.erase(cc);
+                    }
+                    dcal_cv_.notify_all();
+                    if (want_rebuild) {
+                        enqueue_chunk_mesh_rebuild(cc, 0u);
+                    }
+                });
+            }
+            continue;
+        }
         for (std::size_t i = already; i < edits.size(); ++i) {
             apply_chunk_edit(cc, edits[i]);
             if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
@@ -2959,7 +3079,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
         }
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            applied_dcal_counts_[cc] = edits.size();
+            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], edits.size());
         }
     }
 
@@ -2971,7 +3091,14 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             meshes_[MeshKey{dc, 0u}] = rebuilt;
             director_.mark_resident(mesh_stream_key(dc, 0u), mesh_entry_bytes(*rebuilt), true);
         } else {
-            enqueue_chunk_mesh_rebuild(dc, 0u);
+            bool want_rebuild = (cheb_dist(dc, cur_oc) <= 2);
+            if (!want_rebuild) {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                want_rebuild = (meshes_.count(MeshKey{dc, 0u}) > 0u);
+            }
+            if (want_rebuild) {
+                enqueue_chunk_mesh_rebuild(dc, 0u);
+            }
         }
     }
 

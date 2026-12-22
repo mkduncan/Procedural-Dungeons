@@ -159,6 +159,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     {
         const std::uint64_t wt0 = platform::Platform::monotonic_time_us();
         s.wait_render_fence_if_in_flight();
+        s.flush_retired_chunk_buffers();
         if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
             std::uint64_t ts[4]{0, 0, 0, 0};
             if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
@@ -735,6 +736,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     Status capture_status = kStatusOk;
     if (do_frame_capture) {
         s.wait_render_fence_if_in_flight();
+        s.flush_retired_chunk_buffers();
         capture_status = VulkanRenderer::Impl::write_rgba_or_bgra_bmp(
             frame.capture_screenshot_bmp_path, s.extent.width, s.extent.height,
             static_cast<const std::uint8_t*>(capture_stg.mapped), s.color_format);
@@ -755,6 +757,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         }
     } else {
         s.wait_render_fence_if_in_flight();
+        s.flush_retired_chunk_buffers();
         if (s.ts_query_pool) {
             std::uint64_t ts[4]{0, 0, 0, 0};
             if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),

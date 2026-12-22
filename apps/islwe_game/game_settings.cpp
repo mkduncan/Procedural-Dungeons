@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <string_view>
@@ -543,6 +544,76 @@ MouseCapturePauseAction evaluate_mouse_capture_and_pause(const MouseCapturePause
     return act;
 }
 
+void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c) {
+    auto cheb = [](ChunkCoord3D a, ChunkCoord3D b) noexcept -> std::int64_t {
+        return std::max({std::llabs(a.x - b.x), std::llabs(a.y - b.y), std::llabs(a.z - b.z)});
+    };
+    auto upsert_tier = [&](ChunkCoord3D c, world::RealizationTier tier) {
+        for (auto& t : tier_tasks_) {
+            if (t.chunk == c) {
+                t.tier = tier;
+                return;
+            }
+        }
+        tier_tasks_.push_back(ChunkTierTask{c, tier});
+    };
+    auto upsert_sync = [&](ChunkCoord3D c) {
+        if (c == cur_c) return;
+        for (const auto& sc : sync_chunks_) {
+            if (sc == c) return;
+        }
+        sync_chunks_.push_back(c);
+    };
+
+    if (prev_c.x != 999999 && prev_c != cur_c) {
+        for (std::int64_t dz = -2; dz <= 2; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                    const ChunkCoord3D old_c{prev_c.x + dx, prev_c.y + dy, prev_c.z + dz};
+                    if (cheb(old_c, cur_c) > 2) {
+                        upsert_tier(old_c, world::RealizationTier::R0);
+                    }
+                }
+            }
+        }
+    }
+    for (std::int64_t dz = -2; dz <= 2; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                const ChunkCoord3D c{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz};
+                const auto tier = (cheb(c, cur_c) <= 1) ? world::RealizationTier::R4 : world::RealizationTier::R3;
+                upsert_tier(c, tier);
+            }
+        }
+    }
+    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                upsert_sync(ChunkCoord3D{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz});
+            }
+        }
+    }
+
+    auto order_by_dist = [&](ChunkCoord3D a, ChunkCoord3D b) noexcept -> bool {
+        const std::int64_t da = cheb(a, cur_c);
+        const std::int64_t db = cheb(b, cur_c);
+        if (da != db) return da < db;
+        return a < b;
+    };
+    std::sort(tier_tasks_.begin(), tier_tasks_.end(),
+              [&](const ChunkTierTask& a, const ChunkTierTask& b) { return order_by_dist(a.chunk, b.chunk); });
+    std::sort(sync_chunks_.begin(), sync_chunks_.end(), order_by_dist);
+}
+
+std::vector<ChunkTierTask> ChunkWorldSyncQueue::pop_tier_batch(std::size_t max_count) {
+    std::vector<ChunkTierTask> out;
+    if (tier_tasks_.empty()) return out;
+    const std::size_t n = (max_count == 0u) ? tier_tasks_.size() : std::min(max_count, tier_tasks_.size());
+    out.assign(tier_tasks_.begin(), tier_tasks_.begin() + static_cast<std::ptrdiff_t>(n));
+    tier_tasks_.erase(tier_tasks_.begin(), tier_tasks_.begin() + static_cast<std::ptrdiff_t>(n));
+    return out;
+}
+
 std::uint64_t nearest_rank_percentile_u64(std::vector<std::uint64_t> samples, double pct) {
     if (samples.empty()) return 0u;
     std::sort(samples.begin(), samples.end());
@@ -562,11 +633,25 @@ summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vec
     out.frames = static_cast<std::uint64_t>(frame_us.size());
     out.p50_ms = static_cast<double>(nearest_rank_percentile_u64(frame_us, 50.0)) * 0.001;
     out.p99_ms = static_cast<double>(nearest_rank_percentile_u64(frame_us, 99.0)) * 0.001;
+    std::uint64_t max_us = 0u;
+    std::size_t worst_idx = 0u;
+    for (std::size_t i = 0; i < frame_us.size(); ++i) {
+        if (frame_us[i] > 100'000u) ++out.frames_over_100ms;
+        if (frame_us[i] > max_us) {
+            max_us = frame_us[i];
+            worst_idx = i;
+        }
+    }
+    out.max_ms = static_cast<double>(max_us) * 0.001;
+    out.worst_frame_index = static_cast<std::uint64_t>(worst_idx);
     out.sim_p50_ms = static_cast<double>(nearest_rank_percentile_u64(sim_us, 50.0)) * 0.001;
     out.render_p50_ms = static_cast<double>(nearest_rank_percentile_u64(render_us, 50.0)) * 0.001;
     out.gpu_shadow_p50_ms = static_cast<double>(nearest_rank_percentile_u64(gpu_shadow_us, 50.0)) * 0.001;
     out.gpu_main_p50_ms = static_cast<double>(nearest_rank_percentile_u64(gpu_main_us, 50.0)) * 0.001;
     out.gpu_hud_p50_ms = static_cast<double>(nearest_rank_percentile_u64(gpu_hud_us, 50.0)) * 0.001;
+    const std::uint64_t worst_sim = (worst_idx < sim_us.size()) ? sim_us[worst_idx] : 0u;
+    const std::uint64_t worst_ren = (worst_idx < render_us.size()) ? render_us[worst_idx] : 0u;
+    out.worst_frame_pass = (worst_ren > worst_sim) ? "render_present" : "sim";
 
     double best_ms = out.sim_p50_ms;
     std::string best_name = "sim";
@@ -610,14 +695,55 @@ FrameTimeSummary summarize_frame_times(const FrameTimeSamples& samples) {
         FrameTimeSummary base = summarize_frame_times(samples.frame_us, samples.sim_us, samples.render_us,
                                                       samples.gpu_shadow_us, samples.gpu_main_us, samples.gpu_hud_us);
         base.sim_steps_20hz = samples.sim_steps_20hz;
+        base.chunk_border_crossings = samples.chunk_border_crossings;
+        base.chunk_cross_max_ms = static_cast<double>(samples.chunk_cross_max_us) * 0.001;
         return base;
     }
 
     FrameTimeSummary out{};
     out.frames = static_cast<std::uint64_t>(samples.frame_us.size());
     out.sim_steps_20hz = samples.sim_steps_20hz;
+    out.chunk_border_crossings = samples.chunk_border_crossings;
+    out.chunk_cross_max_ms = static_cast<double>(samples.chunk_cross_max_us) * 0.001;
     out.p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.frame_us, 50.0)) * 0.001;
     out.p99_ms = static_cast<double>(nearest_rank_percentile_u64(samples.frame_us, 99.0)) * 0.001;
+    std::uint64_t max_us = 0u;
+    std::size_t worst_idx = 0u;
+    for (std::size_t i = 0; i < samples.frame_us.size(); ++i) {
+        if (samples.frame_us[i] > 100'000u) ++out.frames_over_100ms;
+        if (samples.frame_us[i] > max_us) {
+            max_us = samples.frame_us[i];
+            worst_idx = i;
+        }
+    }
+    out.max_ms = static_cast<double>(max_us) * 0.001;
+    out.worst_frame_index = static_cast<std::uint64_t>(worst_idx);
+    auto sample_at = [&](const std::vector<std::uint64_t>& v) noexcept -> std::uint64_t {
+        return (worst_idx < v.size()) ? v[worst_idx] : 0u;
+    };
+    struct WorstEntry {
+        const char* name;
+        std::uint64_t us;
+    };
+    const WorstEntry worst_passes[] = {
+        {"sim_input", sample_at(samples.sim_input_us)},
+        {"sim_movement", sample_at(samples.sim_movement_us)},
+        {"sim_creatures", sample_at(samples.sim_creatures_us)},
+        {"sim_world", sample_at(samples.sim_world_us)},
+        {"sim_audio", sample_at(samples.sim_audio_us)},
+        {"render_record", sample_at(samples.render_record_us)},
+        {"render_submit", sample_at(samples.render_submit_us)},
+        {"render_wait_display", sample_at(samples.render_wait_display_us)},
+    };
+    std::uint64_t worst_pass_us = worst_passes[0].us;
+    const char* worst_pass_name = worst_passes[0].name;
+    for (const auto& wp : worst_passes) {
+        if (wp.us > worst_pass_us) {
+            worst_pass_us = wp.us;
+            worst_pass_name = wp.name;
+        }
+    }
+    out.worst_frame_pass = worst_pass_name;
     out.sim_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_us, 50.0)) * 0.001;
     out.sim_input_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_input_us, 50.0)) * 0.001;
     out.sim_movement_p50_ms = static_cast<double>(nearest_rank_percentile_u64(samples.sim_movement_us, 50.0)) * 0.001;

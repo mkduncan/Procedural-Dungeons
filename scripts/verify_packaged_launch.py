@@ -332,6 +332,35 @@ def check_startup_log(
                     f"< frame_time_p50_ms={parsed_ft['frame_time_p50_ms']:.3f}"
                 )
         if expect_exit_code == 0:
+            if "frame_time_max_ms" not in kv:
+                errors.append(f"{path}: exit phase missing frame_time_max_ms")
+            else:
+                try:
+                    max_val = float(kv["frame_time_max_ms"])
+                except ValueError:
+                    errors.append(f"{path}: exit phase invalid frame_time_max_ms={kv['frame_time_max_ms']!r}")
+                else:
+                    if not math.isfinite(max_val) or max_val < 0.0:
+                        errors.append(f"{path}: exit phase invalid frame_time_max_ms={max_val!r}")
+                    elif frames is not None and frames > 0 and max_val <= 0.0:
+                        errors.append(
+                            f"{path}: exit phase frame_time_max_ms={max_val:.3f} must be > 0 when frames_rendered={frames}"
+                        )
+                    elif "frame_time_p99_ms" in parsed_ft and max_val + 1e-9 < parsed_ft["frame_time_p99_ms"]:
+                        errors.append(
+                            f"{path}: exit phase frame_time_max_ms={max_val:.3f} "
+                            f"< frame_time_p99_ms={parsed_ft['frame_time_p99_ms']:.3f}"
+                        )
+            if "frames_over_100ms" not in kv:
+                errors.append(f"{path}: exit phase missing frames_over_100ms")
+            else:
+                try:
+                    over_val = int(kv["frames_over_100ms"])
+                except ValueError:
+                    errors.append(f"{path}: exit phase invalid frames_over_100ms={kv['frames_over_100ms']!r}")
+                else:
+                    if over_val < 0:
+                        errors.append(f"{path}: exit phase frames_over_100ms={over_val} < 0")
             if "sim_steps_20hz" not in kv:
                 errors.append(f"{path}: exit phase missing sim_steps_20hz")
             else:
@@ -574,7 +603,7 @@ def run_self_test() -> int:
                     '[+800ms] phase=loading_screen status=ok stage=pbr_atlas progress=85',
                     '[+900ms] phase=first_chunk status=ok chunk=(0,0,0) archetype="Ancient Dungeon"',
                     '[+1200ms] phase=first_frame status=ok frame=1 frames_rendered=1',
-                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 frame_time_p50_ms=16.250 frame_time_p99_ms=28.500 sim_steps_20hz=100 sim_input_p50_ms=0.250 sim_movement_p50_ms=0.400 sim_creatures_p50_ms=0.500 sim_world_p50_ms=1.100 sim_audio_p50_ms=0.200 render_record_p50_ms=2.500 render_submit_p50_ms=0.300 render_wait_display_p50_ms=8.000 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
+                    '[+4000ms] phase=exit status=ok exit_code=0 frames_rendered=120 frame_time_p50_ms=16.250 frame_time_p99_ms=28.500 frame_time_max_ms=34.000 frames_over_100ms=0 chunk_border_crossings=0 chunk_cross_max_ms=0.000 worst_frame_index=17 worst_frame_pass="render_wait_display" sim_steps_20hz=100 sim_input_p50_ms=0.250 sim_movement_p50_ms=0.400 sim_creatures_p50_ms=0.500 sim_world_p50_ms=1.100 sim_audio_p50_ms=0.200 render_record_p50_ms=2.500 render_submit_p50_ms=0.300 render_wait_display_p50_ms=8.000 raw_abs_packets=0 raw_rel_packets=0 raw_device_handles="none" max_look_delta_rad=0.0000 reason="normal_exit"',
                 ]
             )
             + "\n",
@@ -684,6 +713,11 @@ def run_self_test() -> int:
             ('frame_time_p50_ms=16.250', 'frame_time_p50_ms=0.000'),
             ('frame_time_p99_ms=28.500', 'frame_time_p99_ms=0.000'),
             ('frame_time_p99_ms=28.500', 'frame_time_p99_ms=10.000'),
+            ('frame_time_max_ms=34.000 ', ""),
+            ('frame_time_max_ms=34.000', 'frame_time_max_ms=20.000'),
+            ('frame_time_max_ms=34.000', 'frame_time_max_ms=nan'),
+            ('frames_over_100ms=0 ', ""),
+            ('frames_over_100ms=0', 'frames_over_100ms=-1'),
             ('frame_time_p50_ms=16.250', 'frame_time_p50_ms=nan'),
             ('sim_steps_20hz=100 ', ""),
             ('sim_steps_20hz=100', 'sim_steps_20hz=-1'),

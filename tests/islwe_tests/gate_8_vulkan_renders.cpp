@@ -1069,8 +1069,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         std::filesystem::remove(p_low1, ec);
         std::filesystem::remove(p_low2, ec);
 
+        // Deferred buffer retirement (v3.3.1 PR 1): replace and evict queue old GPU buffers until next render_frame.
+        CHECK(vk.upload_chunk_mesh(ck, 2u, m0_gpu.vertices, m0_gpu.indices).ok());
+        CHECK(vk.has_chunk_mesh(ck, 2u));
+        CHECK(vk.render_frame(sfd).ok());
         vk.evict_chunk_mesh(ck);
-        CHECK(!vk.has_chunk_mesh(ck, 1u) && vk.telemetry().allocated_vram_bytes < vram_after_upload);
+        CHECK(!vk.has_chunk_mesh(ck, 2u));
+        CHECK(vk.render_frame(sfd).ok());
+        CHECK(vk.telemetry().allocated_vram_bytes < vram_after_upload);
 
         // D5 & D13 regression guard: rejected shadow cubemap reconfigure MUST fail cleanly without
         // leaving a dangling view or unsignalled fence, and subsequent render_frame must succeed.
