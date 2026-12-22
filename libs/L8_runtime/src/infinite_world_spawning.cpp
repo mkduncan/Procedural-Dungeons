@@ -48,6 +48,39 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     auto radius_from_origin = [&](const ChunkCoord3D& cc) noexcept -> std::int64_t {
         return std::max({std::llabs(cc.x - oc.x), std::llabs(cc.y - oc.y), std::llabs(cc.z - oc.z)});
     };
+    const bool limit_async = in_async_frame_loop_.load(std::memory_order_relaxed) && !drain_all;
+    if (limit_async) {
+        // Zero-allocation O(pending) scan: pick the single nearest unspawned chunk (tie-broken by ChunkCoord3D)
+        // so every async commit barrier spawns at most 1 chunk total (§7.4 #2).
+        bool found_best = false;
+        std::int64_t best_r = 0;
+        ChunkCoord3D best_cc{};
+        for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
+            const ChunkCoord3D cc = *it;
+            const std::int64_t r = radius_from_origin(cc);
+            if (spawned_entity_chunks_.count(cc) || r > 4LL ||
+                (r > 2LL && (entities_.size() > 512u || physics_props_.size() > 384u))) {
+                it = pending_spawn_chunks_.erase(it);
+                continue;
+            }
+            if (!found_best || r < best_r) {
+                found_best = true;
+                best_r = r;
+                best_cc = cc;
+            }
+            ++it;
+        }
+        if (found_best) {
+            pending_spawn_chunks_.erase(best_cc);
+            if (!spawned_entity_chunks_.count(best_cc)) {
+                if (auto it = plans_.find(best_cc); it != plans_.end() && it->second.plan) {
+                    spawn_chunk_entities_locked(*it->second.plan);
+                }
+            }
+        }
+        return;
+    }
+
     std::vector<ChunkCoord3D> ordered;
     ordered.reserve(pending_spawn_chunks_.size());
     for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
@@ -65,22 +98,15 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
         if (ra != rb) return ra < rb;
         return a < b;
     });
-    const bool limit_distant = in_async_frame_loop_.load(std::memory_order_relaxed) && !drain_all;
-    std::size_t distant_spawned = 0u;
-    // Drain nearest inner-cube (r <= 1) chunks immediately; amortize r >= 2 spawns on async barrier frames (§7.4 #2)
     for (const auto& cc : ordered) {
         const std::int64_t r = radius_from_origin(cc);
         if (r > 2LL && (entities_.size() > 512u || physics_props_.size() > 384u)) {
             pending_spawn_chunks_.erase(cc);
             continue;
         }
-        if (limit_distant && r >= 2LL && distant_spawned >= 4u) {
-            continue;
-        }
         if (!spawned_entity_chunks_.count(cc)) {
-            if (auto it = plans_.find(cc); it != plans_.end() && it->second) {
-                spawn_chunk_entities_locked(*it->second);
-                if (r >= 2LL) ++distant_spawned;
+            if (auto it = plans_.find(cc); it != plans_.end() && it->second.plan) {
+                spawn_chunk_entities_locked(*it->second.plan);
             }
         }
         pending_spawn_chunks_.erase(cc);

@@ -121,6 +121,7 @@ private:
     std::uint64_t frame_{0};
     std::size_t total_evictions_{0};
     std::map<StreamItemKey, StreamSlot> slots_;
+    std::vector<StreamItemKey> ready_to_commit_keys_;
 };
 
 } // namespace islwe::world::streaming
