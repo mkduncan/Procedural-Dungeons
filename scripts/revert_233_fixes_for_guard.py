@@ -29,7 +29,7 @@ def main() -> int:
         "libs/L8_runtime/src/infinite_world_meshing.cpp",
         """            if (r <= 1) continue;
             if (victim == plans_.end() || r > victim_r ||
-                (r == victim_r && it->second->last_access_seq < victim->second->last_access_seq)) {
+                (r == victim_r && it->second.last_access_seq < victim->second.last_access_seq)) {
                 victim = it;
                 victim_r = r;
             }""",

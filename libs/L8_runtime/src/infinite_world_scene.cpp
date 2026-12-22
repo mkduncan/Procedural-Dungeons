@@ -171,7 +171,8 @@ void InfiniteWorldStreamer::build_render_scene(
 
                         std::shared_ptr<const ChunkPlan> p_ptr;
                         if (r <= 1) {
-                            if (auto pit = plans_.find(c); pit != plans_.end()) p_ptr = pit->second;
+                            if (auto pit = plans_.find(c); pit != plans_.end() && pit->second.plan)
+                                p_ptr = pit->second.plan;
                         }
                         if (r <= 1)
                             near_chunks.push_back({dx, dy, dz, r, c, chosen, p_ptr});
@@ -180,8 +181,8 @@ void InfiniteWorldStreamer::build_render_scene(
                     }
 
                     if (r <= 2) {
-                        if (auto pit = plans_.find(c); pit != plans_.end()) {
-                            const auto& p = *pit->second;
+                        if (auto pit = plans_.find(c); pit != plans_.end() && pit->second.plan) {
+                            const auto& p = *pit->second.plan;
                             const float ch_ox = static_cast<float>(dx) * kChunkM;
                             const float ch_oy = static_cast<float>(dy) * kChunkM;
                             const float ch_oz = static_cast<float>(dz) * kChunkM;

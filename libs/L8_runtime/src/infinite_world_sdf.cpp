@@ -35,10 +35,11 @@ std::array<std::shared_ptr<const ChunkPlan>, 27> InfiniteWorldStreamer::gather_n
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
                     const ChunkCoord3D c{cx + dx, cy + dy, cz + dz};
                     coords[static_cast<std::size_t>(idx)] = c;
-                    if (auto it = plans_.find(c); it != plans_.end() && it->second) {
+                    if (auto it = plans_.find(c); it != plans_.end() && it->second.plan) {
                         const AabbMm* need_dom = (require_self_speleothems && idx == 13) ? nullptr : speleo_domain_mm;
-                        if (it->second->speleothems_ready || !speleo_domain_hits_plan(*it->second, need_dom)) {
-                            out[static_cast<std::size_t>(idx)] = it->second;
+                        if (it->second.plan->speleothems_ready ||
+                            !speleo_domain_hits_plan(*it->second.plan, need_dom)) {
+                            out[static_cast<std::size_t>(idx)] = it->second.plan;
                         } else {
                             missing_mask |= (1u << static_cast<unsigned>(idx));
                         }
