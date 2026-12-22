@@ -1,0 +1,851 @@
+name: Probe Item 3 Voxel Revert and Linux 50x Playtest
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-item3-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  voxel-revert-win:
+    name: Voxel Revert (Windows x64 MSVC)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install and verify pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) {
+            throw "Vulkan SDK SHA256 mismatch: expected $($env:VULKAN_SDK_SHA256), got $actual"
+          }
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Ensure Ninja is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+
+      - name: Build islwe_tests and run baseline + voxel-sampling revert on Gate 4
+        shell: pwsh
+        run: |
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset determinism --target islwe_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import json, pathlib, re, subprocess, sys
+
+          exe = pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests.exe")
+          src = pathlib.Path("libs/L2_geometry/src/sparse_volume.cpp")
+          old_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +\n"
+              "                                                          kBrickVoxelMm / 2)};"
+          )
+          new_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm)};"
+          )
+
+          base = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          base_out = (base.stdout or "") + "\n" + (base.stderr or "")
+          print("=== BASELINE GATE 4 (rc=%d) ===" % base.returncode)
+          print(base_out)
+          if base.returncode != 0:
+              sys.exit(f"Baseline Gate 4 failed with rc={base.returncode}")
+
+          m = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", base_out)
+          base_summary = m.group(0).strip() if m else ""
+
+          text = src.read_text(encoding="utf-8")
+          if text.count(old_block) != 1:
+              sys.exit(f"Expected exact 1 match of voxel sampling block, found {text.count(old_block)}")
+          src.write_text(text.replace(old_block, new_block, 1), encoding="utf-8")
+
+          diff = subprocess.run(["git", "diff", "--", str(src)], capture_output=True, text=True, check=True)
+          if not diff.stdout.strip():
+              sys.exit("Empty git diff after patching sparse_volume.cpp")
+          print("=== REVERT DIFF ===")
+          print(diff.stdout)
+
+          bld = subprocess.run(["cmake", "--build", "--preset", "determinism", "--target", "islwe_tests"], check=False)
+          if bld.returncode != 0:
+              sys.exit(f"Revert rebuild failed with rc={bld.returncode}")
+
+          rev = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          rev_out = (rev.stdout or "") + "\n" + (rev.stderr or "")
+          print("=== REVERTED GATE 4 (rc=%d) ===" % rev.returncode)
+          print(rev_out)
+
+          matched_437c = "4.37(c)" in rev_out
+          matched_5h4r = "5h/(4R)" in rev_out
+          m_rev = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", rev_out)
+          rev_summary = m_rev.group(0).strip() if m_rev else ""
+          killed = (rev.returncode != 0) and matched_437c and matched_5h4r
+
+          rec = {
+              "target": "windows-msvc",
+              "baseline_rc": base.returncode,
+              "baseline_summary": base_summary,
+              "revert_rc": rev.returncode,
+              "revert_summary": rev_summary,
+              "matched_437c": matched_437c,
+              "matched_5h4r": matched_5h4r,
+              "killed": killed,
+          }
+          pathlib.Path("windows-msvc_voxel_revert.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          if not killed:
+              sys.exit(f"Revert did NOT kill Gate 4 4.37(c) / 5h/(4R): {rec}")
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\voxel_revert.py"
+          python "$env:RUNNER_TEMP\voxel_revert.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows voxel revert result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voxel-revert-windows-msvc
+          retention-days: 7
+          path: windows-msvc_voxel_revert.json
+
+  voxel-revert-gcc:
+    name: Voxel Revert (Linux x64 GCC 14)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, CMake, and headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build islwe_tests and run baseline + voxel-sampling revert on Gate 4
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=OFF \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_tests
+          python3 - <<'PY'
+          import json, pathlib, re, subprocess, sys
+
+          exe = pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests")
+          src = pathlib.Path("libs/L2_geometry/src/sparse_volume.cpp")
+          old_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +\n"
+              "                                                          kBrickVoxelMm / 2)};"
+          )
+          new_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm)};"
+          )
+
+          base = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          base_out = (base.stdout or "") + "\n" + (base.stderr or "")
+          print("=== BASELINE GATE 4 (rc=%d) ===" % base.returncode)
+          print(base_out)
+          if base.returncode != 0:
+              sys.exit(f"Baseline Gate 4 failed with rc={base.returncode}")
+
+          m = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", base_out)
+          base_summary = m.group(0).strip() if m else ""
+
+          text = src.read_text(encoding="utf-8")
+          if text.count(old_block) != 1:
+              sys.exit(f"Expected exact 1 match of voxel sampling block, found {text.count(old_block)}")
+          src.write_text(text.replace(old_block, new_block, 1), encoding="utf-8")
+
+          diff = subprocess.run(["git", "diff", "--", str(src)], capture_output=True, text=True, check=True)
+          if not diff.stdout.strip():
+              sys.exit("Empty git diff after patching sparse_volume.cpp")
+          print("=== REVERT DIFF ===")
+          print(diff.stdout)
+
+          bld = subprocess.run(["cmake", "--build", "--preset", "determinism", "--target", "islwe_tests"], check=False)
+          if bld.returncode != 0:
+              sys.exit(f"Revert rebuild failed with rc={bld.returncode}")
+
+          rev = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          rev_out = (rev.stdout or "") + "\n" + (rev.stderr or "")
+          print("=== REVERTED GATE 4 (rc=%d) ===" % rev.returncode)
+          print(rev_out)
+
+          matched_437c = "4.37(c)" in rev_out
+          matched_5h4r = "5h/(4R)" in rev_out
+          m_rev = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", rev_out)
+          rev_summary = m_rev.group(0).strip() if m_rev else ""
+          killed = (rev.returncode != 0) and matched_437c and matched_5h4r
+
+          rec = {
+              "target": "linux-gcc",
+              "baseline_rc": base.returncode,
+              "baseline_summary": base_summary,
+              "revert_rc": rev.returncode,
+              "revert_summary": rev_summary,
+              "matched_437c": matched_437c,
+              "matched_5h4r": matched_5h4r,
+              "killed": killed,
+          }
+          pathlib.Path("linux-gcc_voxel_revert.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          if not killed:
+              sys.exit(f"Revert did NOT kill Gate 4 4.37(c) / 5h/(4R): {rec}")
+          PY
+
+      - name: Upload GCC voxel revert result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voxel-revert-linux-gcc
+          retention-days: 7
+          path: linux-gcc_voxel_revert.json
+
+  voxel-revert-clang:
+    name: Voxel Revert (Linux x64 Clang 18)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang 18, libc++ 18, Ninja, CMake, and headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake curl ca-certificates \
+            libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build islwe_tests and run baseline + voxel-sampling revert on Gate 4
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_ENABLE_GPU_TESTS=OFF \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_tests
+          python3 - <<'PY'
+          import json, pathlib, re, subprocess, sys
+
+          exe = pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests")
+          src = pathlib.Path("libs/L2_geometry/src/sparse_volume.cpp")
+          old_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +\n"
+              "                                                          kBrickVoxelMm / 2)};"
+          )
+          new_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm)};"
+          )
+
+          base = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          base_out = (base.stdout or "") + "\n" + (base.stderr or "")
+          print("=== BASELINE GATE 4 (rc=%d) ===" % base.returncode)
+          print(base_out)
+          if base.returncode != 0:
+              sys.exit(f"Baseline Gate 4 failed with rc={base.returncode}")
+
+          m = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", base_out)
+          base_summary = m.group(0).strip() if m else ""
+
+          text = src.read_text(encoding="utf-8")
+          if text.count(old_block) != 1:
+              sys.exit(f"Expected exact 1 match of voxel sampling block, found {text.count(old_block)}")
+          src.write_text(text.replace(old_block, new_block, 1), encoding="utf-8")
+
+          diff = subprocess.run(["git", "diff", "--", str(src)], capture_output=True, text=True, check=True)
+          if not diff.stdout.strip():
+              sys.exit("Empty git diff after patching sparse_volume.cpp")
+          print("=== REVERT DIFF ===")
+          print(diff.stdout)
+
+          bld = subprocess.run(["cmake", "--build", "--preset", "determinism", "--target", "islwe_tests"], check=False)
+          if bld.returncode != 0:
+              sys.exit(f"Revert rebuild failed with rc={bld.returncode}")
+
+          rev = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          rev_out = (rev.stdout or "") + "\n" + (rev.stderr or "")
+          print("=== REVERTED GATE 4 (rc=%d) ===" % rev.returncode)
+          print(rev_out)
+
+          matched_437c = "4.37(c)" in rev_out
+          matched_5h4r = "5h/(4R)" in rev_out
+          m_rev = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", rev_out)
+          rev_summary = m_rev.group(0).strip() if m_rev else ""
+          killed = (rev.returncode != 0) and matched_437c and matched_5h4r
+
+          rec = {
+              "target": "linux-clang",
+              "baseline_rc": base.returncode,
+              "baseline_summary": base_summary,
+              "revert_rc": rev.returncode,
+              "revert_summary": rev_summary,
+              "matched_437c": matched_437c,
+              "matched_5h4r": matched_5h4r,
+              "killed": killed,
+          }
+          pathlib.Path("linux-clang_voxel_revert.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          if not killed:
+              sys.exit(f"Revert did NOT kill Gate 4 4.37(c) / 5h/(4R): {rec}")
+          PY
+
+      - name: Upload Clang voxel revert result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voxel-revert-linux-clang
+          retention-days: 7
+          path: linux-clang_voxel_revert.json
+
+  voxel-revert-arm64:
+    name: Voxel Revert (Linux ARM64 GCC 14)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, CMake, and headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build islwe_tests and run baseline + voxel-sampling revert on Gate 4
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=OFF \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_tests
+          python3 - <<'PY'
+          import json, pathlib, re, subprocess, sys
+
+          exe = pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests")
+          src = pathlib.Path("libs/L2_geometry/src/sparse_volume.cpp")
+          old_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +\n"
+              "                                                          kBrickVoxelMm / 2)};"
+          )
+          new_block = (
+              "                            const Vec3Mm vp{\n"
+              "                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm),\n"
+              "                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm)};"
+          )
+
+          base = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          base_out = (base.stdout or "") + "\n" + (base.stderr or "")
+          print("=== BASELINE GATE 4 (rc=%d) ===" % base.returncode)
+          print(base_out)
+          if base.returncode != 0:
+              sys.exit(f"Baseline Gate 4 failed with rc={base.returncode}")
+
+          m = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", base_out)
+          base_summary = m.group(0).strip() if m else ""
+
+          text = src.read_text(encoding="utf-8")
+          if text.count(old_block) != 1:
+              sys.exit(f"Expected exact 1 match of voxel sampling block, found {text.count(old_block)}")
+          src.write_text(text.replace(old_block, new_block, 1), encoding="utf-8")
+
+          diff = subprocess.run(["git", "diff", "--", str(src)], capture_output=True, text=True, check=True)
+          if not diff.stdout.strip():
+              sys.exit("Empty git diff after patching sparse_volume.cpp")
+          print("=== REVERT DIFF ===")
+          print(diff.stdout)
+
+          bld = subprocess.run(["cmake", "--build", "--preset", "determinism", "--target", "islwe_tests"], check=False)
+          if bld.returncode != 0:
+              sys.exit(f"Revert rebuild failed with rc={bld.returncode}")
+
+          rev = subprocess.run([str(exe), "--gate", "4"], capture_output=True, text=True, check=False)
+          rev_out = (rev.stdout or "") + "\n" + (rev.stderr or "")
+          print("=== REVERTED GATE 4 (rc=%d) ===" % rev.returncode)
+          print(rev_out)
+
+          matched_437c = "4.37(c)" in rev_out
+          matched_5h4r = "5h/(4R)" in rev_out
+          m_rev = re.search(r"Gate 4 \(geology_hydro_gas_structure_dungeons\):.*", rev_out)
+          rev_summary = m_rev.group(0).strip() if m_rev else ""
+          killed = (rev.returncode != 0) and matched_437c and matched_5h4r
+
+          rec = {
+              "target": "linux-arm64",
+              "baseline_rc": base.returncode,
+              "baseline_summary": base_summary,
+              "revert_rc": rev.returncode,
+              "revert_summary": rev_summary,
+              "matched_437c": matched_437c,
+              "matched_5h4r": matched_5h4r,
+              "killed": killed,
+          }
+          pathlib.Path("linux-arm64_voxel_revert.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          if not killed:
+              sys.exit(f"Revert did NOT kill Gate 4 4.37(c) / 5h/(4R): {rec}")
+          PY
+
+      - name: Upload ARM64 voxel revert result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voxel-revert-linux-arm64
+          retention-days: 7
+          path: linux-arm64_voxel_revert.json
+
+  linux-playtest-25x-shard1:
+    name: Linux Packaged Playtest 25x (Shard 1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, XCB, ALSA, Xvfb, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev xvfb xauth python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build, package, unpack, and run 25x packaged Linux loopback playtest (Shard 1)
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism
+          mkdir -p "$RUNNER_TEMP/pkg-out" "$RUNNER_TEMP/unpacked"
+          bash scripts/package_linux_release.sh build/determinism item3-50x "$RUNNER_TEMP/pkg-out"
+          TARBALL="$(find "$RUNNER_TEMP/pkg-out" -maxdepth 1 -name 'Procedural-Dungeons-*.tar.gz' | head -n1)"
+          test -n "$TARBALL" && test -f "$TARBALL"
+          tar -xzf "$TARBALL" -C "$RUNNER_TEMP/unpacked"
+          DIST="$(find "$RUNNER_TEMP/unpacked" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          test -x "$DIST/bin/islwe_game"
+          python3 scripts/verify_linux_loopback_playtest.py --self-test
+          export SHARD_ID=1
+          export DIST_DIR="$DIST"
+          python3 - <<'PY'
+          import json, os, pathlib, shutil, subprocess, sys, time
+
+          shard = int(os.environ["SHARD_ID"])
+          dist = pathlib.Path(os.environ["DIST_DIR"])
+          repo = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          script = repo / "scripts" / "verify_linux_loopback_playtest.py"
+          work = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"playtest_shard_{shard}"
+          work.mkdir(parents=True, exist_ok=True)
+
+          passed = 0
+          failed = 0
+          runs = []
+          for i in range(1, 26):
+              out_dir = work / f"run_{i:02d}"
+              slog = work / f"startup_{i:02d}.log"
+              cmd = [
+                  "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
+                  "env",
+                  "LP_NUM_THREADS=4",
+                  "ISLWE_PLATFORM_BACKEND=xcb",
+                  "ISLWE_ALSA_DEVICE=null",
+                  "ISLWE_NO_MESSAGEBOX=1",
+                  "python3", str(script),
+                  "--exe", str(dist / "bin" / "islwe_game"),
+                  "--workdir", str(dist),
+                  "--startup-log", str(slog),
+                  "--out-dir", str(out_dir),
+                  "--frames", "600",
+                  "--seed", "42",
+              ]
+              t0 = time.monotonic()
+              res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              dt = round(time.monotonic() - t0, 2)
+              if res.returncode == 0:
+                  passed += 1
+                  for bmp in out_dir.glob("*.bmp"):
+                      bmp.unlink()
+                  shutil.rmtree(out_dir, ignore_errors=True)
+                  if slog.exists():
+                      slog.unlink()
+              else:
+                  failed += 1
+                  print(f"=== SHARD {shard} ITER {i} FAILED (rc={res.returncode}, {dt}s) ===")
+                  print(res.stdout[-1500:])
+                  print(res.stderr[-1500:])
+              runs.append({"iter": i, "rc": res.returncode, "seconds": dt})
+              print(f"shard={shard} iter={i}/25 rc={res.returncode} dt={dt}s passed={passed} failed={failed}", flush=True)
+
+          rec = {"shard": shard, "total": 25, "passed": passed, "failed": failed, "runs": runs}
+          out_json = pathlib.Path(f"linux_playtest_shard{shard}.json")
+          out_json.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          if passed != 25 or failed != 0:
+              sys.exit(f"Shard {shard} failed: passed={passed}/25 failed={failed}")
+          PY
+
+      - name: Upload Shard 1 playtest result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-playtest-shard1
+          retention-days: 7
+          path: linux_playtest_shard1.json
+
+  linux-playtest-25x-shard2:
+    name: Linux Packaged Playtest 25x (Shard 2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, XCB, ALSA, Xvfb, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev xvfb xauth python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build, package, unpack, and run 25x packaged Linux loopback playtest (Shard 2)
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism
+          mkdir -p "$RUNNER_TEMP/pkg-out" "$RUNNER_TEMP/unpacked"
+          bash scripts/package_linux_release.sh build/determinism item3-50x "$RUNNER_TEMP/pkg-out"
+          TARBALL="$(find "$RUNNER_TEMP/pkg-out" -maxdepth 1 -name 'Procedural-Dungeons-*.tar.gz' | head -n1)"
+          test -n "$TARBALL" && test -f "$TARBALL"
+          tar -xzf "$TARBALL" -C "$RUNNER_TEMP/unpacked"
+          DIST="$(find "$RUNNER_TEMP/unpacked" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          test -x "$DIST/bin/islwe_game"
+          python3 scripts/verify_linux_loopback_playtest.py --self-test
+          export SHARD_ID=2
+          export DIST_DIR="$DIST"
+          python3 - <<'PY'
+          import json, os, pathlib, shutil, subprocess, sys, time
+
+          shard = int(os.environ["SHARD_ID"])
+          dist = pathlib.Path(os.environ["DIST_DIR"])
+          repo = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          script = repo / "scripts" / "verify_linux_loopback_playtest.py"
+          work = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"playtest_shard_{shard}"
+          work.mkdir(parents=True, exist_ok=True)
+
+          passed = 0
+          failed = 0
+          runs = []
+          for i in range(1, 26):
+              out_dir = work / f"run_{i:02d}"
+              slog = work / f"startup_{i:02d}.log"
+              cmd = [
+                  "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
+                  "env",
+                  "LP_NUM_THREADS=4",
+                  "ISLWE_PLATFORM_BACKEND=xcb",
+                  "ISLWE_ALSA_DEVICE=null",
+                  "ISLWE_NO_MESSAGEBOX=1",
+                  "python3", str(script),
+                  "--exe", str(dist / "bin" / "islwe_game"),
+                  "--workdir", str(dist),
+                  "--startup-log", str(slog),
+                  "--out-dir", str(out_dir),
+                  "--frames", "600",
+                  "--seed", "42",
+              ]
+              t0 = time.monotonic()
+              res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              dt = round(time.monotonic() - t0, 2)
+              if res.returncode == 0:
+                  passed += 1
+                  for bmp in out_dir.glob("*.bmp"):
+                      bmp.unlink()
+                  shutil.rmtree(out_dir, ignore_errors=True)
+                  if slog.exists():
+                      slog.unlink()
+              else:
+                  failed += 1
+                  print(f"=== SHARD {shard} ITER {i} FAILED (rc={res.returncode}, {dt}s) ===")
+                  print(res.stdout[-1500:])
+                  print(res.stderr[-1500:])
+              runs.append({"iter": i, "rc": res.returncode, "seconds": dt})
+              print(f"shard={shard} iter={i}/25 rc={res.returncode} dt={dt}s passed={passed} failed={failed}", flush=True)
+
+          rec = {"shard": shard, "total": 25, "passed": passed, "failed": failed, "runs": runs}
+          out_json = pathlib.Path(f"linux_playtest_shard{shard}.json")
+          out_json.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+          if passed != 25 or failed != 0:
+              sys.exit(f"Shard {shard} failed: passed={passed}/25 failed={failed}")
+          PY
+
+      - name: Upload Shard 2 playtest result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-playtest-shard2
+          retention-days: 7
+          path: linux_playtest_shard2.json
+
+  aggregate-item3-proof:
+    name: Aggregate Item 3 Proof (4/4 Kills + 50/50 Playtests)
+    needs:
+      - voxel-revert-win
+      - voxel-revert-gcc
+      - voxel-revert-clang
+      - voxel-revert-arm64
+      - linux-playtest-25x-shard1
+      - linux-playtest-25x-shard2
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download all Item 3 proof artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: item3-artifacts
+
+      - name: Aggregate JSON and Markdown summaries
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+
+          root = pathlib.Path("item3-artifacts")
+          revert_targets = ["windows-msvc", "linux-gcc", "linux-clang", "linux-arm64"]
+          reverts = []
+          kills = 0
+          for t in revert_targets:
+              p = root / f"voxel-revert-{t}" / f"{t}_voxel_revert.json"
+              if p.is_file():
+                  d = json.loads(p.read_text(encoding="utf-8"))
+                  reverts.append(d)
+                  if d.get("killed") is True:
+                      kills += 1
+              else:
+                  reverts.append({"target": t, "missing": True, "killed": False})
+
+          shards = []
+          total_passed = 0
+          total_failed = 0
+          total_runs = 0
+          for s in (1, 2):
+              p = root / f"linux-playtest-shard{s}" / f"linux_playtest_shard{s}.json"
+              if p.is_file():
+                  d = json.loads(p.read_text(encoding="utf-8"))
+                  shards.append(d)
+                  total_passed += int(d.get("passed", 0))
+                  total_failed += int(d.get("failed", 0))
+                  total_runs += int(d.get("total", 0))
+              else:
+                  shards.append({"shard": s, "missing": True, "passed": 0, "failed": 25, "total": 25})
+                  total_failed += 25
+                  total_runs += 25
+
+          ok = (kills == 4) and (total_passed == 50) and (total_failed == 0) and (total_runs == 50)
+          summary = {
+              "ok": ok,
+              "voxel_revert_kills": kills,
+              "voxel_revert_total": 4,
+              "linux_playtest_passed": total_passed,
+              "linux_playtest_failed": total_failed,
+              "linux_playtest_total": total_runs,
+              "reverts": reverts,
+              "shards": shards,
+          }
+          pathlib.Path("item3_voxel_revert_and_linux_50x.json").write_text(
+              json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+          )
+
+          lines = [
+              "# Item 3 Proof: 4/4 Voxel-Sampling Revert Kills & 50/50 Linux Packaged Playtests",
+              "",
+              f"- **Overall:** `{'PASS' if ok else 'FAIL'}`",
+              f"- **Voxel-sampling revert kills:** `{kills}/4`",
+              f"- **Linux packaged 600-frame playtests:** `{total_passed}/{total_runs}` passed (`{total_failed}` failed)",
+              "",
+              "## Voxel-Sampling Revert (`libs/L2_geometry/src/sparse_volume.cpp:362-366`)",
+              "",
+              "| Target | Baseline RC | Revert RC | `4.37(c)` | `5h/(4R)` | Killed | Revert Summary |",
+              "| :--- | :---: | :---: | :---: | :---: | :---: | :--- |",
+          ]
+          for r in reverts:
+              if r.get("missing"):
+                  lines.append(f"| `{r['target']}` | — | — | — | — | `false` | MISSING ARTIFACT |")
+              else:
+                  lines.append(
+                      f"| `{r['target']}` | `{r['baseline_rc']}` | `{r['revert_rc']}` | "
+                      f"`{r['matched_437c']}` | `{r['matched_5h4r']}` | `{r['killed']}` | `{r['revert_summary']}` |"
+                  )
+          lines += [
+              "",
+              "## Linux Packaged 600-Frame Loopback Playtests (2×25 Shards)",
+              "",
+              "| Shard | Passed | Failed | Min (s) | Median (s) | Max (s) |",
+              "| :---: | :---: | :---: | :---: | :---: | :---: |",
+          ]
+          for s in shards:
+              if s.get("missing"):
+                  lines.append(f"| `{s['shard']}` | `0` | `25` | — | — | — |")
+              else:
+                  secs = sorted(float(x["seconds"]) for x in s["runs"])
+                  med = secs[len(secs) // 2] if secs else 0.0
+                  lines.append(
+                      f"| `{s['shard']}` | `{s['passed']}` | `{s['failed']}` | `{secs[0]:.2f}` | `{med:.2f}` | `{secs[-1]:.2f}` |"
+                  )
+          pathlib.Path("item3_voxel_revert_and_linux_50x.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("\n".join(lines))
+          if not ok:
+              sys.exit(f"Item 3 proof FAILED: kills={kills}/4 playtest={total_passed}/{total_runs} failed={total_failed}")
+          PY
+
+      - name: Upload aggregated Item 3 proof summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item3-voxel-revert-and-linux-50x
+          retention-days: 7
+          path: |
+            item3_voxel_revert_and_linux_50x.json
+            item3_voxel_revert_and_linux_50x.md
