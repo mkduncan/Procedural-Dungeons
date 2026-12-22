@@ -269,7 +269,7 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
             if (c.api_version > highest_old_api) highest_old_api = c.api_version;
             continue;
         }
-        if (!best || is_better_rank(c, *best)) {
+        if (!best) {
             best = &c;
         }
     }
