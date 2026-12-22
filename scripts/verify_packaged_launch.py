@@ -175,6 +175,21 @@ def check_startup_log(
             errors.append(f"{path}: phase=vulkan_device missing non-empty device= key")
         if "driver" not in dkv and "driver_info" not in dkv:
             errors.append(f"{path}: phase=vulkan_device missing driver=/driver_info= key")
+        if "index" not in dkv or not str(dkv.get("index", "")).isdigit():
+            errors.append(f"{path}: phase=vulkan_device missing numeric index= key")
+        if not dkv.get("selection"):
+            errors.append(f"{path}: phase=vulkan_device missing non-empty selection= key")
+        enum_ok = [e for e in by_phase.get("vulkan_device_enum", []) if e["status"] == "ok"]
+        if not enum_ok:
+            errors.append(f"{path}: missing phase=vulkan_device_enum status=ok entries")
+        else:
+            for ee in enum_ok:
+                ekv = ee["kv"]
+                assert isinstance(ekv, dict)
+                if "index" not in ekv or not str(ekv.get("index", "")).isdigit():
+                    errors.append(f"{path}: phase=vulkan_device_enum missing numeric index= key")
+                if not ekv.get("device"):
+                    errors.append(f"{path}: phase=vulkan_device_enum missing non-empty device= key")
 
     qt_ok = [e for e in by_phase.get("quality_tier", []) if e["status"] == "ok"]
     if qt_ok:
@@ -534,7 +549,8 @@ def run_self_test() -> int:
                     '[+0ms] phase=start status=ok version=3.2.2 mode=play seed=0001',
                     '[+80ms] phase=window status=ok backend=win32 width=1440 height=900 dpi_scale=1.00',
                     '[+150ms] phase=vulkan_instance status=ok api=1.3 validation_requested=1 layers=1',
-                    '[+240ms] phase=vulkan_device status=ok device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
+                    '[+230ms] phase=vulkan_device_enum status=ok index=0 device="llvmpipe" type=cpu api=1.3.0 software=1 queue=1 swapchain=1 vk13=1 eligible=1',
+                    '[+240ms] phase=vulkan_device status=ok index=0 selection=auto_ranked device="llvmpipe" driver="Mesa" driver_info="26.3.2"',
                     '[+300ms] phase=swapchain status=ok images=3',
                     '[+310ms] phase=quality_tier status=ok tier=low source=auto_device device_type=cpu software=1 render_scale_q8=172 scene_width=968 scene_height=605 display_width=1440 display_height=900',
                     '[+350ms] phase=loading_screen status=ok stage=world_genesis progress=15',
@@ -620,6 +636,14 @@ def run_self_test() -> int:
             encoding="utf-8",
         )
         assert len(check_startup_log(no_drv_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000)) == 2
+
+        # Missing vulkan_device_enum must fail
+        no_enum_log = d / "no_enum.log"
+        no_enum_log.write_text(
+            "\n".join(ln for ln in ok_log.read_text(encoding="utf-8").splitlines() if "phase=vulkan_device_enum" not in ln) + "\n",
+            encoding="utf-8",
+        )
+        assert any("vulkan_device_enum" in e for e in check_startup_log(no_enum_log, list(DEFAULT_REQUIRED_PHASES), "win32", 0, 1, 120, 2000))
 
         # Missing phase & wrong backend & wrong frame count & too-slow window
         errs = check_startup_log(ok_log, list(DEFAULT_REQUIRED_PHASES) + ["missing"], "xcb", 0, 200, 99, 50)

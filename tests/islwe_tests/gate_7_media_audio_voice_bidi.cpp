@@ -2175,6 +2175,98 @@ void gate_7_media_audio_klatt_bidi() {
                     CHECK(sc_720.width == 860u && sc_720.height == 484u);
                 }
                 {
+                    // Item 3: pure Vulkan physical-device ranking & --gpu override selection
+                    const auto v11 = render::make_vulkan_api_version(1u, 1u, 0u);
+                    const auto v12 = render::make_vulkan_api_version(1u, 2u, 0u);
+                    const auto v13 = render::make_vulkan_api_version(1u, 3u, 0u);
+                    auto mk = [](std::uint32_t idx, const char* name, std::uint32_t api, render::VulkanDeviceType type,
+                                 bool sw = false, bool q = true, bool swap = true, bool vk13 = false) {
+                        render::VulkanPhysicalDeviceCandidate c{};
+                        c.index = idx;
+                        c.name = name;
+                        c.api_version = api;
+                        c.device_type = type;
+                        c.is_software_rasterizer = sw;
+                        c.has_graphics_present_queue = q;
+                        c.queue_family = q ? 0u : 0xFFFFFFFFu;
+                        c.has_swapchain_extension = swap;
+                        c.supports_vk13_dynamic_and_sync2 = vk13;
+                        return c;
+                    };
+
+                    // [1.1 integrated, 1.3 discrete] -> picks 2nd (discrete)
+                    const auto r_11_13 = render::select_vulkan_physical_device(
+                        {mk(0u, "Old Integrated", v11, render::VulkanDeviceType::IntegratedGpu),
+                         mk(1u, "New Discrete", v13, render::VulkanDeviceType::DiscreteGpu, false, true, true, true)},
+                        false);
+                    CHECK(r_11_13.ok && r_11_13.chosen_index == 1u && r_11_13.reason == "auto_ranked");
+
+                    // [1.3 integrated, 1.3 discrete] -> picks discrete
+                    const auto r_igpu_dgpu = render::select_vulkan_physical_device(
+                        {mk(0u, "Intel Iris Xe", v13, render::VulkanDeviceType::IntegratedGpu, false, true, true, true),
+                         mk(1u, "RTX Discrete", v13, render::VulkanDeviceType::DiscreteGpu, false, true, true, true)},
+                        false);
+                    CHECK(r_igpu_dgpu.ok && r_igpu_dgpu.chosen_index == 1u && r_igpu_dgpu.reason == "auto_ranked");
+
+                    // [1.3 cpu, 1.3 integrated] -> picks integrated
+                    const auto r_cpu_igpu = render::select_vulkan_physical_device(
+                        {mk(0u, "llvmpipe", v13, render::VulkanDeviceType::Cpu, true),
+                         mk(1u, "Intel Iris Xe", v13, render::VulkanDeviceType::IntegratedGpu)},
+                        false);
+                    CHECK(r_cpu_igpu.ok && r_cpu_igpu.chosen_index == 1u);
+
+                    // Full ordering: cpu < virtual < integrated < discrete
+                    const auto r_all = render::select_vulkan_physical_device(
+                        {mk(0u, "llvmpipe", v13, render::VulkanDeviceType::Cpu, true),
+                         mk(1u, "VirtIO", v13, render::VulkanDeviceType::VirtualGpu),
+                         mk(2u, "Intel Iris Xe", v13, render::VulkanDeviceType::IntegratedGpu),
+                         mk(3u, "RX Discrete", v13, render::VulkanDeviceType::DiscreteGpu)},
+                        false);
+                    CHECK(r_all.ok && r_all.chosen_index == 3u);
+
+                    // Swapchain requirement respected when windowed, ignored when offscreen
+                    const std::vector<render::VulkanPhysicalDeviceCandidate> swap_list{
+                        mk(0u, "Compute Discrete", v13, render::VulkanDeviceType::DiscreteGpu, false, true, false),
+                        mk(1u, "Display Integrated", v13, render::VulkanDeviceType::IntegratedGpu, false, true, true)};
+                    const auto r_swap_win = render::select_vulkan_physical_device(swap_list, false);
+                    const auto r_swap_off = render::select_vulkan_physical_device(swap_list, true);
+                    CHECK(r_swap_win.ok && r_swap_win.chosen_index == 1u);
+                    CHECK(r_swap_off.ok && r_swap_off.chosen_index == 0u);
+
+                    // [1.1 discrete, 1.2 integrated] -> picks 1.2 integrated
+                    const auto r_11d_12i = render::select_vulkan_physical_device(
+                        {mk(0u, "Old Discrete", v11, render::VulkanDeviceType::DiscreteGpu),
+                         mk(1u, "VK12 Integrated", v12, render::VulkanDeviceType::IntegratedGpu)},
+                        false);
+                    CHECK(r_11d_12i.ok && r_11d_12i.chosen_index == 1u);
+
+                    // [1.1 integrated only] -> VulkanVersionTooOld with 1.1.0 reported
+                    const auto r_only_11 = render::select_vulkan_physical_device(
+                        {mk(0u, "Legacy iGPU", v11, render::VulkanDeviceType::IntegratedGpu)}, false);
+                    CHECK(!r_only_11.ok &&
+                          r_only_11.failure_kind == render::VulkanInitFailureKind::VulkanVersionTooOld &&
+                          r_only_11.highest_rejected_api_version == v11);
+
+                    // --gpu index & case-insensitive name overrides
+                    const std::vector<render::VulkanPhysicalDeviceCandidate> ov_list{
+                        mk(0u, "Intel(R) Iris(R) Xe Graphics", v13, render::VulkanDeviceType::IntegratedGpu),
+                        mk(1u, "RTX Discrete", v13, render::VulkanDeviceType::DiscreteGpu)};
+                    const auto r_ov_idx = render::select_vulkan_physical_device(ov_list, false, "0");
+                    CHECK(r_ov_idx.ok && r_ov_idx.chosen_index == 0u && r_ov_idx.reason == "override_index");
+                    const auto r_ov_oob = render::select_vulkan_physical_device(ov_list, false, "9");
+                    CHECK(!r_ov_oob.ok && r_ov_oob.failure_kind == render::VulkanInitFailureKind::NoSuitableDevice);
+                    const auto r_ov_name = render::select_vulkan_physical_device(ov_list, false, "iris");
+                    CHECK(r_ov_name.ok && r_ov_name.chosen_index == 0u && r_ov_name.reason == "override_name");
+                    const auto r_ov_miss = render::select_vulkan_physical_device(ov_list, false, "nonexistent");
+                    CHECK(!r_ov_miss.ok && r_ov_miss.failure_kind == render::VulkanInitFailureKind::NoSuitableDevice);
+                    const auto r_ov_old = render::select_vulkan_physical_device(
+                        {mk(0u, "Old Integrated", v11, render::VulkanDeviceType::IntegratedGpu),
+                         mk(1u, "New Discrete", v13, render::VulkanDeviceType::DiscreteGpu)},
+                        false, "0");
+                    CHECK(!r_ov_old.ok && r_ov_old.failure_kind == render::VulkanInitFailureKind::VulkanVersionTooOld &&
+                          r_ov_old.highest_rejected_api_version == v11);
+                }
+                {
                     // Actionable fatal startup error formatting (Work Item 10)
                     const std::string m_nodrv = game::format_fatal_startup_dialog_message(
                         "vulkan_instance", "vkCreateInstance failed (VkResult=-9)",
