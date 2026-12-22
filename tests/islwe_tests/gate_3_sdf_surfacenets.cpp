@@ -5790,6 +5790,134 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK_MSG(found_dcal_talus, "3.34: attached World::Dcal must record conserved DepositTalus edit");
     }
+
+    // 3.35 Persistent ChunkEvalAccelerator cache coherence across ticks, edits, gate toggle & shift_macro
+    {
+        runtime::InfiniteWorldStreamer st_a(seed, 1u);
+        runtime::InfiniteWorldStreamer st_b(seed, 1u);
+        float ax = 16.0f, ay = 10.0f, az = 16.0f;
+        float bx = 16.0f, by = 10.0f, bz = 16.0f;
+        st_a.teleport_to_chunk(0, 0, 0, ax, ay, az, true);
+        st_b.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
+        runtime::FpsControllerState ca{}, cb{};
+        ca.lantern_lit = true;
+        cb.lantern_lit = true;
+
+        // Warm persistent accelerator cache and verify bit-identical multi-tick entity grounding.
+        for (int t = 0; t < 12; ++t) {
+            st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+            st_b.step_living_entities(bx, by, bz, cb, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        }
+        const auto ea = st_a.snapshot_entities();
+        const auto eb = st_b.snapshot_entities();
+        CHECK_MSG(!ea.empty() && ea.size() == eb.size(), "3.35: entity snapshot counts must match and be non-empty");
+        std::size_t mismatch = 0;
+        for (std::size_t i = 0; i < std::min(ea.size(), eb.size()); ++i) {
+            if (ea[i].id != eb[i].id || ea[i].pos_mm != eb[i].pos_mm || ea[i].vx != eb[i].vx || ea[i].vz != eb[i].vz ||
+                ea[i].yaw != eb[i].yaw) {
+                ++mismatch;
+            }
+        }
+        CHECK_MSG(mismatch == 0u,
+                  "3.35: repeated step_living_entities with persistent terrain accel cache must be bit-identical");
+
+        // Live CarveSphere edit must remain visible after stepping with warm cache.
+        const ChunkCoord3D c0{0, 0, 0};
+        const float px = ax + 1.0f, py = ay + 0.5f, pz = az;
+        const float d_before = st_a.eval_local_sdf(px, py, pz);
+        geometry::SdfEditDelta carve{};
+        carve.kind = geometry::SdfEditKind::CarveSphere;
+        carve.local_center_mm = Vec3Mm{static_cast<std::int64_t>(std::llround(px * 1000.0f)),
+                                       static_cast<std::int64_t>(std::llround(py * 1000.0f)),
+                                       static_cast<std::int64_t>(std::llround(pz * 1000.0f))};
+        carve.radius_mm = 1500;
+        st_a.apply_chunk_edit(c0, carve);
+        st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        const float d_after = st_a.eval_local_sdf(px, py, pz);
+        CHECK_MSG(d_after >= d_before && d_after > 0.5f,
+                  "3.35: CarveSphere edit must immediately be reflected in SDF with warm cache");
+
+        // Portcullis gate toggle must update collision SDF immediately with warm cache.
+        const auto p0 = st_a.ensure_plan(0, 0, 0);
+        if (p0 && p0->has_portcullis_gate) {
+            const float gx = p0->portal_n_u;
+            const float gy = p0->floor_ly + 1.5f;
+            const float gz = 3.2f;
+            st_a.set_portcullis_open_state(c0, false);
+            st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+            const float d_closed = st_a.eval_local_collision_sdf(gx, gy, gz);
+            st_a.set_portcullis_open_state(c0, true);
+            st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+            const float d_open = st_a.eval_local_collision_sdf(gx, gy, gz);
+            CHECK_MSG(d_open > d_closed, "3.35: toggling portcullis gate must immediately update collision SDF");
+        }
+
+        // Leading out-of-range entities in entities_ must NOT block writeback of active r<=1 entities.
+        float cx2 = 16.0f, cy2 = 10.0f, cz2 = 16.0f;
+        st_a.teleport_to_chunk(2, 0, 0, cx2, cy2, cz2, true);
+        const auto pre_wb = st_a.snapshot_entities();
+        const bool has_leading_oor = !pre_wb.empty() && (pre_wb.front().home_chunk == ChunkCoord3D{0, 0, 0});
+        for (int t = 0; t < 16; ++t) {
+            st_a.step_living_entities(cx2, cy2, cz2, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        }
+        const auto post_wb = st_a.snapshot_entities();
+        bool any_r1_moved = false;
+        for (const auto& after_e : post_wb) {
+            if (!after_e.active) continue;
+            const std::int64_t r = std::max({std::llabs(after_e.home_chunk.x - 2), std::llabs(after_e.home_chunk.y),
+                                             std::llabs(after_e.home_chunk.z)});
+            if (r > 1) continue;
+            for (const auto& before_e : pre_wb) {
+                if (before_e.id == after_e.id) {
+                    if (after_e.pos_mm != before_e.pos_mm || after_e.yaw != before_e.yaw ||
+                        after_e.walk_cycle_phase != before_e.walk_cycle_phase) {
+                        any_r1_moved = true;
+                    }
+                    break;
+                }
+            }
+            if (any_r1_moved) break;
+        }
+        CHECK_MSG(has_leading_oor && any_r1_moved,
+                  "3.35: active r<=1 entities must receive writeback even when leading entities are out of range");
+
+        // shift_macro(1,0,0,true) must invalidate terrain accel cache and keep grounding valid.
+        st_a.shift_macro(1, 0, 0, true);
+        const float d_post_shift = st_a.eval_local_sdf(ax, ay, az);
+        st_a.step_living_entities(ax, ay, az, ca, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+        const bool shift_ok = std::isfinite(d_post_shift) && (st_a.macro_shift() == MacroCoord{1, 0, 0});
+        CHECK_MSG(shift_ok, "3.35: shift_macro must clear terrain accel cache and keep stepping valid");
+    }
+
+    // 3.36 Low-tier (A0, 48 meshes): crossing (0,0,0) -> (0,0,-1) must NOT eviction-thrash LOD1/LOD2
+    {
+        const auto b0 = hardware_tier_budget(HardwareTier::A0);
+        runtime::InfiniteWorldStreamer st_a0(seed, 1u, b0.max_cached_chunk_meshes, b0.max_cached_chunk_plans);
+        float px = 16.384f, py = 12.4f, pz = 16.384f;
+        st_a0.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        render::SceneLightsUbo l_a0{};
+        std::vector<render::GpuPresentationVertex> v_a0;
+        std::vector<std::uint32_t> i_a0;
+        st_a0.build_render_scene(0.1f, px, py, pz, 0.0f, 0.0f, 0.0f, 0.0f, v_a0, i_a0, l_a0);
+        CHECK_MSG(st_a0.last_lod_stats().lod2_chunks > 0u,
+                  "3.36: A0 (48 meshes) must still build and render LOD2 horizon chunks at origin");
+        CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
+
+        // Cross into chunk (0,0,-1) via negative local Z
+        pz = -1.0f;
+        (void)st_a0.update_player(px, py, pz, 0.0f, 0.0f, -1.0f, true);
+        CHECK_MSG((st_a0.origin_chunk() == ChunkCoord3D{0, 0, -1}),
+                  "3.36: expected player chunk crossing from (0,0,0) to (0,0,-1)");
+        CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
+        const std::uint64_t ev_after_cross = st_a0.evicted_meshes();
+
+        for (int f = 0; f < 10; ++f) {
+            (void)st_a0.update_player(px, py, pz, 0.0f, 0.0f, 0.0f, true);
+        }
+        CHECK_MSG(st_a0.evicted_meshes() == ev_after_cross,
+                  "3.36: Low-tier (48 meshes) must have 0 extra evictions after crossing (0,0,0)->(0,0,-1)");
+        CHECK(st_a0.cached_mesh_count() <= b0.max_cached_chunk_meshes);
+    }
 }
 
 } // namespace islwe::tests

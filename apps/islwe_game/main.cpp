@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -1561,28 +1562,52 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     return env;
 }
 
-Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
-                         runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
-                         const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
-                         text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
-                         float look_dz, const std::filesystem::path& capture_screenshot_bmp_path,
-                         std::uint64_t* prep_us_out = nullptr) {
-    const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
+class NoopStaticGpuMeshSink final : public render::StaticGpuMeshSink {
+public:
+    [[nodiscard]] bool initialized() const noexcept override { return true; }
+
+    Status upload_chunk_mesh(render::RenderChunkMeshKey key, std::uint64_t generation,
+                             const std::vector<render::GpuPresentationVertex>& /*vertices*/,
+                             const std::vector<std::uint32_t>& /*indices*/) override {
+        const auto it = uploaded_.find(key);
+        if (it == uploaded_.end() || it->second != generation) {
+            uploaded_[key] = generation;
+            ++upload_count_;
+        }
+        return kStatusOk;
+    }
+
+    void evict_chunk_mesh(render::RenderChunkMeshKey key) override { uploaded_.erase(key); }
+
+    void clear_chunk_meshes() override { uploaded_.clear(); }
+
+    [[nodiscard]] std::uint64_t upload_count() const noexcept { return upload_count_; }
+
+private:
+    std::map<render::RenderChunkMeshKey, std::uint64_t> uploaded_;
+    std::uint64_t upload_count_{0};
+};
+
+void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const world::World& w,
+                               runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
+                               const runtime::LocalEnvironmentSample& env, PlayState& st,
+                               const platform::InputState& in, text::GlyphAtlas512& atlas, float time_s,
+                               float interp_alpha, float look_dx, float look_dy, float look_dz,
+                               const std::filesystem::path& capture_screenshot_bmp_path,
+                               render::StaticGpuMeshSink* gpu_sink, render::RenderFrameDesc& frame) {
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
     const float r_lz = st.prev_lz + (st.lz - st.prev_lz) * a;
 
-    render::HudCanvas hud(ropts.width, ropts.height, &atlas);
+    render::HudCanvas hud(width, height, &atlas);
     simulation::SafetyLampReading lamp{};
     if (auto git = w.Hcal.gas_grids.find(streamer.origin_chunk()); git != w.Hcal.gas_grids.end()) {
         lamp = simulation::sample_spatial_gas_lamp(git->second, r_lx, streamer.last_breathing_gas_zone(), r_lz);
     } else if (!w.Hcal.chambers.empty()) {
         lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
     }
-    game::build_play_hud(hud, ropts.width, ropts.height, w, streamer, cur_plan, env, lamp, st, in, look_dx, look_dy,
-                         look_dz);
-    vk.upload_glyph_atlas(atlas);
+    game::build_play_hud(hud, width, height, w, streamer, cur_plan, env, lamp, st, in, look_dx, look_dy, look_dz);
 
     const float horiz_spd = std::sqrt(st.fps_ctrl.vx * st.fps_ctrl.vx + st.fps_ctrl.vz * st.fps_ctrl.vz);
     const float bob_y = (st.fps_ctrl.grounded && !st.fps_ctrl.free_fly)
@@ -1590,21 +1615,19 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
                             : 0.0f;
     const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
-    const auto proj =
-        render::make_vulkan_perspective(fov_rad, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
+    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height));
     const auto view = render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
 
-    render::RenderFrameDesc frame{};
     const auto& pres = w.Omega.rules.presentation;
     const float flicker_cap = std::clamp(static_cast<float>(pres.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);
     runtime::ScenePresentationOptions sopts{};
     sopts.max_point_lights = pres.max_point_lights;
     sopts.volumetric_dust_enabled = pres.volumetric_dust_enabled;
     sopts.flicker_cap_frac = flicker_cap;
-    sopts.static_gpu_renderer = &vk;
+    sopts.static_gpu_renderer = gpu_sink;
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
 
@@ -1634,6 +1657,19 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
     frame.render_shadows = pres.shadows_enabled && st.fps_ctrl.lantern_lit;
     frame.max_flicker_frac = flicker_cap;
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
+}
+
+Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
+                         runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
+                         const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
+                         text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
+                         float look_dz, const std::filesystem::path& capture_screenshot_bmp_path,
+                         std::uint64_t* prep_us_out = nullptr) {
+    const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
+    render::RenderFrameDesc frame{};
+    prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
+                              interp_alpha, look_dx, look_dy, look_dz, capture_screenshot_bmp_path, &vk, frame);
+    vk.upload_glyph_atlas(atlas);
     if (prep_us_out) {
         const std::uint64_t prep_t1 = platform::Platform::monotonic_time_us();
         *prep_us_out = (prep_t1 >= prep_t0) ? (prep_t1 - prep_t0) : 0u;
@@ -1644,6 +1680,257 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
                   << "\n";
     }
     return rf_st;
+}
+
+int run_play_loop_bench(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const std::string preset = args.get("preset", "default");
+    if (!config::is_valid_rule_preset(preset)) return game::emit_game_cli_error("invalid preset: " + preset);
+
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return game::emit_game_cli_error(seed_res.error().message);
+    const Seed128 seed = *seed_res;
+
+    const auto max_frames_res = args.try_get_i64("frames", 600);
+    if (!max_frames_res || *max_frames_res < 1 || *max_frames_res > 10'000) {
+        return game::emit_game_cli_error(!max_frames_res ? max_frames_res.error().message
+                                                         : "frames must be in 1..10000");
+    }
+    const std::int64_t max_frames = *max_frames_res;
+
+    const auto w_res = args.try_get_i64("width", 1440);
+    const auto h_res = args.try_get_i64("height", 900);
+    if (!w_res || !h_res) return game::emit_game_cli_error(!w_res ? w_res.error().message : h_res.error().message);
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*w_res, 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*h_res, 240, 2160));
+
+    const auto threads_res = args.try_get_i64("threads", 4);
+    if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+        return game::emit_game_cli_error(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+    }
+    const std::uint32_t sim_threads = (*threads_res == 0) ? 4u : static_cast<std::uint32_t>(*threads_res);
+
+    auto rules_res = config::resolve_rule_stack(preset, seed);
+    if (!rules_res) return game::emit_game_cli_error("failed to resolve rule stack");
+    config::apply_quality_tier(*rules_res, config::QualityTier::Low);
+
+    PlayState st{};
+    st.operating_profile = OperatingProfile::ULive;
+    st.controls_hint.active = false;
+    if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) {
+        return 2;
+    }
+
+    world::World w = world::World::create(seed, *rules_res);
+    simulation::run_world_genesis(w, rules_res->identity.history_years);
+    w.Omega.rules.presentation = rules_res->presentation;
+    w.Omega.rules.presentation_hash = rules_res->presentation_hash;
+
+    PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
+    populate_play_ambience_bank(sfx, w.Omega.world_key);
+
+    JobSystem sim_jobs(sim_threads);
+    const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
+    const std::size_t init_plan_cap =
+        std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
+    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
+    streamer.set_attached_world(&w);
+    streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
+    streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, true);
+    st.prev_lx = st.lx;
+    st.prev_ly = st.ly;
+    st.prev_lz = st.lz;
+    st.pitch = -3.0f * (3.14159265f / 180.0f);
+    st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
+    if (st.caption_queue.empty()) st.push_caption(st.caption);
+
+    audio::Mixer mixer;
+    game::apply_user_settings_to_mixer(st.user_settings, mixer);
+    audio::AudioDevice audio_dev;
+    audio_dev.start(&mixer, false);
+    ScopedDeterministicFp fp_post_init;
+
+    text::GlyphAtlas512 atlas;
+    NoopStaticGpuMeshSink noop_gpu;
+    simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
+    simulation::ReplaySession dummy_replay{};
+
+    const auto n_reserve = static_cast<std::size_t>(max_frames);
+    std::vector<std::uint64_t> step_us_samples;
+    std::vector<std::uint64_t> sim_us_samples;
+    std::vector<std::uint64_t> sim_input_us_samples;
+    std::vector<std::uint64_t> sim_movement_us_samples;
+    std::vector<std::uint64_t> sim_creatures_us_samples;
+    std::vector<std::uint64_t> sim_world_us_samples;
+    std::vector<std::uint64_t> sim_audio_us_samples;
+    std::vector<std::uint64_t> render_record_us_samples;
+    step_us_samples.reserve(n_reserve);
+    sim_us_samples.reserve(n_reserve);
+    sim_input_us_samples.reserve(n_reserve);
+    sim_movement_us_samples.reserve(n_reserve);
+    sim_creatures_us_samples.reserve(n_reserve);
+    sim_world_us_samples.reserve(n_reserve);
+    sim_audio_us_samples.reserve(n_reserve);
+    render_record_us_samples.reserve(n_reserve);
+
+    auto elapsed_since = [](std::uint64_t t0) noexcept -> std::uint64_t {
+        const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+        return (t1 >= t0) ? (t1 - t0) : 0u;
+    };
+
+    std::uint64_t total_world_vertices = 0u;
+    std::uint64_t total_world_indices = 0u;
+    std::uint64_t total_hud_vertices = 0u;
+
+    for (std::int64_t f = 0; f < max_frames; ++f) {
+        const auto& bind = w.Omega.rules.presentation.bindings;
+        platform::InputState in{};
+        in.mouse_captured = true;
+        in.raw_mouse_dx = ((f % 120) < 60) ? 3.0f : -3.0f;
+        in.raw_mouse_dy = ((f % 80) < 40) ? 0.5f : -0.5f;
+        const std::int64_t seg = f % 100;
+        if (seg < 55) {
+            in.keys[bind.key_forward] = true;
+        } else if (seg < 75) {
+            in.keys[bind.key_right] = true;
+        } else if (seg < 95) {
+            in.keys[bind.key_back] = true;
+        }
+        if (f >= 200 && f < 260) in.keys[bind.key_crouch] = true;
+        if (f >= 360 && f < 420) in.keys[bind.key_sprint] = true;
+        if (f == 120 || f == 280 || f == 440) in.keys_pressed[bind.key_hammer] = true;
+
+        float look_dx = game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch);
+        float look_dy = game_det_sin_f(st.pitch);
+        float look_dz = -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch);
+        const float lp_cut = st.fps_ctrl.diving ? 650.0f : 16500.0f;
+
+        const std::uint64_t frame_t0 = platform::Platform::monotonic_time_us();
+        st.tick_captions(0.05f);
+        const MovementWish mv = process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, 0.05f, look_dx,
+                                                                     look_dy, look_dz, lp_cut, false);
+        const std::uint64_t f_sim_input_us = elapsed_since(frame_t0);
+
+        std::uint64_t f_sim_movement_us = 0u;
+        std::uint64_t f_sim_creatures_us = 0u;
+        std::uint64_t cb_audio_us = 0u;
+        const std::uint64_t clk_t0 = platform::Platform::monotonic_time_us();
+        (void)sim_clock.advance_real_time_with_callback(
+            w, kEnvStepTicks20Hz,
+            [&](std::int64_t step_ticks) {
+                static_assert(kEnvStepTicks20Hz == 3LL * kPhysicsStepTicks60Hz);
+                const float fixed_dt_s = static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
+                const int physics_substeps = (step_ticks == kEnvStepTicks20Hz) ? 3 : 1;
+                const float phys_dt_s =
+                    (step_ticks == kEnvStepTicks20Hz)
+                        ? (static_cast<float>(kPhysicsStepTicks60Hz) / static_cast<float>(kWorldTicksPerSecond))
+                        : fixed_dt_s;
+                st.prev_lx = st.lx;
+                st.prev_ly = st.ly;
+                st.prev_lz = st.lz;
+                const std::uint64_t mv_t0 = platform::Platform::monotonic_time_us();
+                for (int sub = 0; sub < physics_substeps; ++sub) {
+                    step_play_fixed_movement(mv, w, streamer, st, phys_dt_s);
+                }
+                f_sim_movement_us += elapsed_since(mv_t0);
+                StepWorldTiming swt{};
+                st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, true, false, dummy_replay,
+                                                        sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt);
+                f_sim_creatures_us += swt.creatures_us;
+                cb_audio_us += swt.audio_us;
+            },
+            &sim_jobs, 5u);
+        const std::uint64_t clock_total_us = elapsed_since(clk_t0);
+        const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
+        const std::uint64_t f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
+
+        const std::uint64_t aud_t0 = platform::Platform::monotonic_time_us();
+        game::apply_user_settings_to_mixer(st.user_settings, mixer);
+        audio_dev.pump(50000u);
+        const std::uint64_t f_sim_audio_us = cb_audio_us + elapsed_since(aud_t0);
+        const std::uint64_t sim_end_us = platform::Platform::monotonic_time_us();
+
+        const auto cur_plan =
+            streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
+        render::RenderFrameDesc frame{};
+        prepare_play_render_frame(req_w, req_h, w, streamer, *cur_plan, st.last_env, st, in, atlas,
+                                  static_cast<float>(st.frame_num) * 0.05f, 1.0f, look_dx, look_dy, look_dz, {},
+                                  &noop_gpu, frame);
+        const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
+
+        total_world_vertices += frame.world_vertices.size();
+        total_world_indices += frame.world_indices.size();
+        total_hud_vertices += frame.hud_vertices.size();
+
+        const std::uint64_t step_us =
+            std::max<std::uint64_t>(1u, (frame_end_us >= frame_t0) ? (frame_end_us - frame_t0) : 0u);
+        const std::uint64_t sim_us = (sim_end_us >= frame_t0) ? (sim_end_us - frame_t0) : 0u;
+        const std::uint64_t render_record_us = (frame_end_us >= sim_end_us) ? (frame_end_us - sim_end_us) : 0u;
+
+        step_us_samples.push_back(step_us);
+        sim_us_samples.push_back(sim_us);
+        sim_input_us_samples.push_back(f_sim_input_us);
+        sim_movement_us_samples.push_back(f_sim_movement_us);
+        sim_creatures_us_samples.push_back(f_sim_creatures_us);
+        sim_world_us_samples.push_back(f_sim_world_us);
+        sim_audio_us_samples.push_back(f_sim_audio_us);
+        render_record_us_samples.push_back(render_record_us);
+        ++st.frame_num;
+    }
+
+    audio_dev.stop();
+
+    const ChunkCoord3D final_oc = streamer.origin_chunk();
+    const Blake3Hash world_hash = w.compute_authoritative_hash();
+    const std::string digest_input = hex_encode(world_hash) + "|" + std::to_string(final_oc.x) + "," +
+                                     std::to_string(final_oc.y) + "," + std::to_string(final_oc.z) + "|" +
+                                     std::to_string(total_world_vertices) + "|" + std::to_string(total_world_indices) +
+                                     "|" + std::to_string(total_hud_vertices);
+    const Blake3Hash state_digest = blake3_hash(digest_input);
+
+    const std::uint64_t step_p50_us = game::nearest_rank_percentile_u64(step_us_samples, 50.0);
+    const std::uint64_t step_p99_us = game::nearest_rank_percentile_u64(step_us_samples, 99.0);
+    const std::uint64_t sim_p50_us = game::nearest_rank_percentile_u64(sim_us_samples, 50.0);
+    const std::uint64_t sim_input_p50_us = game::nearest_rank_percentile_u64(sim_input_us_samples, 50.0);
+    const std::uint64_t sim_movement_p50_us = game::nearest_rank_percentile_u64(sim_movement_us_samples, 50.0);
+    const std::uint64_t sim_creatures_p50_us = game::nearest_rank_percentile_u64(sim_creatures_us_samples, 50.0);
+    const std::uint64_t sim_world_p50_us = game::nearest_rank_percentile_u64(sim_world_us_samples, 50.0);
+    const std::uint64_t sim_audio_p50_us = game::nearest_rank_percentile_u64(sim_audio_us_samples, 50.0);
+    const std::uint64_t render_record_p50_us = game::nearest_rank_percentile_u64(render_record_us_samples, 50.0);
+
+    const bool ok = (static_cast<std::int64_t>(st.frame_num) == max_frames &&
+                     static_cast<std::int64_t>(sim_clock.total_steps()) == max_frames && total_world_vertices > 0u &&
+                     total_hud_vertices > 0u);
+
+    JsonValue out = JsonValue::object();
+    out["ok"] = ok;
+    out["mode"] = "play-loop-bench";
+    out["seed_hex"] = hex_encode(seed);
+    out["tier"] = std::string(config::quality_tier_lower_name(w.Omega.rules.presentation.quality_tier));
+    out["width"] = static_cast<std::int64_t>(req_w);
+    out["height"] = static_cast<std::int64_t>(req_h);
+    out["threads"] = static_cast<std::int64_t>(sim_threads);
+    out["frames"] = max_frames;
+    out["sim_steps_20hz"] = static_cast<std::int64_t>(sim_clock.total_steps());
+    out["step_p50_us"] = static_cast<std::int64_t>(step_p50_us);
+    out["step_p99_us"] = static_cast<std::int64_t>(step_p99_us);
+    out["sim_p50_us"] = static_cast<std::int64_t>(sim_p50_us);
+    out["sim_input_p50_us"] = static_cast<std::int64_t>(sim_input_p50_us);
+    out["sim_movement_p50_us"] = static_cast<std::int64_t>(sim_movement_p50_us);
+    out["sim_creatures_p50_us"] = static_cast<std::int64_t>(sim_creatures_p50_us);
+    out["sim_world_p50_us"] = static_cast<std::int64_t>(sim_world_p50_us);
+    out["sim_audio_p50_us"] = static_cast<std::int64_t>(sim_audio_p50_us);
+    out["render_record_p50_us"] = static_cast<std::int64_t>(render_record_p50_us);
+    out["total_world_vertices"] = static_cast<std::int64_t>(total_world_vertices);
+    out["total_world_indices"] = static_cast<std::int64_t>(total_world_indices);
+    out["total_hud_vertices"] = static_cast<std::int64_t>(total_hud_vertices);
+    out["static_chunk_uploads"] = static_cast<std::int64_t>(noop_gpu.upload_count());
+    out["final_chunk_x"] = final_oc.x;
+    out["final_chunk_y"] = final_oc.y;
+    out["final_chunk_z"] = final_oc.z;
+    out["state_digest"] = hex_encode(state_digest);
+    std::cout << out.to_canonical_json() << "\n";
+    return ok ? 0 : 1;
 }
 
 int run_play(const tools::CliArgs& args) {
@@ -2504,7 +2791,8 @@ int main(int argc, char** argv) {
         const auto args = islwe::tools::CliArgs::parse(argc, argv);
         const bool cli_only = args.has("version") || args.has("help") || args.command == "help" || args.has("smoke") ||
                               args.has("slice") || args.has("determinism-check") || args.has("verify-budgets") ||
-                              args.has("hash-geometry") || args.has("inspect-presentation") || args.has("replay-file");
+                              args.has("play-loop-bench") || args.has("hash-geometry") ||
+                              args.has("inspect-presentation") || args.has("replay-file");
         allow_fatal_dialog = !cli_only && !args.has("offscreen") && !args.has("no-gpu") && !args.has("no-messagebox");
         if (args.has("version")) {
             std::cout << "islwe_game " << islwe::kEngineVersion << "\n";
@@ -2525,8 +2813,9 @@ int main(int argc, char** argv) {
                 << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "
                    "[--flicker-cap <0..8>]\n"
                 << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
-                << "                  [--smoke | --slice | --determinism-check | --verify-budgets | --hash-geometry | "
-                   "--inspect-presentation | --version]\n"
+                << "                  [--smoke | --slice | --determinism-check | --verify-budgets | --play-loop-bench "
+                   "| "
+                   "--hash-geometry | --inspect-presentation | --version]\n"
                 << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
                 << "                  [--startup-log <path>] [--no-messagebox]\n";
             return 0;
@@ -2539,6 +2828,7 @@ int main(int argc, char** argv) {
         const auto threads = static_cast<std::uint32_t>(*threads_res);
         if (args.has("replay-file")) return islwe::game::run_replay_file(args);
         if (args.has("hash-geometry")) return islwe::game::run_hash_geometry(args);
+        if (args.has("play-loop-bench")) return run_play_loop_bench(args);
         if (args.has("verify-budgets")) return islwe::game::run_verify_budgets(args);
         if (args.has("smoke")) return islwe::game::run_smoke(threads);
         if (args.has("slice")) return islwe::game::run_slice(args);

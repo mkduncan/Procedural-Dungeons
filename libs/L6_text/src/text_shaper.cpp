@@ -1562,6 +1562,39 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
 }
 
 std::vector<ShapedGlyph> GlyphAtlas512::shape_and_layout_utf8(std::string_view utf8_text, int paragraph_level) {
+    // Fast path: printable ASCII in LTR paragraph requires no Arabic shaping or UAX #9 Bidi reordering.
+    if (paragraph_level <= 0) {
+        bool all_ascii = true;
+        for (char ch : utf8_text) {
+            const auto b = static_cast<unsigned char>(ch);
+            if (b < 0x20u || b > 0x7Eu) {
+                all_ascii = false;
+                break;
+            }
+        }
+        if (all_ascii) {
+            std::vector<ShapedGlyph> out;
+            out.reserve(utf8_text.size());
+            for (char ch : utf8_text) {
+                const auto cp = static_cast<char32_t>(static_cast<unsigned char>(ch));
+                const auto rect =
+                    ensure_glyph_cached(GlyphKey{cp, static_cast<std::uint8_t>(ArabicJoinForm::Isolated), false});
+                ShapedGlyph sg{};
+                sg.codepoint = cp;
+                sg.arabic_form = ArabicJoinForm::Isolated;
+                sg.is_lam_alef = false;
+                sg.rtl = false;
+                sg.u0 = rect.u0;
+                sg.v0 = rect.v0;
+                sg.u1 = rect.u1;
+                sg.v1 = rect.v1;
+                sg.advance_px = (cp == U' ') ? 6 : 8;
+                out.push_back(sg);
+            }
+            return out;
+        }
+    }
+
     // 1. Decode UTF-8 into codepoints
     std::vector<char32_t> cps;
     std::size_t idx = 0;
