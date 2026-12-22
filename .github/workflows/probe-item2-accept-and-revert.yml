@@ -1,0 +1,784 @@
+name: Probe Item 2 Accept 200x4 and Revert Proof (Temporary)
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-item2-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  GLSLANG_VERSION: "16.7.0"
+  BASE_SHA: "cdbb55299c6259862dfb5749e083bb457d10b528"
+
+jobs:
+  accept-windows-msvc:
+    name: Accept 200 + Revert 3.38 (Windows x64 MSVC)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'proof/3.3.0-item2-async-streaming-200x4'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install and verify pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) { throw "Vulkan SDK SHA256 mismatch" }
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+
+      - name: Verify and install Vulkan Runtime loader (even on SDK cache hit)
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $rt = "$sdk\Helpers\VulkanRT.exe"
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $rt).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_RT_SHA256) { throw "VulkanRT.exe SHA256 mismatch" }
+          $dll = "C:\Windows\System32\vulkan-1.dll"
+          $needRt = -not (Test-Path $dll)
+          if (-not $needRt) {
+            $pv = (Get-Item $dll).VersionInfo.ProductVersion
+            try {
+              $parsed = [version](($pv -split '[-\s]')[0])
+              if ($parsed -lt [version]"1.4.363.0") { $needRt = $true }
+            } catch {
+              $needRt = $true
+            }
+          }
+          if ($needRt) {
+            $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
+            if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited $($proc.ExitCode)" }
+          }
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Ensure Ninja is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+
+      - name: Run Gate 3, 200-loop stress under load, and 3.38 revert proof (Windows MSVC)
+        shell: pwsh
+        run: |
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/determinism --target islwe_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          @'
+          import json, os, pathlib, re, subprocess, sys, time
+
+          target = "windows-msvc"
+          base_sha = os.environ["BASE_SHA"]
+          runner = os.environ.get("RUNNER_NAME", "")
+          test_exe = str(pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests.exe").resolve())
+          head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+          def parse_stress(text):
+              m = re.search(r"STRESS_ASYNC_STREAMING:\s+completed=(\d+)/(\d+)\s+failures=(\d+)", text)
+              if not m:
+                  return None, None, None
+              return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+          def run_stress(label):
+              t0 = time.monotonic()
+              proc = subprocess.run(
+                  [test_exe, "--stress-async-streaming", "200", "--stop-after-failures", "5"],
+                  capture_output=True, text=True, check=False, timeout=3600,
+              )
+              dt = round(time.monotonic() - t0, 3)
+              combined = proc.stdout + "\n" + proc.stderr
+              comp, total, fails = parse_stress(combined)
+              fail_lines = [l.strip() for l in combined.splitlines() if "[FAIL]" in l]
+              print(f"STRESS_{label}: rc={proc.returncode} completed={comp}/{total} failures={fails} dt={dt}s", flush=True)
+              for l in combined.splitlines():
+                  if l.startswith("STRESS_") or "[FAIL]" in l:
+                      print(f"  {l}", flush=True)
+              return {
+                  "rc": proc.returncode,
+                  "completed": comp,
+                  "total": total,
+                  "failures": fails,
+                  "elapsed_s": dt,
+                  "fail_lines": fail_lines,
+              }
+
+          # 1. WITH FIX: Gate 3
+          t0 = time.monotonic()
+          g_fix = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+          g_fix_dt = round(time.monotonic() - t0, 3)
+          g_fix_fails = [l.strip() for l in (g_fix.stdout + "\n" + g_fix.stderr).splitlines() if "[FAIL]" in l]
+          print(f"GATE3_WITH_FIX: rc={g_fix.returncode} dt={g_fix_dt}s fails={len(g_fix_fails)} {g_fix_fails}", flush=True)
+
+          # 2. WITH FIX: 200-loop stress under load
+          s_fix = run_stress("WITH_FIX")
+
+          # 3. WITHOUT FIX: revert ONLY the 6 Item 2 production fix files
+          revert_files = [
+              "libs/L3_world/src/stream_director.cpp",
+              "libs/L8_runtime/include/infinite_world.hpp",
+              "libs/L8_runtime/src/infinite_world_interactions.cpp",
+              "libs/L8_runtime/src/infinite_world_meshing.cpp",
+              "libs/L8_runtime/src/infinite_world_planning.cpp",
+              "libs/L8_runtime/src/infinite_world_spawning.cpp",
+          ]
+          g_rev = None
+          g_rev_dt = None
+          g_rev_fails = []
+          rev_killed_338 = False
+          s_rev = None
+          try:
+              subprocess.check_call(["git", "checkout", base_sha, "--", *revert_files])
+              now = time.time() + 1.0
+              for rf in revert_files:
+                  os.utime(rf, (now, now))
+              subprocess.check_call(["cmake", "--build", "build/determinism", "--target", "islwe_tests"])
+              t0 = time.monotonic()
+              g_rev = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+              g_rev_dt = round(time.monotonic() - t0, 3)
+              g_rev_fails = [l.strip() for l in (g_rev.stdout + "\n" + g_rev.stderr).splitlines() if "[FAIL]" in l]
+              rev_killed_338 = (
+                  g_rev.returncode != 0
+                  and any(("3.38a" in l or "3.38b" in l or "3.38c" in l) for l in g_rev_fails)
+              )
+              print(f"GATE3_REVERTED: rc={g_rev.returncode} dt={g_rev_dt}s killed_338={rev_killed_338} fails={g_rev_fails}", flush=True)
+              s_rev = run_stress("REVERTED")
+          finally:
+              subprocess.check_call(["git", "checkout", "HEAD", "--", *revert_files])
+
+          out_doc = {
+              "target": target,
+              "head_sha": head_sha,
+              "base_sha": base_sha,
+              "runner": runner,
+              "fix_gate3_rc": g_fix.returncode,
+              "fix_gate3_duration_s": g_fix_dt,
+              "fix_gate3_fail_lines": g_fix_fails,
+              "fix_stress": s_fix,
+              "revert_gate3_rc": g_rev.returncode if g_rev is not None else None,
+              "revert_gate3_duration_s": g_rev_dt,
+              "revert_gate3_fail_lines": g_rev_fails,
+              "revert_killed_338": rev_killed_338,
+              "revert_stress": s_rev,
+          }
+          pathlib.Path(f"accept_{target}.json").write_text(json.dumps(out_doc, indent=2) + "\n", encoding="utf-8")
+          ok = (
+              g_fix.returncode == 0
+              and s_fix["rc"] == 0
+              and s_fix["completed"] == 200
+              and s_fix["failures"] == 0
+              and rev_killed_338
+          )
+          if not ok:
+              sys.exit(1)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows MSVC acceptance and revert JSON
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item2-accept-windows-msvc
+          retention-days: 14
+          path: accept_windows-msvc.json
+
+  accept-linux-gcc:
+    name: Accept 200 + Revert 3.38 (Linux x64 GCC 14)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'proof/3.3.0-item2-async-streaming-200x4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Run Gate 3, 200-loop stress under load, and 3.38 revert proof (Linux GCC 14)
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_tests
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys, time
+
+          target = "linux-gcc"
+          base_sha = os.environ["BASE_SHA"]
+          runner = os.environ.get("RUNNER_NAME", "")
+          test_exe = str(pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests").resolve())
+          head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+          def parse_stress(text):
+              m = re.search(r"STRESS_ASYNC_STREAMING:\s+completed=(\d+)/(\d+)\s+failures=(\d+)", text)
+              if not m:
+                  return None, None, None
+              return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+          def run_stress(label):
+              t0 = time.monotonic()
+              proc = subprocess.run(
+                  [test_exe, "--stress-async-streaming", "200", "--stop-after-failures", "5"],
+                  capture_output=True, text=True, check=False, timeout=3600,
+              )
+              dt = round(time.monotonic() - t0, 3)
+              combined = proc.stdout + "\n" + proc.stderr
+              comp, total, fails = parse_stress(combined)
+              fail_lines = [l.strip() for l in combined.splitlines() if "[FAIL]" in l]
+              print(f"STRESS_{label}: rc={proc.returncode} completed={comp}/{total} failures={fails} dt={dt}s", flush=True)
+              for l in combined.splitlines():
+                  if l.startswith("STRESS_") or "[FAIL]" in l:
+                      print(f"  {l}", flush=True)
+              return {
+                  "rc": proc.returncode,
+                  "completed": comp,
+                  "total": total,
+                  "failures": fails,
+                  "elapsed_s": dt,
+                  "fail_lines": fail_lines,
+              }
+
+          t0 = time.monotonic()
+          g_fix = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+          g_fix_dt = round(time.monotonic() - t0, 3)
+          g_fix_fails = [l.strip() for l in (g_fix.stdout + "\n" + g_fix.stderr).splitlines() if "[FAIL]" in l]
+          print(f"GATE3_WITH_FIX: rc={g_fix.returncode} dt={g_fix_dt}s fails={len(g_fix_fails)} {g_fix_fails}", flush=True)
+
+          s_fix = run_stress("WITH_FIX")
+
+          revert_files = [
+              "libs/L3_world/src/stream_director.cpp",
+              "libs/L8_runtime/include/infinite_world.hpp",
+              "libs/L8_runtime/src/infinite_world_interactions.cpp",
+              "libs/L8_runtime/src/infinite_world_meshing.cpp",
+              "libs/L8_runtime/src/infinite_world_planning.cpp",
+              "libs/L8_runtime/src/infinite_world_spawning.cpp",
+          ]
+          g_rev = None
+          g_rev_dt = None
+          g_rev_fails = []
+          rev_killed_338 = False
+          s_rev = None
+          try:
+              subprocess.check_call(["git", "checkout", base_sha, "--", *revert_files])
+              now = time.time() + 1.0
+              for rf in revert_files:
+                  os.utime(rf, (now, now))
+              subprocess.check_call(["cmake", "--build", "build/determinism", "--target", "islwe_tests"])
+              t0 = time.monotonic()
+              g_rev = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+              g_rev_dt = round(time.monotonic() - t0, 3)
+              g_rev_fails = [l.strip() for l in (g_rev.stdout + "\n" + g_rev.stderr).splitlines() if "[FAIL]" in l]
+              rev_killed_338 = (
+                  g_rev.returncode != 0
+                  and any(("3.38a" in l or "3.38b" in l or "3.38c" in l) for l in g_rev_fails)
+              )
+              print(f"GATE3_REVERTED: rc={g_rev.returncode} dt={g_rev_dt}s killed_338={rev_killed_338} fails={g_rev_fails}", flush=True)
+              s_rev = run_stress("REVERTED")
+          finally:
+              subprocess.check_call(["git", "checkout", "HEAD", "--", *revert_files])
+
+          out_doc = {
+              "target": target,
+              "head_sha": head_sha,
+              "base_sha": base_sha,
+              "runner": runner,
+              "fix_gate3_rc": g_fix.returncode,
+              "fix_gate3_duration_s": g_fix_dt,
+              "fix_gate3_fail_lines": g_fix_fails,
+              "fix_stress": s_fix,
+              "revert_gate3_rc": g_rev.returncode if g_rev is not None else None,
+              "revert_gate3_duration_s": g_rev_dt,
+              "revert_gate3_fail_lines": g_rev_fails,
+              "revert_killed_338": rev_killed_338,
+              "revert_stress": s_rev,
+          }
+          pathlib.Path(f"accept_{target}.json").write_text(json.dumps(out_doc, indent=2) + "\n", encoding="utf-8")
+          ok = (
+              g_fix.returncode == 0
+              and s_fix["rc"] == 0
+              and s_fix["completed"] == 200
+              and s_fix["failures"] == 0
+              and rev_killed_338
+          )
+          if not ok:
+              sys.exit(1)
+          PY
+
+      - name: Upload Linux GCC acceptance and revert JSON
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item2-accept-linux-gcc
+          retention-days: 14
+          path: accept_linux-gcc.json
+
+  accept-linux-clang:
+    name: Accept 200 + Revert 3.38 (Linux x64 Clang 18)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'proof/3.3.0-item2-async-streaming-200x4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake curl ca-certificates libvulkan-dev \
+            mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Run Gate 3, 200-loop stress under load, and 3.38 revert proof (Linux Clang 18)
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_tests
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys, time
+
+          target = "linux-clang"
+          base_sha = os.environ["BASE_SHA"]
+          runner = os.environ.get("RUNNER_NAME", "")
+          test_exe = str(pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests").resolve())
+          head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+          def parse_stress(text):
+              m = re.search(r"STRESS_ASYNC_STREAMING:\s+completed=(\d+)/(\d+)\s+failures=(\d+)", text)
+              if not m:
+                  return None, None, None
+              return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+          def run_stress(label):
+              t0 = time.monotonic()
+              proc = subprocess.run(
+                  [test_exe, "--stress-async-streaming", "200", "--stop-after-failures", "5"],
+                  capture_output=True, text=True, check=False, timeout=3600,
+              )
+              dt = round(time.monotonic() - t0, 3)
+              combined = proc.stdout + "\n" + proc.stderr
+              comp, total, fails = parse_stress(combined)
+              fail_lines = [l.strip() for l in combined.splitlines() if "[FAIL]" in l]
+              print(f"STRESS_{label}: rc={proc.returncode} completed={comp}/{total} failures={fails} dt={dt}s", flush=True)
+              for l in combined.splitlines():
+                  if l.startswith("STRESS_") or "[FAIL]" in l:
+                      print(f"  {l}", flush=True)
+              return {
+                  "rc": proc.returncode,
+                  "completed": comp,
+                  "total": total,
+                  "failures": fails,
+                  "elapsed_s": dt,
+                  "fail_lines": fail_lines,
+              }
+
+          t0 = time.monotonic()
+          g_fix = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+          g_fix_dt = round(time.monotonic() - t0, 3)
+          g_fix_fails = [l.strip() for l in (g_fix.stdout + "\n" + g_fix.stderr).splitlines() if "[FAIL]" in l]
+          print(f"GATE3_WITH_FIX: rc={g_fix.returncode} dt={g_fix_dt}s fails={len(g_fix_fails)} {g_fix_fails}", flush=True)
+
+          s_fix = run_stress("WITH_FIX")
+
+          revert_files = [
+              "libs/L3_world/src/stream_director.cpp",
+              "libs/L8_runtime/include/infinite_world.hpp",
+              "libs/L8_runtime/src/infinite_world_interactions.cpp",
+              "libs/L8_runtime/src/infinite_world_meshing.cpp",
+              "libs/L8_runtime/src/infinite_world_planning.cpp",
+              "libs/L8_runtime/src/infinite_world_spawning.cpp",
+          ]
+          g_rev = None
+          g_rev_dt = None
+          g_rev_fails = []
+          rev_killed_338 = False
+          s_rev = None
+          try:
+              subprocess.check_call(["git", "checkout", base_sha, "--", *revert_files])
+              now = time.time() + 1.0
+              for rf in revert_files:
+                  os.utime(rf, (now, now))
+              subprocess.check_call(["cmake", "--build", "build/determinism", "--target", "islwe_tests"])
+              t0 = time.monotonic()
+              g_rev = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+              g_rev_dt = round(time.monotonic() - t0, 3)
+              g_rev_fails = [l.strip() for l in (g_rev.stdout + "\n" + g_rev.stderr).splitlines() if "[FAIL]" in l]
+              rev_killed_338 = (
+                  g_rev.returncode != 0
+                  and any(("3.38a" in l or "3.38b" in l or "3.38c" in l) for l in g_rev_fails)
+              )
+              print(f"GATE3_REVERTED: rc={g_rev.returncode} dt={g_rev_dt}s killed_338={rev_killed_338} fails={g_rev_fails}", flush=True)
+              s_rev = run_stress("REVERTED")
+          finally:
+              subprocess.check_call(["git", "checkout", "HEAD", "--", *revert_files])
+
+          out_doc = {
+              "target": target,
+              "head_sha": head_sha,
+              "base_sha": base_sha,
+              "runner": runner,
+              "fix_gate3_rc": g_fix.returncode,
+              "fix_gate3_duration_s": g_fix_dt,
+              "fix_gate3_fail_lines": g_fix_fails,
+              "fix_stress": s_fix,
+              "revert_gate3_rc": g_rev.returncode if g_rev is not None else None,
+              "revert_gate3_duration_s": g_rev_dt,
+              "revert_gate3_fail_lines": g_rev_fails,
+              "revert_killed_338": rev_killed_338,
+              "revert_stress": s_rev,
+          }
+          pathlib.Path(f"accept_{target}.json").write_text(json.dumps(out_doc, indent=2) + "\n", encoding="utf-8")
+          ok = (
+              g_fix.returncode == 0
+              and s_fix["rc"] == 0
+              and s_fix["completed"] == 200
+              and s_fix["failures"] == 0
+              and rev_killed_338
+          )
+          if not ok:
+              sys.exit(1)
+          PY
+
+      - name: Upload Linux Clang acceptance and revert JSON
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item2-accept-linux-clang
+          retention-days: 14
+          path: accept_linux-clang.json
+
+  accept-linux-arm64:
+    name: Accept 200 + Revert 3.38 (Linux ARM64 GCC 14)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'proof/3.3.0-item2-async-streaming-200x4'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Run Gate 3, 200-loop stress under load, and 3.38 revert proof (Linux ARM64 GCC 14)
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_tests
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys, time
+
+          target = "linux-arm64"
+          base_sha = os.environ["BASE_SHA"]
+          runner = os.environ.get("RUNNER_NAME", "")
+          test_exe = str(pathlib.Path("build/determinism/tests/islwe_tests/islwe_tests").resolve())
+          head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+          def parse_stress(text):
+              m = re.search(r"STRESS_ASYNC_STREAMING:\s+completed=(\d+)/(\d+)\s+failures=(\d+)", text)
+              if not m:
+                  return None, None, None
+              return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+          def run_stress(label):
+              t0 = time.monotonic()
+              proc = subprocess.run(
+                  [test_exe, "--stress-async-streaming", "200", "--stop-after-failures", "5"],
+                  capture_output=True, text=True, check=False, timeout=3600,
+              )
+              dt = round(time.monotonic() - t0, 3)
+              combined = proc.stdout + "\n" + proc.stderr
+              comp, total, fails = parse_stress(combined)
+              fail_lines = [l.strip() for l in combined.splitlines() if "[FAIL]" in l]
+              print(f"STRESS_{label}: rc={proc.returncode} completed={comp}/{total} failures={fails} dt={dt}s", flush=True)
+              for l in combined.splitlines():
+                  if l.startswith("STRESS_") or "[FAIL]" in l:
+                      print(f"  {l}", flush=True)
+              return {
+                  "rc": proc.returncode,
+                  "completed": comp,
+                  "total": total,
+                  "failures": fails,
+                  "elapsed_s": dt,
+                  "fail_lines": fail_lines,
+              }
+
+          t0 = time.monotonic()
+          g_fix = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+          g_fix_dt = round(time.monotonic() - t0, 3)
+          g_fix_fails = [l.strip() for l in (g_fix.stdout + "\n" + g_fix.stderr).splitlines() if "[FAIL]" in l]
+          print(f"GATE3_WITH_FIX: rc={g_fix.returncode} dt={g_fix_dt}s fails={len(g_fix_fails)} {g_fix_fails}", flush=True)
+
+          s_fix = run_stress("WITH_FIX")
+
+          revert_files = [
+              "libs/L3_world/src/stream_director.cpp",
+              "libs/L8_runtime/include/infinite_world.hpp",
+              "libs/L8_runtime/src/infinite_world_interactions.cpp",
+              "libs/L8_runtime/src/infinite_world_meshing.cpp",
+              "libs/L8_runtime/src/infinite_world_planning.cpp",
+              "libs/L8_runtime/src/infinite_world_spawning.cpp",
+          ]
+          g_rev = None
+          g_rev_dt = None
+          g_rev_fails = []
+          rev_killed_338 = False
+          s_rev = None
+          try:
+              subprocess.check_call(["git", "checkout", base_sha, "--", *revert_files])
+              now = time.time() + 1.0
+              for rf in revert_files:
+                  os.utime(rf, (now, now))
+              subprocess.check_call(["cmake", "--build", "build/determinism", "--target", "islwe_tests"])
+              t0 = time.monotonic()
+              g_rev = subprocess.run([test_exe, "--gate", "3"], capture_output=True, text=True, check=False, timeout=600)
+              g_rev_dt = round(time.monotonic() - t0, 3)
+              g_rev_fails = [l.strip() for l in (g_rev.stdout + "\n" + g_rev.stderr).splitlines() if "[FAIL]" in l]
+              rev_killed_338 = (
+                  g_rev.returncode != 0
+                  and any(("3.38a" in l or "3.38b" in l or "3.38c" in l) for l in g_rev_fails)
+              )
+              print(f"GATE3_REVERTED: rc={g_rev.returncode} dt={g_rev_dt}s killed_338={rev_killed_338} fails={g_rev_fails}", flush=True)
+              s_rev = run_stress("REVERTED")
+          finally:
+              subprocess.check_call(["git", "checkout", "HEAD", "--", *revert_files])
+
+          out_doc = {
+              "target": target,
+              "head_sha": head_sha,
+              "base_sha": base_sha,
+              "runner": runner,
+              "fix_gate3_rc": g_fix.returncode,
+              "fix_gate3_duration_s": g_fix_dt,
+              "fix_gate3_fail_lines": g_fix_fails,
+              "fix_stress": s_fix,
+              "revert_gate3_rc": g_rev.returncode if g_rev is not None else None,
+              "revert_gate3_duration_s": g_rev_dt,
+              "revert_gate3_fail_lines": g_rev_fails,
+              "revert_killed_338": rev_killed_338,
+              "revert_stress": s_rev,
+          }
+          pathlib.Path(f"accept_{target}.json").write_text(json.dumps(out_doc, indent=2) + "\n", encoding="utf-8")
+          ok = (
+              g_fix.returncode == 0
+              and s_fix["rc"] == 0
+              and s_fix["completed"] == 200
+              and s_fix["failures"] == 0
+              and rev_killed_338
+          )
+          if not ok:
+              sys.exit(1)
+          PY
+
+      - name: Upload Linux ARM64 acceptance and revert JSON
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item2-accept-linux-arm64
+          retention-days: 14
+          path: accept_linux-arm64.json
+
+  summarize:
+    name: Summarize Item 2 Accept 200x4 and Revert Proof
+    needs:
+      - accept-windows-msvc
+      - accept-linux-gcc
+      - accept-linux-clang
+      - accept-linux-arm64
+    if: always() && (github.event_name == 'workflow_dispatch' || github.head_ref == 'proof/3.3.0-item2-async-streaming-200x4')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download all acceptance artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all_artifacts
+
+      - name: Summarize and assert 200/200 + 4/4 revert kills
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+
+          root = pathlib.Path("all_artifacts")
+          targets = ["windows-msvc", "linux-gcc", "linux-clang", "linux-arm64"]
+          docs = {}
+          for p in sorted(root.rglob("accept_*.json")):
+              d = json.loads(p.read_text(encoding="utf-8"))
+              docs[d["target"]] = d
+
+          md = ["# Item 2 Acceptance (200x4 Stress) & Revert Proof Summary", ""]
+          md.append("| Target | Gate 3 (fix) | Stress 200 (fix) | Gate 3 (revert kills `3.38`) | Stress 200 (revert, stop@5) |")
+          md.append("|---|---|---|---|---|")
+          all_ok = True
+          summary = {"targets": {}}
+          for t in targets:
+              d = docs.get(t)
+              if not d:
+                  all_ok = False
+                  md.append(f"| `{t}` | MISSING | — | — | — |")
+                  continue
+              sf = d.get("fix_stress") or {}
+              sr = d.get("revert_stress") or {}
+              ok_t = (
+                  d.get("fix_gate3_rc") == 0
+                  and sf.get("rc") == 0
+                  and sf.get("completed") == 200
+                  and sf.get("failures") == 0
+                  and d.get("revert_gate3_rc") != 0
+                  and d.get("revert_killed_338") is True
+              )
+              if not ok_t:
+                  all_ok = False
+              summary["targets"][t] = d
+              md.append(
+                  f"| `{t}` "
+                  f"| {'PASS' if d.get('fix_gate3_rc') == 0 else 'FAIL'} (rc={d.get('fix_gate3_rc')}, {d.get('fix_gate3_duration_s')}s) "
+                  f"| {sf.get('completed')}/{sf.get('total')} failures={sf.get('failures')} ({sf.get('elapsed_s')}s) "
+                  f"| {'KILLED' if d.get('revert_killed_338') else 'SURVIVED'} (rc={d.get('revert_gate3_rc')}, {d.get('revert_gate3_duration_s')}s) "
+                  f"| {sr.get('completed')}/{sr.get('total')} failures={sr.get('failures')} ({sr.get('elapsed_s')}s) |"
+              )
+          summary["all_ok"] = all_ok
+          md.extend(["", "## Revert Failure Lines", ""])
+          for t in targets:
+              d = docs.get(t)
+              if d:
+                  md.append(f"- `{t}` Gate 3 revert: {d.get('revert_gate3_fail_lines')}")
+                  sr = d.get("revert_stress") or {}
+                  if sr.get("fail_lines"):
+                      md.append(f"- `{t}` Stress revert: {sr.get('fail_lines')[:5]}")
+          md_text = "\n".join(md) + "\n"
+          pathlib.Path("item2_accept_200x4_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          pathlib.Path("item2_accept_200x4_summary.md").write_text(md_text, encoding="utf-8")
+          print(md_text)
+          gs = os.environ.get("GITHUB_STEP_SUMMARY")
+          if gs:
+              with open(gs, "a", encoding="utf-8") as fh:
+                  fh.write(md_text)
+          if not all_ok:
+              sys.exit(1)
+          PY
+
+      - name: Upload Item 2 acceptance summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: item2-accept-200x4-summary
+          retention-days: 14
+          path: |
+            item2_accept_200x4_summary.json
+            item2_accept_200x4_summary.md
