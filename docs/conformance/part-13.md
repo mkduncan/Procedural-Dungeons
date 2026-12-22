@@ -1,6 +1,6 @@
-# Part 13 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`)
+# Part 13 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.8`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`).
 
 ## §13.1 Deterministic Non-ML 3D Asset Synthesis Pipeline (`L5_media::geometry` + `Manifold`)
 
