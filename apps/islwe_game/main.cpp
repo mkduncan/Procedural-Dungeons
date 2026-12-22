@@ -31,6 +31,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,57 @@ using namespace islwe;
 using game::PlayState;
 
 volatile std::sig_atomic_t g_play_quit_signal = 0;
+
+// Non-authoritative background music phrase synthesizer so live 20 Hz ticks never stall ~28 ms
+// composing procedural cultural music on the main thread (v3.3.1 PR 1, Fix E2).
+class AsyncMusicComposer {
+public:
+    AsyncMusicComposer() = default;
+    ~AsyncMusicComposer() { jobs_.wait_idle(); }
+
+    AsyncMusicComposer(const AsyncMusicComposer&) = delete;
+    AsyncMusicComposer& operator=(const AsyncMusicComposer&) = delete;
+
+    [[nodiscard]] bool busy_or_ready() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return in_flight_ || ready_;
+    }
+
+    void request(const WorldKey& wk, media::audio::MusicCulture cult, WorldTime now, std::uint32_t section,
+                 std::int32_t energy, std::int32_t danger, float next_timer_s) {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (in_flight_ || ready_) return;
+            in_flight_ = true;
+        }
+        jobs_.enqueue([this, wk, cult, now, section, energy, danger, next_timer_s]() {
+            auto phr = media::audio::compose_cultural_music(wk, cult, now, section, energy, danger, 7600u);
+            std::lock_guard<std::mutex> lk(mtx_);
+            pcm_stereo_ = std::move(phr.pcm_stereo);
+            next_timer_s_ = next_timer_s;
+            ready_ = true;
+            in_flight_ = false;
+        });
+    }
+
+    [[nodiscard]] bool take_ready(std::vector<float>& out_pcm, float& out_next_timer_s) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (!ready_) return false;
+        out_pcm = std::move(pcm_stereo_);
+        pcm_stereo_.clear();
+        out_next_timer_s = next_timer_s_;
+        ready_ = false;
+        return true;
+    }
+
+private:
+    JobSystem jobs_{2u, true};
+    mutable std::mutex mtx_;
+    bool in_flight_{false};
+    bool ready_{false};
+    std::vector<float> pcm_stereo_;
+    float next_timer_s_{7.0f};
+};
 
 void handle_play_quit_signal(int /*sig*/) noexcept {
     g_play_quit_signal = 1;
@@ -1175,9 +1227,27 @@ void ensure_current_chunk_grids(world::World& w, runtime::InfiniteWorldStreamer&
     }
 }
 
+struct StepWorldTiming {
+    std::uint64_t creatures_us{0};
+    std::uint64_t audio_us{0};
+    std::uint64_t dcal_us{0};
+    std::uint64_t env_us{0};
+    std::uint64_t ps_cmd_us{0};
+    std::uint64_t update_player_us{0};
+    std::uint64_t cur_sync_us{0};
+    std::uint64_t drain_tiers_us{0};
+    std::uint64_t drain_warm_us{0};
+    std::uint64_t drain_sync_us{0};
+};
+
 void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                                 bool drain_all) {
+                                 bool drain_all, StepWorldTiming* timing_out = nullptr) {
     if (st.chunk_sync_queue.empty()) return;
+    auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
+        const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+        dst += (t1 >= t0) ? (t1 - t0) : 0u;
+    };
+    const std::uint64_t tr_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     const auto tiers = st.chunk_sync_queue.pop_tier_batch(drain_all ? 0u : 6u);
     for (const auto& t : tiers) {
         const auto it = w.Rcal.regions.find(t.chunk);
@@ -1188,11 +1258,14 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
         tcmd.arg0 = static_cast<std::int64_t>(t.tier);
         streamer.dispatch_world_command(w, std::move(tcmd));
     }
+    if (timing_out) add_elapsed(timing_out->drain_tiers_us, tr_t0);
     if (drain_all) {
+        const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
         const auto all_sync = st.chunk_sync_queue.pop_ready_sync_chunks(0u, [](ChunkCoord3D) { return true; });
         for (const auto& c : all_sync) {
             streamer.sync_chunk_to_world(w, c);
         }
+        if (timing_out) add_elapsed(timing_out->drain_sync_us, ds_t0);
         return;
     }
     auto is_chunk_synced = [&](ChunkCoord3D c) -> bool {
@@ -1202,6 +1275,7 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
         }
         return false;
     };
+    const std::uint64_t wm_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     std::size_t warmed = 0u;
     for (const auto& c : st.chunk_sync_queue.pending_sync_chunks()) {
         if (warmed >= 6u) break;
@@ -1211,6 +1285,8 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
             ++warmed;
         }
     }
+    if (timing_out) add_elapsed(timing_out->drain_warm_us, wm_t0);
+    const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     const auto ready = st.chunk_sync_queue.pop_ready_sync_chunks(
         1u, [&](ChunkCoord3D c) { return is_chunk_synced(c) || streamer.has_cached_plan(c, true); });
     for (const auto& c : ready) {
@@ -1218,25 +1294,28 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
             streamer.sync_chunk_to_world(w, c);
         }
     }
+    if (timing_out) add_elapsed(timing_out->drain_sync_us, ds_t0);
 }
 
 void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all) {
+                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all,
+                               StepWorldTiming* timing_out = nullptr) {
+    const std::uint64_t cs_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     ensure_current_chunk_grids(w, streamer, cur_c);
+    if (timing_out) {
+        const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+        timing_out->cur_sync_us += (t1 >= cs_t0) ? (t1 - cs_t0) : 0u;
+    }
     st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c);
-    drain_play_chunk_sync_queue(w, streamer, st, drain_all);
+    drain_play_chunk_sync_queue(w, streamer, st, drain_all, timing_out);
 }
-
-struct StepWorldTiming {
-    std::uint64_t creatures_us{0};
-    std::uint64_t audio_us{0};
-};
 
 runtime::LocalEnvironmentSample
 step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
                           const PlaySfxBank& sfx, PlayState& st, bool offscreen, bool recording_replay,
                           simulation::ReplaySession& replay_rec, std::uint64_t sim_step_index, float fixed_dt_s,
-                          float lp_cut, StepWorldTiming* timing_out = nullptr, bool allow_async_chunk_sync = true) {
+                          float lp_cut, StepWorldTiming* timing_out = nullptr, bool allow_async_chunk_sync = true,
+                          AsyncMusicComposer* music_composer = nullptr) {
     const auto& wk = w.Omega.world_key;
     const auto& pres = w.Omega.rules.presentation;
     auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
@@ -1244,7 +1323,9 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         dst += (t1 >= t0) ? (t1 - t0) : 0u;
     };
 
+    const std::uint64_t dcal_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     streamer.sync_world_edits_from_dcal(w, false);
+    if (timing_out) add_elapsed(timing_out->dcal_us, dcal_t0);
 
     const std::uint64_t aud0_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     if (st.fps_ctrl.has_completed_melee_result) {
@@ -1267,7 +1348,9 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     const std::uint64_t cr_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     streamer.step_living_entities(st.lx, st.ly, st.lz, st.fps_ctrl, fixed_dt_s, &proj_imp, &proj_splash, &ev, st.yaw);
     if (timing_out) add_elapsed(timing_out->creatures_us, cr_t0);
+    const std::uint64_t env_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     const auto env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
+    if (timing_out) add_elapsed(timing_out->env_us, env_t0);
 
     if (env.o2_pct < 10.0f) {
         streamer.apply_player_damage(st.fps_ctrl, 8.5f * fixed_dt_s, "Chokedamp CO2 asphyxiation (<10% O2)");
@@ -1521,7 +1604,33 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
             }
         }
         st.music_timer_s -= fixed_dt_s;
-        if (st.music_timer_s <= 0.0f) {
+        if (music_composer != nullptr) {
+            if (st.music_timer_s <= 1.2f && !music_composer->busy_or_ready()) {
+                const ChunkCoord3D music_c = streamer.origin_chunk();
+                const auto sit = w.S.chunks.find(music_c);
+                const auto s_cult = (sit != w.S.chunks.end()) ? sit->second.culture : world::CultureId::Deepfolk;
+                const auto& cprof = world::culture_profile(s_cult);
+                const auto cult = (cprof.musical_mode == 2u)
+                                      ? media::audio::MusicCulture::PluckedChamber
+                                      : ((cprof.musical_mode == 0u) ? media::audio::MusicCulture::Delver
+                                                                    : media::audio::MusicCulture::Deepfolk);
+                const auto danger_i = static_cast<std::int32_t>(env.nearest_danger_q16);
+                const float next_t = std::clamp(
+                    640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)), 6.2f, 8.6f);
+                music_composer->request(wk, cult, w.Omega.now, st.music_section++, 24000 + danger_i / 2, danger_i,
+                                        next_t);
+            }
+            if (st.music_timer_s <= 0.0f) {
+                std::vector<float> pcm;
+                float next_t = 7.0f;
+                if (music_composer->take_ready(pcm, next_t)) {
+                    mixer.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, std::move(pcm), 0.34f, false);
+                    st.music_timer_s = next_t;
+                } else {
+                    st.music_timer_s = 0.0f;
+                }
+            }
+        } else if (st.music_timer_s <= 0.0f) {
             const ChunkCoord3D music_c = streamer.origin_chunk();
             if (!w.S.chunks.count(music_c)) streamer.sync_chunk_to_world(w, music_c);
             const auto s_cult = w.S.chunks.count(music_c) ? w.S.chunks.at(music_c).culture : world::CultureId::Deepfolk;
@@ -1553,11 +1662,15 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
             std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(st.fps_ctrl.health_hp)), 0LL, 100LL);
         const std::int64_t posture_i = static_cast<std::int64_t>(streamer.authoritative_character_body().mode) & 0xFFLL;
         ps_cmd.arg3 = posture_i | (st.fps_ctrl.lantern_lit ? (1LL << 8) : 0LL) | (hp_i << 16);
+        const std::uint64_t ps_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
         streamer.dispatch_world_command(w, std::move(ps_cmd));
+        if (timing_out) add_elapsed(timing_out->ps_cmd_us, ps_t0);
     }
 
     const ChunkCoord3D pre_oc = streamer.origin_chunk();
+    const std::uint64_t up_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     streamer.update_player(st.lx, st.ly, st.lz, st.fps_ctrl.vx, st.fps_ctrl.vy, st.fps_ctrl.vz, offscreen);
+    if (timing_out) add_elapsed(timing_out->update_player_us, up_t0);
     const ChunkCoord3D post_oc = streamer.origin_chunk();
     if (post_oc != pre_oc) {
         st.prev_lx -= static_cast<float>(post_oc.x - pre_oc.x) * 32.768f;
@@ -1568,7 +1681,9 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         const ChunkCoord3D prev_c = st.prev_acoustics_chunk;
         st.prev_acoustics_chunk = post_oc;
         if (!w.Gcal.chunk_cache.count(post_oc)) {
+            const std::uint64_t cs_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
             streamer.sync_chunk_to_world(w, post_oc);
+            if (timing_out) add_elapsed(timing_out->cur_sync_us, cs_t0);
         }
         if (auto pit = w.Psi.chunks.find(post_oc); pit != w.Psi.chunks.end()) {
             const std::uint64_t ac_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
@@ -1576,9 +1691,10 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
                                              pit->second.mean_absorption);
             if (timing_out) add_elapsed(timing_out->audio_us, ac_t0);
         }
-        sync_play_tiers_and_grids(w, streamer, st, prev_c, st.prev_acoustics_chunk, offscreen || recording_replay);
+        sync_play_tiers_and_grids(w, streamer, st, prev_c, st.prev_acoustics_chunk, offscreen || recording_replay,
+                                  timing_out);
     } else if (!offscreen && !recording_replay && allow_async_chunk_sync) {
-        drain_play_chunk_sync_queue(w, streamer, st, false);
+        drain_play_chunk_sync_queue(w, streamer, st, false, timing_out);
     }
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
@@ -2381,11 +2497,25 @@ int run_play(const tools::CliArgs& args) {
     audio_dev.start(&mixer, !offscreen);
     ScopedDeterministicFp fp_post_init;
 
+    AsyncMusicComposer music_composer;
     if (!offscreen) {
         auto air_bed = media::audio::synthesize_nhpp_ambience(w.Omega.world_key, media::audio::AmbienceFamily::Airflow,
                                                               9500u, 90u);
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f,
                         true);
+        const ChunkCoord3D music_c = streamer.origin_chunk();
+        const auto sit = w.S.chunks.find(music_c);
+        const auto s_cult = (sit != w.S.chunks.end()) ? sit->second.culture : world::CultureId::Deepfolk;
+        const auto& cprof = world::culture_profile(s_cult);
+        const auto cult = (cprof.musical_mode == 2u)
+                              ? media::audio::MusicCulture::PluckedChamber
+                              : ((cprof.musical_mode == 0u) ? media::audio::MusicCulture::Delver
+                                                            : media::audio::MusicCulture::Deepfolk);
+        const auto danger_i = static_cast<std::int32_t>(st.last_env.nearest_danger_q16);
+        const float next_t =
+            std::clamp(640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)), 6.2f, 8.6f);
+        music_composer.request(w.Omega.world_key, cult, w.Omega.now, st.music_section++, 24000 + danger_i / 2, danger_i,
+                               next_t);
     }
 
     runtime::LoopbackQaServer qa_srv;
@@ -2427,6 +2557,12 @@ int run_play(const tools::CliArgs& args) {
     game::FrameTimeSamples frame_samples{};
     std::uint64_t gpu_ts_sample_count = 0u;
     int post_cross_frames_rem = 0;
+    std::uint64_t trace_slow_us = 0u;
+    int trace_emitted = 0;
+    if (const char* tr_env = std::getenv("ISLWE_TRACE_SLOW_FRAME_MS"); tr_env && *tr_env) {
+        const long long tr_ms = std::atoll(tr_env);
+        if (tr_ms > 0) trace_slow_us = static_cast<std::uint64_t>(tr_ms) * 1000u;
+    }
     std::filesystem::path pending_qa_screenshot_path;
     auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
         if (vec.size() < kMaxFrameSamples) {
@@ -2448,6 +2584,9 @@ int run_play(const tools::CliArgs& args) {
         std::uint64_t f_sim_creatures_us = 0u;
         std::uint64_t f_sim_world_us = 0u;
         std::uint64_t f_sim_audio_us = 0u;
+        std::uint64_t f_world_tick_us = 0u;
+        std::uint32_t f_live_steps = 0u;
+        StepWorldTiming f_swt{};
         std::uint64_t f_render_record_us = 0u;
         std::uint64_t f_render_submit_us = 0u;
         std::uint64_t f_render_wait_display_us = 0u;
@@ -2637,11 +2776,13 @@ int run_play(const tools::CliArgs& args) {
                                                      look_dz, lp_cut, input_act.suppress_click_actions);
             f_sim_input_us += elapsed_since(inp0_t0);
             std::uint64_t cb_audio_us = 0u;
+            std::uint64_t f_cb_total_us = 0u;
             std::uint32_t live_step_in_frame = 0u;
             const std::uint64_t clk_t0 = platform::Platform::monotonic_time_us();
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
                 [&](std::int64_t step_ticks) {
+                    const std::uint64_t cb_t0 = platform::Platform::monotonic_time_us();
                     static_assert(kEnvStepTicks20Hz == 3LL * kPhysicsStepTicks60Hz);
                     const float fixed_dt_s = static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
                     const int physics_substeps = (step_ticks == kEnvStepTicks20Hz) ? 3 : 1;
@@ -2660,14 +2801,27 @@ int run_play(const tools::CliArgs& args) {
                     StepWorldTiming swt{};
                     const bool allow_sync = (live_step_in_frame == 0u);
                     ++live_step_in_frame;
-                    st.last_env =
-                        step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay, replay_rec,
-                                                  sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, allow_sync);
+                    st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay,
+                                                            replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut,
+                                                            &swt, allow_sync, offscreen ? nullptr : &music_composer);
                     f_sim_creatures_us += swt.creatures_us;
                     cb_audio_us += swt.audio_us;
+                    f_swt.creatures_us += swt.creatures_us;
+                    f_swt.audio_us += swt.audio_us;
+                    f_swt.dcal_us += swt.dcal_us;
+                    f_swt.env_us += swt.env_us;
+                    f_swt.ps_cmd_us += swt.ps_cmd_us;
+                    f_swt.update_player_us += swt.update_player_us;
+                    f_swt.cur_sync_us += swt.cur_sync_us;
+                    f_swt.drain_tiers_us += swt.drain_tiers_us;
+                    f_swt.drain_warm_us += swt.drain_warm_us;
+                    f_swt.drain_sync_us += swt.drain_sync_us;
+                    f_cb_total_us += elapsed_since(cb_t0);
                 },
                 &sim_jobs, 5u);
             const std::uint64_t clock_total_us = elapsed_since(clk_t0);
+            f_live_steps = live_step_in_frame;
+            f_world_tick_us = (clock_total_us > f_cb_total_us) ? (clock_total_us - f_cb_total_us) : 0u;
             f_sim_audio_us += cb_audio_us;
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
@@ -2787,6 +2941,25 @@ int run_play(const tools::CliArgs& args) {
         }
         const std::uint64_t sim_us = (sim_end_us >= frame_start_us) ? (sim_end_us - frame_start_us) : 0u;
         const std::uint64_t render_us = (frame_end_us >= sim_end_us) ? (frame_end_us - sim_end_us) : 0u;
+        if (trace_slow_us > 0u && frame_us >= trace_slow_us && trace_emitted < 25) {
+            ++trace_emitted;
+            const ChunkCoord3D oc_now = streamer.origin_chunk();
+            std::fprintf(
+                stderr,
+                "[SLOW_FRAME] f=%llu steps=%u oc=(%lld,%lld,%lld) frame_ms=%.2f sim_world_ms=%.2f tick_ms=%.2f "
+                "dcal_ms=%.2f env_ms=%.2f pscmd_ms=%.2f upd_ms=%.2f cur_sync_ms=%.2f tiers_ms=%.2f warm_ms=%.2f "
+                "dsync_ms=%.2f cr_ms=%.2f aud_ms=%.2f ren_ms=%.2f\n",
+                static_cast<unsigned long long>(st.frame_num), f_live_steps, static_cast<long long>(oc_now.x),
+                static_cast<long long>(oc_now.y), static_cast<long long>(oc_now.z),
+                static_cast<double>(frame_us) * 0.001, static_cast<double>(f_sim_world_us) * 0.001,
+                static_cast<double>(f_world_tick_us) * 0.001, static_cast<double>(f_swt.dcal_us) * 0.001,
+                static_cast<double>(f_swt.env_us) * 0.001, static_cast<double>(f_swt.ps_cmd_us) * 0.001,
+                static_cast<double>(f_swt.update_player_us) * 0.001, static_cast<double>(f_swt.cur_sync_us) * 0.001,
+                static_cast<double>(f_swt.drain_tiers_us) * 0.001, static_cast<double>(f_swt.drain_warm_us) * 0.001,
+                static_cast<double>(f_swt.drain_sync_us) * 0.001, static_cast<double>(f_swt.creatures_us) * 0.001,
+                static_cast<double>(f_sim_audio_us) * 0.001, static_cast<double>(render_us) * 0.001);
+            std::fflush(stderr);
+        }
         record_sample(frame_samples.frame_us, st.frame_num, frame_us);
         record_sample(frame_samples.sim_us, st.frame_num, sim_us);
         record_sample(frame_samples.render_us, st.frame_num, render_us);

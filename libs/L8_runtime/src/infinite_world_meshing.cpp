@@ -1988,6 +1988,7 @@ void InfiniteWorldStreamer::flush_streaming() {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         in_flight_.clear();
         in_flight_plans_.clear();
+        in_flight_dcal_chunks_.clear();
         hero_lod_in_flight_ = false;
         for (const auto& pc : ready_plan_queue_) {
             const auto skey =
@@ -2554,6 +2555,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
 }
 
 void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta) {
+    std::lock_guard<std::mutex> edit_lk(edit_apply_mtx_);
     // Global edit center & radius/extents so edits straddling chunk borders update BOTH neighbor chunks + halos
     // (AP2-B6)
     const Vec3Mm g_center{c.x * kChunkExtentMm + delta.local_center_mm.x,
@@ -2775,6 +2777,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 }
             }
             applied_dcal_counts_.clear();
+            in_flight_dcal_chunks_.clear();
             synced_speleothem_chunks_.clear();
             hero_lod_mesh_.reset();
             ready_hero_lod_mesh_.reset();
@@ -2998,6 +3001,56 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
         }
         if (live_async && !near_or_resident) continue;
         if (edits.size() <= already) continue;
+        if (live_async && cc != cur_oc && jobs_.worker_count() > 1u) {
+            std::shared_ptr<CancellationToken> tok;
+            bool launch = false;
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                if (in_flight_dcal_chunks_.empty()) {
+                    in_flight_dcal_chunks_.insert(cc);
+                    tok = cancel_token_;
+                    launch = true;
+                }
+            }
+            if (launch) {
+                std::vector<geometry::SdfEditDelta> pending(edits.begin() + static_cast<std::ptrdiff_t>(already),
+                                                            edits.end());
+                const std::size_t new_count = edits.size();
+                jobs_.enqueue([this, cc, pending = std::move(pending), new_count, tok, cheb_dist]() {
+                    ScopedAsyncJobFlag async_guard;
+                    if (tok && tok->stop_requested()) {
+                        std::lock_guard<std::mutex> lk(cache_mtx_);
+                        in_flight_dcal_chunks_.erase(cc);
+                        return;
+                    }
+                    for (const auto& ed : pending) {
+                        apply_chunk_edit(cc, ed);
+                        if (ed.kind == geometry::SdfEditKind::DepositTalus) {
+                            std::lock_guard<std::mutex> lk(cache_mtx_);
+                            const Vec3Mm g_pos{cc.x * kChunkExtentMm + ed.local_center_mm.x,
+                                               cc.y * kChunkExtentMm + ed.local_center_mm.y,
+                                               cc.z * kChunkExtentMm + ed.local_center_mm.z};
+                            talus_mounds_.push_back(TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, ed.radius_mm)});
+                            chunk_collapsed_[cc] = true;
+                        }
+                    }
+                    bool want_rebuild = false;
+                    {
+                        std::lock_guard<std::mutex> lk(cache_mtx_);
+                        const bool stopped = (tok && tok->stop_requested());
+                        if (!stopped) {
+                            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], new_count);
+                            want_rebuild = (cheb_dist(cc, origin_chunk_) <= 2) || (meshes_.count(MeshKey{cc, 0u}) > 0u);
+                        }
+                        in_flight_dcal_chunks_.erase(cc);
+                    }
+                    if (want_rebuild) {
+                        enqueue_chunk_mesh_rebuild(cc, 0u);
+                    }
+                });
+            }
+            continue;
+        }
         for (std::size_t i = already; i < edits.size(); ++i) {
             apply_chunk_edit(cc, edits[i]);
             if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {

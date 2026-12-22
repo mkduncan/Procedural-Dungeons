@@ -1115,6 +1115,7 @@ private:
     std::uint64_t terrain_accel_seq_{0};
 
     mutable std::mutex fracture_mtx_;
+    mutable std::mutex edit_apply_mtx_;
     mutable std::mutex cache_mtx_;
     struct PlanCacheSlot {
         std::shared_ptr<const ChunkPlan> plan;
@@ -1177,6 +1178,7 @@ private:
     std::map<MeshKey, InFlightMeshState> in_flight_;
     std::map<MeshKey, std::uint64_t> mesh_last_request_frame_;
     std::set<ChunkCoord3D> in_flight_plans_;
+    std::set<ChunkCoord3D> in_flight_dcal_chunks_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;

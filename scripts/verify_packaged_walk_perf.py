@@ -106,6 +106,13 @@ def _border_dist_mm(rep: Dict[str, object]) -> int:
     return min(lx, 32768 - lx, lz, 32768 - lz)
 
 
+def _yaw_toward_center_mrad(rep: Dict[str, object]) -> int:
+    """Yaw in milliradians pointing from player's local XZ toward chunk center (16384, 16384)."""
+    dx = 16384.0 - float(rep.get("lx_mm", 16384.0))
+    dz = 16384.0 - float(rep.get("lz_mm", 16384.0))
+    return int(round(math.atan2(dx, -dz) * 1000.0))
+
+
 def _wrap_mrad(diff_mrad: int) -> int:
     """Wrap yaw delta in milliradians into [-3142, +3142]."""
     two_pi = 6283
@@ -193,6 +200,8 @@ def run_self_test() -> int:
     assert _border_dist_mm({"lx_mm": 16384, "lz_mm": 16384}) == 16384
     assert _border_dist_mm({"lx_mm": 1200, "lz_mm": 16384}) == 1200
     assert _border_dist_mm({"lx_mm": 30000, "lz_mm": 2500}) == 2500
+    assert abs(_yaw_toward_center_mrad({"lx_mm": 16384, "lz_mm": 28000})) <= 1
+    assert abs(_yaw_toward_center_mrad({"lx_mm": 2000, "lz_mm": 16384}) - 1571) <= 1
     print("OK: verify_packaged_walk_perf.py self-test passed.")
     return 0
 
@@ -345,12 +354,15 @@ def run_walk(args: argparse.Namespace) -> int:
                     approaching_border = cur_border_dist_mm <= prev_border_dist_mm - 1200
                     if retarget_elapsed >= 7.0 or (retarget_elapsed >= 4.0 and not approaching_border):
                         cur_yaw = int(st_cur.get("yaw_mrad", 0))
-                        # Pick next cardinal heading, avoiding immediate 180-deg reversal on first attempt
-                        cardinal_idx = (cardinal_idx + 1) % len(cardinal_yaws)
-                        target_yaw = cardinal_yaws[cardinal_idx]
-                        if abs(_wrap_mrad(target_yaw - cur_yaw)) > 2600:
+                        if retarget_elapsed >= 7.0 and cur_border_dist_mm < 6000:
+                            target_yaw = _yaw_toward_center_mrad(st_cur)
+                        else:
+                            # Pick next cardinal heading, avoiding immediate 180-deg reversal on first attempt
                             cardinal_idx = (cardinal_idx + 1) % len(cardinal_yaws)
                             target_yaw = cardinal_yaws[cardinal_idx]
+                            if abs(_wrap_mrad(target_yaw - cur_yaw)) > 2600:
+                                cardinal_idx = (cardinal_idx + 1) % len(cardinal_yaws)
+                                target_yaw = cardinal_yaws[cardinal_idx]
                         dyaw = _wrap_mrad(target_yaw - cur_yaw)
                         if abs(dyaw) > 50:
                             total_steers += 1
@@ -365,7 +377,7 @@ def run_walk(args: argparse.Namespace) -> int:
                         if disp_m < 0.45:
                             stall_streak += 1
                             total_steers += 1
-                            turn = 1047 if stall_streak == 1 else 1571
+                            turn = 1047 if stall_streak == 1 else (1571 if stall_streak == 2 else 2356)
                             send_qa({"op": "look", "dyaw_mrad": turn})
                         else:
                             stall_streak = 0
