@@ -632,7 +632,14 @@ void InfiniteWorldStreamer::build_render_scene(
         } else if (e.kind == InteractiveKind::HoistLift) {
             push_ranked_light(lx, ly + 2.0f, lz, 11.5f, 1.0f, 0.72f, 0.36f, 1.55f);
             const float top_ly = static_cast<float>(e.rail_max_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
-            if (!should_emit(lx, 0.5f * (ly + top_ly), lz, 6.0f, true)) continue;
+            const float hoist_min_y = ly - 0.16f;
+            const float hoist_max_y = std::max(ly + 2.8f, top_ly + 3.2f);
+            const float hoist_mid_y = 0.5f * (hoist_min_y + hoist_max_y);
+            const float hoist_half_h = 0.5f * (hoist_max_y - hoist_min_y);
+            if (!should_emit(lx, ly + 1.2f, lz, 2.5f, true) &&
+                !should_emit(lx, hoist_mid_y, lz, hoist_half_h + 1.6f, true)) {
+                continue;
+            }
             append_hoist_cage_lift(verts_out, indices_out, lx, ly, top_ly, lz);
         } else if (e.kind == InteractiveKind::PressureTrap) {
             if (!should_emit(lx, ly, lz, 3.0f, true)) continue;

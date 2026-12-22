@@ -553,6 +553,13 @@ inline void build_portal_bulkhead(PortalBulkheadCap& cap, float cx, float cy, fl
                     lod);
 }
 
+template <typename T> inline void reserve_geometric(std::vector<T>& v, std::size_t extra) {
+    const std::size_t need = v.size() + extra;
+    if (need > v.capacity()) {
+        v.reserve(std::max(need, v.capacity() * 2u));
+    }
+}
+
 // Instantiates a pre-compiled ProceduralMesh template with position, yaw/pitch, scale, optional anchor alignment & tint
 inline void append_transformed_template(std::vector<render::GpuPresentationVertex>& dst_v,
                                         std::vector<std::uint32_t>& dst_i,
@@ -562,8 +569,8 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
                                         float tint_b = 1.0f,
                                         std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
     if (src_v.empty() || src_i.empty()) return;
-    dst_v.reserve(dst_v.size() + src_v.size());
-    dst_i.reserve(dst_i.size() + src_i.size());
+    reserve_geometric(dst_v, src_v.size());
+    reserve_geometric(dst_i, src_i.size());
     const auto base = static_cast<std::uint32_t>(dst_v.size());
     const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
     const float cp = det_cos_f(pitch), sp = det_sin_f(pitch);
@@ -608,8 +615,8 @@ inline void append_skinned_template(
                                     anchor_offset_m);
         return;
     }
-    dst_v.reserve(dst_v.size() + src_v.size());
-    dst_i.reserve(dst_i.size() + src_i.size());
+    reserve_geometric(dst_v, src_v.size());
+    reserve_geometric(dst_i, src_i.size());
     struct BoneMat3x4 {
         float m00, m01, m02, tx;
         float m10, m11, m12, ty;
