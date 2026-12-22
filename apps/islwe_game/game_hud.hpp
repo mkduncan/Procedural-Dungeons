@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game_saves.hpp"
 #include "game_settings.hpp"
 #include "infinite_world.hpp"
 
@@ -41,8 +42,13 @@ struct PlayState {
     std::int64_t radar_slice_dy{0};
     float hoist_sfx_cd{0.0f};
     float surge_sfx_cd{0.0f};
+    std::filesystem::path saves_dir;
     std::filesystem::path save_file_path;
     std::filesystem::path settings_file_path;
+    std::string continue_message;
+    std::uint64_t autosave_count{0u};
+    double autosave_timer_s{0.0};
+    double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};
     UserSettings user_settings{};
     ControlsHintState controls_hint{};
     PauseMenuState pause_menu{};

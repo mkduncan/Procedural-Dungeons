@@ -413,6 +413,11 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["controls_hint_visible"] = ctx.controls_hint_visible;
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
+    rep["menu_open"] = ctx.menu_open;
+    rep["startup_continue_prompt"] = ctx.startup_continue_prompt;
+    rep["autosave_count"] = static_cast<std::int64_t>(ctx.autosave_count);
+    rep["last_caption"] = ctx.last_caption;
+    rep["continue_message"] = ctx.continue_message;
     rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");
     rep["hp"] = static_cast<std::int64_t>(ctx.fps_ctrl->health_hp);
     rep["entities"] = static_cast<std::int64_t>(ctx.streamer->active_entity_count());

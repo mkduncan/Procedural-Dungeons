@@ -1,5 +1,6 @@
 #include "test_harness.hpp"
 
+#include "game_saves.hpp"
 #include "infinite_world.hpp"
 #ifndef ISLWE_HEADLESS_ONLY
 #include "game_settings.hpp"
@@ -2555,10 +2556,245 @@ void gate_7_media_audio_klatt_bidi() {
                         CHECK(game::advance_controls_hint(hs_hi, 0.005f, false));
                         CHECK(!hs_hi.active && hs_hi.shown_frames == 480u);
                     }
+                    // Startup Continue prompt: parked mouse cursor must not hijack Row 0 ("Continue")
+                    {
+                        game::PauseMenuState pm{};
+                        pm.open = true;
+                        pm.startup_prompt = true;
+                        pm.has_continue_save = true;
+                        pm.page = 0;
+                        pm.cursor = 0;
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        platform::InputState min_park{};
+                        min_park.mouse_x = 640.0f;
+                        min_park.mouse_y = 320.0f; // Over Row 3 when stationary
+                        game::UserSettings ms{};
+                        game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_park, ms, pm, s_path);
+                        CHECK(pm.cursor == 0 && pm.open && pm.startup_prompt && !pm.trigger_continue);
+                        platform::InputState min_enter = min_park;
+                        min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
+                        game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
+                        CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                    }
                 }
                 std::filesystem::remove(s_path, sec);
             }
 #endif
+        }
+
+        // v3.3.1 PR 2: Rotating atomic autosave, corrupt-skipping Continue resolution, and AsyncAutosaver TSan test
+        {
+            const std::filesystem::path saves_dir =
+                std::filesystem::temp_directory_path() /
+                ("islwe_gate7_autosave_test_" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            std::error_code ec;
+            std::filesystem::remove_all(saves_dir, ec);
+            std::filesystem::create_directories(saves_dir, ec);
+
+            CHECK(game::autosave_slot_path(saves_dir, 0u).filename() == "autosave_0.islwe");
+            CHECK(game::autosave_slot_path(saves_dir, 1u).filename() == "autosave_1.islwe");
+            CHECK(game::autosave_slot_path(saves_dir, 2u).filename() == "autosave_2.islwe");
+            CHECK(game::autosave_slot_path(saves_dir, 3u).filename() == "autosave_0.islwe");
+            CHECK(game::quicksave_path(saves_dir).filename() == "quicksave.islwe");
+            CHECK(game::is_continue_save_candidate_filename("quicksave.islwe"));
+            CHECK(game::is_continue_save_candidate_filename("autosave_0.islwe"));
+            CHECK(game::is_continue_save_candidate_filename("autosave_1.islwe"));
+            CHECK(game::is_continue_save_candidate_filename("autosave_2.islwe"));
+            CHECK(!game::is_continue_save_candidate_filename("autosave_3.islwe"));
+            CHECK(!game::is_continue_save_candidate_filename("autosave_2.islwe.tmp"));
+            CHECK(!game::is_continue_save_candidate_filename("unrelated.islwe"));
+            CHECK(!game::has_any_save_candidate(saves_dir));
+            CHECK(game::choose_next_autosave_slot(saves_dir) == 0u);
+
+            // Startup Continue-menu policy predicate truth table
+            {
+                game::StartupContinuePromptInput base{};
+                base.has_save_candidate = true;
+                CHECK(game::should_open_startup_continue_menu(base));
+                auto t = base;
+                t.has_save_candidate = false;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.offscreen = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.no_gpu = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_world_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_new_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_continue_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_seed_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_frames_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_screenshot_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+                t = base;
+                t.has_record_replay_arg = true;
+                CHECK(!game::should_open_startup_continue_menu(t));
+            }
+
+            const Seed128 seed = seed128_from_u64(0x1517E2026ull, 42ull);
+            auto rules_res = config::resolve_rule_stack("default", seed);
+            CHECK(rules_res.has_value());
+            if (rules_res.has_value()) {
+                const auto make_ps = [](std::int64_t x_mm, std::int64_t y_mm, std::int64_t z_mm, std::int32_t hp,
+                                        std::int32_t yaw_mdeg) {
+                    persistence::PlayerStateSnapshot ps{};
+                    ps.auth_body_pos = QuantizedWorldPoint{x_mm, y_mm, z_mm};
+                    ps.pos = QuantizedWorldPoint{x_mm, y_mm + 1720, z_mm};
+                    ps.health_hp = hp;
+                    ps.yaw_mdeg = yaw_mdeg;
+                    ps.visited_chunks.push_back(ChunkCoord3D{0, 0, 0});
+                    ps.visited_chunks.push_back(ChunkCoord3D{1, 0, 0});
+                    return ps;
+                };
+
+                world::World w1 = world::World::create(seed, *rules_res);
+                w1.Omega.now.ticks = 12000;
+                const auto ps1 = make_ps(16384, 12000, 16384, 92, 15000);
+                game::update_player_entity_for_save(w1, ps1);
+
+                // U-LAB write denial
+                const auto ulab_wr = game::write_world_snapshot_atomic(game::autosave_slot_path(saves_dir, 0u), w1, ps1,
+                                                                       OperatingProfile::ULab);
+                CHECK(!ulab_wr.has_value() && ulab_wr.error().kind == FailureKind::InputValidation);
+
+                // Write autosave_0 (older) and autosave_1 (newer)
+                const auto p0 = game::autosave_slot_path(saves_dir, 0u);
+                const auto p1 = game::autosave_slot_path(saves_dir, 1u);
+                const auto p2 = game::autosave_slot_path(saves_dir, 2u);
+                const auto wr0 = game::write_world_snapshot_atomic(p0, w1, ps1, OperatingProfile::ULive);
+                CHECK(wr0.has_value());
+
+                world::World w2 = world::World::create(seed, *rules_res);
+                w2.Omega.now.ticks = 36000;
+                const auto ps2 = make_ps(49152, 12000, 16384, 77, 45000);
+                game::update_player_entity_for_save(w2, ps2);
+                const auto wr1 = game::write_world_snapshot_atomic(p1, w2, ps2, OperatingProfile::ULive);
+                CHECK(wr1.has_value());
+
+                const auto base_t = std::filesystem::file_time_type::clock::now();
+                std::filesystem::last_write_time(p0, base_t - std::chrono::seconds(40), ec);
+                std::filesystem::last_write_time(p1, base_t - std::chrono::seconds(20), ec);
+                CHECK(game::has_any_save_candidate(saves_dir));
+                CHECK(game::choose_next_autosave_slot(saves_dir) == 2u);
+
+                // Orphan .tmp file with newest mtime must be ignored
+                const std::filesystem::path tmp_orphan = saves_dir / "autosave_2.islwe.tmp";
+                {
+                    std::ofstream ofs(tmp_orphan, std::ios::binary | std::ios::trunc);
+                    ofs << "NOT_A_VALID_SAVE_ORPHAN_TMP";
+                }
+                std::filesystem::last_write_time(tmp_orphan, base_t, ec);
+
+                const auto res_valid = game::resolve_continue_save(saves_dir);
+                CHECK(res_valid.found_valid);
+                CHECK(res_valid.chosen_path.filename() == "autosave_1.islwe");
+                CHECK(res_valid.skipped_corrupt.empty());
+                CHECK(res_valid.has_player_state && res_valid.player_state.auth_body_pos.x_mm == 49152);
+                CHECK(res_valid.player_state.health_hp == 77 && res_valid.player_state.yaw_mdeg == 45000);
+                CHECK(res_valid.world.compute_authoritative_hash() == w2.compute_authoritative_hash());
+                std::filesystem::remove(tmp_orphan, ec);
+
+                // Corrupt newest save (truncated garbage header): skipped with clear message, falls back to autosave_1
+                {
+                    std::ofstream ofs(p2, std::ios::binary | std::ios::trunc);
+                    ofs << "CORRUPT_HEADER_GARBAGE_BYTES_0123456789";
+                }
+                std::filesystem::last_write_time(p2, base_t - std::chrono::seconds(5), ec);
+                const auto res_skip = game::resolve_continue_save(saves_dir);
+                CHECK(res_skip.found_valid);
+                CHECK(res_skip.chosen_path.filename() == "autosave_1.islwe");
+                CHECK(res_skip.skipped_corrupt.size() == 1u);
+                CHECK(res_skip.skipped_corrupt[0].filename == "autosave_2.islwe");
+                CHECK(res_skip.user_message.find("Skipped corrupt save") != std::string::npos);
+                CHECK(res_skip.user_message.find("autosave_2.islwe") != std::string::npos);
+                CHECK(res_skip.user_message.find("autosave_1.islwe") != std::string::npos);
+
+                // Corrupt payload/CRC inside valid-header autosave_1: skips BOTH autosave_2 and autosave_1 ->
+                // autosave_0
+                {
+                    std::vector<std::uint8_t> raw;
+                    {
+                        std::ifstream ifs(p1, std::ios::binary);
+                        raw.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    }
+                    CHECK(raw.size() > 256u);
+                    if (raw.size() > 256u) {
+                        for (std::size_t bi = raw.size() - 128u; bi < raw.size(); ++bi) {
+                            raw[bi] ^= 0xFFu;
+                        }
+                        std::ofstream ofs(p1, std::ios::binary | std::ios::trunc);
+                        ofs.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+                    }
+                }
+                std::filesystem::last_write_time(p1, base_t - std::chrono::seconds(20), ec);
+                const auto res_skip2 = game::resolve_continue_save(saves_dir);
+                CHECK(res_skip2.found_valid);
+                CHECK(res_skip2.chosen_path.filename() == "autosave_0.islwe");
+                CHECK(res_skip2.skipped_corrupt.size() == 2u);
+                CHECK(res_skip2.player_state.auth_body_pos.x_mm == 16384);
+
+                // All saves corrupt -> graceful fallback message
+                {
+                    std::ofstream ofs(p0, std::ios::binary | std::ios::trunc);
+                    ofs << "BAD0";
+                }
+                std::filesystem::last_write_time(p0, base_t - std::chrono::seconds(40), ec);
+                const auto res_all_bad = game::resolve_continue_save(saves_dir);
+                CHECK(!res_all_bad.found_valid);
+                CHECK(res_all_bad.skipped_corrupt.size() == 3u);
+                CHECK(res_all_bad.user_message.find("Skipped corrupt save(s)") != std::string::npos);
+
+                // AsyncAutosaver concurrency + SparseChunkVolume deep-clone TSan test
+                std::filesystem::remove_all(saves_dir, ec);
+                std::filesystem::create_directories(saves_dir, ec);
+                world::World live_w = world::World::create(seed, *rules_res);
+                live_w.Omega.now.ticks = 48000;
+                auto vol = std::make_shared<geometry::SparseChunkVolume>();
+                const auto base_eval = [](Vec3Mm) -> std::int64_t { return -500; };
+                geometry::SdfEditDelta edit1{};
+                edit1.kind = geometry::SdfEditKind::CarveSphere;
+                edit1.local_center_mm = Vec3Mm{16384, 16384, 16384};
+                edit1.radius_mm = 1024;
+                vol->apply_edit(edit1, base_eval);
+                live_w.V.chunks[ChunkCoord3D{0, 0, 0}] = vol;
+                const auto ps_async = make_ps(20000, 12000, 20000, 88, 90000);
+
+                game::AsyncAutosaver saver(saves_dir, 0u);
+                CHECK(!saver.submit(game::clone_world_for_async_save(live_w), ps_async, OperatingProfile::ULab));
+                const bool submitted =
+                    saver.submit(game::clone_world_for_async_save(live_w), ps_async, OperatingProfile::ULive);
+                CHECK(submitted);
+                // Concurrently mutate live_w and its SparseChunkVolume while worker serializes the cloned snapshot
+                live_w.Omega.now.ticks = 99999;
+                geometry::SdfEditDelta edit2{};
+                edit2.kind = geometry::SdfEditKind::DepositTalus;
+                edit2.local_center_mm = Vec3Mm{8192, 8192, 8192};
+                edit2.radius_mm = 768;
+                vol->apply_edit(edit2, base_eval);
+                saver.wait_idle();
+                game::AutosaveCompletion comp{};
+                CHECK(saver.take_completion(comp));
+                CHECK(comp.ok && comp.completed_count == 1u && comp.path.filename() == "autosave_0.islwe");
+                const auto res_async = game::resolve_continue_save(saves_dir);
+                CHECK(res_async.found_valid);
+                CHECK(res_async.world.Omega.now.ticks == 48000);
+                CHECK(res_async.player_state.auth_body_pos.x_mm == 20000);
+                CHECK(res_async.player_state.health_hp == 88);
+            }
+            std::filesystem::remove_all(saves_dir, ec);
         }
 
         using runtime::ChunkArchetype;
