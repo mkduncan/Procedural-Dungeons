@@ -99,6 +99,17 @@ def _compute_horiz_disp_m(a: Dict[str, object], b: Dict[str, object]) -> float:
     return math.hypot(bx - ax, bz - az) * 0.001
 
 
+def _wrap_mrad(diff_mrad: int) -> int:
+    """Wrap yaw delta in milliradians into [-3142, +3142]."""
+    two_pi = 6283
+    d = ((int(diff_mrad) + 3142) % two_pi) - 3142
+    if d < -3142:
+        d += two_pi
+    elif d > 3142:
+        d -= two_pi
+    return d
+
+
 def evaluate_walk_report(
     report: Dict[str, object],
     min_chunks: int = 3,
@@ -166,6 +177,12 @@ def run_self_test() -> int:
     s0 = {"cx": 0, "cy": 0, "cz": 0, "lx_mm": 32000, "lz_mm": 1000}
     s1 = {"cx": 1, "cy": 0, "cz": 0, "lx_mm": 2000, "lz_mm": 1000}
     assert abs(_compute_horiz_disp_m(s0, s1) - 2.768) < 1e-6
+    assert _wrap_mrad(0) == 0
+    assert abs(_wrap_mrad(6283)) <= 1
+    assert abs(_wrap_mrad(-6283)) <= 1
+    assert -3142 <= _wrap_mrad(4712) <= 3142
+    assert -3142 <= _wrap_mrad(-4712) <= 3142
+    assert _wrap_mrad(4712) < 0
     print("OK: verify_packaged_walk_perf.py self-test passed.")
     return 0
 
@@ -279,8 +296,11 @@ def run_walk(args: argparse.Namespace) -> int:
                 st_check = st_init
                 t_start = time.monotonic()
                 last_check_t = t_start
-                last_cross_t = t_start
+                last_retarget_t = t_start
                 prev_chunk = _chunk_from_status(st_init)
+                cardinal_yaws = (0, 4712, 1571, 3142)  # N (-Z), W (-X), E (+X), S (+Z)
+                cardinal_idx = 0
+                stall_streak = 0
 
                 _post_w_key(hwnd, True)
 
@@ -303,18 +323,36 @@ def run_walk(args: argparse.Namespace) -> int:
                     now = time.monotonic()
                     if cur_chunk != prev_chunk:
                         prev_chunk = cur_chunk
-                        last_cross_t = now
-                    if now - last_cross_t >= 10.0:
-                        total_steers += 1
-                        send_qa({"op": "look", "dyaw_mrad": 1571})
-                        last_cross_t = now
+                        last_retarget_t = now
+                        stall_streak = 0
                         st_check = st_cur
                         last_check_t = now
-                    elif now - last_check_t >= 0.6:
-                        disp_m = _compute_horiz_disp_m(st_check, st_cur)
-                        if disp_m < 0.50:
+                        continue
+                    if now - last_retarget_t >= 6.0:
+                        cur_yaw = int(st_cur.get("yaw_mrad", 0))
+                        # Pick next cardinal heading, avoiding immediate 180-deg reversal on first attempt
+                        cardinal_idx = (cardinal_idx + 1) % len(cardinal_yaws)
+                        target_yaw = cardinal_yaws[cardinal_idx]
+                        if abs(_wrap_mrad(target_yaw - cur_yaw)) > 2600:
+                            cardinal_idx = (cardinal_idx + 1) % len(cardinal_yaws)
+                            target_yaw = cardinal_yaws[cardinal_idx]
+                        dyaw = _wrap_mrad(target_yaw - cur_yaw)
+                        if abs(dyaw) > 50:
                             total_steers += 1
-                            send_qa({"op": "look", "dyaw_mrad": 960})
+                            send_qa({"op": "look", "dyaw_mrad": dyaw})
+                        last_retarget_t = now
+                        stall_streak = 0
+                        st_check = st_cur
+                        last_check_t = now
+                    elif now - last_check_t >= 0.5:
+                        disp_m = _compute_horiz_disp_m(st_check, st_cur)
+                        if disp_m < 0.45:
+                            stall_streak += 1
+                            total_steers += 1
+                            turn = 785 if (stall_streak % 2 == 1) else -1047
+                            send_qa({"op": "look", "dyaw_mrad": turn})
+                        else:
+                            stall_streak = 0
                         st_check = st_cur
                         last_check_t = now
             finally:

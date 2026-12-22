@@ -1232,12 +1232,11 @@ struct StepWorldTiming {
     std::uint64_t audio_us{0};
 };
 
-runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& streamer,
-                                                          audio::Mixer& mixer, const PlaySfxBank& sfx, PlayState& st,
-                                                          bool offscreen, bool recording_replay,
-                                                          simulation::ReplaySession& replay_rec,
-                                                          std::uint64_t sim_step_index, float fixed_dt_s, float lp_cut,
-                                                          StepWorldTiming* timing_out = nullptr) {
+runtime::LocalEnvironmentSample
+step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
+                          const PlaySfxBank& sfx, PlayState& st, bool offscreen, bool recording_replay,
+                          simulation::ReplaySession& replay_rec, std::uint64_t sim_step_index, float fixed_dt_s,
+                          float lp_cut, StepWorldTiming* timing_out = nullptr, bool allow_async_chunk_sync = true) {
     const auto& wk = w.Omega.world_key;
     const auto& pres = w.Omega.rules.presentation;
     auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
@@ -1578,7 +1577,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
             if (timing_out) add_elapsed(timing_out->audio_us, ac_t0);
         }
         sync_play_tiers_and_grids(w, streamer, st, prev_c, st.prev_acoustics_chunk, offscreen || recording_replay);
-    } else if (!offscreen && !recording_replay) {
+    } else if (!offscreen && !recording_replay && allow_async_chunk_sync) {
         drain_play_chunk_sync_queue(w, streamer, st, false);
     }
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
@@ -2329,7 +2328,7 @@ int run_play(const tools::CliArgs& args) {
         restore_player_state_snapshot(init_player_state, w, streamer, st);
     } else {
         streamer.sync_chunk_to_world(w, *chunk_res);
-        if (loaded_existing_world) streamer.sync_world_edits_from_dcal(w, true);
+        streamer.sync_world_edits_from_dcal(w, loaded_existing_world);
         streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
     }
     if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
@@ -2337,6 +2336,7 @@ int run_play(const tools::CliArgs& args) {
         streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
     }
     streamer.sync_chunk_to_world(w, streamer.origin_chunk());
+    streamer.sync_world_edits_from_dcal(w, false);
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
     if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
@@ -2637,6 +2637,7 @@ int run_play(const tools::CliArgs& args) {
                                                      look_dz, lp_cut, input_act.suppress_click_actions);
             f_sim_input_us += elapsed_since(inp0_t0);
             std::uint64_t cb_audio_us = 0u;
+            std::uint32_t live_step_in_frame = 0u;
             const std::uint64_t clk_t0 = platform::Platform::monotonic_time_us();
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
@@ -2657,9 +2658,11 @@ int run_play(const tools::CliArgs& args) {
                     }
                     f_sim_movement_us += elapsed_since(mv_t0);
                     StepWorldTiming swt{};
+                    const bool allow_sync = (live_step_in_frame == 0u);
+                    ++live_step_in_frame;
                     st.last_env =
                         step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay, replay_rec,
-                                                  sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt);
+                                                  sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, allow_sync);
                     f_sim_creatures_us += swt.creatures_us;
                     cb_audio_us += swt.audio_us;
                 },

@@ -2972,15 +2972,30 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     }
 
     // Apply any newly appended Dcal.sdf_edits (including simulation RoofCollapse breakouts/talus, AP4-D3)
+    ChunkCoord3D cur_oc{};
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        cur_oc = origin_chunk_;
+    }
+    const bool live_async = !force_reset && in_async_frame_loop_.load(std::memory_order_relaxed);
+    auto cheb_dist = [](ChunkCoord3D a, ChunkCoord3D b) noexcept -> std::int64_t {
+        return std::max({std::llabs(a.x - b.x), std::llabs(a.y - b.y), std::llabs(a.z - b.z)});
+    };
+
     std::set<ChunkCoord3D> dirty_chunks;
     for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
         std::size_t already = 0;
+        bool near_or_resident = true;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             if (auto it = applied_dcal_counts_.find(cc); it != applied_dcal_counts_.end()) {
                 already = it->second;
             }
+            if (live_async && cheb_dist(cc, cur_oc) > 2) {
+                near_or_resident = (sparse_edits_.count(cc) > 0u) || (meshes_.count(MeshKey{cc, 0u}) > 0u);
+            }
         }
+        if (live_async && !near_or_resident) continue;
         if (edits.size() <= already) continue;
         for (std::size_t i = already; i < edits.size(); ++i) {
             apply_chunk_edit(cc, edits[i]);
@@ -3008,7 +3023,14 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             meshes_[MeshKey{dc, 0u}] = rebuilt;
             director_.mark_resident(mesh_stream_key(dc, 0u), mesh_entry_bytes(*rebuilt), true);
         } else {
-            enqueue_chunk_mesh_rebuild(dc, 0u);
+            bool want_rebuild = (cheb_dist(dc, cur_oc) <= 2);
+            if (!want_rebuild) {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                want_rebuild = (meshes_.count(MeshKey{dc, 0u}) > 0u);
+            }
+            if (want_rebuild) {
+                enqueue_chunk_mesh_rebuild(dc, 0u);
+            }
         }
     }
 

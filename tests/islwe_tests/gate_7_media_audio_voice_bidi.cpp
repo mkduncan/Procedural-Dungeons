@@ -2207,6 +2207,34 @@ void gate_7_media_audio_klatt_bidi() {
                     }
                     CHECK(warm_st.has_cached_plan(warm_c, true));
 
+                    // v3.3.1 PR 1 (Fix C): live async sync_world_edits_from_dcal defers distant edits until near
+                    {
+                        const Seed128 dcal_seed = seed128_from_u64(0x1517E2026ull, 42ull);
+                        auto dcal_rules = config::resolve_rule_stack("default", dcal_seed);
+                        CHECK(dcal_rules.has_value());
+                        auto dcal_world = world::World::create(dcal_seed, *dcal_rules);
+                        const ChunkCoord3D far_c{10, 0, 10};
+                        geometry::SdfEditDelta far_edit{};
+                        far_edit.kind = geometry::SdfEditKind::CarveSphere;
+                        far_edit.local_center_mm = Vec3Mm{2'000LL, 2'000LL, 2'000LL};
+                        far_edit.radius_mm = 1'600;
+                        far_edit.tick = 6000;
+                        dcal_world.Dcal.sdf_edits[far_c].push_back(far_edit);
+                        runtime::InfiniteWorldStreamer defer_st(dcal_world.Omega.master_seed, 2u);
+                        float dlx = 16.0f, dly = 12.0f, dlz = 16.0f;
+                        defer_st.teleport_to_chunk(0, 0, 0, dlx, dly, dlz, true);
+                        (void)defer_st.update_player(dlx, dly, dlz, 0.0f, 0.0f, 0.0f, false);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        CHECK(!defer_st.has_cached_plan(far_c, false));
+                        defer_st.teleport_to_chunk(10, 0, 10, dlx, dly, dlz, true);
+                        const Vec3Mm probe_mm{10LL * kChunkExtentMm + 2'000LL, 2'000LL,
+                                              10LL * kChunkExtentMm + 2'000LL};
+                        const float d_before = defer_st.eval_world_sdf_global_mm(probe_mm);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false);
+                        const float d_after = defer_st.eval_world_sdf_global_mm(probe_mm);
+                        CHECK(d_before < -0.2f && d_after > d_before + 0.5f);
+                    }
+
                     // Work Item 2B: compute_scaled_scene_extent math & clamping
                     const auto sc_low = render::compute_scaled_scene_extent(1440u, 900u, 172u);
                     CHECK(sc_low.width == 968u && sc_low.height == 605u);
