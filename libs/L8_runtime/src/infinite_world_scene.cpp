@@ -101,7 +101,6 @@ void InfiniteWorldStreamer::build_render_scene(
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        flush_pending_spawns_locked();
         macro_snap = macro_shift_;
         if (use_static_gpu) {
             drain_gpu_clear = pending_gpu_clear_all_;
@@ -392,7 +391,7 @@ void InfiniteWorldStreamer::build_render_scene(
     // PASS A: Near LOD0 Solid Terrain + Shadow-Casting 3D Entities/Gates/Hoists/Minecarts.
     for (const auto& sc : near_chunks) {
         append_chunk_solid(sc, true);
-        const auto plan = sc.plan ? sc.plan : ensure_plan(sc.c.x, sc.c.y, sc.c.z);
+        const auto plan = sc.plan ? sc.plan : ensure_plan_impl(sc.c.x, sc.c.y, sc.c.z, nullptr, false);
         const float ch_ox = static_cast<float>(sc.dx) * kChunkM;
         const float ch_oy = static_cast<float>(sc.dy) * kChunkM;
         const float ch_oz = static_cast<float>(sc.dz) * kChunkM;

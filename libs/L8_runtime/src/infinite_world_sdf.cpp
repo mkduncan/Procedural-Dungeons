@@ -56,7 +56,7 @@ std::array<std::shared_ptr<const ChunkPlan>, 27> InfiniteWorldStreamer::gather_n
             if ((missing_mask & (1u << static_cast<unsigned>(idx))) != 0u) {
                 const auto c = coords[static_cast<std::size_t>(idx)];
                 const AabbMm* need_dom = (require_self_speleothems && idx == 13) ? nullptr : speleo_domain_mm;
-                out[static_cast<std::size_t>(idx)] = ensure_plan_impl(c.x, c.y, c.z, need_dom);
+                out[static_cast<std::size_t>(idx)] = ensure_plan_impl(c.x, c.y, c.z, need_dom, false);
             }
         }
     }
