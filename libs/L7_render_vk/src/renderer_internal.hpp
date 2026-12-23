@@ -88,6 +88,7 @@ struct VulkanRenderer::Impl {
     VkQueryPool ts_query_pool{VK_NULL_HANDLE};
     float timestamp_period_ns{0.0f};
     bool ts_written_prev_frame{false};
+    bool ts_prev_frame_used_scaled{false};
 
     // Swapchain or Offscreen render targets
     VkSwapchainKHR swapchain{VK_NULL_HANDLE};
@@ -103,10 +104,12 @@ struct VulkanRenderer::Impl {
     std::vector<VkImage> target_images;
     std::vector<VkImageView> target_views;
     std::vector<VkFramebuffer> main_framebuffers;
+    std::vector<VkFramebuffer> upscale_framebuffers;
     std::vector<VkFramebuffer> hud_framebuffers;
     VkFramebuffer scene_framebuffer{VK_NULL_HANDLE};
     VkImageRes offscreen_color{};
     VkImageRes scene_color{};
+    VkImageView scene_color_sample_view{VK_NULL_HANDLE};
     VkImageRes main_depth{};
     std::uint32_t last_image_index{0};
 
@@ -124,8 +127,10 @@ struct VulkanRenderer::Impl {
 
     // Main Render Pass & Pipelines
     VkRenderPass main_render_pass{VK_NULL_HANDLE};
+    VkRenderPass upscale_render_pass{VK_NULL_HANDLE};
     VkRenderPass hud_render_pass{VK_NULL_HANDLE};
     VkSampler linear_sampler{VK_NULL_HANDLE};
+    VkSampler linear_clamp_sampler{VK_NULL_HANDLE};
     VkSampler nearest_sampler{VK_NULL_HANDLE};
 
     VkDescriptorPool desc_pool{VK_NULL_HANDLE};
@@ -134,6 +139,11 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout main_pipe_layout{VK_NULL_HANDLE};
     VkPipeline depth_prepass_pipeline{VK_NULL_HANDLE};
     VkPipeline main_pipeline{VK_NULL_HANDLE};
+
+    VkDescriptorSetLayout upscale_dsl{VK_NULL_HANDLE};
+    VkDescriptorSet upscale_ds{VK_NULL_HANDLE};
+    VkPipelineLayout upscale_pipe_layout{VK_NULL_HANDLE};
+    VkPipeline upscale_pipeline{VK_NULL_HANDLE};
 
     VkDescriptorSetLayout hud_dsl{VK_NULL_HANDLE};
     VkDescriptorSet hud_ds{VK_NULL_HANDLE};
@@ -302,10 +312,19 @@ struct VulkanRenderer::Impl {
         return false;
     }
 
+    [[nodiscard]] static VkFormat unorm_alias_format(VkFormat fmt) noexcept {
+        if (fmt == VK_FORMAT_B8G8R8A8_SRGB) return VK_FORMAT_B8G8R8A8_UNORM;
+        if (fmt == VK_FORMAT_R8G8B8A8_SRGB) return VK_FORMAT_R8G8B8A8_UNORM;
+        return fmt;
+    }
+
     bool create_image_2d(std::uint32_t w, std::uint32_t h, VkFormat fmt, VkImageUsageFlags usage,
-                         VkImageAspectFlags aspect, VkImageRes& out) {
+                         VkImageAspectFlags aspect, VkImageRes& out, VkImageCreateFlags flags = 0u,
+                         const void* pnext = nullptr) {
         destroy_image(out);
         auto ii = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+        ii.pNext = pnext;
+        ii.flags = flags;
         ii.imageType = VK_IMAGE_TYPE_2D;
         ii.format = fmt;
         ii.extent = {w, h, 1u};
@@ -681,6 +700,30 @@ struct VulkanRenderer::Impl {
         vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
     }
 
+    void update_upscale_descriptors() {
+        if (upscale_ds == VK_NULL_HANDLE || linear_clamp_sampler == VK_NULL_HANDLE) return;
+        const VkImageView view = scene_color_sample_view ? scene_color_sample_view
+                                                         : (scene_color.view ? scene_color.view : albedo_ao_tex.view);
+        if (view == VK_NULL_HANDLE) return;
+        VkDescriptorImageInfo img0{linear_clamp_sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, upscale_ds, 0,      0, 1,
+                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr,    nullptr};
+        vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
+    }
+
+    [[nodiscard]] RenderUpscaleFilter resolve_effective_upscale_filter(RenderUpscaleFilter req) const noexcept {
+        const bool can_shader = color_supports_linear_blit;
+        const bool can_blit = target_supports_transfer_dst && color_supports_blit;
+        if (req == RenderUpscaleFilter::SharpenedBicubic) {
+            if (can_shader) return RenderUpscaleFilter::SharpenedBicubic;
+            if (can_blit) return RenderUpscaleFilter::Bilinear;
+            return RenderUpscaleFilter::SharpenedBicubic;
+        }
+        if (can_blit) return RenderUpscaleFilter::Bilinear;
+        if (can_shader) return RenderUpscaleFilter::SharpenedBicubic;
+        return RenderUpscaleFilter::Bilinear;
+    }
+
     void destroy_scene_and_hud_targets() {
         if (scene_framebuffer) {
             vkDestroyFramebuffer(device, scene_framebuffer, nullptr);
@@ -690,10 +733,18 @@ struct VulkanRenderer::Impl {
             if (fb) vkDestroyFramebuffer(device, fb, nullptr);
         }
         main_framebuffers.clear();
+        for (auto fb : upscale_framebuffers) {
+            if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+        }
+        upscale_framebuffers.clear();
         for (auto fb : hud_framebuffers) {
             if (fb) vkDestroyFramebuffer(device, fb, nullptr);
         }
         hud_framebuffers.clear();
+        if (scene_color_sample_view) {
+            vkDestroyImageView(device, scene_color_sample_view, nullptr);
+            scene_color_sample_view = VK_NULL_HANDLE;
+        }
         destroy_image(scene_color);
         destroy_image(main_depth);
     }
@@ -704,14 +755,18 @@ struct VulkanRenderer::Impl {
         const std::uint16_t clamped_q8 =
             static_cast<std::uint16_t>(std::clamp<std::uint32_t>(requested_scale_q8, 128u, 256u));
         const ScaledExtent2D sc = compute_scaled_scene_extent(extent.width, extent.height, clamped_q8);
-        const bool want_scaled = (sc.width != extent.width || sc.height != extent.height) &&
-                                 target_supports_transfer_dst && color_supports_blit;
+        const bool can_shader_upscale = color_supports_linear_blit;
+        const bool can_blit_upscale = target_supports_transfer_dst && color_supports_blit;
+        const bool want_scaled =
+            (sc.width != extent.width || sc.height != extent.height) && (can_shader_upscale || can_blit_upscale);
         const VkExtent2D new_scene_extent = want_scaled ? VkExtent2D{sc.width, sc.height} : extent;
 
         VkImageRes new_scene_color{};
+        VkImageView new_scene_sample_view = VK_NULL_HANDLE;
         VkImageRes new_main_depth{};
         VkFramebuffer new_scene_fb = VK_NULL_HANDLE;
         std::vector<VkFramebuffer> new_main_fbs;
+        std::vector<VkFramebuffer> new_upscale_fbs;
         std::vector<VkFramebuffer> new_hud_fbs;
 
         auto cleanup_new = [&]() {
@@ -723,21 +778,55 @@ struct VulkanRenderer::Impl {
                 if (fb) vkDestroyFramebuffer(device, fb, nullptr);
             }
             new_main_fbs.clear();
+            for (auto fb : new_upscale_fbs) {
+                if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+            }
+            new_upscale_fbs.clear();
             for (auto fb : new_hud_fbs) {
                 if (fb) vkDestroyFramebuffer(device, fb, nullptr);
             }
             new_hud_fbs.clear();
+            if (new_scene_sample_view) {
+                vkDestroyImageView(device, new_scene_sample_view, nullptr);
+                new_scene_sample_view = VK_NULL_HANDLE;
+            }
             destroy_image(new_main_depth);
             destroy_image(new_scene_color);
             sync_vram_telemetry();
         };
 
         if (want_scaled) {
-            if (!create_image_2d(sc.width, sc.height, color_format,
-                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                                 VK_IMAGE_ASPECT_COLOR_BIT, new_scene_color)) {
+            const VkFormat sample_fmt = unorm_alias_format(color_format);
+            const bool need_alias_view = (sample_fmt != color_format);
+            VkFormat fmt_list[2] = {color_format, sample_fmt};
+            auto flci = vk_init<VkImageFormatListCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO);
+            flci.viewFormatCount = 2u;
+            flci.pViewFormats = fmt_list;
+            const VkImageUsageFlags scene_usage =
+                static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) |
+                (can_blit_upscale ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                                  : VkImageUsageFlags{0});
+            const VkImageCreateFlags img_flags =
+                need_alias_view ? static_cast<VkImageCreateFlags>(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)
+                                : VkImageCreateFlags{0};
+            const void* img_pnext = (need_alias_view && telem.api_version >= VK_API_VERSION_1_2)
+                                        ? static_cast<const void*>(&flci)
+                                        : nullptr;
+            if (!create_image_2d(sc.width, sc.height, color_format, scene_usage, VK_IMAGE_ASPECT_COLOR_BIT,
+                                 new_scene_color, img_flags, img_pnext)) {
                 cleanup_new();
                 return false;
+            }
+            if (need_alias_view) {
+                auto svi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+                svi.image = new_scene_color.image;
+                svi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                svi.format = sample_fmt;
+                svi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+                if (vkCreateImageView(device, &svi, nullptr, &new_scene_sample_view) != VK_SUCCESS) {
+                    cleanup_new();
+                    return false;
+                }
             }
         }
         if (!create_image_2d(new_scene_extent.width, new_scene_extent.height, depth_format,
@@ -778,6 +867,23 @@ struct VulkanRenderer::Impl {
                     }
                 }
             }
+            if (upscale_render_pass) {
+                new_upscale_fbs.resize(target_views.size(), VK_NULL_HANDLE);
+                for (std::size_t i = 0; i < target_views.size(); ++i) {
+                    VkImageView uv[1] = {target_views[i]};
+                    auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
+                    fbi.renderPass = upscale_render_pass;
+                    fbi.attachmentCount = 1u;
+                    fbi.pAttachments = uv;
+                    fbi.width = extent.width;
+                    fbi.height = extent.height;
+                    fbi.layers = 1u;
+                    if (vkCreateFramebuffer(device, &fbi, nullptr, &new_upscale_fbs[i]) != VK_SUCCESS) {
+                        cleanup_new();
+                        return false;
+                    }
+                }
+            }
             if (hud_render_pass) {
                 new_hud_fbs.resize(target_views.size(), VK_NULL_HANDLE);
                 for (std::size_t i = 0; i < target_views.size(); ++i) {
@@ -800,10 +906,12 @@ struct VulkanRenderer::Impl {
         // Commit swap: now safe to destroy previous scene/HUD targets.
         destroy_scene_and_hud_targets();
         scene_color = new_scene_color;
+        scene_color_sample_view = new_scene_sample_view;
         main_depth = new_main_depth;
         scene_extent = new_scene_extent;
         scene_framebuffer = new_scene_fb;
         main_framebuffers = std::move(new_main_fbs);
+        upscale_framebuffers = std::move(new_upscale_fbs);
         hud_framebuffers = std::move(new_hud_fbs);
         opts.render_scale_q8 = clamped_q8;
         telem.width = extent.width;
@@ -811,6 +919,8 @@ struct VulkanRenderer::Impl {
         telem.scene_width = scene_extent.width;
         telem.scene_height = scene_extent.height;
         telem.render_scale_q8 = clamped_q8;
+        telem.upscale_filter = resolve_effective_upscale_filter(opts.upscale_filter);
+        update_upscale_descriptors();
         sync_vram_telemetry();
         return true;
     }

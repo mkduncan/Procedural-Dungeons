@@ -6,6 +6,8 @@
 #include "presentation_vert_spv.hpp"
 #include "shadow_cube_frag_spv.hpp"
 #include "shadow_cube_vert_spv.hpp"
+#include "upscale_frag_spv.hpp"
+#include "upscale_vert_spv.hpp"
 
 #include <algorithm>
 #include <array>
@@ -603,7 +605,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     if (selected_ts_valid_bits > 0u && s.timestamp_period_ns > 0.0f) {
         auto qpci = vk_init<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
         qpci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qpci.queryCount = 4u;
+        qpci.queryCount = 5u;
         if (vkCreateQueryPool(s.device, &qpci, nullptr, &s.ts_query_pool) == VK_SUCCESS) {
             s.telem.has_timestamp_queries = true;
         }
@@ -777,7 +779,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.color_supports_linear_blit =
             (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
         const ScaledExtent2D init_sc =
-            (s.target_supports_transfer_dst && s.color_supports_blit)
+            (s.color_supports_linear_blit || (s.target_supports_transfer_dst && s.color_supports_blit))
                 ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
                 : ScaledExtent2D{s.extent.width, s.extent.height};
         {
@@ -821,8 +823,9 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.color_supports_linear_blit =
             (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
         const ScaledExtent2D init_sc =
-            s.color_supports_blit ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
-                                  : ScaledExtent2D{s.extent.width, s.extent.height};
+            (s.color_supports_linear_blit || s.color_supports_blit)
+                ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
+                : ScaledExtent2D{s.extent.width, s.extent.height};
         {
             char sw_buf[288];
             std::snprintf(sw_buf, sizeof(sw_buf),
@@ -896,8 +899,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         VkSubpassDependency main_deps[2]{};
         main_deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         main_deps[0].dstSubpass = 0u;
-        main_deps[0].srcStageMask =
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+        main_deps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                    VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         main_deps[0].dstStageMask =
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
         main_deps[0].srcAccessMask = 0u;
@@ -921,6 +924,44 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         mrpi.pDependencies = main_deps;
         if (vkCreateRenderPass(s.device, &mrpi, nullptr, &s.main_render_pass) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "main render pass failed");
+        }
+
+        VkAttachmentDescription up_att{};
+        up_att.format = s.color_format;
+        up_att.samples = VK_SAMPLE_COUNT_1_BIT;
+        up_att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        up_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        up_att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        up_att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        up_att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        up_att.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        VkAttachmentReference up_cref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription up_sub{};
+        up_sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        up_sub.colorAttachmentCount = 1u;
+        up_sub.pColorAttachments = &up_cref;
+        VkSubpassDependency up_deps[2]{};
+        up_deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        up_deps[0].dstSubpass = 0u;
+        up_deps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        up_deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        up_deps[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        up_deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        up_deps[1].srcSubpass = 0u;
+        up_deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        up_deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        up_deps[1].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        up_deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        up_deps[1].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        auto urpi = vk_init<VkRenderPassCreateInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO);
+        urpi.attachmentCount = 1u;
+        urpi.pAttachments = &up_att;
+        urpi.subpassCount = 1u;
+        urpi.pSubpasses = &up_sub;
+        urpi.dependencyCount = 2u;
+        urpi.pDependencies = up_deps;
+        if (vkCreateRenderPass(s.device, &urpi, nullptr, &s.upscale_render_pass) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "upscale render pass failed");
         }
 
         VkAttachmentDescription hud_att{};
@@ -985,6 +1026,15 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "linear sampler creation failed");
         }
 
+        sci.magFilter = VK_FILTER_LINEAR;
+        sci.minFilter = VK_FILTER_LINEAR;
+        sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if (vkCreateSampler(s.device, &sci, nullptr, &s.linear_clamp_sampler) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "linear clamp sampler creation failed");
+        }
+
         sci.magFilter = VK_FILTER_NEAREST;
         sci.minFilter = VK_FILTER_NEAREST;
         sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -998,11 +1048,11 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     // Descriptor Pool & Layouts (§14.1)
     {
         VkDescriptorPoolSize ps[2] = {
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8u},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 12u},
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4u},
         };
         auto dpci = vk_init<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
-        dpci.maxSets = 4u;
+        dpci.maxSets = 6u;
         dpci.poolSizeCount = 2u;
         dpci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(s.device, &dpci, nullptr, &s.desc_pool) != VK_SUCCESS) {
@@ -1030,6 +1080,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "hud descriptor set layout failed");
         }
 
+        if (vkCreateDescriptorSetLayout(s.device, &hdci, nullptr, &s.upscale_dsl) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "upscale descriptor set layout failed");
+        }
+
         auto dsai = vk_init<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
         dsai.descriptorPool = s.desc_pool;
         dsai.descriptorSetCount = 1u;
@@ -1040,6 +1094,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         dsai.pSetLayouts = &s.hud_dsl;
         if (vkAllocateDescriptorSets(s.device, &dsai, &s.hud_ds) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "hud descriptor set alloc failed");
+        }
+        dsai.pSetLayouts = &s.upscale_dsl;
+        if (vkAllocateDescriptorSets(s.device, &dsai, &s.upscale_ds) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "upscale descriptor set alloc failed");
         }
     }
 
@@ -1075,6 +1133,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
         s.update_main_descriptors();
         s.update_hud_descriptors();
+        s.update_upscale_descriptors();
     }
 
     const VkDynamicState dyn_states[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
@@ -1400,6 +1459,99 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (hr != VK_SUCCESS) return fail(StatusCode::BackendFailure, "hud pipeline failed");
     }
 
+    {
+        // 4. Fullscreen Anti-Ringing Catmull-Rom Bicubic Upscale Pipeline (Low/scaled tier 3D scene -> full target)
+        VkPushConstantRange upcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(float)};
+        auto pl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+        pl.setLayoutCount = 1u;
+        pl.pSetLayouts = &s.upscale_dsl;
+        pl.pushConstantRangeCount = 1u;
+        pl.pPushConstantRanges = &upcr;
+        if (vkCreatePipelineLayout(s.device, &pl, nullptr, &s.upscale_pipe_layout) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "upscale pipeline layout failed");
+        }
+
+        VkShaderModule uv = s.make_shader(spirv::kSpirv_upscale_vert, spirv::kSpirv_upscale_vert_size_bytes);
+        VkShaderModule uf = s.make_shader(spirv::kSpirv_upscale_frag, spirv::kSpirv_upscale_frag_size_bytes);
+        if (!uv || !uf) {
+            if (uv) vkDestroyShaderModule(s.device, uv, nullptr);
+            if (uf) vkDestroyShaderModule(s.device, uf, nullptr);
+            return fail(StatusCode::BackendFailure, "upscale shader module failed");
+        }
+        VkPipelineShaderStageCreateInfo stg[2]{};
+        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_VERTEX_BIT,
+                  uv,
+                  "main",
+                  nullptr};
+        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_FRAGMENT_BIT,
+                  uf,
+                  "main",
+                  nullptr};
+        auto vi =
+            vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(
+            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkViewport vp{0, 0, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height), 0.0f, 1.0f};
+        VkRect2D sc{{0, 0}, s.extent};
+        auto vps = vk_init<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
+        vps.viewportCount = 1u;
+        vps.pViewports = &vp;
+        vps.scissorCount = 1u;
+        vps.pScissors = &sc;
+        auto rs =
+            vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        rs.lineWidth = 1.0f;
+        auto ms =
+            vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        auto ds =
+            vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+        ds.depthTestEnable = VK_FALSE;
+        ds.depthWriteEnable = VK_FALSE;
+        VkPipelineColorBlendAttachmentState cba{};
+        cba.blendEnable = VK_FALSE;
+        cba.colorWriteMask = 0xFu;
+        auto cb =
+            vk_init<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
+        cb.attachmentCount = 1u;
+        cb.pAttachments = &cba;
+
+        auto up_dyn_info = vk_init<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+        up_dyn_info.colorAttachmentCount = 1u;
+        up_dyn_info.pColorAttachmentFormats = &s.color_format;
+        up_dyn_info.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+
+        auto pci = vk_init<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
+        if (s.use_vk13_dynamic) pci.pNext = &up_dyn_info;
+        pci.stageCount = 2u;
+        pci.pStages = stg;
+        pci.pVertexInputState = &vi;
+        pci.pInputAssemblyState = &ia;
+        pci.pViewportState = &vps;
+        pci.pRasterizationState = &rs;
+        pci.pMultisampleState = &ms;
+        pci.pDepthStencilState = &ds;
+        pci.pColorBlendState = &cb;
+        pci.pDynamicState = &dyn_ci;
+        pci.layout = s.upscale_pipe_layout;
+        pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.upscale_render_pass;
+        const VkResult ur = vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &pci, nullptr, &s.upscale_pipeline);
+        vkDestroyShaderModule(s.device, uv, nullptr);
+        vkDestroyShaderModule(s.device, uf, nullptr);
+        if (ur != VK_SUCCESS) return fail(StatusCode::BackendFailure, "upscale pipeline failed");
+    }
+
+    s.telem.upscale_filter = s.resolve_effective_upscale_filter(s.opts.upscale_filter);
     s.sync_vram_telemetry();
     s.ok = true;
     return kStatusOk;
@@ -1427,6 +1579,8 @@ void VulkanRenderer::shutdown() {
         s.destroy_image(s.glyph_atlas_tex);
         s.destroy_scene_and_hud_targets();
 
+        if (s.upscale_pipeline) vkDestroyPipeline(s.device, s.upscale_pipeline, nullptr);
+        if (s.upscale_pipe_layout) vkDestroyPipelineLayout(s.device, s.upscale_pipe_layout, nullptr);
         if (s.hud_pipeline) vkDestroyPipeline(s.device, s.hud_pipeline, nullptr);
         if (s.hud_pipe_layout) vkDestroyPipelineLayout(s.device, s.hud_pipe_layout, nullptr);
         if (s.main_pipeline) vkDestroyPipeline(s.device, s.main_pipeline, nullptr);
@@ -1437,8 +1591,10 @@ void VulkanRenderer::shutdown() {
 
         if (s.desc_pool) vkDestroyDescriptorPool(s.device, s.desc_pool, nullptr);
         if (s.main_dsl) vkDestroyDescriptorSetLayout(s.device, s.main_dsl, nullptr);
+        if (s.upscale_dsl) vkDestroyDescriptorSetLayout(s.device, s.upscale_dsl, nullptr);
         if (s.hud_dsl) vkDestroyDescriptorSetLayout(s.device, s.hud_dsl, nullptr);
         if (s.linear_sampler) vkDestroySampler(s.device, s.linear_sampler, nullptr);
+        if (s.linear_clamp_sampler) vkDestroySampler(s.device, s.linear_clamp_sampler, nullptr);
         if (s.nearest_sampler) vkDestroySampler(s.device, s.nearest_sampler, nullptr);
 
         s.destroy_shadow_cubemap_resources();
@@ -1452,6 +1608,7 @@ void VulkanRenderer::shutdown() {
             if (s.swapchain) vkDestroySwapchainKHR(s.device, s.swapchain, nullptr);
         }
         if (s.hud_render_pass) vkDestroyRenderPass(s.device, s.hud_render_pass, nullptr);
+        if (s.upscale_render_pass) vkDestroyRenderPass(s.device, s.upscale_render_pass, nullptr);
         if (s.main_render_pass) vkDestroyRenderPass(s.device, s.main_render_pass, nullptr);
         if (s.ts_query_pool) vkDestroyQueryPool(s.device, s.ts_query_pool, nullptr);
         if (s.render_fence) vkDestroyFence(s.device, s.render_fence, nullptr);
@@ -1505,6 +1662,15 @@ Status VulkanRenderer::set_render_scale(std::uint16_t render_scale_q8) {
         return Status{StatusCode::BackendFailure,
                       "failed to rebuild scene/hud targets for render scale; previous targets retained"};
     }
+    return kStatusOk;
+}
+
+Status VulkanRenderer::set_upscale_filter(RenderUpscaleFilter filter) {
+    if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
+    auto& s = *impl_;
+    s.wait_render_fence_if_in_flight();
+    s.opts.upscale_filter = filter;
+    s.telem.upscale_filter = s.resolve_effective_upscale_filter(filter);
     return kStatusOk;
 }
 

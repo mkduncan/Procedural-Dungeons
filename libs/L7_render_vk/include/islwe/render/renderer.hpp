@@ -79,6 +79,21 @@ enum class VulkanPresentMode : std::uint8_t {
     return "unknown";
 }
 
+enum class RenderUpscaleFilter : std::uint8_t {
+    SharpenedBicubic = 0,
+    Bilinear = 1,
+};
+
+[[nodiscard]] constexpr const char* render_upscale_filter_name(RenderUpscaleFilter f) noexcept {
+    switch (f) {
+    case RenderUpscaleFilter::SharpenedBicubic:
+        return "sharpened_bicubic";
+    case RenderUpscaleFilter::Bilinear:
+        return "bilinear";
+    }
+    return "sharpened_bicubic";
+}
+
 struct RendererInitOptions {
     std::uint32_t width{1440};
     std::uint32_t height{900};
@@ -90,6 +105,7 @@ struct RendererInitOptions {
     bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)
     std::uint32_t shadow_cubemap_size{512};
     std::uint16_t render_scale_q8{256u};
+    RenderUpscaleFilter upscale_filter{RenderUpscaleFilter::SharpenedBicubic};
     std::uint32_t display_refresh_hz{0u};
     std::string preferred_gpu;
     platform::NativeWindowHandle window{};
@@ -122,6 +138,7 @@ struct RendererTelemetry {
     double last_gpu_frame_us{0.0};
     double last_gpu_shadow_us{0.0};
     double last_gpu_main_us{0.0};
+    double last_gpu_upscale_us{0.0};
     double last_gpu_hud_us{0.0};
     double last_cpu_record_us{0.0};
     double last_cpu_submit_us{0.0};
@@ -140,6 +157,7 @@ struct RendererTelemetry {
     std::uint32_t scene_width{0};
     std::uint32_t scene_height{0};
     std::uint16_t render_scale_q8{256u};
+    RenderUpscaleFilter upscale_filter{RenderUpscaleFilter::SharpenedBicubic};
     std::uint32_t shadow_cubemap_size{512};
     std::uint64_t frames_rendered{0};
 };
@@ -157,6 +175,7 @@ public:
     Status resize(std::uint32_t width, std::uint32_t height);
     Status reconfigure_shadow_cubemap(std::uint32_t shadow_cubemap_size);
     Status set_render_scale(std::uint16_t render_scale_q8);
+    Status set_upscale_filter(RenderUpscaleFilter filter);
     Status set_vsync(bool enabled);
     void shutdown();
 

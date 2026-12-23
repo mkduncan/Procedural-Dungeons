@@ -145,12 +145,17 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         return Status{StatusCode::Unavailable, "no active render targets"};
     }
 
-    auto apply_timestamps = [&](const std::uint64_t ts[4]) {
+    auto apply_timestamps = [&](const std::uint64_t ts[5], bool used_scaled) {
         const double scale_us = static_cast<double>(s.timestamp_period_ns) * 1e-3;
         if (ts[1] >= ts[0]) s.telem.last_gpu_shadow_us = static_cast<double>(ts[1] - ts[0]) * scale_us;
         if (ts[2] >= ts[1]) s.telem.last_gpu_main_us = static_cast<double>(ts[2] - ts[1]) * scale_us;
-        if (ts[3] >= ts[2]) s.telem.last_gpu_hud_us = static_cast<double>(ts[3] - ts[2]) * scale_us;
-        if (ts[3] >= ts[0]) s.telem.last_gpu_frame_us = static_cast<double>(ts[3] - ts[0]) * scale_us;
+        if (used_scaled && ts[3] >= ts[2]) {
+            s.telem.last_gpu_upscale_us = static_cast<double>(ts[3] - ts[2]) * scale_us;
+        } else {
+            s.telem.last_gpu_upscale_us = 0.0;
+        }
+        if (ts[4] >= ts[3]) s.telem.last_gpu_hud_us = static_cast<double>(ts[4] - ts[3]) * scale_us;
+        if (ts[4] >= ts[0]) s.telem.last_gpu_frame_us = static_cast<double>(ts[4] - ts[0]) * scale_us;
     };
 
     std::uint64_t wait_display_us = 0u;
@@ -161,10 +166,10 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         s.wait_render_fence_if_in_flight();
         s.flush_retired_chunk_buffers();
         if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
-            std::uint64_t ts[4]{0, 0, 0, 0};
-            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
+            std::uint64_t ts[5]{0, 0, 0, 0, 0};
+            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 5u, sizeof(ts), ts, sizeof(std::uint64_t),
                                       VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-                apply_timestamps(ts);
+                apply_timestamps(ts, s.ts_prev_frame_used_scaled);
             }
         }
         const std::uint64_t wt1 = platform::Platform::monotonic_time_us();
@@ -343,7 +348,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     auto cbi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     vkBeginCommandBuffer(s.cmd_buf, &cbi);
     if (s.ts_query_pool) {
-        vkCmdResetQueryPool(s.cmd_buf, s.ts_query_pool, 0u, 4u);
+        vkCmdResetQueryPool(s.cmd_buf, s.ts_query_pool, 0u, 5u);
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.ts_query_pool, 0u);
     }
 
@@ -439,6 +444,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
     // 2. Main 3D Cook-Torrance GGX PBR (scene_extent) + optional blit + full-size 2D HUD Pass (extent)
     const bool use_scaled = (s.scene_color.image != VK_NULL_HANDLE);
+    const bool use_shader_upscale = use_scaled && (s.telem.upscale_filter == RenderUpscaleFilter::SharpenedBicubic) &&
+                                    (s.upscale_pipeline != VK_NULL_HANDLE);
     const VkViewport scene_vp{
         0.0f, 0.0f, static_cast<float>(s.scene_extent.width), static_cast<float>(s.scene_extent.height), 0.0f, 1.0f};
     const VkRect2D scene_sc{{0, 0}, s.scene_extent};
@@ -497,6 +504,18 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdDraw(s.cmd_buf, static_cast<std::uint32_t>(frame.hud_vertices.size()), 1, 0, 0);
     };
 
+    auto draw_upscale = [&]() {
+        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.upscale_pipeline);
+        vkCmdSetViewport(s.cmd_buf, 0, 1, &hud_vp);
+        vkCmdSetScissor(s.cmd_buf, 0, 1, &hud_sc);
+        vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.upscale_pipe_layout, 0, 1, &s.upscale_ds,
+                                0, nullptr);
+        const float convert_srgb_to_lin = (s.scene_color_sample_view != VK_NULL_HANDLE) ? 1.0f : 0.0f;
+        vkCmdPushConstants(s.cmd_buf, s.upscale_pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(float),
+                           &convert_srgb_to_lin);
+        vkCmdDraw(s.cmd_buf, 3u, 1u, 0u, 0u);
+    };
+
     auto emit_scene_blit = [&]() {
         s.transition_image_sync2(s.cmd_buf, s.scene_color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -527,12 +546,13 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (s.use_vk13_dynamic) {
         const VkImage scene_img = use_scaled ? s.scene_color.image : s.target_images[img_idx];
         const VkImageView scene_view = use_scaled ? s.scene_color.view : s.target_views[img_idx];
-        s.transition_image_sync2(s.cmd_buf, scene_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
-                                     (use_scaled ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : VK_PIPELINE_STAGE_2_NONE),
-                                 VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        s.transition_image_sync2(
+            s.cmd_buf, scene_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                (use_scaled ? (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                            : VK_PIPELINE_STAGE_2_NONE),
+            VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         s.transition_image_sync2(
             s.cmd_buf, s.main_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1u,
             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -564,8 +584,45 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         s.pfn_begin_rendering(s.cmd_buf, &ri);
         draw_scene();
         s.pfn_end_rendering(s.cmd_buf);
+        if (s.ts_query_pool) {
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
+        }
 
-        if (use_scaled) {
+        if (use_shader_upscale) {
+            s.transition_image_sync2(s.cmd_buf, s.scene_color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                     VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                     VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+            auto up_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+            up_att.imageView = s.target_views[img_idx];
+            up_att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            up_att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            up_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            auto uri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+            uri.renderArea = hud_sc;
+            uri.layerCount = 1u;
+            uri.colorAttachmentCount = 1u;
+            uri.pColorAttachments = &up_att;
+            uri.pDepthAttachment = nullptr;
+            s.pfn_begin_rendering(s.cmd_buf, &uri);
+            draw_upscale();
+            s.pfn_end_rendering(s.cmd_buf);
+
+            s.transition_image_sync2(
+                s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        } else if (use_scaled) {
             emit_scene_blit();
         } else {
             s.transition_image_sync2(
@@ -576,7 +633,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         }
         if (s.ts_query_pool) {
-            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 3u);
         }
 
         auto hud_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -637,11 +694,27 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdBeginRenderPass(s.cmd_buf, &mrp, VK_SUBPASS_CONTENTS_INLINE);
         draw_scene();
         vkCmdEndRenderPass(s.cmd_buf);
-        if (use_scaled) {
+        if (s.ts_query_pool) {
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
+        }
+        if (use_shader_upscale) {
+            s.transition_image_sync2(s.cmd_buf, s.scene_color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                     VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            auto urp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
+            urp.renderPass = s.upscale_render_pass;
+            urp.framebuffer = s.upscale_framebuffers[img_idx];
+            urp.renderArea = hud_sc;
+            vkCmdBeginRenderPass(s.cmd_buf, &urp, VK_SUBPASS_CONTENTS_INLINE);
+            draw_upscale();
+            vkCmdEndRenderPass(s.cmd_buf);
+        } else if (use_scaled) {
             emit_scene_blit();
         }
         if (s.ts_query_pool) {
-            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 3u);
         }
         auto hrp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
         hrp.renderPass = s.hud_render_pass;
@@ -667,7 +740,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         }
     }
     if (s.ts_query_pool) {
-        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 3u);
+        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 4u);
     }
     if (vkEndCommandBuffer(s.cmd_buf) != VK_SUCCESS) {
         return Status{StatusCode::BackendFailure, "vkEndCommandBuffer failed"};
@@ -759,10 +832,10 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         s.wait_render_fence_if_in_flight();
         s.flush_retired_chunk_buffers();
         if (s.ts_query_pool) {
-            std::uint64_t ts[4]{0, 0, 0, 0};
-            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
+            std::uint64_t ts[5]{0, 0, 0, 0, 0};
+            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 5u, sizeof(ts), ts, sizeof(std::uint64_t),
                                       VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
-                apply_timestamps(ts);
+                apply_timestamps(ts, use_scaled);
             }
         }
     }
@@ -770,7 +843,10 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         const std::uint64_t pres_t1 = platform::Platform::monotonic_time_us();
         wait_display_us += (pres_t1 >= pres_t0) ? (pres_t1 - pres_t0) : 0u;
     }
-    if (s.ts_query_pool) s.ts_written_prev_frame = true;
+    if (s.ts_query_pool) {
+        s.ts_written_prev_frame = true;
+        s.ts_prev_frame_used_scaled = use_scaled;
+    }
 
     s.telem.last_cpu_record_us = static_cast<double>(record_us);
     s.telem.last_cpu_submit_us = static_cast<double>(submit_us);
