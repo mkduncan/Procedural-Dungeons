@@ -2708,7 +2708,8 @@ int run_play(const tools::CliArgs& args) {
         return quit_during_loading();
     }
 
-    const bool fast_live_startup = (!offscreen && !recording_replay && !args.has("screenshot"));
+    const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
+    const bool fast_live_startup = (!offscreen && !recording_replay && !args.has("screenshot") && !is_software_gpu);
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
