@@ -2341,6 +2341,21 @@ void gate_7_media_audio_klatt_bidi() {
                         const float dnb_after = defer_st.eval_world_sdf_global_mm(dnb_probe_mm);
                         CHECK(dnb_before < -0.2f && dnb_after > dnb_before + 0.5f &&
                               defer_st.talus_mound_count() == 2u);
+
+                        // Late pre-bake finishing after synchronous fallback must be discarded (no stale retention).
+                        const ChunkCoord3D dnb_late{11, 0, 11};
+                        const Vec3Mm dnb_late_probe_mm{11LL * kChunkExtentMm + 4'000LL, 2'000LL,
+                                                       11LL * kChunkExtentMm + 2'000LL};
+                        const float dnb_late_before = defer_st.eval_world_sdf_global_mm(dnb_late_probe_mm);
+                        dcal_world.Dcal.sdf_edits[dnb_late].push_back(dnb_edit);
+                        defer_st.set_async_worker_delay_us(40'000u);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false, 200u, true);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false, 200u + lead, true);
+                        defer_st.flush_streaming();
+                        defer_st.set_async_worker_delay_us(0u);
+                        const float dnb_late_after = defer_st.eval_world_sdf_global_mm(dnb_late_probe_mm);
+                        CHECK(dnb_late_before < -0.2f && dnb_late_after > dnb_late_before + 0.5f);
+                        CHECK(defer_st.prebaked_dcal_count() == 0u);
                     }
 
                     // Work Item 2B: compute_scaled_scene_extent math & clamping

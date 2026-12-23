@@ -938,6 +938,10 @@ public:
         std::lock_guard<std::mutex> lk(cache_mtx_);
         return talus_mounds_.size();
     }
+    [[nodiscard]] std::size_t prebaked_dcal_count() const {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        return prebaked_dcal_.size();
+    }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;

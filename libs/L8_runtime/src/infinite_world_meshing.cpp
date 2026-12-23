@@ -3244,7 +3244,13 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                             PrebakedDcalBatch batch =
                                 compute_dcal_batch_pure(cc, macro_snap, base_count, pending, base_vols);
                             std::lock_guard<std::mutex> lk(cache_mtx_);
-                            if (!(tok && tok->stop_requested())) {
+                            const auto ait = applied_dcal_counts_.find(cc);
+                            const std::size_t applied_now = (ait != applied_dcal_counts_.end()) ? ait->second : 0u;
+                            const bool still_pending =
+                                !(tok && tok->stop_requested()) && (macro_shift_ == batch.macro_shift) &&
+                                (dcal_due_tick_.count(cc) > 0u) && (applied_now == batch.base_count) &&
+                                (applied_now < batch.target_count);
+                            if (still_pending) {
                                 prebaked_dcal_[cc] = std::move(batch);
                             }
                             in_flight_dcal_prebakes_.erase(cc);
