@@ -335,7 +335,8 @@ inline float game_det_db_to_linear(std::int32_t delta_db) noexcept {
 }
 
 // Synthesizes 12 Coupled PBR Material Classes + mat.glacial_ice into a 4x4 GPU texture atlas (§5.2, §13.2, AP6-D28)
-void upload_game_pbr_atlas_13(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
+void upload_game_pbr_atlas_13(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size,
+                              JobSystem* jobs = nullptr) {
     const std::uint32_t tile = (req_tile_size >= 256u) ? 256u : ((req_tile_size >= 128u) ? 128u : 64u);
     const std::uint32_t atlas_w = tile * 4u;
     const std::uint32_t atlas_h = tile * 4u;
@@ -355,52 +356,155 @@ void upload_game_pbr_atlas_13(render::VulkanRenderer& vk, const WorldKey& wk, st
         }
     };
 
-    for (std::uint8_t c = 0; c < 12u; ++c) {
-        const auto mc = static_cast<media::materials::MaterialClass>(c);
-        copy_tile(c, media::materials::synthesize_pbr_material(wk, mc, tile, 0u));
+    std::array<media::materials::PbrMaps, 13> tiles{};
+    auto build_tile = [&](std::size_t idx) {
+        if (idx < 12u) {
+            tiles[idx] = media::materials::synthesize_pbr_material(
+                wk, static_cast<media::materials::MaterialClass>(idx), tile, 0u);
+        } else {
+            tiles[12] = media::materials::synthesize_glacial_ice_material(wk, tile, 0u);
+        }
+    };
+    if (jobs != nullptr && jobs->worker_count() > 1u) {
+        jobs->parallel_for_deterministic(13u, build_tile);
+    } else {
+        for (std::size_t idx = 0u; idx < 13u; ++idx) {
+            build_tile(idx);
+        }
     }
-    const auto ice_pbr = media::materials::synthesize_glacial_ice_material(wk, tile, 0u);
+    for (std::uint8_t c = 0; c < 12u; ++c) {
+        copy_tile(c, tiles[c]);
+    }
     for (std::uint8_t c = 12u; c < 16u; ++c) {
-        copy_tile(c, ice_pbr);
+        copy_tile(c, tiles[12]);
     }
     (void)vk.upload_pbr_textures(atlas_w, atlas_h, albedo_ao.data(), nrm_rm.data());
 }
 
-PlaySfxBank build_play_sfx_bank(const WorldKey& wk) {
+PlaySfxBank build_play_sfx_bank(const WorldKey& wk, JobSystem* jobs = nullptr, bool include_ambiences = false,
+                                std::vector<float>* out_air_bed = nullptr) {
     PlaySfxBank b{};
-    b.step_stone = {
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.5f, 130u, 11u).pcm_mono,
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.8f, 135u, 12u).pcm_mono,
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.2f, 125u, 13u).pcm_mono,
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 4.0f, 140u, 14u).pcm_mono,
+    const bool build_air_bed = include_ambiences && (out_air_bed != nullptr);
+    const std::size_t task_count = 25u + (include_ambiences ? (7u + (build_air_bed ? 1u : 0u)) : 0u);
+    auto run_task = [&](std::size_t idx) {
+        switch (idx) {
+        case 0u:
+            b.step_stone[0] =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.5f, 130u, 11u).pcm_mono;
+            break;
+        case 1u:
+            b.step_stone[1] =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.8f, 135u, 12u).pcm_mono;
+            break;
+        case 2u:
+            b.step_stone[2] =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.2f, 125u, 13u).pcm_mono;
+            break;
+        case 3u:
+            b.step_stone[3] =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 4.0f, 140u, 14u).pcm_mono;
+            break;
+        case 4u:
+            b.drips[0] = media::audio::synthesize_water(wk, 1.2f, 220u, 21u);
+            break;
+        case 5u:
+            b.drips[1] = media::audio::synthesize_water(wk, 2.0f, 240u, 22u);
+            break;
+        case 6u:
+            b.drips[2] = media::audio::synthesize_water(wk, 3.1f, 260u, 23u);
+            break;
+        case 7u:
+            b.drips[3] = media::audio::synthesize_water(wk, 4.4f, 280u, 24u);
+            break;
+        case 8u:
+            b.step_wood =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 1.1f, 120u, 2u)
+                    .pcm_mono;
+            break;
+        case 9u:
+            b.step_iron =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 2.5f, 140u, 3u).pcm_mono;
+            break;
+        case 10u:
+            b.step_mycelium = media::audio::synthesize_organic(wk, 3u, 240u, 30u);
+            break;
+        case 11u:
+            b.wade_slosh = media::audio::synthesize_water(wk, 3.1f, 220u, 4u);
+            break;
+        case 12u:
+            b.plunge = media::audio::synthesize_water(wk, 1.4f, 540u, 5u);
+            break;
+        case 13u:
+            b.hard_impact =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::RockStressMicroPop, 1.4f, 340u, 6u)
+                    .pcm_mono;
+            break;
+        case 14u:
+            b.rock_pop =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::RockStressMicroPop, 2.8f, 280u, 31u)
+                    .pcm_mono;
+            break;
+        case 15u:
+            b.crystal_chime =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::CrystalChime, 4.0f, 480u, 32u).pcm_mono;
+            break;
+        case 16u:
+            b.iron_gate =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 2.0f, 380u, 7u).pcm_mono;
+            break;
+        case 17u:
+            b.piton =
+                media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 3.4f, 220u, 33u).pcm_mono;
+            break;
+        case 18u:
+            b.cart_roll = media::audio::synthesize_scrape(wk, 3.6f, 480u, 8u);
+            break;
+        case 19u:
+            b.flare_hiss = media::audio::synthesize_fire(wk, 1.4f, 520u, 34u);
+            break;
+        case 20u:
+            b.blast = media::audio::synthesize_waveguide(wk, 8.5f, 680u, 35u);
+            break;
+        case 21u:
+            b.shaft_moan = media::audio::synthesize_waveguide(wk, 21.0f, 950u, 36u);
+            break;
+        case 22u:
+            b.stalker_roar = media::audio::synthesize_organic(wk, 11u, 620u, 37u);
+            break;
+        case 23u:
+            b.cricket = media::audio::synthesize_organic(wk, 5u, 320u, 38u);
+            break;
+        case 24u:
+            b.bat_sonar = media::audio::synthesize_organic(wk, 10u, 300u, 39u);
+            break;
+        case 25u:
+        case 26u:
+        case 27u:
+        case 28u:
+        case 29u:
+        case 30u:
+        case 31u: {
+            const std::size_t fam_i = idx - 25u;
+            b.nhpp_ambiences[fam_i] =
+                media::audio::synthesize_nhpp_ambience(wk, static_cast<media::audio::AmbienceFamily>(fam_i), 2800u,
+                                                       90u + static_cast<std::uint32_t>(fam_i) * 11u);
+            break;
+        }
+        case 32u:
+            *out_air_bed =
+                media::audio::synthesize_nhpp_ambience(wk, media::audio::AmbienceFamily::Airflow, 9500u, 90u);
+            break;
+        default:
+            break;
+        }
     };
-    b.drips = {
-        media::audio::synthesize_water(wk, 1.2f, 220u, 21u),
-        media::audio::synthesize_water(wk, 2.0f, 240u, 22u),
-        media::audio::synthesize_water(wk, 3.1f, 260u, 23u),
-        media::audio::synthesize_water(wk, 4.4f, 280u, 24u),
-    };
-    b.step_wood =
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 1.1f, 120u, 2u).pcm_mono;
-    b.step_iron = media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 2.5f, 140u, 3u).pcm_mono;
-    b.step_mycelium = media::audio::synthesize_organic(wk, 3u, 240u, 30u);
-    b.wade_slosh = media::audio::synthesize_water(wk, 3.1f, 220u, 4u);
-    b.plunge = media::audio::synthesize_water(wk, 1.4f, 540u, 5u);
-    b.hard_impact =
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::RockStressMicroPop, 1.4f, 340u, 6u).pcm_mono;
-    b.rock_pop =
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::RockStressMicroPop, 2.8f, 280u, 31u).pcm_mono;
-    b.crystal_chime =
-        media::audio::synthesize_modal(wk, media::audio::ModalPreset::CrystalChime, 4.0f, 480u, 32u).pcm_mono;
-    b.iron_gate = media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 2.0f, 380u, 7u).pcm_mono;
-    b.piton = media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 3.4f, 220u, 33u).pcm_mono;
-    b.cart_roll = media::audio::synthesize_scrape(wk, 3.6f, 480u, 8u);
-    b.flare_hiss = media::audio::synthesize_fire(wk, 1.4f, 520u, 34u);
-    b.blast = media::audio::synthesize_waveguide(wk, 8.5f, 680u, 35u);
-    b.shaft_moan = media::audio::synthesize_waveguide(wk, 21.0f, 950u, 36u);
-    b.stalker_roar = media::audio::synthesize_organic(wk, 11u, 620u, 37u);
-    b.cricket = media::audio::synthesize_organic(wk, 5u, 320u, 38u);
-    b.bat_sonar = media::audio::synthesize_organic(wk, 10u, 300u, 39u);
+    if (jobs != nullptr && jobs->worker_count() > 1u) {
+        jobs->parallel_for_deterministic(task_count, run_task);
+    } else {
+        for (std::size_t idx = 0u; idx < task_count; ++idx) {
+            run_task(idx);
+        }
+    }
     return b;
 }
 
@@ -579,12 +683,13 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
 }
 
 void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
-                                   runtime::InfiniteWorldStreamer& streamer, PlayState& st) {
+                                   runtime::InfiniteWorldStreamer& streamer, PlayState& st,
+                                   bool immediate_neighbors_only = false) {
     streamer.set_macro_shift_for_load(ps.macro_shift);
     const std::int64_t tcx = floor_div(ps.auth_body_pos.x_mm, kChunkExtentMm);
     const std::int64_t tcy = floor_div(ps.auth_body_pos.y_mm, kChunkExtentMm);
     const std::int64_t tcz = floor_div(ps.auth_body_pos.z_mm, kChunkExtentMm);
-    streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
+    streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true, immediate_neighbors_only);
     streamer.restore_authoritative_character_body(ps.auth_body_pos, ps.auth_body_vel_mm_s, ps.posture, ps.stamina_ticks,
                                                   ps.pulmonary_o2_ticks, ps.auth_eye_offset_mm, ps.auth_grounded);
     st.lx = static_cast<float>(ps.auth_body_pos.x_mm - tcx * kChunkExtentMm) * 0.001f;
@@ -2595,16 +2700,16 @@ int run_play(const tools::CliArgs& args) {
     st.save_file_path =
         (!resolved_world_path.empty() && args.has("world")) ? resolved_world_path : game::quicksave_path(st.saves_dir);
 
-    PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
-    if (!offscreen) {
-        populate_play_ambience_bank(sfx, w.Omega.world_key);
-    }
+    JobSystem sim_jobs(sim_threads);
+    std::vector<float> prebuilt_air_bed;
+    PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key, &sim_jobs, !offscreen, &prebuilt_air_bed);
 
     if (!emit_loading_progress("starting_chunk", "Generating starting cavern chunk...", 65)) {
         return quit_during_loading();
     }
 
-    JobSystem sim_jobs(sim_threads);
+    const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
+    const bool fast_live_startup = (!offscreen && !recording_replay && !args.has("screenshot") && !is_software_gpu);
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
@@ -2617,15 +2722,17 @@ int run_play(const tools::CliArgs& args) {
     }
 
     if (loaded_existing_world && loaded_player_state) {
-        restore_player_state_snapshot(init_player_state, w, *streamer_ptr, st);
+        restore_player_state_snapshot(init_player_state, w, *streamer_ptr, st, fast_live_startup);
     } else {
         streamer_ptr->sync_chunk_to_world(w, *chunk_res);
         streamer_ptr->sync_world_edits_from_dcal(w, loaded_existing_world);
-        streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+        streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true,
+                                        fast_live_startup);
     }
     if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
         streamer_ptr->sync_chunk_to_world(w, *chunk_res);
-        streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+        streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true,
+                                        fast_live_startup);
     }
     streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
     streamer_ptr->sync_world_edits_from_dcal(w, false);
@@ -2700,7 +2807,7 @@ int run_play(const tools::CliArgs& args) {
         return quit_during_loading();
     }
     if (!no_gpu) {
-        upload_game_pbr_atlas_13(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
+        upload_game_pbr_atlas_13(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size, &sim_jobs);
         if (!offscreen) plat.poll_events();
     }
     if (!emit_loading_progress("ready", "Entering cavern...", 100)) {
@@ -2718,8 +2825,10 @@ int run_play(const tools::CliArgs& args) {
     const bool autosave_enabled = !offscreen && !recording_replay && st.operating_profile != OperatingProfile::ULab &&
                                   st.autosave_interval_s > 0.0;
     if (!offscreen) {
-        auto air_bed = media::audio::synthesize_nhpp_ambience(w.Omega.world_key, media::audio::AmbienceFamily::Airflow,
-                                                              9500u, 90u);
+        auto air_bed = !prebuilt_air_bed.empty()
+                           ? std::move(prebuilt_air_bed)
+                           : media::audio::synthesize_nhpp_ambience(w.Omega.world_key,
+                                                                    media::audio::AmbienceFamily::Airflow, 9500u, 90u);
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f,
                         true);
         const ChunkCoord3D music_c = streamer_ptr->origin_chunk();
