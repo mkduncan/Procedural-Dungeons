@@ -22,12 +22,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Cache apt archives (regen-gate8-lavapipe)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-regen-gate8-lavapipe-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-regen-gate8-lavapipe-
+
       - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, XCB, ALSA, and build deps
+        timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools \
-            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev python3
 
       - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
         id: glslangcache
