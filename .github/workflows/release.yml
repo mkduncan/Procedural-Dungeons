@@ -290,9 +290,7 @@ jobs:
             '^ole32\.dll$', '^oleaut32\.dll$', '^advapi32\.dll$', '^ws2_32\.dll$',
             '^winmm\.dll$', '^xinput1_4\.dll$', '^xinput9_1_0\.dll$', '^shcore\.dll$',
             '^dwmapi\.dll$', '^dbghelp\.dll$', '^psapi\.dll$', '^vulkan-1\.dll$',
-            '^vcruntime140(_1)?\.dll$',
-            '^msvcp140(_1|_2|_atomic_wait|_codecvt_ids)?\.dll$',
-            '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
+            '^api-ms-win-core-synch-l1-2-0\.dll$', '^ntdll\.dll$'
           )
           foreach ($e in @(
             "build\release\apps\islwe_game\islwe_game.exe",
@@ -313,6 +311,9 @@ jobs:
               $dlLow = $dll.ToLowerInvariant()
               if ($dlLow -match 'glslang|shaderc') {
                 throw "Disallowed shader compiler DLL '$dll' in $e"
+              }
+              if ($dlLow -match '^(vcruntime|msvcp|concrt|vcomp|ucrtbase|api-ms-win-crt)') {
+                throw "Disallowed Visual C++ / dynamic CRT DLL '$dll' in $e"
               }
               $ok = $false
               foreach ($pat in $allowed) {
