@@ -1234,6 +1234,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const auto t0 = svk.telemetry();
             CHECK(t0.width == 1440u && t0.height == 900u && t0.scene_width == 968u && t0.scene_height == 605u &&
                   t0.render_scale_q8 == 172u);
+            CHECK(t0.upscale_filter == render::RenderUpscaleFilter::SharpenedBicubic);
 
             text::GlyphAtlas512 satlas;
             render::HudCanvas shud(1440u, 900u, &satlas);
@@ -1264,6 +1265,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             CHECK(svk.render_frame(sf).ok());
             const auto t1 = svk.telemetry();
             CHECK(t1.last_cpu_record_us >= 0.0 && t1.last_cpu_submit_us >= 0.0 && t1.last_cpu_wait_display_us >= 0.0);
+            CHECK(t1.last_gpu_upscale_us >= 0.0);
 
             const auto sst = inspect_bmp_file(p_scaled, 1440u, 900u);
             std::filesystem::remove(p_scaled, ec);
@@ -1278,6 +1280,9 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             CHECK(svk.set_render_scale(256u).ok());
             const auto t_full = svk.telemetry();
             CHECK(t_full.scene_width == 1440u && t_full.scene_height == 900u && t_full.render_scale_q8 == 256u);
+            sf.capture_screenshot_bmp_path.clear();
+            CHECK(svk.render_frame(sf).ok());
+            CHECK(svk.telemetry().last_gpu_upscale_us == 0.0);
 
             CHECK(svk.set_render_scale(172u).ok());
             CHECK(svk.resize(1280u, 720u).ok());
@@ -1394,6 +1399,162 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             }
             CHECK(cvk.telemetry().validation_errors == 0u);
             cvk.shutdown();
+        }
+    }
+
+    // 7. Sharper Low-tier upscaling quality proof (anti-ringing Catmull-Rom bicubic vs bilinear against 100% native
+    //    across 4 fixed reference scenes, plus non-sRGB and RGBA offscreen format validation checks).
+    {
+        constexpr std::uint32_t kQW = 1280u;
+        constexpr std::uint32_t kQH = 720u;
+        constexpr std::uint16_t kLowScaleQ8 = 172u;
+        render::VulkanRenderer qvk;
+        render::RendererInitOptions qopts{};
+        qopts.width = kQW;
+        qopts.height = kQH;
+        qopts.offscreen = true;
+        qopts.enable_validation = true;
+        qopts.shadow_cubemap_size = 1u;
+        qopts.render_scale_q8 = 256u;
+        qopts.upscale_filter = render::RenderUpscaleFilter::SharpenedBicubic;
+        const Status qis = qvk.init(qopts);
+        CHECK_MSG(qis.ok(), std::string("upscale quality renderer init failed: ") + (qis.message ? qis.message : "?"));
+        if (qis.ok()) {
+            text::GlyphAtlas512 qatlas;
+            CHECK(qvk.upload_glyph_atlas(qatlas).ok());
+            runtime::InfiniteWorldStreamer qstream(seed, 0u);
+            struct QScene {
+                const char* name;
+                ChunkCoord3D chunk;
+                float ch4_halo;
+            };
+            const std::array<QScene, 4> kQScenes = {{
+                {"01_ancient_dungeon", ChunkCoord3D{-1, -2, -1}, 0.0f},
+                {"05_delver_mine", ChunkCoord3D{-2, -1, 1}, 0.35f},
+                {"06_crystal_rift", ChunkCoord3D{0, -3, 1}, 0.0f},
+                {"19_subterranean_settlement", ChunkCoord3D{0, 0, 1}, 0.0f},
+            }};
+            auto compute_rgb_err = [](const std::vector<std::uint8_t>& ref,
+                                      const std::vector<std::uint8_t>& tst) -> std::pair<double, double> {
+                if (ref.empty() || ref.size() != tst.size()) return {1e9, 1e9};
+                double sq = 0.0;
+                double ab = 0.0;
+                for (std::size_t i = 0; i < ref.size(); ++i) {
+                    const double d = static_cast<double>(tst[i]) - static_cast<double>(ref[i]);
+                    sq += d * d;
+                    ab += std::abs(d);
+                }
+                const double n = static_cast<double>(ref.size());
+                return {std::sqrt(sq / n), ab / n};
+            };
+            const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kQW) / static_cast<float>(kQH),
+                                                              0.10f, 256.0f);
+            for (const auto& qs : kQScenes) {
+                float lx = 16.384f;
+                float ly = 12.4f;
+                float lz = 16.384f;
+                qstream.teleport_to_chunk(qs.chunk.x, qs.chunk.y, qs.chunk.z, lx, ly, lz, true);
+                float cam_x = lx - 1.2f;
+                float cam_y = ly + 0.55f;
+                float cam_z = lz + 5.6f;
+                for (int pull = 0; pull < 8; ++pull) {
+                    if (qstream.eval_local_sdf(cam_x, cam_y, cam_z) > 0.55f) break;
+                    cam_x = lx + (cam_x - lx) * 0.72f;
+                    cam_y = ly + (cam_y - ly) * 0.72f;
+                    cam_z = lz + (cam_z - lz) * 0.72f;
+                }
+                render::RenderFrameDesc fr{};
+                qstream.build_render_scene(2.5f, cam_x, cam_y, cam_z, qs.ch4_halo, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                           fr.world_indices, fr.lights, nullptr);
+                const auto view =
+                    render::make_look_at(cam_x, cam_y, cam_z, lx + 0.4f, ly + 0.15f, lz - 4.2f, 0.0f, 1.0f, 0.0f);
+                fr.push.mvp = render::mul_mat4(proj, view);
+                fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
+                fr.push.light_pos_radius = {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f, 18.0f};
+                fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
+                fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
+                fr.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f};
+                fr.render_shadows = false;
+
+                const auto p_ref = capture_dir / (std::string("up_ref_") + qs.name + ".bmp");
+                const auto p_bil = capture_dir / (std::string("up_bil_") + qs.name + ".bmp");
+                const auto p_bic = capture_dir / (std::string("up_bic_") + qs.name + ".bmp");
+
+                CHECK(qvk.set_render_scale(256u).ok());
+                fr.capture_screenshot_bmp_path = p_ref;
+                CHECK(qvk.render_frame(fr).ok());
+                const auto st_ref = inspect_bmp_file(p_ref, kQW, kQH);
+
+                CHECK(qvk.set_render_scale(kLowScaleQ8).ok());
+                CHECK(qvk.set_upscale_filter(render::RenderUpscaleFilter::Bilinear).ok());
+                CHECK(qvk.telemetry().upscale_filter == render::RenderUpscaleFilter::Bilinear);
+                fr.capture_screenshot_bmp_path = p_bil;
+                CHECK(qvk.render_frame(fr).ok());
+                const auto st_bil = inspect_bmp_file(p_bil, kQW, kQH);
+
+                CHECK(qvk.set_upscale_filter(render::RenderUpscaleFilter::SharpenedBicubic).ok());
+                CHECK(qvk.telemetry().upscale_filter == render::RenderUpscaleFilter::SharpenedBicubic);
+                fr.capture_screenshot_bmp_path = p_bic;
+                CHECK(qvk.render_frame(fr).ok());
+                const auto st_bic = inspect_bmp_file(p_bic, kQW, kQH);
+
+                std::filesystem::remove(p_ref, ec);
+                std::filesystem::remove(p_bil, ec);
+                std::filesystem::remove(p_bic, ec);
+
+                CHECK(st_ref.valid_header && st_bil.valid_header && st_bic.valid_header);
+                const auto [bil_rmse, bil_mae] = compute_rgb_err(st_ref.rgb, st_bil.rgb);
+                const auto [bic_rmse, bic_mae] = compute_rgb_err(st_ref.rgb, st_bic.rgb);
+                std::cout << "  [Upscale] " << qs.name << ": bilinear(RMSE=" << bil_rmse << ", MAE=" << bil_mae
+                          << ") bicubic(RMSE=" << bic_rmse << ", MAE=" << bic_mae << ")\n";
+                CHECK_MSG(bic_rmse < bil_rmse, std::string(qs.name) + ": bicubic_rmse=" + std::to_string(bic_rmse) +
+                                                   " must be < bilinear_rmse=" + std::to_string(bil_rmse));
+                CHECK_MSG(bic_mae < bil_mae, std::string(qs.name) + ": bicubic_mae=" + std::to_string(bic_mae) +
+                                                 " must be < bilinear_mae=" + std::to_string(bil_mae));
+            }
+            CHECK(qvk.telemetry().validation_errors == 0u);
+            qvk.shutdown();
+        }
+
+        // Validate SharpenedBicubic cleanly on non-sRGB and RGBA offscreen formats with 0 validation errors.
+        for (int fmt_case = 0; fmt_case < 2; ++fmt_case) {
+            render::VulkanRenderer fvk;
+            render::RendererInitOptions fopts{};
+            fopts.width = 640u;
+            fopts.height = 360u;
+            fopts.offscreen = true;
+            fopts.enable_validation = true;
+            fopts.offscreen_non_srgb = (fmt_case == 0);
+            fopts.offscreen_rgba = (fmt_case == 1);
+            fopts.shadow_cubemap_size = 1u;
+            fopts.render_scale_q8 = 172u;
+            fopts.upscale_filter = render::RenderUpscaleFilter::SharpenedBicubic;
+            const Status fis = fvk.init(fopts);
+            CHECK_MSG(fis.ok(), std::string("upscale format check init failed (case=") + std::to_string(fmt_case) +
+                                    "): " + (fis.message ? fis.message : "?"));
+            if (fis.ok()) {
+                render::RenderFrameDesc ff{};
+                ff.world_vertices = {
+                    {-4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.6f, 0.5f, 0.4f, 1.0f},
+                    {4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.6f, 0.5f, 0.4f, 1.0f},
+                    {4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.5f, 0.4f, 1.0f},
+                    {-4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.6f, 0.5f, 0.4f, 1.0f},
+                };
+                ff.world_indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                const auto fp = render::make_vulkan_perspective(1.0f, 640.0f / 360.0f, 0.1f, 64.0f);
+                const auto fv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+                ff.push.mvp = render::mul_mat4(fp, fv);
+                ff.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 1.0f};
+                ff.push.light_pos_radius = {0.0f, 0.0f, 2.8f, 10.0f};
+                ff.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.01f};
+                ff.push.key_color_shade = {1.0f, 0.96f, 0.92f, 0.0f};
+                ff.lights.meta = {0.0f, 1.0f, -99.0f, 1.0f};
+                ff.render_shadows = false;
+                CHECK(fvk.render_frame(ff).ok());
+                CHECK(fvk.telemetry().upscale_filter == render::RenderUpscaleFilter::SharpenedBicubic);
+                CHECK(fvk.telemetry().validation_errors == 0u);
+                fvk.shutdown();
+            }
         }
     }
 
