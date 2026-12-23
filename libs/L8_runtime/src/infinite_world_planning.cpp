@@ -104,11 +104,11 @@ void InfiniteWorldStreamer::init_subject_templates() {
         auto built = std::make_shared<TemplateArray>();
         const auto& catalog = media::geometry::canonical_subject_recipes();
         const std::size_t n = std::min<std::size_t>(catalog.size(), built->size());
-        for (std::size_t ri = 0; ri < n; ++ri) {
+        auto build_one_recipe = [&](std::size_t ri) {
             const auto& r = catalog[ri];
             SubjectGpuTemplate out{};
             const auto res = media::geometry::compile_subject_mesh(world_key_, r.family, r.subject_id, 0u);
-            if (!res) continue;
+            if (!res) return;
 
             out.indices = res->indices;
             out.material_class = static_cast<std::uint8_t>(res->default_material_class);
@@ -158,6 +158,13 @@ void InfiniteWorldStreamer::init_subject_templates() {
                     {{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.50f, 0.0f}, {0.0f, 0.75f, 0.0f}}};
             }
             (*built)[ri] = std::move(out);
+        };
+        if (!detail::g_in_async_job_dispatch && jobs_.worker_count() > 1u && n > 1u) {
+            jobs_.parallel_for_deterministic(n, build_one_recipe);
+        } else {
+            for (std::size_t ri = 0; ri < n; ++ri) {
+                build_one_recipe(ri);
+            }
         }
 
         subject_templates_.ptr = built;

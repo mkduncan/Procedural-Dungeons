@@ -94,6 +94,8 @@ jobs:
           python3 scripts/check_ci_apt_resilience.py --check
           python3 scripts/verify_live_play_determinism.py --self-test
           python3 scripts/verify_packaged_low_tier_sharpness.py --self-test
+          python3 scripts/verify_packaged_startup_time.py --self-test
+          python3 scripts/verify_packaged_autosave_continue.py --self-test
 
       - name: Check C++ formatting (clang-format-18)
         run: |

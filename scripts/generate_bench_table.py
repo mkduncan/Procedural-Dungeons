@@ -5,12 +5,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 START_MARKER = "<!-- BENCH_TABLE_START -->"
 END_MARKER = "<!-- BENCH_TABLE_END -->"
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
+TAG_LABEL_RE = re.compile(r"\(tag `v([^`]+)`\)")
+
+CI_RUNNER_META: dict[str, tuple[str, dict[str, str]]] = {
+    "linux_gcc": (
+        "Linux x64 (GCC 14 Determinism)",
+        {"runner": "ubuntu-24.04", "compiler": "GCC 14 (libstdc++)", "preset": "determinism"},
+    ),
+    "windows_msvc": (
+        "Windows x64 (MSVC Determinism)",
+        {"runner": "windows-2025", "preset": "determinism"},
+    ),
+    "linux_clang": (
+        "Linux x64 (Clang 18 Determinism)",
+        {"runner": "ubuntu-24.04", "compiler": "Clang 18 (libc++)", "preset": "determinism"},
+    ),
+    "linux_arm64": (
+        "Linux ARM64 (GCC 14 Determinism)",
+        {"runner": "ubuntu-24.04-arm", "compiler": "GCC 14 (libstdc++)", "preset": "determinism"},
+    ),
+}
 
 
 def fmt_us(val: int | float | None) -> str:
@@ -315,6 +340,177 @@ def compare_current_bench(baseline_data: dict, current_path: Path, runner_key: s
     return errors
 
 
+def validate_bench_version(data: dict, rendered: str, required_version: str) -> list[str]:
+    """Verify ci_benchmarks.json metadata and rendered table tags match required_version."""
+    req = required_version.strip().lstrip("v")
+    errors: list[str] = []
+    if not req:
+        return ["required_version must not be empty"]
+    top_ver = data.get("engine_version")
+    if top_ver != req:
+        errors.append(f"ci_benchmarks.json engine_version={top_ver!r} != required {req!r}")
+    ci_meta = data.get("ci")
+    if not isinstance(ci_meta, dict):
+        errors.append("ci_benchmarks.json missing 'ci' object")
+    else:
+        ci_ver = ci_meta.get("engine_version")
+        if ci_ver != req:
+            errors.append(f"ci_benchmarks.json ci.engine_version={ci_ver!r} != required {req!r}")
+        tagged_ver = ci_meta.get("tagged_version")
+        if tagged_ver not in (None, "") and tagged_ver != req:
+            errors.append(f"ci_benchmarks.json ci.tagged_version={tagged_ver!r} != required {req!r}")
+    for m in TAG_LABEL_RE.finditer(rendered):
+        found = m.group(1)
+        if found != req:
+            errors.append(f"rendered benchmark table contains stale tag label '(tag `v{found}`)' != required 'v{req}'")
+    return errors
+
+
+def _read_cmake_project_version(cmake_path: Path) -> str:
+    text = cmake_path.read_text(encoding="utf-8")
+    m = re.search(r"^\s*project\(ISLWE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", text, re.MULTILINE)
+    if not m:
+        raise ValueError(f"Could not parse project(ISLWE VERSION ...) from {cmake_path}")
+    return m.group(1)
+
+
+def extract_bench_and_verify_from_log(log_text: str) -> tuple[dict, dict]:
+    """Extract islwe_bench and High-tier --verify-budgets JSON objects from a CI job log."""
+    lines = [TS_RE.sub("", ANSI_RE.sub("", line)) for line in log_text.splitlines()]
+    blocks: list[dict] = []
+    cur: list[str] | None = None
+    depth = 0
+    for raw in lines:
+        s = raw.strip()
+        if cur is None:
+            if s.startswith("{"):
+                if s.endswith("}"):
+                    try:
+                        obj = json.loads(s)
+                        if isinstance(obj, dict):
+                            blocks.append(obj)
+                    except json.JSONDecodeError:
+                        pass
+                else:
+                    cur = [s]
+                    depth = s.count("{") - s.count("}")
+        else:
+            cur.append(s)
+            depth += s.count("{") - s.count("}")
+            if depth <= 0:
+                try:
+                    obj = json.loads("\n".join(cur))
+                    if isinstance(obj, dict):
+                        blocks.append(obj)
+                except json.JSONDecodeError:
+                    pass
+                cur = None
+                depth = 0
+
+    bench_obj: dict | None = None
+    verify_obj: dict | None = None
+    for obj in blocks:
+        if "chunk_lod0_mesh_us" in obj and "sim_tick_avg_us" in obj and "audio_block_avg_us" in obj:
+            bench_obj = obj
+        elif obj.get("mode") == "verify-budgets" and obj.get("quality_tier") == "High":
+            verify_obj = obj
+
+    if bench_obj is None:
+        raise ValueError("Missing islwe_bench JSON object in job log")
+    if verify_obj is None:
+        raise ValueError("Missing High-tier verify-budgets JSON object in job log")
+    if bench_obj.get("ok") is not True:
+        raise ValueError(f"islwe_bench ok must be boolean true (got {bench_obj.get('ok')!r})")
+    if verify_obj.get("ok") is not True:
+        raise ValueError(f"verify-budgets ok must be boolean true (got {verify_obj.get('ok')!r})")
+    return bench_obj, verify_obj
+
+
+def _gh_api_json(endpoint: str) -> dict:
+    raw = subprocess.check_output(["gh", "api", endpoint], text=True, encoding="utf-8", errors="replace")
+    return json.loads(raw)
+
+
+def _gh_job_log(repo: str, job_id: int) -> str:
+    endpoint = f"repos/{repo}/actions/jobs/{job_id}/logs"
+    res = subprocess.run(
+        ["gh", "api", "--allow-escape-sequences", endpoint],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res.returncode != 0 and "unknown flag" in res.stderr:
+        res = subprocess.run(
+            ["gh", "api", endpoint],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    if res.returncode != 0:
+        raise RuntimeError(f"Failed to download log for job {job_id}: {res.stderr.strip()}")
+    return res.stdout
+
+
+def fetch_ci_benchmarks_from_run(
+    repo: str,
+    run_id: str,
+    engine_version: str,
+    tagged_version: str | None = None,
+) -> dict:
+    """Fetch and assemble ci_benchmarks.json verbatim from a green GitHub Actions CI run."""
+    run = _gh_api_json(f"repos/{repo}/actions/runs/{run_id}")
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        raise ValueError(
+            f"CI run {run_id} is not completed/success (status={run.get('status')!r}, conclusion={run.get('conclusion')!r})"
+        )
+    jobs_resp = _gh_api_json(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=50")
+    jobs_by_name = {j.get("name"): j for j in jobs_resp.get("jobs", [])}
+
+    head_sha = str(run.get("head_sha", ""))
+    commit_short = head_sha[:7]
+    run_date = str(run.get("created_at", ""))[:10]
+    run_url = str(run.get("html_url") or f"https://github.com/{repo}/actions/runs/{run_id}")
+    ver = engine_version.strip().lstrip("v")
+    tag_ver = tagged_version.strip().lstrip("v") if tagged_version else None
+    tag_clause = f" on tag v{tag_ver} commit {commit_short}" if tag_ver else f" on commit {commit_short}"
+    ci_block: dict = {
+        "engine_version": ver,
+    }
+    if tag_ver:
+        ci_block["tagged_version"] = tag_ver
+    ci_block["note"] = (
+        f"Recorded verbatim from green GitHub Actions CI run {run_id}{tag_clause} ({run_date}); "
+        "all 4 determinism targets ok=true on both islwe_bench and High-tier --verify-budgets."
+    )
+    ci_block["run_id"] = str(run_id)
+    ci_block["run_url"] = run_url
+    ci_block["commit"] = commit_short
+    ci_block["date"] = run_date
+
+    for runner_key, (job_name, meta) in CI_RUNNER_META.items():
+        job = jobs_by_name.get(job_name)
+        if not job:
+            raise ValueError(f"CI run {run_id} missing required job {job_name!r}")
+        if job.get("conclusion") != "success":
+            raise ValueError(f"CI run {run_id} job {job_name!r} conclusion={job.get('conclusion')!r} != 'success'")
+        log_text = _gh_job_log(repo, int(job["id"]))
+        bench_obj, verify_obj = extract_bench_and_verify_from_log(log_text)
+        entry = dict(meta)
+        entry["bench"] = bench_obj
+        entry["verify_budgets"] = verify_obj
+        ci_block[runner_key] = entry
+
+    return {
+        "schema_version": 1,
+        "engine_version": ver,
+        "ci": ci_block,
+    }
+
+
 def run_self_test() -> int:
     base = {
         "ci": {
@@ -362,6 +558,7 @@ def run_self_test() -> int:
         "main_thread_mesh_stalls": 0, "ok": True,
     }
     fake_data = {
+        "engine_version": "9.9.9",
         "ci": {
             "engine_version": "9.9.9",
             "commit": "abc1234",
@@ -381,7 +578,53 @@ def run_self_test() -> int:
     rendered_tagged = render_table(fake_data)
     assert "(tag `v9.9.9`)" in rendered_tagged, rendered_tagged
 
-    print("OK: generate_bench_table.py --self-test passed (1 positive, 6 negative, and commit-label checks).")
+    # Version enforcement checks (1 positive, 4 negative)
+    assert validate_bench_version(fake_data, rendered_tagged, "9.9.9") == []
+    assert validate_bench_version(fake_data, rendered_tagged, "v9.9.9") == []
+    bad_top = dict(fake_data, engine_version="9.9.8")
+    assert validate_bench_version(bad_top, rendered_tagged, "9.9.9"), "expected top-level version mismatch"
+    bad_ci = dict(fake_data, ci=dict(fake_data["ci"], engine_version="9.9.8"))
+    assert validate_bench_version(bad_ci, rendered_tagged, "9.9.9"), "expected ci.engine_version mismatch"
+    bad_tag = dict(fake_data, ci=dict(fake_data["ci"], tagged_version="9.9.8"))
+    assert validate_bench_version(bad_tag, rendered_tagged, "9.9.9"), "expected ci.tagged_version mismatch"
+    assert validate_bench_version(fake_data, rendered_tagged.replace("v9.9.9", "v9.9.8"), "9.9.9"), (
+        "expected stale rendered tag mismatch"
+    )
+
+    # Log extraction checks (1 positive, 3 negative)
+    sample_log_lines = [
+        "2026-12-22T17:00:00.1234567Z \x1b[32mRunning gates...\x1b[0m",
+        '2026-12-22T17:00:01.0000000Z {"mode":"determinism-check","ok":true}',
+        "2026-12-22T17:00:02.0000000Z {",
+        '2026-12-22T17:00:02.0000000Z   "mode": "verify-budgets",',
+        '2026-12-22T17:00:02.0000000Z   "quality_tier": "High",',
+        '2026-12-22T17:00:02.0000000Z   "sim_tick_avg_us": 200,',
+        '2026-12-22T17:00:02.0000000Z   "ok": true',
+        "2026-12-22T17:00:02.0000000Z }",
+        '2026-12-22T17:00:03.0000000Z {"mode":"verify-budgets","quality_tier":"Low","sim_tick_avg_us":150,"ok":true}',
+        '2026-12-22T17:00:04.0000000Z {"chunk_lod0_mesh_us":45000,"sim_tick_avg_us":60,"audio_block_avg_us":11,"ok":true}',
+        '2026-12-22T17:00:05.0000000Z {"mode":"smoke","ok":true}',
+    ]
+    sample_log = "\n".join(sample_log_lines) + "\n"
+    b_ok, v_ok = extract_bench_and_verify_from_log(sample_log)
+    assert b_ok["chunk_lod0_mesh_us"] == 45000 and v_ok["quality_tier"] == "High" and v_ok["sim_tick_avg_us"] == 200
+
+    for label, bad_log in [
+        ("missing_bench", sample_log.replace("chunk_lod0_mesh_us", "other_key")),
+        ("verify_ok_false", sample_log.replace('"ok": true', '"ok": false', 1)),
+        ("bench_ok_false", sample_log.replace('"audio_block_avg_us":11,"ok":true', '"audio_block_avg_us":11,"ok":false')),
+    ]:
+        failed = False
+        try:
+            extract_bench_and_verify_from_log(bad_log)
+        except ValueError:
+            failed = True
+        assert failed, f"expected ValueError for {label}"
+
+    print(
+        "OK: generate_bench_table.py --self-test passed "
+        "(compare: 1+/6-, version: 2+/4-, log-extract: 1+/3-, and commit-label checks)."
+    )
     return 0
 
 
@@ -390,6 +633,25 @@ def main() -> int:
     ap.add_argument("--data", type=Path, default=Path("docs/benchmarks/ci_benchmarks.json"))
     ap.add_argument("--readme", type=Path, default=Path("README.md"))
     ap.add_argument("--check", action="store_true", help="Verify README.md matches generated table without modifying it")
+    ap.add_argument(
+        "--require-version",
+        default=None,
+        help="With --check, fail if ci_benchmarks.json or rendered table names a different engine/tag version",
+    )
+    ap.add_argument("--from-ci-run", default=None, help="Fetch ci_benchmarks.json verbatim from a green GitHub Actions CI run ID")
+    ap.add_argument("--repo", default="mkduncan/Procedural-Dungeons", help="GitHub owner/repo for --from-ci-run")
+    ap.add_argument(
+        "--engine-version",
+        default=None,
+        help="Engine version string for --from-ci-run (defaults to CMakeLists.txt project version)",
+    )
+    ap.add_argument(
+        "--tagged-version",
+        default=None,
+        help="Optional release tag version label (e.g. 3.3.0) when --from-ci-run points to a tagged commit",
+    )
+    ap.add_argument("--out-data", type=Path, default=None, help="Output JSON path for --from-ci-run (defaults to --data)")
+    ap.add_argument("--no-update-readme", action="store_true", help="With --from-ci-run, write JSON without modifying --readme")
     ap.add_argument("--compare-current", type=Path, default=None, help="Compare a fresh islwe_bench JSON against baseline")
     ap.add_argument("--runner-key", default="windows_msvc", help="CI baseline runner key for --compare-current")
     ap.add_argument("--tolerance", type=float, default=3.0, help="Allowed regression multiplier vs baseline")
@@ -399,7 +661,18 @@ def main() -> int:
     if args.self_test:
         return run_self_test()
 
-    data = json.loads(args.data.read_text(encoding="utf-8"))
+    if args.from_ci_run is not None:
+        eng_ver = args.engine_version or _read_cmake_project_version(Path("CMakeLists.txt"))
+        data = fetch_ci_benchmarks_from_run(args.repo, args.from_ci_run, eng_ver, args.tagged_version)
+        out_path = args.out_data or args.data
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+        print(f"Wrote CI benchmark JSON from run {args.from_ci_run} to {out_path}.")
+        if args.no_update_readme:
+            return 0
+    else:
+        data = json.loads(args.data.read_text(encoding="utf-8"))
+
     if args.compare_current is not None:
         errs = compare_current_bench(data, args.compare_current, args.runner_key, args.tolerance)
         if errs:
@@ -424,6 +697,15 @@ def main() -> int:
         if current_block != expected_block:
             print("ERROR: README.md benchmark table drifted from docs/benchmarks/ci_benchmarks.json. Run scripts/generate_bench_table.py.", file=sys.stderr)
             return 1
+        if args.require_version is not None:
+            ver_errs = validate_bench_version(data, rendered, args.require_version)
+            if ver_errs:
+                print(f"ERROR: Benchmark table version check failed for {args.require_version}:", file=sys.stderr)
+                for e in ver_errs:
+                    print(f"  - {e}", file=sys.stderr)
+                return 1
+            print(f"OK: README.md benchmark table matches {args.data} and version {args.require_version.lstrip('v')}.")
+            return 0
         print("OK: README.md benchmark table matches docs/benchmarks/ci_benchmarks.json.")
         return 0
 

@@ -876,14 +876,14 @@ public:
 
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
-                       float vz_mps = 0.0f, bool synchronous_fill = false);
+                       float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
 
     // Waits for any in-flight async chunk jobs and commits them to the mesh cache
     void flush_streaming();
 
     // Teleport to exact chunk (cx, cy, cz) and ground player safely on dry floor / shore
     void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz, float& lx_m, float& ly_m, float& lz_m,
-                           bool synchronous_fill = true);
+                           bool synchronous_fill = true, bool immediate_neighbors_only = false);
 
     // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§7.4); preserves active state when
     // preserve_state=true
