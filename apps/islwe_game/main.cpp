@@ -830,6 +830,18 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
     }
     streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
     streamer_ptr->sync_world_edits_from_dcal(w, false);
+    {
+        const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+                        streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+                    }
+                }
+            }
+        }
+    }
     st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
     st.chunk_sync_queue.clear();
     st.autosave_timer_s = 0.0;
@@ -1327,7 +1339,7 @@ struct StepWorldTiming {
 };
 
 void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                                 bool drain_all, StepWorldTiming* timing_out = nullptr) {
+                                 bool drain_all, std::uint64_t sim_step_index, StepWorldTiming* timing_out = nullptr) {
     if (st.chunk_sync_queue.empty()) return;
     auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
@@ -1347,7 +1359,7 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
     if (timing_out) add_elapsed(timing_out->drain_tiers_us, tr_t0);
     if (drain_all) {
         const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-        const auto all_sync = st.chunk_sync_queue.pop_ready_sync_chunks(0u, [](ChunkCoord3D) { return true; });
+        const auto all_sync = st.chunk_sync_queue.pop_all_sync_chunks();
         for (const auto& c : all_sync) {
             streamer.sync_chunk_to_world(w, c);
         }
@@ -1361,22 +1373,34 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
         }
         return false;
     };
+    // Pure performance hint: warm upcoming plans first so heavy 27-neighbor terrain accel jobs
+    // never starve plan generation ahead of due_tick.
+    // Never read worker readiness to decide which chunk joins the world or when.
     const std::uint64_t wm_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    std::size_t warmed = 0u;
+    std::size_t plans_warmed = 0u;
     for (const auto& c : st.chunk_sync_queue.pending_sync_chunks()) {
-        if (warmed >= 6u) break;
+        if (plans_warmed >= 12u) break;
         if (is_chunk_synced(c)) continue;
         if (!streamer.has_cached_plan(c, true)) {
             streamer.warm_plan_async(c);
-            ++warmed;
+            ++plans_warmed;
+        }
+    }
+    std::size_t accels_warmed = 0u;
+    for (const auto& c : st.chunk_sync_queue.pending_sync_chunks()) {
+        if (accels_warmed >= 2u) break;
+        if (is_chunk_synced(c)) continue;
+        if (streamer.has_cached_plan(c, true)) {
+            streamer.warm_terrain_accel_async(c);
+            ++accels_warmed;
         }
     }
     if (timing_out) add_elapsed(timing_out->drain_warm_us, wm_t0);
     const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    const auto ready = st.chunk_sync_queue.pop_ready_sync_chunks(
-        1u, [&](ChunkCoord3D c) { return is_chunk_synced(c) || streamer.has_cached_plan(c, true); });
-    for (const auto& c : ready) {
+    const auto due = st.chunk_sync_queue.pop_due_sync_chunks(sim_step_index, 1u);
+    for (const auto& c : due) {
         if (!is_chunk_synced(c)) {
+            // If the background plan is late on due_tick, this tick waits synchronously for it.
             streamer.sync_chunk_to_world(w, c);
         }
     }
@@ -1384,7 +1408,7 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
 }
 
 void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all,
+                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all, std::uint64_t sim_step_index,
                                StepWorldTiming* timing_out = nullptr) {
     const std::uint64_t cs_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     ensure_current_chunk_grids(w, streamer, cur_c);
@@ -1392,8 +1416,8 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
         timing_out->cur_sync_us += (t1 >= cs_t0) ? (t1 - cs_t0) : 0u;
     }
-    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c);
-    drain_play_chunk_sync_queue(w, streamer, st, drain_all, timing_out);
+    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c, sim_step_index);
+    drain_play_chunk_sync_queue(w, streamer, st, drain_all, sim_step_index, timing_out);
 }
 
 runtime::LocalEnvironmentSample
@@ -1410,7 +1434,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     };
 
     const std::uint64_t dcal_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    streamer.sync_world_edits_from_dcal(w, false);
+    streamer.sync_world_edits_from_dcal(w, false, sim_step_index, !offscreen);
     if (timing_out) add_elapsed(timing_out->dcal_us, dcal_t0);
 
     const std::uint64_t aud0_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
@@ -1778,9 +1802,9 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
             if (timing_out) add_elapsed(timing_out->audio_us, ac_t0);
         }
         sync_play_tiers_and_grids(w, streamer, st, prev_c, st.prev_acoustics_chunk, offscreen || recording_replay,
-                                  timing_out);
+                                  sim_step_index, timing_out);
     } else if (!offscreen && !recording_replay && allow_async_chunk_sync) {
-        drain_play_chunk_sync_queue(w, streamer, st, false, timing_out);
+        drain_play_chunk_sync_queue(w, streamer, st, false, sim_step_index, timing_out);
     }
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
@@ -1945,6 +1969,13 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     }
     const std::uint32_t sim_threads = (*threads_res == 0) ? 4u : static_cast<std::uint32_t>(*threads_res);
 
+    const auto worker_delay_ms_res = args.try_get_i64("worker-delay-ms", 0);
+    if (!worker_delay_ms_res || *worker_delay_ms_res < 0 || *worker_delay_ms_res > 50) {
+        return game::emit_game_cli_error(!worker_delay_ms_res ? worker_delay_ms_res.error().message
+                                                              : "worker-delay-ms must be in 0..50");
+    }
+    const std::uint32_t worker_delay_us = static_cast<std::uint32_t>(*worker_delay_ms_res * 1000LL);
+
     auto rules_res = config::resolve_rule_stack(preset, seed);
     if (!rules_res) return game::emit_game_cli_error("failed to resolve rule stack");
     config::apply_quality_tier(*rules_res, config::QualityTier::Low);
@@ -1970,8 +2001,21 @@ int run_play_loop_bench(const tools::CliArgs& args) {
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
     streamer.set_attached_world(&w);
+    streamer.set_async_worker_delay_us(worker_delay_us);
     streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
     streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, true);
+    {
+        const ChunkCoord3D oc0 = streamer.origin_chunk();
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+                        streamer.warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+                    }
+                }
+            }
+        }
+    }
     st.prev_lx = st.lx;
     st.prev_ly = st.ly;
     st.prev_lz = st.lz;
@@ -1983,6 +2027,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     game::apply_user_settings_to_mixer(st.user_settings, mixer);
     audio::AudioDevice audio_dev;
     audio_dev.start(&mixer, false);
+    AsyncMusicComposer music_composer;
     ScopedDeterministicFp fp_post_init;
 
     text::GlyphAtlas512 atlas;
@@ -2016,8 +2061,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     std::uint64_t total_world_vertices = 0u;
     std::uint64_t total_world_indices = 0u;
     std::uint64_t total_hud_vertices = 0u;
+    std::uint64_t chunk_border_crossings = 0u;
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
+        const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
         const auto& bind = w.Omega.rules.presentation.bindings;
         platform::InputState in{};
         in.mouse_captured = true;
@@ -2069,12 +2116,14 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                 }
                 f_sim_movement_us += elapsed_since(mv_t0);
                 StepWorldTiming swt{};
-                st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, true, false, dummy_replay,
-                                                        sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt);
+                st.last_env =
+                    step_play_world_and_audio(w, streamer, mixer, sfx, st, false, false, dummy_replay,
+                                              sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, &music_composer);
                 f_sim_creatures_us += swt.creatures_us;
                 cb_audio_us += swt.audio_us;
             },
             &sim_jobs, 5u);
+        if (streamer.origin_chunk() != frame_oc_before) ++chunk_border_crossings;
         const std::uint64_t clock_total_us = elapsed_since(clk_t0);
         const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
         const std::uint64_t f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
@@ -2147,7 +2196,9 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["width"] = static_cast<std::int64_t>(req_w);
     out["height"] = static_cast<std::int64_t>(req_h);
     out["threads"] = static_cast<std::int64_t>(sim_threads);
+    out["worker_delay_ms"] = *worker_delay_ms_res;
     out["frames"] = max_frames;
+    out["chunk_border_crossings"] = static_cast<std::int64_t>(chunk_border_crossings);
     out["sim_steps_20hz"] = static_cast<std::int64_t>(sim_clock.total_steps());
     out["step_p50_us"] = static_cast<std::int64_t>(step_p50_us);
     out["step_p99_us"] = static_cast<std::int64_t>(step_p99_us);
@@ -2165,6 +2216,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["final_chunk_x"] = final_oc.x;
     out["final_chunk_y"] = final_oc.y;
     out["final_chunk_z"] = final_oc.z;
+    out["world_hash"] = hex_encode(world_hash);
     out["state_digest"] = hex_encode(state_digest);
     std::cout << out.to_canonical_json() << "\n";
     return ok ? 0 : 1;
@@ -2576,6 +2628,18 @@ int run_play(const tools::CliArgs& args) {
     }
     streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
     streamer_ptr->sync_world_edits_from_dcal(w, false);
+    if (!offscreen) {
+        const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+                        streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+                    }
+                }
+            }
+        }
+    }
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
     if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
@@ -2987,12 +3051,10 @@ int run_play(const tools::CliArgs& args) {
                     }
                     f_sim_movement_us += elapsed_since(mv_t0);
                     StepWorldTiming swt{};
-                    const bool allow_sync = (live_step_in_frame == 0u);
                     ++live_step_in_frame;
-                    st.last_env =
-                        step_play_world_and_audio(w, *streamer_ptr, mixer, sfx, st, offscreen, recording_replay,
-                                                  replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt,
-                                                  allow_sync, offscreen ? nullptr : &music_composer);
+                    st.last_env = step_play_world_and_audio(
+                        w, *streamer_ptr, mixer, sfx, st, offscreen, recording_replay, replay_rec,
+                        sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, offscreen ? nullptr : &music_composer);
                     f_sim_creatures_us += swt.creatures_us;
                     cb_audio_us += swt.audio_us;
                     f_swt.creatures_us += swt.creatures_us;

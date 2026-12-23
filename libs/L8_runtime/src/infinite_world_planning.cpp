@@ -588,12 +588,13 @@ namespace {
 } // namespace
 
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
-    return ensure_plan_impl(cx, cy, cz, nullptr);
+    return ensure_plan_impl(cx, cy, cz, nullptr, true);
 }
 
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::int64_t cx, std::int64_t cy,
                                                                          std::int64_t cz,
-                                                                         const AabbMm* speleo_domain_mm) {
+                                                                         const AabbMm* speleo_domain_mm,
+                                                                         bool register_pending_spawn) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
     std::shared_ptr<const ChunkPlan> base_plan;
@@ -604,10 +605,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             it->second.last_access_seq = ++plan_access_seq_;
             const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                              std::llabs(key.z - origin_chunk_.z)});
-            if (!spawned_entity_chunks_.count(key)) {
-                if (detail::g_in_async_job_dispatch || r <= 2LL) {
-                    pending_spawn_chunks_.insert(key);
-                }
+            if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&
+                r <= 2LL) {
+                pending_spawn_chunks_.insert(key);
             }
             if (it->second.plan->speleothems_ready || !speleo_domain_intersects(*it->second.plan, speleo_domain_mm)) {
                 return it->second.plan;
@@ -2176,10 +2176,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         slot.plan = plan;
         const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                          std::llabs(key.z - origin_chunk_.z)});
-        if (!spawned_entity_chunks_.count(key)) {
-            if (detail::g_in_async_job_dispatch || r <= 2LL) {
-                pending_spawn_chunks_.insert(key);
-            }
+        if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&
+            r <= 2LL) {
+            pending_spawn_chunks_.insert(key);
         }
         total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
         if (!detail::g_in_async_job_dispatch) {
@@ -3194,7 +3193,14 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         dispatch_world_command(w, std::move(scmd));
         const std::size_t dcal_after = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
         if (dcal_after > dcal_before) {
-            sync_world_edits_from_dcal(w, false);
+            bool defer_dcal = false;
+            if (in_async_frame_loop_.load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                defer_dcal = !(c == origin_chunk_);
+            }
+            if (!defer_dcal) {
+                sync_world_edits_from_dcal(w, false);
+            }
         }
     }
 

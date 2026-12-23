@@ -2215,6 +2215,33 @@ void gate_7_media_audio_klatt_bidi() {
                     const auto tb_all = csq.pop_tier_batch(0u);
                     CHECK(!tb_all.empty() && csq.empty());
 
+                    // v3.3.1 Item 2: deterministic due_tick schedule (never skips an unready front entry)
+                    {
+                        game::ChunkWorldSyncQueue tq{};
+                        tq.enqueue_crossing(ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}, 10u);
+                        CHECK(tq.pending_sync_count() == 26u);
+                        const auto& tasks = tq.pending_sync_tasks();
+                        const std::uint64_t lead = game::ChunkWorldSyncQueue::kDefaultSyncLeadTicks;
+                        const std::uint64_t step = game::ChunkWorldSyncQueue::kDefaultSyncSpacingTicks;
+                        CHECK(tasks.size() == 26u && tasks[0].due_tick == 10u + lead &&
+                              tasks[1].due_tick == 10u + lead + step);
+                        const ChunkCoord3D first_chunk = tasks.front().chunk;
+                        CHECK(tq.pop_due_sync_chunks(10u + lead - 1u, 1u).empty());
+                        const auto due_first = tq.pop_due_sync_chunks(10u + lead, 2u);
+                        CHECK(due_first.size() == 1u && due_first[0] == first_chunk);
+                        // Crossing again preserves existing due_tick for surviving chunks and removes new cur_c
+                        const ChunkCoord3D next_front = tq.pending_sync_tasks().front().chunk;
+                        const std::uint64_t next_due = tq.pending_sync_tasks().front().due_tick;
+                        const ChunkCoord3D new_cur{2, 0, 0};
+                        tq.enqueue_crossing(ChunkCoord3D{1, 0, 0}, new_cur, 15u);
+                        CHECK(tq.pending_sync_tasks().front().chunk == next_front || next_front == new_cur);
+                        if (next_front != new_cur) {
+                            CHECK(tq.pending_sync_tasks().front().due_tick == next_due);
+                        }
+                        const auto all_t = tq.pop_all_sync_chunks();
+                        CHECK(!all_t.empty() && tq.pending_sync_count() == 0u);
+                    }
+
                     // v3.3.1 PR 1: warm_plan_async / has_cached_plan
                     runtime::InfiniteWorldStreamer warm_st(seed128_from_u64(0x1517E2026ull, 42ull), 2u);
                     const ChunkCoord3D warm_c{2, 0, -1};
@@ -2290,6 +2317,30 @@ void gate_7_media_audio_klatt_bidi() {
                         const float nb3_after = defer_st.eval_world_sdf_global_mm(nb_probe3_mm);
                         CHECK(nb3_before < -0.2f && nb3_after > nb3_before + 0.5f &&
                               defer_st.talus_mound_count() == 1u);
+
+                        // v3.3.1 Item 2: deterministic deferred pre-bake on cheb_dist == 1 neighbor holds until
+                        // sim_tick + kDcalSyncLeadTicks, then commits cleanly without duplicate DepositTalus.
+                        const ChunkCoord3D dnb_c{12, 0, 10};
+                        const Vec3Mm dnb_probe_mm{12LL * kChunkExtentMm + 4'000LL, 2'000LL,
+                                                  10LL * kChunkExtentMm + 2'000LL};
+                        geometry::SdfEditDelta dnb_edit = far_edit;
+                        dnb_edit.local_center_mm = Vec3Mm{4'000LL, 2'000LL, 2'000LL};
+                        const float dnb_before = defer_st.eval_world_sdf_global_mm(dnb_probe_mm);
+                        dcal_world.Dcal.sdf_edits[dnb_c].push_back(dnb_edit);
+                        dcal_world.Dcal.sdf_edits[dnb_c].push_back(talus_edit);
+                        const std::uint64_t t0 = 100u;
+                        const std::uint64_t lead = runtime::InfiniteWorldStreamer::kDcalSyncLeadTicks;
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false, t0, true);
+                        CHECK(defer_st.eval_world_sdf_global_mm(dnb_probe_mm) == dnb_before);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false, t0 + lead - 1u, true);
+                        CHECK(defer_st.eval_world_sdf_global_mm(dnb_probe_mm) == dnb_before);
+                        defer_st.flush_streaming();
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false, t0 + lead - 1u, true);
+                        CHECK(defer_st.eval_world_sdf_global_mm(dnb_probe_mm) == dnb_before);
+                        defer_st.sync_world_edits_from_dcal(dcal_world, false, t0 + lead, true);
+                        const float dnb_after = defer_st.eval_world_sdf_global_mm(dnb_probe_mm);
+                        CHECK(dnb_before < -0.2f && dnb_after > dnb_before + 0.5f &&
+                              defer_st.talus_mound_count() == 2u);
                     }
 
                     // Work Item 2B: compute_scaled_scene_extent math & clamping
