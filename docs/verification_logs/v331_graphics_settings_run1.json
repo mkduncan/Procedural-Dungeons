@@ -1,0 +1,140 @@
+{
+  "ok": true,
+  "errors": [],
+  "scale50_1": {
+    "exit_code": 0,
+    "saw_first_frame": true,
+    "exit_ok": true,
+    "quality_tier": {
+      "tier": "low",
+      "source": "auto_device",
+      "device_type": "integrated",
+      "software": "0",
+      "render_scale_q8": "128",
+      "scene_width": "720",
+      "scene_height": "450",
+      "display_width": "1440",
+      "display_height": "900"
+    },
+    "vulkan_device": {
+      "index": "0",
+      "selection": "auto_ranked",
+      "fallback": "0",
+      "device": "Intel(R) Iris(R) Xe Graphics",
+      "driver": "Intel Corporation",
+      "driver_info": "101.7095",
+      "api": "1.4.323",
+      "device_type": "integrated",
+      "software": "0",
+      "vk13_req": "1"
+    },
+    "settings": {
+      "schema_version": 2,
+      "render_scale_pct": 50,
+      "preferred_gpu": ""
+    }
+  },
+  "scale50_restart": {
+    "exit_code": 0,
+    "saw_first_frame": true,
+    "exit_ok": true,
+    "quality_tier": {
+      "tier": "low",
+      "source": "auto_device",
+      "device_type": "integrated",
+      "software": "0",
+      "render_scale_q8": "128",
+      "scene_width": "720",
+      "scene_height": "450",
+      "display_width": "1440",
+      "display_height": "900"
+    },
+    "vulkan_device": {
+      "index": "0",
+      "selection": "auto_ranked",
+      "fallback": "0",
+      "device": "Intel(R) Iris(R) Xe Graphics",
+      "driver": "Intel Corporation",
+      "driver_info": "101.7095",
+      "api": "1.4.323",
+      "device_type": "integrated",
+      "software": "0",
+      "vk13_req": "1"
+    },
+    "settings": {
+      "schema_version": 2,
+      "render_scale_pct": 50,
+      "preferred_gpu": ""
+    }
+  },
+  "scale100_gpu": {
+    "exit_code": 0,
+    "saw_first_frame": true,
+    "exit_ok": true,
+    "quality_tier": {
+      "tier": "low",
+      "source": "auto_device",
+      "device_type": "integrated",
+      "software": "0",
+      "render_scale_q8": "256",
+      "scene_width": "1440",
+      "scene_height": "900",
+      "display_width": "1440",
+      "display_height": "900"
+    },
+    "vulkan_device": {
+      "index": "0",
+      "selection": "saved_name",
+      "fallback": "0",
+      "saved_gpu": "Intel(R) Iris(R) Xe Graphics",
+      "override": "Intel(R) Iris(R) Xe Graphics",
+      "device": "Intel(R) Iris(R) Xe Graphics",
+      "driver": "Intel Corporation",
+      "driver_info": "101.7095",
+      "api": "1.4.323",
+      "device_type": "integrated",
+      "software": "0",
+      "vk13_req": "1"
+    },
+    "settings": {
+      "schema_version": 2,
+      "render_scale_pct": 100,
+      "preferred_gpu": "Intel(R) Iris(R) Xe Graphics"
+    }
+  },
+  "missing_gpu_fallback": {
+    "exit_code": 0,
+    "saw_first_frame": true,
+    "exit_ok": true,
+    "quality_tier": {
+      "tier": "low",
+      "source": "auto_device",
+      "device_type": "integrated",
+      "software": "0",
+      "render_scale_q8": "256",
+      "scene_width": "1440",
+      "scene_height": "900",
+      "display_width": "1440",
+      "display_height": "900"
+    },
+    "vulkan_device": {
+      "index": "0",
+      "selection": "fallback_best_available",
+      "fallback": "1",
+      "saved_gpu": "Nonexistent-Unplugged-GPU-9999",
+      "override": "Nonexistent-Unplugged-GPU-9999",
+      "device": "Intel(R) Iris(R) Xe Graphics",
+      "driver": "Intel Corporation",
+      "driver_info": "101.7095",
+      "api": "1.4.323",
+      "device_type": "integrated",
+      "software": "0",
+      "vk13_req": "1"
+    },
+    "settings": {
+      "schema_version": 2,
+      "render_scale_pct": 100,
+      "preferred_gpu": "Nonexistent-Unplugged-GPU-9999"
+    }
+  }
+}

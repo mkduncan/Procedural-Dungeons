@@ -2472,12 +2472,16 @@ int run_play(const tools::CliArgs& args) {
     }
 
     std::string preferred_gpu;
+    bool preferred_gpu_allow_fallback = false;
     if (args.has("gpu")) {
         preferred_gpu = args.get("gpu", "");
         if (preferred_gpu.empty() || preferred_gpu == "true") {
             startup_log.finalize(2, 0u, "invalid --gpu argument");
             return game::emit_game_cli_error("--gpu requires a device index or name");
         }
+    } else if (!offscreen && !st.user_settings.preferred_gpu.empty()) {
+        preferred_gpu = st.user_settings.preferred_gpu;
+        preferred_gpu_allow_fallback = true;
     }
 
     // Open the native OS window and initialize Vulkan FIRST so users see a live loading screen immediately
@@ -2518,6 +2522,7 @@ int run_play(const tools::CliArgs& args) {
     ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;
     ropts.display_refresh_hz = plat.display_refresh_hz();
     ropts.preferred_gpu = preferred_gpu;
+    ropts.preferred_gpu_allow_fallback = preferred_gpu_allow_fallback;
     ropts.window = plat.native_handle();
     ropts.on_startup_phase = StartupLogger::vulkan_phase_cb;
     ropts.on_startup_phase_user = &startup_log;
@@ -2532,6 +2537,10 @@ int run_play(const tools::CliArgs& args) {
                                               0u, 1, vtel.failure_kind, vtel.detected_api_version);
         }
         const auto vtel = vk.telemetry();
+        st.pause_menu.available_gpus = vtel.available_gpu_names;
+        if (vtel.gpu_fallback_used && !preferred_gpu.empty()) {
+            st.push_caption("[GPU] Saved device \"" + preferred_gpu + "\" unavailable; using " + vtel.gpu_name);
+        }
         if (vtel.width >= 64u && vtel.height >= 64u) {
             ropts.width = vtel.width;
             ropts.height = vtel.height;
@@ -2564,6 +2573,10 @@ int run_play(const tools::CliArgs& args) {
                                              : ((selected_tier != configured_tier) ? "auto_device" : "default"));
         if (selected_tier != configured_tier) {
             config::apply_quality_tier(*rules_res, selected_tier);
+            if (!offscreen && st.user_settings.render_scale_pct >= 50u && st.user_settings.render_scale_pct <= 100u) {
+                rules_res->presentation.render_scale_q8 =
+                    game::render_scale_pct_to_q8(st.user_settings.render_scale_pct, selected_tier);
+            }
             st.user_settings.quality_tier = selected_tier;
             ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
             const Status sc_st = vk.reconfigure_shadow_cubemap(ropts.shadow_cubemap_size);
@@ -3214,6 +3227,9 @@ int run_play(const tools::CliArgs& args) {
         if (st.pause_menu.renderer_dirty) {
             st.pause_menu.renderer_dirty = false;
             game::apply_user_settings_to_rules(st.user_settings, w.Omega.rules);
+            if (!offscreen) {
+                (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+            }
             streamer_ptr->set_cache_budgets(w.Omega.rules.presentation.max_cached_chunk_meshes,
                                             w.Omega.rules.presentation.max_cached_chunk_plans);
             if (!offscreen) plat.set_fullscreen(st.user_settings.fullscreen);
