@@ -1,6 +1,8 @@
 #include "test_harness.hpp"
 
+#ifndef ISLWE_HEADLESS_ONLY
 #include "game_settings.hpp"
+#endif
 #include "infinite_world.hpp"
 #include "loopback_server.hpp"
 
@@ -2971,6 +2973,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
     // 6.AA: v3.3.1 Graphics settings persistence (50%-100% scale + GPU device choice with missing-device fallback)
     {
+#ifndef ISLWE_HEADLESS_ONLY
         CHECK(game::clamp_render_scale_pct(-5) == 0u);
         CHECK(game::clamp_render_scale_pct(0) == 0u);
         CHECK(game::clamp_render_scale_pct(25) == 50u);
@@ -3060,6 +3063,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(game::load_user_settings(gs_path, pm_reloaded));
             CHECK(pm_reloaded.preferred_gpu == "Intel(R) Iris(R) Xe Graphics");
         }
+#endif
 
         // Device selection with allow_fallback=true vs strict CLI allow_fallback=false
         const std::uint32_t v11 = render::make_vulkan_api_version(1u, 1u, 0u);
