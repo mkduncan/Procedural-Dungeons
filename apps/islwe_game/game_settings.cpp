@@ -156,6 +156,17 @@ std::uint16_t render_scale_pct_to_q8(std::uint8_t pct, config::QualityTier fallb
         std::clamp<std::uint32_t>((static_cast<std::uint32_t>(clamped) * 256u + 50u) / 100u, 128u, 256u));
 }
 
+std::uint8_t step_render_scale_pct(std::uint8_t current_pct, int delta) noexcept {
+    const int cur = static_cast<int>(clamp_render_scale_pct(current_pct));
+    int nxt = 0;
+    if (delta < 0) {
+        nxt = (cur == 0) ? 100 : ((cur <= 50) ? 0 : std::max(50, cur - 5));
+    } else {
+        nxt = (cur == 0) ? 50 : ((cur >= 100) ? 0 : std::min(100, cur + 5));
+    }
+    return static_cast<std::uint8_t>(nxt);
+}
+
 static std::string trim_gpu_pref(std::string_view sv) {
     while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
         sv.remove_prefix(1u);
@@ -168,7 +179,7 @@ static std::string trim_gpu_pref(std::string_view sv) {
 }
 
 std::string format_gpu_choice_label(std::string_view preferred_gpu, const std::vector<std::string>& available_gpus) {
-    const std::string trimmed = trim_gpu_pref(preferred_gpu);
+    std::string trimmed = trim_gpu_pref(preferred_gpu);
     if (trimmed.empty()) return "AUTO (BEST)";
     const bool missing = !available_gpus.empty() &&
                          std::find(available_gpus.begin(), available_gpus.end(), trimmed) == available_gpus.end();
@@ -519,14 +530,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         }
         draw_row(1, "Resolution Scale", vbuf, act, d);
         if (act || d != 0) {
-            const int cur = static_cast<int>(clamp_render_scale_pct(settings.render_scale_pct));
-            int nxt = 0;
-            if (d < 0) {
-                nxt = (cur == 0) ? 100 : ((cur <= 50) ? 0 : (cur - 5));
-            } else {
-                nxt = (cur == 0) ? 50 : ((cur >= 100) ? 0 : (cur + 5));
-            }
-            settings.render_scale_pct = static_cast<std::uint8_t>(nxt);
+            settings.render_scale_pct = step_render_scale_pct(settings.render_scale_pct, d);
             menu.renderer_dirty = true;
         }
         const std::string gpu_lbl = format_gpu_choice_label(settings.preferred_gpu, menu.available_gpus);

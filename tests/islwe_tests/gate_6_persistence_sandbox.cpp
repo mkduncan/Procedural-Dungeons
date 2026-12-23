@@ -2981,6 +2981,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK(game::render_scale_pct_to_q8(100u, config::QualityTier::Low) == 256u);
         CHECK(game::render_scale_pct_to_q8(0u, config::QualityTier::Low) == 172u);
         CHECK(game::render_scale_pct_to_q8(0u, config::QualityTier::High) == 256u);
+        CHECK(game::step_render_scale_pct(0u, 1) == 50u && game::step_render_scale_pct(0u, -1) == 100u);
+        CHECK(game::step_render_scale_pct(98u, 1) == 100u && game::step_render_scale_pct(100u, 1) == 0u);
+        CHECK(game::step_render_scale_pct(52u, -1) == 50u && game::step_render_scale_pct(50u, -1) == 0u);
+        CHECK(game::step_render_scale_pct(75u, 1) == 80u && game::step_render_scale_pct(75u, -1) == 70u);
 
         const std::filesystem::path gs_path = tmp_dir / "graphics_settings_test.json";
         for (std::uint8_t pct : {std::uint8_t{0u}, std::uint8_t{50u}, std::uint8_t{75u}, std::uint8_t{100u}}) {
