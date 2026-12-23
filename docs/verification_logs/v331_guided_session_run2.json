@@ -1,0 +1,40 @@
+{
+  "session1_exit_code": 0,
+  "session2_exit_code": 0,
+  "initial_guide_active": true,
+  "initial_guide_step": "lamp",
+  "guide_lamp_done": true,
+  "guide_hammer_done": true,
+  "guide_beacon_done": true,
+  "guide_complete": true,
+  "beacon_active": true,
+  "pressed_steps": [
+    {
+      "step": "lamp",
+      "hint": "Press [L] to toggle your Davy safety lamp",
+      "key": "L"
+    },
+    {
+      "step": "hammer",
+      "hint": "Press [H] to strike rock with your survey hammer",
+      "key": "H"
+    },
+    {
+      "step": "beacon",
+      "hint": "Press [K] to drop a breadcrumb waystone",
+      "key": "K"
+    },
+    {
+      "step": "beacon",
+      "hint": "Press [X] to ignite your return beacon",
+      "key": "X"
+    }
+  ],
+  "settings_guide_done_persisted": true,
+  "restart_guide_active": false,
+  "restart_guide_complete": true,
+  "session1_log_errors": [],
+  "session2_log_errors": [],
+  "ok": true,
+  "errors": []
+}

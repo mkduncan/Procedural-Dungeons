@@ -1,5 +1,6 @@
 #pragma once
 
+#include "first_session_guide.hpp"
 #include "game_saves.hpp"
 #include "game_settings.hpp"
 #include "infinite_world.hpp"
@@ -51,6 +52,8 @@ struct PlayState {
     double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};
     UserSettings user_settings{};
     ControlsHintState controls_hint{};
+    FirstSessionGuideState first_session_guide{};
+    bool hammer_struck_this_frame{false};
     PauseMenuState pause_menu{};
     OperatingProfile operating_profile{OperatingProfile::ULive};
     std::vector<std::string> mounted_mod_ids;

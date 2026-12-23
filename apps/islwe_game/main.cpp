@@ -986,6 +986,7 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     }
     apply_loaded_world_and_player(std::move(cres.world), cres.has_player_state, cres.player_state, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
+    st.first_session_guide.active = false;
     autosaver.set_next_slot(game::choose_next_autosave_slot(st.saves_dir));
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
 }
@@ -1016,6 +1017,7 @@ void execute_quickload(world::World& w, std::unique_ptr<runtime::InfiniteWorldSt
     const persistence::PlayerStateSnapshot empty_ps{};
     apply_loaded_world_and_player(std::move(*loaded), ps.has_value(), ps.has_value() ? *ps : empty_ps, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
+    st.first_session_guide.active = false;
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
     st.push_caption("[QUICKLOAD F9] Restored verified V3 snapshot + PlayerState from " +
                     st.save_file_path.filename().string() + "!");
@@ -1162,6 +1164,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         const bool excavate = in.keys_pressed[bind.key_excavate];
         const auto hr =
             streamer.strike_survey_hammer(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, excavate, st.fps_ctrl);
+        st.hammer_struck_this_frame = true;
         st.push_caption(hr.report);
         if (hr.triggered_collapse) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.95f, 0.0f, 3800.0f);
@@ -2801,6 +2804,14 @@ int run_play(const tools::CliArgs& args) {
             const auto cand_count = game::list_continue_save_candidates(st.saves_dir).size();
             startup_log.log_phase("continue_prompt", "ok", "candidates=" + std::to_string(cand_count));
         }
+        if (st.user_settings.first_session_guide_done) {
+            st.first_session_guide.completed = true;
+            st.first_session_guide.step = game::GuideStep::Done;
+            st.first_session_guide.active = false;
+        } else if (!offscreen && !loaded_existing_world) {
+            st.first_session_guide.active = true;
+            st.first_session_guide.step = game::GuideStep::Lamp;
+        }
     }
 
     if (!emit_loading_progress("pbr_atlas", "Uploading PBR material atlas...", 85)) {
@@ -2892,6 +2903,7 @@ int run_play(const tools::CliArgs& args) {
         if (tr_ms > 0) trace_slow_us = static_cast<std::uint64_t>(tr_ms) * 1000u;
     }
     std::filesystem::path pending_qa_screenshot_path;
+    std::vector<std::uint8_t> pending_qa_keys;
     auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
         if (vec.size() < kMaxFrameSamples) {
             vec.push_back(val);
@@ -2934,6 +2946,17 @@ int run_play(const tools::CliArgs& args) {
                 }
             }
         }
+        if (!pending_qa_keys.empty()) {
+            auto& minp = plat.mutable_input();
+            for (const std::uint8_t vk_code : pending_qa_keys) {
+                if (vk_code < minp.keys_pressed.size()) {
+                    minp.keys_pressed[vk_code] = true;
+                }
+            }
+            pending_qa_keys.clear();
+        }
+        st.hammer_struck_this_frame = false;
+        bool guide_lamp_toggled = false;
         const auto& in = plat.input();
         auto& pres = w.Omega.rules.presentation;
         auto& bind = pres.bindings;
@@ -2971,6 +2994,7 @@ int run_play(const tools::CliArgs& args) {
             }
             if (in.keys_pressed[bind.key_lantern]) {
                 st.fps_ctrl.lantern_lit = !st.fps_ctrl.lantern_lit;
+                guide_lamp_toggled = true;
                 st.push_caption(st.fps_ctrl.lantern_lit
                                     ? "[GAS] Davy Safety Lantern ignited."
                                     : "[GAS] Lantern doused — sighted NPCs lose visual lock in darkness!");
@@ -3098,6 +3122,24 @@ int run_play(const tools::CliArgs& args) {
             qctx.autosave_count = st.autosave_count;
             qctx.mouse_captured = in.mouse_captured;
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
+            const bool has_bc_qa = streamer_ptr->has_checkpoint_breadcrumb();
+            qctx.guide_active = st.first_session_guide.active && !st.pause_menu.open;
+            qctx.guide_complete = st.first_session_guide.completed;
+            qctx.guide_lamp_done = st.first_session_guide.lamp_done;
+            qctx.guide_hammer_done = st.first_session_guide.hammer_done;
+            qctx.guide_beacon_done = st.first_session_guide.beacon_done;
+            qctx.lantern_lit = st.fps_ctrl.lantern_lit;
+            qctx.has_breadcrumb = has_bc_qa;
+            qctx.beacon_active = streamer_ptr->is_breadcrumb_beacon_active();
+            qctx.guide_step = game::guide_step_name(st.first_session_guide.step);
+            qctx.guide_hint_text = game::format_first_session_guide_hint(
+                st.first_session_guide, w.Omega.rules.presentation.bindings, has_bc_qa);
+            qctx.on_press_key = [&](const std::string& label) -> bool {
+                const std::uint8_t vk_code = game::parse_vk_label(label);
+                if (vk_code == 0u) return false;
+                pending_qa_keys.push_back(vk_code);
+                return true;
+            };
             qctx.last_caption = st.caption;
             qctx.continue_message = st.continue_message;
             qctx.qa_stance_override = &st.qa_stance_override;
@@ -3245,6 +3287,18 @@ int run_play(const tools::CliArgs& args) {
         audio_dev.pump(offscreen ? 50000u : 0u);
         f_sim_audio_us += elapsed_since(pump_t0);
         const std::uint64_t sim_end_us = platform::Platform::monotonic_time_us();
+
+        if (game::advance_first_session_guide(st.first_session_guide,
+                                              game::GuideEvents{guide_lamp_toggled, st.hammer_struck_this_frame,
+                                                                streamer_ptr->has_checkpoint_breadcrumb(),
+                                                                streamer_ptr->is_breadcrumb_beacon_active()},
+                                              frame_dt_s, sim_paused)) {
+            st.user_settings.first_session_guide_done = true;
+            st.push_caption("[GUIDE] First session guide complete - lamp, hammer & return beacon ready!");
+            if (!offscreen) {
+                (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+            }
+        }
 
         if (!no_gpu) {
             const float interp_alpha =

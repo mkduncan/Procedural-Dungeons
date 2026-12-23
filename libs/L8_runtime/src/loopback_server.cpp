@@ -356,6 +356,17 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
             rep["ok"] = false;
             rep["error"] = "screenshot_rejected";
         }
+    } else if (op == "press_key") {
+        if (!obj.count("key") || !obj.at("key").is_string() || obj.at("key").as_string().empty()) {
+            rep["ok"] = false;
+            rep["error"] = "invalid_key";
+        } else if (!ctx.on_press_key) {
+            rep["ok"] = false;
+            rep["error"] = "press_key_unsupported";
+        } else if (!ctx.on_press_key(obj.at("key").as_string())) {
+            rep["ok"] = false;
+            rep["error"] = "invalid_key";
+        }
     } else if (op == "creatures") {
         const ChunkCoord3D oc = ctx.streamer->origin_chunk();
         const bool has_track = obj.count("track_id_lo") && obj.at("track_id_lo").is_int();
@@ -411,6 +422,18 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["frame"] = static_cast<std::int64_t>(ctx.frame_num);
     rep["mouse_captured"] = ctx.mouse_captured;
     rep["controls_hint_visible"] = ctx.controls_hint_visible;
+    if (!ctx.guide_step.empty()) {
+        rep["guide_active"] = ctx.guide_active;
+        rep["guide_complete"] = ctx.guide_complete;
+        rep["guide_lamp_done"] = ctx.guide_lamp_done;
+        rep["guide_hammer_done"] = ctx.guide_hammer_done;
+        rep["guide_beacon_done"] = ctx.guide_beacon_done;
+        rep["lantern_lit"] = ctx.lantern_lit;
+        rep["has_breadcrumb"] = ctx.has_breadcrumb;
+        rep["beacon_active"] = ctx.beacon_active;
+        rep["guide_step"] = ctx.guide_step;
+        rep["guide_hint_text"] = ctx.guide_hint_text;
+    }
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
     rep["menu_open"] = ctx.menu_open;

@@ -114,9 +114,9 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         hud.add_text(20.0f, loc_y + 3.0f * ui_sc, 1.05f * ui_sc, text::localize_string(pres.locale, "ui.new_world"),
                      0.98f, 0.88f, 0.54f, 1.0f);
     }
+    const float hint_y = (pres.locale != "en") ? (row3_y + 2.0f * row2_h + 12.0f) : (row3_y + row2_h + 10.0f);
+    const float hint_h = 52.0f * ui_sc;
     if (st.controls_hint.active && !st.pause_menu.open) {
-        const float hint_y = (pres.locale != "en") ? (row3_y + 2.0f * row2_h + 12.0f) : (row3_y + row2_h + 10.0f);
-        const float hint_h = 52.0f * ui_sc;
         const float hint_w = std::min(max_hud_w, std::min(680.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
         const float hint_x = 12.0f;
         hud.add_rect(hint_x, hint_y, hint_w, hint_h, 0.03f, 0.05f, 0.09f, 0.92f);
@@ -126,6 +126,12 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         hud.add_text(hint_x + 12.0f, hint_y + 29.0f * ui_sc, 0.94f * ui_sc,
                      "WASD Move | Click/H Hammer | E Interact | L Lamp | ESC (uncaptured) Menu", 0.92f, 0.95f, 0.98f,
                      1.0f);
+    }
+    if (st.first_session_guide.active && !st.pause_menu.open) {
+        const float guide_y = st.controls_hint.active ? (hint_y + hint_h + 8.0f) : hint_y;
+        const float guide_max_w = std::min(max_hud_w, std::max(320.0f, rad_left - 24.0f));
+        draw_first_session_guide(hud, width, height, ui_sc, guide_y, guide_max_w, st.first_session_guide, pres.bindings,
+                                 streamer.has_checkpoint_breadcrumb());
     }
 
     // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7,

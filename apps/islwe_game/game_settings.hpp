@@ -24,6 +24,7 @@ struct UserSettings {
     bool fullscreen{false};
     bool vsync{true};
     bool controls_hint_seen{false};
+    bool first_session_guide_done{false};
     config::QualityTier quality_tier{config::QualityTier::High};
     bool quality_tier_explicit{false};
     std::uint16_t ui_scale_q8{256u};

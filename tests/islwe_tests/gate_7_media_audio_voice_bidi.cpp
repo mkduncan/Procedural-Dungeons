@@ -3,6 +3,7 @@
 #include "game_saves.hpp"
 #include "infinite_world.hpp"
 #ifndef ISLWE_HEADLESS_ONLY
+#include "first_session_guide.hpp"
 #include "game_settings.hpp"
 #endif
 
@@ -2667,6 +2668,71 @@ void gate_7_media_audio_klatt_bidi() {
                         min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
                         CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                    }
+                    // v3.3.1: FirstSessionGuideState progression, custom bindings, parse_vk_label & persistence
+                    {
+                        CHECK(game::parse_vk_label("l") == 'L' && game::parse_vk_label("H") == 'H' &&
+                              game::parse_vk_label("5") == '5' && game::parse_vk_label("SPACE") == 0x20u &&
+                              game::parse_vk_label("F7") == 0x76u && game::parse_vk_label("INVALID") == 0u &&
+                              game::parse_vk_label("") == 0u);
+                        CHECK(game::parse_vk_label(game::format_vk_label('K')) == 'K' &&
+                              game::parse_vk_label(game::format_vk_label(0x76u)) == 0x76u);
+
+                        game::FirstSessionGuideState gs{};
+                        gs.active = true;
+                        gs.step = game::GuideStep::Lamp;
+                        config::InputBindings custom_b{};
+                        custom_b.key_lantern = 'U';
+                        custom_b.key_hammer = 'J';
+                        custom_b.key_breadcrumb = 'B';
+                        custom_b.key_beacon = 'N';
+
+                        CHECK(game::format_first_session_guide_hint(gs, custom_b, false).find("[U]") !=
+                              std::string::npos);
+                        CHECK(!game::advance_first_session_guide(gs, game::GuideEvents{false, false, false, false},
+                                                                 0.05f, false));
+                        CHECK(gs.step == game::GuideStep::Lamp);
+                        CHECK(!game::advance_first_session_guide(gs, game::GuideEvents{true, false, false, false},
+                                                                 0.05f, true));
+                        CHECK(!gs.lamp_done);
+                        CHECK(!game::advance_first_session_guide(gs, game::GuideEvents{true, false, false, false},
+                                                                 0.05f, false));
+                        CHECK(gs.lamp_done && gs.step == game::GuideStep::Hammer);
+                        CHECK(game::format_first_session_guide_hint(gs, custom_b, false).find("[J]") !=
+                              std::string::npos);
+                        CHECK(!game::advance_first_session_guide(gs, game::GuideEvents{false, true, false, false},
+                                                                 0.05f, false));
+                        CHECK(gs.hammer_done && gs.step == game::GuideStep::Beacon);
+                        CHECK(game::format_first_session_guide_hint(gs, custom_b, false).find("[B]") !=
+                              std::string::npos);
+                        CHECK(!game::advance_first_session_guide(gs, game::GuideEvents{false, false, true, false},
+                                                                 0.05f, false));
+                        CHECK(gs.breadcrumb_placed && gs.step == game::GuideStep::Beacon);
+                        CHECK(game::format_first_session_guide_hint(gs, custom_b, true).find("[N]") !=
+                              std::string::npos);
+                        CHECK(game::advance_first_session_guide(gs, game::GuideEvents{false, false, true, true}, 0.05f,
+                                                                false));
+                        CHECK(gs.completed && gs.step == game::GuideStep::Done && gs.active);
+
+                        render::HudCanvas guide_hud(1440u, 900u, nullptr);
+                        game::draw_first_session_guide(guide_hud, 1440u, 900u, 1.0f, 120.0f, 680.0f, gs, custom_b,
+                                                       true);
+                        CHECK(!guide_hud.vertices().empty());
+
+                        CHECK(!game::advance_first_session_guide(gs, game::GuideEvents{}, 6.0f, false));
+                        CHECK(!gs.active);
+
+                        game::UserSettings g_save{};
+                        g_save.first_session_guide_done = true;
+                        CHECK(game::save_user_settings(s_path, g_save));
+                        game::UserSettings g_load{};
+                        CHECK(game::load_user_settings(s_path, g_load) && g_load.first_session_guide_done);
+                        std::ofstream ofs_def(s_path, std::ios::binary | std::ios::trunc);
+                        ofs_def << "{\"schema_version\":2}\n";
+                        ofs_def.close();
+                        game::UserSettings g_def{};
+                        g_def.first_session_guide_done = true;
+                        CHECK(game::load_user_settings(s_path, g_def) && !g_def.first_session_guide_done);
                     }
                 }
                 std::filesystem::remove(s_path, sec);

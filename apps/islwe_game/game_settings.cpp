@@ -192,6 +192,11 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("controls_hint_seen"); it != obj.end() && it->second.is_bool()) {
         out.controls_hint_seen = it->second.as_bool();
     }
+    if (auto it = obj.find("first_session_guide_done"); it != obj.end() && it->second.is_bool()) {
+        out.first_session_guide_done = it->second.as_bool();
+    } else {
+        out.first_session_guide_done = false;
+    }
     if (auto it = obj.find("quality_tier"); it != obj.end() && it->second.is_string()) {
         if (auto qt = config::parse_quality_tier(it->second.as_string())) {
             out.quality_tier = *qt;
@@ -252,6 +257,7 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["fullscreen"] = settings.fullscreen;
     j["vsync"] = settings.vsync;
     j["controls_hint_seen"] = settings.controls_hint_seen;
+    j["first_session_guide_done"] = settings.first_session_guide_done;
     j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
     j["quality_tier_explicit"] = settings.quality_tier_explicit;
     j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
