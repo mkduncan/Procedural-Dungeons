@@ -1,0 +1,54 @@
+#pragma once
+
+#include "islwe/render/hud_canvas.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace islwe::game {
+
+struct FrameTimeOverlaySnapshot {
+    std::uint64_t total_frames{0u};
+    std::size_t window_frames{0u};
+    double last_ms{0.0};
+    double p50_ms{0.0};
+    double p99_ms{0.0};
+    double max_ms{0.0};
+    double fps_from_p50{0.0};
+};
+
+struct FrameTimeOverlayText {
+    std::string line1;
+    std::string line2;
+};
+
+class FrameTimeOverlayTracker {
+public:
+    static constexpr std::size_t kWindowFrames = 600u;
+    static constexpr std::size_t kSparklineSamples = 120u;
+
+    void reset() noexcept;
+    void record_frame_us(std::uint64_t frame_us) noexcept;
+
+    [[nodiscard]] FrameTimeOverlaySnapshot snapshot() const;
+    [[nodiscard]] std::size_t copy_recent_us(std::uint64_t* out, std::size_t max_count) const noexcept;
+
+    [[nodiscard]] std::uint64_t total_frames() const noexcept { return total_frames_; }
+    [[nodiscard]] std::size_t window_count() const noexcept { return window_count_; }
+
+private:
+    std::array<std::uint64_t, kWindowFrames> ring_{};
+    std::size_t write_idx_{0u};
+    std::size_t window_count_{0u};
+    std::uint64_t total_frames_{0u};
+    std::uint64_t last_us_{0u};
+};
+
+[[nodiscard]] FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapshot& snap);
+
+void draw_frame_time_overlay(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_scale,
+                             float top_y, const FrameTimeOverlayTracker& tracker);
+
+} // namespace islwe::game
