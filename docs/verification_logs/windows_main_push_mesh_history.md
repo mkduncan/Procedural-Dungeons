@@ -110,6 +110,7 @@ Every `Windows x64 (MSVC Determinism)` `push`-event workflow run on `main` since
 | 98 | [`51215880801` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51215880801/attempts/1) | 2026-12-23 01:11:41 | `84afd56` | `158199618125` | `success` | `44,409` | 11,585 | 107 | 101 | 14 | 17 | — | `AMD EPYC 9V74 80-Core Processor` (`vctip=1 mspdbsrv=0`); PR #148 resilient apt install |
 | 99 | [`51240336940` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51240336940/attempts/1) | 2026-12-23 03:43:49 | `87461f7` | `158283200406` | `success` | `53,374` | 11,585 | 125 | 123 | 19 | 19 | — | `AMD EPYC 7763 64-Core Processor` (`vctip=1 mspdbsrv=0`); PR #147 autosave & Continue |
 | 100 | [`51255056819` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51255056819/attempts/1) | 2026-12-23 05:19:13 | `9b1d2e3` | `158335149479` | `success` | `52,435` | 11,585 | 124 | 120 | 19 | 13 | — | `AMD EPYC 7763 64-Core Processor` (`vctip=1 mspdbsrv=0`); PR #149 /MT static CRT |
+| 101 | [`51280419984` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51280419984/attempts/1) | 2026-12-23 07:53:00 | `7dc3c67` | `158409889894` | `success` | `44,268` | 11,585 | 101 | 100 | 14 | 7 | — | `AMD EPYC 9V74 80-Core Processor` (`vctip=1 mspdbsrv=0`); PR #151 live-play determinism |
 
 ## Root-Cause Analysis: `fcbb6f0` (`85,766 us`) vs. Neighbors and `WIN-20` (`44,103.5 us`)
 

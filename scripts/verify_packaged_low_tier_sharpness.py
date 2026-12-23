@@ -279,8 +279,28 @@ def run_self_test() -> int:
     ok, errs, _ = evaluate_results(good_bic, good_bil, good_q, bad_log, 0, True, "ok", 1.0, 33.3)
     assert not ok and any("frame_time_p50_ms" in e for e in errs)
 
-    print("self-test: PASS (1 positive + 7 negative cases)")
+    # 8. Relative --package-dir resolves to absolute executable paths matching pkg_bin
+    old_cwd = Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="islwe-low-sharp-rel-") as td:
+        try:
+            os.chdir(td)
+            rel_bin, rel_bench, rel_game = resolve_package_executables(Path("rel_pkg"))
+            expected_bin = (Path(td) / "rel_pkg" / "bin").resolve()
+            assert rel_bin.is_absolute() and rel_bin == expected_bin, rel_bin
+            assert rel_bench.is_absolute() and rel_bench.parent == rel_bin, rel_bench
+            assert rel_game.is_absolute() and rel_game.parent == rel_bin, rel_game
+        finally:
+            os.chdir(old_cwd)
+
+    print("self-test: PASS (1 positive + 7 negative + 1 relative-path cases)")
     return 0
+
+
+def resolve_package_executables(package_dir: Path) -> tuple[Path, Path, Path]:
+    """Resolve package bin dir and executables to absolute paths for cwd-safe subprocess launches."""
+    pkg_bin = (package_dir / "bin").resolve()
+    exe_ext = ".exe" if os.name == "nt" else ""
+    return pkg_bin, pkg_bin / f"islwe_bench{exe_ext}", pkg_bin / f"islwe_game{exe_ext}"
 
 
 def main() -> int:
@@ -297,10 +317,7 @@ def main() -> int:
     if not args.package_dir:
         ap.error("--package-dir is required unless --self-test is passed")
 
-    pkg_bin = args.package_dir / "bin"
-    exe_ext = ".exe" if os.name == "nt" else ""
-    bench_exe = pkg_bin / f"islwe_bench{exe_ext}"
-    game_exe = pkg_bin / f"islwe_game{exe_ext}"
+    pkg_bin, bench_exe, game_exe = resolve_package_executables(args.package_dir)
     if not bench_exe.exists() or not game_exe.exists():
         print(f"ERROR: missing executables under {pkg_bin}", file=sys.stderr)
         return 2
