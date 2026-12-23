@@ -40,6 +40,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Check every push workflow is green and extract CI coverage & timing figures
         id: gate
@@ -87,9 +89,14 @@ jobs:
           set -euo pipefail
           python3 scripts/extract_release_notes.py --self-test
           EXPECT_DATE_ARGS=()
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] || ! GH_TOKEN="$GH_TOKEN" gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG_UTC_DAY="$(python3 -c 'import datetime, subprocess, sys; tag, sha = sys.argv[1], sys.argv[2]; ts = subprocess.check_output(["git", "for-each-ref", "--format=%(taggerdate:unix)", f"refs/tags/{tag}"], text=True).strip() or subprocess.check_output(["git", "show", "-s", "--format=%ct", sha], text=True).strip(); print(datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%d"))' "$TAG" "$GITHUB_SHA")"
+            EXPECT_DATE_ARGS=(--expect-date "$TAG_UTC_DAY")
+          elif ! GH_TOKEN="$GH_TOKEN" gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             EXPECT_DATE_ARGS=(--expect-date "$(date -u +%Y-%m-%d)")
           fi
+          python3 scripts/generate_bench_table.py --self-test
+          python3 scripts/generate_bench_table.py --check --require-version "${TAG#v}"
           python3 scripts/extract_release_notes.py "$TAG" \
             --require-date \
             --require-figures \
