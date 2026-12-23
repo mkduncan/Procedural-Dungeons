@@ -1,5 +1,6 @@
 #include "game_cli_modes.hpp"
 #include "game_hud.hpp"
+#include "game_saves.hpp"
 #include "game_settings.hpp"
 #include "infinite_world.hpp"
 #include "loopback_server.hpp"
@@ -31,6 +32,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -765,7 +767,127 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
                     st.save_file_path.filename().string() + " (gen " + std::to_string(sb->generation) + ")!");
 }
 
-void execute_quickload(world::World& w, runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
+void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_state,
+                                   const persistence::PlayerStateSnapshot& ps,
+                                   std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr,
+                                   std::uint32_t sim_threads, bool recording_replay,
+                                   simulation::ReplaySession& replay_rec, render::VulkanRenderer& vk, bool no_gpu,
+                                   std::uint32_t last_pbr_size, world::World& w, PlayState& st) {
+    const auto saved_pres = w.Omega.rules.presentation;
+    const Blake3Hash saved_pres_hash = w.Omega.rules.presentation_hash;
+    const bool seed_changed = (loaded_world.Omega.master_seed != w.Omega.master_seed);
+    const bool world_key_changed = (loaded_world.Omega.world_key != w.Omega.world_key);
+
+    w = std::move(loaded_world);
+    w.Omega.rules.presentation = saved_pres;
+    w.Omega.rules.presentation_hash = saved_pres_hash;
+
+    if (seed_changed || !streamer_ptr) {
+        const std::size_t mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
+        const std::size_t plan_cap = std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, mesh_cap);
+        streamer_ptr.reset();
+        streamer_ptr =
+            std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads, mesh_cap, plan_cap);
+        streamer_ptr->set_attached_world(&w);
+        if (recording_replay) {
+            streamer_ptr->set_world_command_sink(
+                [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
+        }
+        if (!no_gpu && vk.initialized()) {
+            vk.clear_chunk_meshes();
+        }
+    } else {
+        streamer_ptr->set_attached_world(&w);
+    }
+
+    if (world_key_changed && !no_gpu && vk.initialized()) {
+        upload_game_pbr_atlas_13(vk, w.Omega.world_key, last_pbr_size);
+    }
+
+    if (has_player_state) {
+        restore_player_state_snapshot(ps, w, *streamer_ptr, st);
+    } else {
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                const std::int64_t tcx = floor_div(ent.pos.x_mm, kChunkExtentMm);
+                const std::int64_t tcy = floor_div(ent.pos.y_mm, kChunkExtentMm);
+                const std::int64_t tcz = floor_div(ent.pos.z_mm, kChunkExtentMm);
+                streamer_ptr->teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
+                st.lx = static_cast<float>(floor_mod(ent.pos.x_mm, kChunkExtentMm)) * 0.001f;
+                st.ly = static_cast<float>(floor_mod(ent.pos.y_mm, kChunkExtentMm)) * 0.001f;
+                st.lz = static_cast<float>(floor_mod(ent.pos.z_mm, kChunkExtentMm)) * 0.001f;
+                st.prev_lx = st.lx;
+                st.prev_ly = st.ly;
+                st.prev_lz = st.lz;
+                st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ent.health_hp), 1.0f, 100.0f);
+                st.fps_ctrl.lantern_lit = ent.lantern_lit;
+                break;
+            }
+        }
+        st.fps_ctrl.is_dead = false;
+        st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
+        streamer_ptr->sync_world_edits_from_dcal(w, true);
+    }
+    streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
+    streamer_ptr->sync_world_edits_from_dcal(w, false);
+    {
+        const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+                        streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+                    }
+                }
+            }
+        }
+    }
+    st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
+    st.chunk_sync_queue.clear();
+    st.autosave_timer_s = 0.0;
+}
+
+void log_continue_resolution(StartupLogger& startup_log, const game::ContinueSaveResolution& cres) {
+    std::string skipped_files;
+    for (std::size_t i = 0; i < cres.skipped_corrupt.size(); ++i) {
+        if (i > 0u) skipped_files += ",";
+        skipped_files += cres.skipped_corrupt[i].filename;
+    }
+    std::string detail = "chosen=\"" +
+                         sanitize_log_detail(cres.found_valid ? cres.chosen_path.filename().string() : "none") +
+                         "\" skipped_corrupt=" + std::to_string(cres.skipped_corrupt.size());
+    if (!skipped_files.empty()) {
+        detail += " skipped_files=\"" + sanitize_log_detail(skipped_files) + "\"";
+    }
+    detail += " message=\"" + sanitize_log_detail(cres.user_message) + "\"";
+    startup_log.log_phase("continue_save", cres.found_valid ? "ok" : "warn", detail);
+}
+
+void execute_continue(StartupLogger& startup_log, world::World& w,
+                      std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr, std::uint32_t sim_threads,
+                      bool recording_replay, simulation::ReplaySession& replay_rec, render::VulkanRenderer& vk,
+                      bool no_gpu, std::uint32_t last_pbr_size, game::AsyncAutosaver& autosaver, audio::Mixer& mixer,
+                      const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
+    game::ContinueSaveResolution cres = game::resolve_continue_save(st.saves_dir);
+    log_continue_resolution(startup_log, cres);
+    st.continue_message = cres.user_message;
+    st.pause_menu.status_banner = cres.user_message;
+    st.push_caption(cres.user_message, 12.0f);
+    if (!cres.skipped_corrupt.empty()) {
+        std::cerr << "[Procedural Dungeons] " << cres.user_message << "\n";
+    }
+    if (!cres.found_valid) {
+        return;
+    }
+    apply_loaded_world_and_player(std::move(cres.world), cres.has_player_state, cres.player_state, streamer_ptr,
+                                  sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
+    autosaver.set_next_slot(game::choose_next_autosave_slot(st.saves_dir));
+    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
+}
+
+void execute_quickload(world::World& w, std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr,
+                       std::uint32_t sim_threads, bool recording_replay, simulation::ReplaySession& replay_rec,
+                       render::VulkanRenderer& vk, bool no_gpu, std::uint32_t last_pbr_size, audio::Mixer& mixer,
                        const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
     if (!std::filesystem::exists(st.save_file_path)) {
         st.push_caption("[QUICKLOAD FAILED] No save file exists at " + st.save_file_path.string());
@@ -785,34 +907,10 @@ void execute_quickload(world::World& w, runtime::InfiniteWorldStreamer& streamer
         st.push_caption("[QUICKLOAD FAILED] " + loaded.error().message);
         return;
     }
-    w = std::move(*loaded);
     auto ps = sc->load_player_state();
-    if (ps) {
-        restore_player_state_snapshot(*ps, w, streamer, st);
-    } else {
-        for (const auto& ent : w.E.entities) {
-            if (ent.kind == world::EntityKind::Player) {
-                const std::int64_t tcx = floor_div(ent.pos.x_mm, kChunkExtentMm);
-                const std::int64_t tcy = floor_div(ent.pos.y_mm, kChunkExtentMm);
-                const std::int64_t tcz = floor_div(ent.pos.z_mm, kChunkExtentMm);
-                streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
-                st.lx = static_cast<float>(floor_mod(ent.pos.x_mm, kChunkExtentMm)) * 0.001f;
-                st.ly = static_cast<float>(floor_mod(ent.pos.y_mm, kChunkExtentMm)) * 0.001f;
-                st.lz = static_cast<float>(floor_mod(ent.pos.z_mm, kChunkExtentMm)) * 0.001f;
-                st.prev_lx = st.lx;
-                st.prev_ly = st.ly;
-                st.prev_lz = st.lz;
-                st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ent.health_hp), 1.0f, 100.0f);
-                st.fps_ctrl.lantern_lit = ent.lantern_lit;
-                break;
-            }
-        }
-        st.fps_ctrl.is_dead = false;
-        st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
-        streamer.sync_world_edits_from_dcal(w, true);
-    }
-    st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
-    st.chunk_sync_queue.clear();
+    const persistence::PlayerStateSnapshot empty_ps{};
+    apply_loaded_world_and_player(std::move(*loaded), ps.has_value(), ps.has_value() ? *ps : empty_ps, streamer_ptr,
+                                  sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
     st.push_caption("[QUICKLOAD F9] Restored verified V3 snapshot + PlayerState from " +
                     st.save_file_path.filename().string() + "!");
@@ -1102,7 +1200,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     }
 
     if (in.keys_pressed[bind.key_quicksave]) execute_quicksave(w, streamer, mixer, sfx, st, lp_cut);
-    if (in.keys_pressed[bind.key_quickload]) execute_quickload(w, streamer, mixer, sfx, st, lp_cut);
+    if (in.keys_pressed[bind.key_quickload]) st.pause_menu.trigger_quickload = true;
 
     if (in.keys_pressed[bind.key_transit]) {
         st.push_caption(streamer.inspect_survey_transit(st.lx, st.ly, st.lz, st.yaw, st.pitch));
@@ -1241,7 +1339,7 @@ struct StepWorldTiming {
 };
 
 void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                                 bool drain_all, StepWorldTiming* timing_out = nullptr) {
+                                 bool drain_all, std::uint64_t sim_step_index, StepWorldTiming* timing_out = nullptr) {
     if (st.chunk_sync_queue.empty()) return;
     auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
@@ -1261,7 +1359,7 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
     if (timing_out) add_elapsed(timing_out->drain_tiers_us, tr_t0);
     if (drain_all) {
         const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-        const auto all_sync = st.chunk_sync_queue.pop_ready_sync_chunks(0u, [](ChunkCoord3D) { return true; });
+        const auto all_sync = st.chunk_sync_queue.pop_all_sync_chunks();
         for (const auto& c : all_sync) {
             streamer.sync_chunk_to_world(w, c);
         }
@@ -1275,22 +1373,34 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
         }
         return false;
     };
+    // Pure performance hint: warm upcoming plans first so heavy 27-neighbor terrain accel jobs
+    // never starve plan generation ahead of due_tick.
+    // Never read worker readiness to decide which chunk joins the world or when.
     const std::uint64_t wm_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    std::size_t warmed = 0u;
+    std::size_t plans_warmed = 0u;
     for (const auto& c : st.chunk_sync_queue.pending_sync_chunks()) {
-        if (warmed >= 6u) break;
+        if (plans_warmed >= 12u) break;
         if (is_chunk_synced(c)) continue;
         if (!streamer.has_cached_plan(c, true)) {
             streamer.warm_plan_async(c);
-            ++warmed;
+            ++plans_warmed;
+        }
+    }
+    std::size_t accels_warmed = 0u;
+    for (const auto& c : st.chunk_sync_queue.pending_sync_chunks()) {
+        if (accels_warmed >= 2u) break;
+        if (is_chunk_synced(c)) continue;
+        if (streamer.has_cached_plan(c, true)) {
+            streamer.warm_terrain_accel_async(c);
+            ++accels_warmed;
         }
     }
     if (timing_out) add_elapsed(timing_out->drain_warm_us, wm_t0);
     const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    const auto ready = st.chunk_sync_queue.pop_ready_sync_chunks(
-        1u, [&](ChunkCoord3D c) { return is_chunk_synced(c) || streamer.has_cached_plan(c, true); });
-    for (const auto& c : ready) {
+    const auto due = st.chunk_sync_queue.pop_due_sync_chunks(sim_step_index, 1u);
+    for (const auto& c : due) {
         if (!is_chunk_synced(c)) {
+            // If the background plan is late on due_tick, this tick waits synchronously for it.
             streamer.sync_chunk_to_world(w, c);
         }
     }
@@ -1298,7 +1408,7 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
 }
 
 void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all,
+                               ChunkCoord3D prev_c, ChunkCoord3D cur_c, bool drain_all, std::uint64_t sim_step_index,
                                StepWorldTiming* timing_out = nullptr) {
     const std::uint64_t cs_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     ensure_current_chunk_grids(w, streamer, cur_c);
@@ -1306,8 +1416,8 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
         timing_out->cur_sync_us += (t1 >= cs_t0) ? (t1 - cs_t0) : 0u;
     }
-    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c);
-    drain_play_chunk_sync_queue(w, streamer, st, drain_all, timing_out);
+    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c, sim_step_index);
+    drain_play_chunk_sync_queue(w, streamer, st, drain_all, sim_step_index, timing_out);
 }
 
 runtime::LocalEnvironmentSample
@@ -1324,7 +1434,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     };
 
     const std::uint64_t dcal_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    streamer.sync_world_edits_from_dcal(w, false);
+    streamer.sync_world_edits_from_dcal(w, false, sim_step_index, !offscreen);
     if (timing_out) add_elapsed(timing_out->dcal_us, dcal_t0);
 
     const std::uint64_t aud0_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
@@ -1692,9 +1802,9 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
             if (timing_out) add_elapsed(timing_out->audio_us, ac_t0);
         }
         sync_play_tiers_and_grids(w, streamer, st, prev_c, st.prev_acoustics_chunk, offscreen || recording_replay,
-                                  timing_out);
+                                  sim_step_index, timing_out);
     } else if (!offscreen && !recording_replay && allow_async_chunk_sync) {
-        drain_play_chunk_sync_queue(w, streamer, st, false, timing_out);
+        drain_play_chunk_sync_queue(w, streamer, st, false, sim_step_index, timing_out);
     }
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
@@ -1859,6 +1969,14 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     }
     const std::uint32_t sim_threads = (*threads_res == 0) ? 4u : static_cast<std::uint32_t>(*threads_res);
 
+    const auto worker_delay_ms_res = args.try_get_i64("worker-delay-ms", 0);
+    if (!worker_delay_ms_res || *worker_delay_ms_res < 0 || *worker_delay_ms_res > 50) {
+        return game::emit_game_cli_error(!worker_delay_ms_res ? worker_delay_ms_res.error().message
+                                                              : "worker-delay-ms must be in 0..50");
+    }
+    const std::uint32_t worker_delay_us = static_cast<std::uint32_t>(*worker_delay_ms_res * 1000LL);
+    const bool cold_start = args.has("cold-start");
+
     auto rules_res = config::resolve_rule_stack(preset, seed);
     if (!rules_res) return game::emit_game_cli_error("failed to resolve rule stack");
     config::apply_quality_tier(*rules_res, config::QualityTier::Low);
@@ -1884,8 +2002,21 @@ int run_play_loop_bench(const tools::CliArgs& args) {
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
     streamer.set_attached_world(&w);
+    streamer.set_async_worker_delay_us(worker_delay_us);
     streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
-    streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, true);
+    streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, !cold_start);
+    if (!cold_start) {
+        const ChunkCoord3D oc0 = streamer.origin_chunk();
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+                        streamer.warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+                    }
+                }
+            }
+        }
+    }
     st.prev_lx = st.lx;
     st.prev_ly = st.ly;
     st.prev_lz = st.lz;
@@ -1897,6 +2028,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     game::apply_user_settings_to_mixer(st.user_settings, mixer);
     audio::AudioDevice audio_dev;
     audio_dev.start(&mixer, false);
+    AsyncMusicComposer music_composer;
     ScopedDeterministicFp fp_post_init;
 
     text::GlyphAtlas512 atlas;
@@ -1930,8 +2062,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     std::uint64_t total_world_vertices = 0u;
     std::uint64_t total_world_indices = 0u;
     std::uint64_t total_hud_vertices = 0u;
+    std::uint64_t chunk_border_crossings = 0u;
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
+        const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
         const auto& bind = w.Omega.rules.presentation.bindings;
         platform::InputState in{};
         in.mouse_captured = true;
@@ -1983,12 +2117,14 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                 }
                 f_sim_movement_us += elapsed_since(mv_t0);
                 StepWorldTiming swt{};
-                st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, true, false, dummy_replay,
-                                                        sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt);
+                st.last_env =
+                    step_play_world_and_audio(w, streamer, mixer, sfx, st, false, false, dummy_replay,
+                                              sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, &music_composer);
                 f_sim_creatures_us += swt.creatures_us;
                 cb_audio_us += swt.audio_us;
             },
             &sim_jobs, 5u);
+        if (streamer.origin_chunk() != frame_oc_before) ++chunk_border_crossings;
         const std::uint64_t clock_total_us = elapsed_since(clk_t0);
         const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
         const std::uint64_t f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
@@ -2061,7 +2197,9 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["width"] = static_cast<std::int64_t>(req_w);
     out["height"] = static_cast<std::int64_t>(req_h);
     out["threads"] = static_cast<std::int64_t>(sim_threads);
+    out["worker_delay_ms"] = *worker_delay_ms_res;
     out["frames"] = max_frames;
+    out["chunk_border_crossings"] = static_cast<std::int64_t>(chunk_border_crossings);
     out["sim_steps_20hz"] = static_cast<std::int64_t>(sim_clock.total_steps());
     out["step_p50_us"] = static_cast<std::int64_t>(step_p50_us);
     out["step_p99_us"] = static_cast<std::int64_t>(step_p99_us);
@@ -2079,6 +2217,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["final_chunk_x"] = final_oc.x;
     out["final_chunk_y"] = final_oc.y;
     out["final_chunk_z"] = final_oc.z;
+    out["world_hash"] = hex_encode(world_hash);
     out["state_digest"] = hex_encode(state_digest);
     std::cout << out.to_canonical_json() << "\n";
     return ok ? 0 : 1;
@@ -2176,7 +2315,23 @@ int run_play(const tools::CliArgs& args) {
 
     PlayState st{};
     st.operating_profile = op_profile;
+    st.saves_dir = tools::default_user_data_dir() / "saves";
     st.settings_file_path = tools::default_user_data_dir() / "settings.json";
+    if (args.has("continue") && args.has("world")) {
+        startup_log.finalize(2, 0u, "--continue cannot be combined with --world");
+        return game::emit_game_cli_error("--continue cannot be combined with --world");
+    }
+    if (args.has("autosave-interval-s")) {
+        const auto as_res = args.try_get_i64("autosave-interval-s", game::kDefaultAutosaveIntervalSeconds);
+        const bool valid_as = as_res.has_value() && (*as_res == 0 || (*as_res >= game::kMinAutosaveIntervalSeconds &&
+                                                                      *as_res <= game::kMaxAutosaveIntervalSeconds));
+        if (!valid_as) {
+            startup_log.finalize(2, 0u, "invalid --autosave-interval-s");
+            return game::emit_game_cli_error(
+                !as_res ? as_res.error().message : "--autosave-interval-s must be 0 (disabled) or in 5..600 seconds");
+        }
+        st.autosave_interval_s = static_cast<double>(*as_res);
+    }
     if (!offscreen) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
@@ -2388,7 +2543,27 @@ int run_play(const tools::CliArgs& args) {
     bool loaded_existing_world = false;
     bool loaded_player_state = false;
     persistence::PlayerStateSnapshot init_player_state{};
-    if (!load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
+    std::string startup_continue_msg;
+    if (args.has("continue")) {
+        game::ContinueSaveResolution cres = game::resolve_continue_save(st.saves_dir);
+        log_continue_resolution(startup_log, cres);
+        startup_continue_msg = cres.user_message;
+        st.continue_message = cres.user_message;
+        if (!cres.skipped_corrupt.empty()) {
+            std::cerr << "[Procedural Dungeons] " << cres.user_message << "\n";
+        }
+        if (cres.found_valid) {
+            w = std::move(cres.world);
+            resolved_world_path = cres.chosen_path;
+            loaded_existing_world = true;
+            if (cres.has_player_state) {
+                init_player_state = std::move(cres.player_state);
+                loaded_player_state = true;
+            }
+        }
+    }
+    if (!loaded_existing_world &&
+        !load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
                                    loaded_existing_world, loaded_player_state, init_player_state)) {
         if (!no_gpu) vk.shutdown();
         plat.shutdown();
@@ -2417,8 +2592,8 @@ int run_play(const tools::CliArgs& args) {
     }
 
     st.prefer_natural_voice = args.has("natural-voice");
-    st.save_file_path = !resolved_world_path.empty() ? resolved_world_path
-                                                     : (tools::default_user_data_dir() / "saves" / "quicksave.islwe");
+    st.save_file_path =
+        (!resolved_world_path.empty() && args.has("world")) ? resolved_world_path : game::quicksave_path(st.saves_dir);
 
     PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
     if (!offscreen) {
@@ -2433,31 +2608,44 @@ int run_play(const tools::CliArgs& args) {
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
-    streamer.set_attached_world(&w);
+    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads,
+                                                                         init_mesh_cap, init_plan_cap);
+    streamer_ptr->set_attached_world(&w);
     if (recording_replay) {
-        streamer.set_world_command_sink(
+        streamer_ptr->set_world_command_sink(
             [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
     }
 
     if (loaded_existing_world && loaded_player_state) {
-        restore_player_state_snapshot(init_player_state, w, streamer, st);
+        restore_player_state_snapshot(init_player_state, w, *streamer_ptr, st);
     } else {
-        streamer.sync_chunk_to_world(w, *chunk_res);
-        streamer.sync_world_edits_from_dcal(w, loaded_existing_world);
-        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+        streamer_ptr->sync_chunk_to_world(w, *chunk_res);
+        streamer_ptr->sync_world_edits_from_dcal(w, loaded_existing_world);
+        streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
     }
     if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
-        streamer.sync_chunk_to_world(w, *chunk_res);
-        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+        streamer_ptr->sync_chunk_to_world(w, *chunk_res);
+        streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
     }
-    streamer.sync_chunk_to_world(w, streamer.origin_chunk());
-    streamer.sync_world_edits_from_dcal(w, false);
+    streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
+    streamer_ptr->sync_world_edits_from_dcal(w, false);
+    if (!offscreen) {
+        const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+                        streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+                    }
+                }
+            }
+        }
+    }
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
     if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
     if (args.has("dx") || args.has("dy") || args.has("dz")) {
-        streamer.sync_authoritative_body_from_local(st.lx, st.ly, st.lz, st.fps_ctrl);
+        streamer_ptr->sync_authoritative_body_from_local(st.lx, st.ly, st.lz, st.fps_ctrl);
     }
     st.prev_lx = st.lx;
     st.prev_ly = st.ly;
@@ -2466,11 +2654,15 @@ int run_play(const tools::CliArgs& args) {
     if (args.has("pitch-deg")) {
         st.pitch = std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f);
     }
-    st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
-    if (st.caption_queue.empty()) st.push_caption(st.caption);
+    st.last_env = streamer_ptr->sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
+    if (!startup_continue_msg.empty()) {
+        st.push_caption(startup_continue_msg, 12.0f);
+    } else if (st.caption_queue.empty()) {
+        st.push_caption(st.caption);
+    }
     {
-        const auto oc = streamer.origin_chunk();
-        const auto first_plan = streamer.ensure_plan(oc.x, oc.y, oc.z);
+        const auto oc = streamer_ptr->origin_chunk();
+        const auto first_plan = streamer_ptr->ensure_plan(oc.x, oc.y, oc.z);
         const std::string_view arch =
             first_plan ? runtime::chunk_archetype_display_name(first_plan->archetype, "en") : std::string_view("?");
         char chunk_buf[192];
@@ -2478,6 +2670,30 @@ int run_play(const tools::CliArgs& args) {
                       static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
                       static_cast<int>(arch.size()), arch.data());
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
+    }
+    {
+        const bool has_saves = game::has_any_save_candidate(st.saves_dir);
+        st.pause_menu.has_continue_save = has_saves;
+        game::StartupContinuePromptInput prompt_in{};
+        prompt_in.offscreen = offscreen;
+        prompt_in.no_gpu = no_gpu;
+        prompt_in.has_world_arg = args.has("world");
+        prompt_in.has_new_arg = args.has("new");
+        prompt_in.has_continue_arg = args.has("continue");
+        prompt_in.has_seed_arg = args.has("seed");
+        prompt_in.has_frames_arg = args.has("frames");
+        prompt_in.has_screenshot_arg = args.has("screenshot");
+        prompt_in.has_record_replay_arg = recording_replay;
+        prompt_in.has_save_candidate = has_saves;
+        if (game::should_open_startup_continue_menu(prompt_in)) {
+            st.pause_menu.open = true;
+            st.pause_menu.startup_prompt = true;
+            st.pause_menu.page = 0;
+            st.pause_menu.cursor = 0;
+            st.pause_menu.mouse_pos_initialized = false;
+            const auto cand_count = game::list_continue_save_candidates(st.saves_dir).size();
+            startup_log.log_phase("continue_prompt", "ok", "candidates=" + std::to_string(cand_count));
+        }
     }
 
     if (!emit_loading_progress("pbr_atlas", "Uploading PBR material atlas...", 85)) {
@@ -2498,12 +2714,15 @@ int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp_post_init;
 
     AsyncMusicComposer music_composer;
+    game::AsyncAutosaver autosaver(st.saves_dir, game::choose_next_autosave_slot(st.saves_dir));
+    const bool autosave_enabled = !offscreen && !recording_replay && st.operating_profile != OperatingProfile::ULab &&
+                                  st.autosave_interval_s > 0.0;
     if (!offscreen) {
         auto air_bed = media::audio::synthesize_nhpp_ambience(w.Omega.world_key, media::audio::AmbienceFamily::Airflow,
                                                               9500u, 90u);
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f,
                         true);
-        const ChunkCoord3D music_c = streamer.origin_chunk();
+        const ChunkCoord3D music_c = streamer_ptr->origin_chunk();
         const auto sit = w.S.chunks.find(music_c);
         const auto s_cult = (sit != w.S.chunks.end()) ? sit->second.culture : world::CultureId::Deepfolk;
         const auto& cprof = world::culture_profile(s_cult);
@@ -2578,7 +2797,7 @@ int run_play(const tools::CliArgs& args) {
 
     while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0) {
         const std::uint64_t frame_start_us = platform::Platform::monotonic_time_us();
-        const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
+        const ChunkCoord3D frame_oc_before = streamer_ptr->origin_chunk();
         std::uint64_t f_sim_input_us = 0u;
         std::uint64_t f_sim_movement_us = 0u;
         std::uint64_t f_sim_creatures_us = 0u;
@@ -2620,6 +2839,7 @@ int run_play(const tools::CliArgs& args) {
             st.pause_menu.cursor = 0;
         } else if (input_act.close_pause_menu) {
             st.pause_menu.open = false;
+            st.pause_menu.startup_prompt = false;
         } else if (input_act.open_pause_menu) {
             st.pause_menu.open = true;
             st.pause_menu.page = 0;
@@ -2708,19 +2928,48 @@ int run_play(const tools::CliArgs& args) {
         float look_dz = -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch);
         const float lp_cut = st.fps_ctrl.diving ? 650.0f : 16500.0f;
 
+        if (st.pause_menu.trigger_continue) {
+            st.pause_menu.trigger_continue = false;
+            execute_continue(startup_log, w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu,
+                             last_pbr_size, autosaver, mixer, sfx, st, lp_cut);
+            prev_us = platform::Platform::monotonic_time_us();
+            time_us_rem = 0u;
+        }
         if (st.pause_menu.trigger_quicksave) {
             st.pause_menu.trigger_quicksave = false;
-            execute_quicksave(w, streamer, mixer, sfx, st, lp_cut);
+            execute_quicksave(w, *streamer_ptr, mixer, sfx, st, lp_cut);
         }
         if (st.pause_menu.trigger_quickload) {
             st.pause_menu.trigger_quickload = false;
-            execute_quickload(w, streamer, mixer, sfx, st, lp_cut);
+            execute_quickload(w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
+                              mixer, sfx, st, lp_cut);
+            prev_us = platform::Platform::monotonic_time_us();
+            time_us_rem = 0u;
+        }
+
+        {
+            game::AutosaveCompletion ares{};
+            if (autosaver.take_completion(ares)) {
+                st.autosave_count = ares.completed_count;
+                char as_buf[288];
+                std::snprintf(as_buf, sizeof(as_buf), "file=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
+                              sanitize_log_detail(ares.path.filename().string()).c_str(),
+                              static_cast<unsigned long long>(ares.completed_count),
+                              static_cast<double>(ares.snap_us) * 0.001, static_cast<double>(ares.write_us) * 0.001);
+                if (ares.ok) {
+                    startup_log.log_phase("autosave", "ok", as_buf);
+                } else {
+                    std::string err_d = std::string(as_buf) + " error=\"" + sanitize_log_detail(ares.error) + "\"";
+                    startup_log.log_phase("autosave", "error", err_d);
+                    st.push_caption("[AUTOSAVE FAILED] " + ares.error);
+                }
+            }
         }
 
         qa_srv.poll([&](const JsonValue& cmd) -> JsonValue {
             runtime::QaDispatchContext qctx{};
             qctx.world = &w;
-            qctx.streamer = &streamer;
+            qctx.streamer = streamer_ptr.get();
             qctx.fps_ctrl = &st.fps_ctrl;
             qctx.lx = &st.lx;
             qctx.ly = &st.ly;
@@ -2735,9 +2984,13 @@ int run_play(const tools::CliArgs& args) {
             qctx.look_dz = &look_dz;
             qctx.paused = &st.paused;
             qctx.menu_open = st.pause_menu.open;
+            qctx.startup_continue_prompt = st.pause_menu.startup_prompt;
             qctx.frame_num = st.frame_num;
+            qctx.autosave_count = st.autosave_count;
             qctx.mouse_captured = in.mouse_captured;
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
+            qctx.last_caption = st.caption;
+            qctx.continue_message = st.continue_message;
             qctx.qa_stance_override = &st.qa_stance_override;
             qctx.qa_crouch = &st.qa_crouch;
             qctx.qa_crawl = &st.qa_crawl;
@@ -2772,7 +3025,7 @@ int run_play(const tools::CliArgs& args) {
         const bool sim_paused = st.paused || st.pause_menu.open;
         if (!sim_paused) {
             const MovementWish mv =
-                process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, frame_dt_s, look_dx, look_dy,
+                process_play_frame_input_and_actions(in, w, *streamer_ptr, mixer, sfx, st, frame_dt_s, look_dx, look_dy,
                                                      look_dz, lp_cut, input_act.suppress_click_actions);
             f_sim_input_us += elapsed_since(inp0_t0);
             std::uint64_t cb_audio_us = 0u;
@@ -2795,15 +3048,14 @@ int run_play(const tools::CliArgs& args) {
                     st.prev_lz = st.lz;
                     const std::uint64_t mv_t0 = platform::Platform::monotonic_time_us();
                     for (int sub = 0; sub < physics_substeps; ++sub) {
-                        step_play_fixed_movement(mv, w, streamer, st, phys_dt_s);
+                        step_play_fixed_movement(mv, w, *streamer_ptr, st, phys_dt_s);
                     }
                     f_sim_movement_us += elapsed_since(mv_t0);
                     StepWorldTiming swt{};
-                    const bool allow_sync = (live_step_in_frame == 0u);
                     ++live_step_in_frame;
-                    st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay,
-                                                            replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut,
-                                                            &swt, allow_sync, offscreen ? nullptr : &music_composer);
+                    st.last_env = step_play_world_and_audio(
+                        w, *streamer_ptr, mixer, sfx, st, offscreen, recording_replay, replay_rec,
+                        sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, offscreen ? nullptr : &music_composer);
                     f_sim_creatures_us += swt.creatures_us;
                     cb_audio_us += swt.audio_us;
                     f_swt.creatures_us += swt.creatures_us;
@@ -2825,6 +3077,17 @@ int run_play(const tools::CliArgs& args) {
             f_sim_audio_us += cb_audio_us;
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
+            if (autosave_enabled) {
+                st.autosave_timer_s += static_cast<double>(frame_dt_s);
+                if (st.autosave_timer_s >= st.autosave_interval_s && !autosaver.busy()) {
+                    st.autosave_timer_s = 0.0;
+                    const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
+                    world::World world_snap = game::clone_world_for_async_save(w);
+                    persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+                    const std::uint64_t snap_us = elapsed_since(snap_t0);
+                    (void)autosaver.submit(std::move(world_snap), std::move(ps_snap), st.operating_profile, snap_us);
+                }
+            }
         } else {
             f_sim_input_us += elapsed_since(inp0_t0);
         }
@@ -2842,8 +3105,8 @@ int run_play(const tools::CliArgs& args) {
         if (st.pause_menu.renderer_dirty) {
             st.pause_menu.renderer_dirty = false;
             game::apply_user_settings_to_rules(st.user_settings, w.Omega.rules);
-            streamer.set_cache_budgets(w.Omega.rules.presentation.max_cached_chunk_meshes,
-                                       w.Omega.rules.presentation.max_cached_chunk_plans);
+            streamer_ptr->set_cache_budgets(w.Omega.rules.presentation.max_cached_chunk_meshes,
+                                            w.Omega.rules.presentation.max_cached_chunk_plans);
             if (!offscreen) plat.set_fullscreen(st.user_settings.fullscreen);
             if (!no_gpu && vk.initialized()) {
                 const Status sh_st = vk.reconfigure_shadow_cubemap(w.Omega.rules.presentation.shadow_cubemap_size);
@@ -2880,8 +3143,8 @@ int run_play(const tools::CliArgs& args) {
             const float time_s = has_capture_time ? capture_time_s
                                                   : (offscreen ? static_cast<float>(st.frame_num) * 0.05f
                                                                : static_cast<float>(now_us - t0_us) * 1e-6f);
-            const auto cur_plan =
-                streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
+            const auto cur_plan = streamer_ptr->ensure_plan(
+                streamer_ptr->origin_chunk().x, streamer_ptr->origin_chunk().y, streamer_ptr->origin_chunk().z);
             const bool last_frame = max_frames > 0 && static_cast<std::int64_t>(st.frame_num + 1u) >= max_frames;
             const bool want_capture_now = !pending_qa_screenshot_path.empty() || (last_frame && args.has("screenshot"));
             std::filesystem::path capture_path;
@@ -2892,8 +3155,8 @@ int run_play(const tools::CliArgs& args) {
             }
             std::uint64_t render_prep_us = 0u;
             const Status rf_st =
-                render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, in, atlas, time_s, interp_alpha,
-                                  look_dx, look_dy, look_dz, capture_path, &render_prep_us);
+                render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas, time_s,
+                                  interp_alpha, look_dx, look_dy, look_dz, capture_path, &render_prep_us);
             if (!rf_st.ok() && st.frame_num == 0u) {
                 audio_dev.stop();
                 qa_srv.stop();
@@ -2931,7 +3194,7 @@ int run_play(const tools::CliArgs& args) {
         const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
         const std::uint64_t frame_us =
             std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
-        if (streamer.origin_chunk() != frame_oc_before) {
+        if (streamer_ptr->origin_chunk() != frame_oc_before) {
             ++frame_samples.chunk_border_crossings;
             post_cross_frames_rem = 3;
         }
@@ -2943,7 +3206,7 @@ int run_play(const tools::CliArgs& args) {
         const std::uint64_t render_us = (frame_end_us >= sim_end_us) ? (frame_end_us - sim_end_us) : 0u;
         if (trace_slow_us > 0u && frame_us >= trace_slow_us && trace_emitted < 25) {
             ++trace_emitted;
-            const ChunkCoord3D oc_now = streamer.origin_chunk();
+            const ChunkCoord3D oc_now = streamer_ptr->origin_chunk();
             std::fprintf(
                 stderr,
                 "[SLOW_FRAME] f=%llu steps=%u oc=(%lld,%lld,%lld) frame_ms=%.2f sim_world_ms=%.2f tick_ms=%.2f "
@@ -2997,6 +3260,7 @@ int run_play(const tools::CliArgs& args) {
     }
 
     const auto raw_tel = plat.raw_mouse_telemetry();
+    autosaver.wait_idle();
     audio_dev.stop();
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();
@@ -3025,6 +3289,7 @@ int main(int argc, char** argv) {
             std::cout
                 << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
                 << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+                << "                  [--continue] [--autosave-interval-s <0|5..600>]\n"
                 << "                  [--profile <live|bounded|cine|lab>]\n"
                 << "                  [--tier|--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"

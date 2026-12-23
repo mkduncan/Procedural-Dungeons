@@ -658,6 +658,12 @@ public:
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
     [[nodiscard]] bool has_cached_plan(ChunkCoord3D c, bool require_speleothems = true) const;
     void warm_plan_async(ChunkCoord3D c);
+    // Pure performance hint: warms ChunkEvalAccelerator on a background worker (zero sim side effects).
+    void warm_terrain_accel_async(ChunkCoord3D c);
+    // Injects deterministic per-chunk worker delay (us) for live-play determinism testing (0 = disabled).
+    void set_async_worker_delay_us(std::uint32_t delay_us) noexcept {
+        async_worker_delay_us_.store(delay_us, std::memory_order_relaxed);
+    }
 
     // Exact binary64 millimeter volumetric terrain SDF across 3x3x3 neighbor ChunkPlans (§2.1, §7.4, AP1-B6)
     [[nodiscard]] double eval_world_sdf_mm_exact(Vec3Mm global_mm,
@@ -676,9 +682,12 @@ public:
 
     // Populates and consumes World channels Gcal, Phi, Gamma, Hcal, V, N, M, Psi, S, Rho, and SpatialAnchorChannel A
     void sync_chunk_to_world(world::World& w, ChunkCoord3D c);
+    static constexpr std::uint64_t kDcalSyncLeadTicks = 12u;
     // Applies persistent Dcal SDF edits, blazes, guidelines, sluices & doors to streamer (force_reset clears stale
-    // edits on load)
-    void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false);
+    // edits on load). When deterministic_defer is true during live async play, neighbor (cheb_dist == 1) edits are
+    // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
+    void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
+                                    bool deterministic_defer = false);
     void set_attached_world(world::World* w) noexcept {
         attached_world_ = w;
         if (w) {
@@ -929,6 +938,10 @@ public:
         std::lock_guard<std::mutex> lk(cache_mtx_);
         return talus_mounds_.size();
     }
+    [[nodiscard]] std::size_t prebaked_dcal_count() const {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        return prebaked_dcal_.size();
+    }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
@@ -1034,7 +1047,9 @@ private:
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> ensure_plan_impl(std::int64_t cx, std::int64_t cy, std::int64_t cz,
-                                                      const AabbMm* speleo_domain_mm);
+                                                      const AabbMm* speleo_domain_mm,
+                                                      bool register_pending_spawn = true);
+    void maybe_delay_async_worker(ChunkCoord3D c) const noexcept;
     void populate_plan_speleothems(ChunkPlan& plan) const;
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
@@ -1042,6 +1057,18 @@ private:
                                                                                        std::int64_t cz,
                                                                                        const AabbMm* speleo_domain_mm,
                                                                                        bool require_self_speleothems);
+    struct PrebakedDcalBatch {
+        MacroCoord macro_shift{};
+        std::size_t base_count{0};
+        std::size_t target_count{0};
+        std::vector<std::pair<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>>> base_vols;
+        std::vector<std::pair<ChunkCoord3D, std::shared_ptr<geometry::SparseChunkVolume>>> staged_vols;
+        std::vector<ChunkCoord3D> halo_chunks;
+    };
+    PrebakedDcalBatch compute_dcal_batch_pure(
+        ChunkCoord3D cc, MacroCoord macro_snap, std::size_t base_count,
+        const std::vector<geometry::SdfEditDelta>& pending_edits,
+        const std::vector<std::pair<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>>>& base_vols);
     std::shared_ptr<const detail::ChunkEvalAccelerator> get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                    MacroCoord macro_snap);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
@@ -1122,7 +1149,6 @@ private:
     mutable std::mutex fracture_mtx_;
     mutable std::mutex edit_apply_mtx_;
     mutable std::mutex cache_mtx_;
-    mutable std::condition_variable dcal_cv_;
     struct PlanCacheSlot {
         std::shared_ptr<const ChunkPlan> plan;
         std::uint64_t last_used_frame{0};
@@ -1184,7 +1210,10 @@ private:
     std::map<MeshKey, InFlightMeshState> in_flight_;
     std::map<MeshKey, std::uint64_t> mesh_last_request_frame_;
     std::set<ChunkCoord3D> in_flight_plans_;
-    std::set<ChunkCoord3D> in_flight_dcal_chunks_;
+    std::set<ChunkCoord3D> in_flight_terrain_accels_;
+    std::set<ChunkCoord3D> in_flight_dcal_prebakes_;
+    std::map<ChunkCoord3D, std::uint64_t> dcal_due_tick_;
+    std::map<ChunkCoord3D, PrebakedDcalBatch> prebaked_dcal_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
@@ -1211,6 +1240,7 @@ private:
     std::atomic<std::uint32_t> main_thread_plan_stalls_{0};
     std::atomic<std::uint64_t> last_commit_barrier_us_{0};
     std::atomic<std::uint64_t> max_commit_barrier_us_{0};
+    std::atomic<std::uint32_t> async_worker_delay_us_{0};
     std::thread::id owner_thread_id_{std::this_thread::get_id()};
     std::atomic<bool> in_async_frame_loop_{false};
     physics::CharacterBody auth_char_body_{};

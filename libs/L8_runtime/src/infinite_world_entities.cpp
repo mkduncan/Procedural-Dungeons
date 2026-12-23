@@ -152,10 +152,23 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         talus_snap = talus_mounds_;
         shoring_snap = shoring_posts_;
         phys_props_snap = physics_props_;
-        resident_chunks_snap.reserve(plans_.size());
-        for (const auto& [rc, rp] : plans_) {
-            (void)rp;
-            resident_chunks_snap.push_back(rc);
+        if (attached_world_ != nullptr) {
+            resident_chunks_snap.reserve(attached_world_->Gcal.chunk_cache.size());
+            for (const auto& [rc, ge] : attached_world_->Gcal.chunk_cache) {
+                (void)ge;
+                resident_chunks_snap.push_back(rc);
+            }
+        } else {
+            resident_chunks_snap.reserve(27u);
+            for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                        resident_chunks_snap.push_back(
+                            ChunkCoord3D{cur_origin.x + dx, cur_origin.y + dy, cur_origin.z + dz});
+                    }
+                }
+            }
+            std::sort(resident_chunks_snap.begin(), resident_chunks_snap.end());
         }
     }
 

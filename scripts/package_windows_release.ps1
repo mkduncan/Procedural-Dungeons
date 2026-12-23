@@ -371,7 +371,66 @@ try {
             "--exact-frames", "2"
         )
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, and --tier high override smoke tests."
+        # (f) Launch with system Visual C++ runtime made unreachable via invalid non-PE decoys in bin\
+        Write-Host "--- (f) Unpacked launch with Visual C++ runtime unreachable ---"
+        $NoVcUnpack = Join-Path $TempRoot "unpacked-no-vcrt"
+        Copy-Item -Recurse -Force $Unpack $NoVcUnpack
+        $vcrtDecoys = @(
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "msvcp140.dll",
+            "msvcp140_1.dll",
+            "msvcp140_2.dll",
+            "msvcp140_atomic_wait.dll",
+            "msvcp140_codecvt_ids.dll",
+            "concrt140.dll"
+        )
+        foreach ($dllName in $vcrtDecoys) {
+            [System.IO.File]::WriteAllText(
+                (Join-Path (Join-Path $NoVcUnpack "bin") $dllName),
+                "ISLWE_UNREACHABLE_VCRT_DECOY_NOT_A_PE_IMAGE",
+                (New-Object System.Text.UTF8Encoding($false))
+            )
+        }
+        $noVcGameExe = Join-Path $NoVcUnpack "bin\islwe_game.exe"
+        $noVcHeadlessExe = Join-Path $NoVcUnpack "bin\islwe_headless.exe"
+        $noVcLog = Join-Path $LogsDir "no_vcrt_startup.log"
+        $noVcOut = Join-Path $LogsDir "no_vcrt_stdout.log"
+        $noVcErr = Join-Path $LogsDir "no_vcrt_stderr.log"
+        $noVcRc = With-EnvVars @{
+            "ISLWE_VK_VALIDATION" = "0"
+            "ISLWE_NO_MESSAGEBOX" = "1"
+            "ISLWE_STARTUP_LOG"   = $noVcLog
+            "LOCALAPPDATA"        = (Join-Path $TempRoot "localappdata-novcrt")
+        } {
+            $proc = Start-Process -FilePath $noVcGameExe -ArgumentList @("--frames", "2") `
+                -WorkingDirectory $NoVcUnpack -RedirectStandardOutput $noVcOut -RedirectStandardError $noVcErr `
+                -Wait -PassThru
+            return [int]$proc.ExitCode
+        }
+        if (Test-Path $noVcLog) { Write-Host (Get-Content -Raw $noVcLog) }
+        if ($noVcRc -ne 0) {
+            throw "islwe_game.exe --frames 2 failed with VC++ runtime decoys (exit=$noVcRc)"
+        }
+        Invoke-PythonVerifier -ArgsList @(
+            "--check-log", $noVcLog,
+            "--stdout-log", $noVcOut,
+            "--stderr-log", $noVcErr,
+            "--expect-backend", "win32",
+            "--expect-tier", "low",
+            "--expect-exit-code", "0",
+            "--exact-frames", "2"
+        )
+        $noVcHeadlessOut = Join-Path $LogsDir "no_vcrt_headless_stdout.log"
+        $noVcHeadlessErr = Join-Path $LogsDir "no_vcrt_headless_stderr.log"
+        $noVcHeadlessProc = Start-Process -FilePath $noVcHeadlessExe -ArgumentList @("--version") `
+            -WorkingDirectory $NoVcUnpack -RedirectStandardOutput $noVcHeadlessOut `
+            -RedirectStandardError $noVcHeadlessErr -Wait -PassThru
+        if ([int]$noVcHeadlessProc.ExitCode -ne 0) {
+            throw "islwe_headless.exe --version failed with VC++ runtime decoys (exit=$($noVcHeadlessProc.ExitCode))"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, and unreachable-VC++-runtime smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

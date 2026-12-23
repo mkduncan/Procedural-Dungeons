@@ -284,9 +284,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     hud.add_rect(px, py, pw, ph, 0.04f, 0.06f, 0.10f, 0.95f);
     hud.add_rect_outline(px, py, pw, ph, 2.0f, 0.42f, 0.72f, 0.88f, 0.96f);
 
-    const char* title = (menu.page == 0)
-                            ? "PROCEDURAL DUNGEONS — PAUSED"
-                            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)" : "CONTROLS & KEY REBINDING");
+    const char* title =
+        (menu.page == 0)
+            ? (menu.startup_prompt ? "PROCEDURAL DUNGEONS — CONTINUE EXPEDITION" : "PROCEDURAL DUNGEONS — PAUSED")
+            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)" : "CONTROLS & KEY REBINDING");
     hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
     hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
 
@@ -312,7 +313,15 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         }
     }
 
-    const int item_count = (menu.page == 0) ? 6 : ((menu.page == 1) ? 13 : static_cast<int>(kRebindSlots.size()) + 3);
+    const bool mouse_moved =
+        menu.mouse_pos_initialized && (in.mouse_x != menu.last_mouse_x || in.mouse_y != menu.last_mouse_y);
+    menu.mouse_pos_initialized = true;
+    menu.last_mouse_x = in.mouse_x;
+    menu.last_mouse_y = in.mouse_y;
+
+    const int page0_count = menu.startup_prompt ? 5 : 7;
+    const int item_count =
+        (menu.page == 0) ? page0_count : ((menu.page == 1) ? 13 : static_cast<int>(kRebindSlots.size()) + 3);
     if (menu.rebind_slot < 0) {
         if (in.keys_pressed[0x26]) menu.cursor = (menu.cursor + item_count - 1) % item_count;
         if (in.keys_pressed[0x28]) menu.cursor = (menu.cursor + 1) % item_count;
@@ -328,7 +337,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         activate_out = false;
         delta_out = 0;
         const bool hover = point_in_rect(in.mouse_x, in.mouse_y, list_x, cur_y, list_w, row_h - 3.0f);
-        if (hover && menu.rebind_slot < 0) menu.cursor = idx;
+        if (hover && (mouse_moved || in.lmb_pressed) && menu.rebind_slot < 0) menu.cursor = idx;
         const bool sel = (menu.cursor == idx);
         hud.add_rect(list_x, cur_y, list_w, row_h - 3.0f, sel ? 0.14f : 0.07f, sel ? 0.24f : 0.10f, sel ? 0.34f : 0.16f,
                      0.90f);
@@ -352,33 +361,68 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     if (menu.page == 0) {
         bool act = false;
         int d = 0;
-        draw_row(0, "Resume Expedition", "[ESC]", act, d);
-        if (act) menu.open = false;
-        draw_row(1, "Quick-Save World (V2 Snapshot)", "[F5]", act, d);
-        if (act) {
-            menu.trigger_quicksave = true;
-            menu.open = false;
-        }
-        draw_row(2, "Quick-Load Last Save", "[F9]", act, d);
-        if (act) {
-            menu.trigger_quickload = true;
-            menu.open = false;
-        }
-        draw_row(3, "Settings (Video, Audio, Accessibility)", ">>", act, d);
-        if (act) {
-            menu.page = 1;
-            menu.cursor = 0;
-        }
-        draw_row(4, "Controls & Key Rebinding", ">>", act, d);
-        if (act) {
-            menu.page = 2;
-            menu.cursor = 0;
-            menu.rebind_slot = -1;
-        }
-        draw_row(5, "Save Settings & Quit to Desktop", "[QUIT]", act, d);
-        if (act) {
-            (void)save_user_settings(settings_path, settings);
-            menu.quit_requested = true;
+        if (menu.startup_prompt) {
+            draw_row(0, "Continue", "[ENTER]", act, d);
+            if (act) {
+                menu.trigger_continue = true;
+                menu.open = false;
+                menu.startup_prompt = false;
+            }
+            draw_row(1, "Start New Expedition", "[ESC]", act, d);
+            if (act) {
+                menu.open = false;
+                menu.startup_prompt = false;
+            }
+            draw_row(2, "Settings (Video, Audio, Accessibility)", ">>", act, d);
+            if (act) {
+                menu.page = 1;
+                menu.cursor = 0;
+            }
+            draw_row(3, "Controls & Key Rebinding", ">>", act, d);
+            if (act) {
+                menu.page = 2;
+                menu.cursor = 0;
+                menu.rebind_slot = -1;
+            }
+            draw_row(4, "Quit to Desktop", "[QUIT]", act, d);
+            if (act) {
+                (void)save_user_settings(settings_path, settings);
+                menu.quit_requested = true;
+            }
+        } else {
+            draw_row(0, "Resume Expedition", "[ESC]", act, d);
+            if (act) menu.open = false;
+            draw_row(1, "Continue Latest Save", "[LOAD]", act, d);
+            if (act) {
+                menu.trigger_continue = true;
+                menu.open = false;
+            }
+            draw_row(2, "Quick-Save World (V3 Snapshot)", "[F5]", act, d);
+            if (act) {
+                menu.trigger_quicksave = true;
+                menu.open = false;
+            }
+            draw_row(3, "Quick-Load Last Save", "[F9]", act, d);
+            if (act) {
+                menu.trigger_quickload = true;
+                menu.open = false;
+            }
+            draw_row(4, "Settings (Video, Audio, Accessibility)", ">>", act, d);
+            if (act) {
+                menu.page = 1;
+                menu.cursor = 0;
+            }
+            draw_row(5, "Controls & Key Rebinding", ">>", act, d);
+            if (act) {
+                menu.page = 2;
+                menu.cursor = 0;
+                menu.rebind_slot = -1;
+            }
+            draw_row(6, "Save Settings & Quit to Desktop", "[QUIT]", act, d);
+            if (act) {
+                (void)save_user_settings(settings_path, settings);
+                menu.quit_requested = true;
+            }
         }
     } else if (menu.page == 1) {
         bool act = false;
@@ -456,7 +500,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(12, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = 3;
+            menu.cursor = menu.startup_prompt ? 2 : 4;
         }
     } else {
         bool act = false;
@@ -487,7 +531,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(base + 2, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = 4;
+            menu.cursor = menu.startup_prompt ? 3 : 5;
             menu.rebind_slot = -1;
         }
     }
@@ -544,7 +588,7 @@ MouseCapturePauseAction evaluate_mouse_capture_and_pause(const MouseCapturePause
     return act;
 }
 
-void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c) {
+void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick) {
     auto cheb = [](ChunkCoord3D a, ChunkCoord3D b) noexcept -> std::int64_t {
         return std::max({std::llabs(a.x - b.x), std::llabs(a.y - b.y), std::llabs(a.z - b.z)});
     };
@@ -556,13 +600,6 @@ void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur
             }
         }
         tier_tasks_.push_back(ChunkTierTask{c, tier});
-    };
-    auto upsert_sync = [&](ChunkCoord3D c) {
-        if (c == cur_c) return;
-        for (const auto& sc : sync_chunks_) {
-            if (sc == c) return;
-        }
-        sync_chunks_.push_back(c);
     };
 
     if (prev_c.x != 999999 && prev_c != cur_c) {
@@ -586,10 +623,32 @@ void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur
             }
         }
     }
+
+    // Remove cur_c (synced synchronously on entry) while preserving due_tick of already-queued chunks.
+    sync_tasks_.erase(std::remove_if(sync_tasks_.begin(), sync_tasks_.end(),
+                                     [&](const ChunkSyncTask& t) { return t.chunk == cur_c; }),
+                      sync_tasks_.end());
+
+    std::uint64_t next_due = current_tick + kDefaultSyncLeadTicks;
+    for (const auto& t : sync_tasks_) {
+        if (t.due_tick + kDefaultSyncSpacingTicks > next_due) next_due = t.due_tick + kDefaultSyncSpacingTicks;
+    }
+
+    std::vector<ChunkCoord3D> newly_queued;
+    newly_queued.reserve(26u);
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
         for (std::int64_t dy = -1; dy <= 1; ++dy) {
             for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                upsert_sync(ChunkCoord3D{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz});
+                const ChunkCoord3D c{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz};
+                if (c == cur_c) continue;
+                bool exists = false;
+                for (const auto& t : sync_tasks_) {
+                    if (t.chunk == c) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) newly_queued.push_back(c);
             }
         }
     }
@@ -602,7 +661,43 @@ void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur
     };
     std::sort(tier_tasks_.begin(), tier_tasks_.end(),
               [&](const ChunkTierTask& a, const ChunkTierTask& b) { return order_by_dist(a.chunk, b.chunk); });
-    std::sort(sync_chunks_.begin(), sync_chunks_.end(), order_by_dist);
+    std::sort(newly_queued.begin(), newly_queued.end(), order_by_dist);
+    for (const auto& c : newly_queued) {
+        sync_tasks_.push_back(ChunkSyncTask{c, next_due});
+        next_due += kDefaultSyncSpacingTicks;
+    }
+    std::sort(sync_tasks_.begin(), sync_tasks_.end(), [](const ChunkSyncTask& a, const ChunkSyncTask& b) noexcept {
+        if (a.due_tick != b.due_tick) return a.due_tick < b.due_tick;
+        return a.chunk < b.chunk;
+    });
+    rebuild_sync_chunks();
+}
+
+std::vector<ChunkCoord3D> ChunkWorldSyncQueue::pop_due_sync_chunks(std::uint64_t current_tick, std::size_t max_count) {
+    std::vector<ChunkCoord3D> out;
+    if (sync_tasks_.empty()) return out;
+    const std::size_t limit = (max_count == 0u) ? sync_tasks_.size() : max_count;
+    std::size_t popped = 0u;
+    while (popped < sync_tasks_.size() && out.size() < limit && sync_tasks_[popped].due_tick <= current_tick) {
+        out.push_back(sync_tasks_[popped].chunk);
+        ++popped;
+    }
+    if (popped > 0u) {
+        sync_tasks_.erase(sync_tasks_.begin(), sync_tasks_.begin() + static_cast<std::ptrdiff_t>(popped));
+        rebuild_sync_chunks();
+    }
+    return out;
+}
+
+std::vector<ChunkCoord3D> ChunkWorldSyncQueue::pop_all_sync_chunks() {
+    std::vector<ChunkCoord3D> out;
+    out.reserve(sync_tasks_.size());
+    for (const auto& t : sync_tasks_) {
+        out.push_back(t.chunk);
+    }
+    sync_tasks_.clear();
+    sync_chunks_.clear();
+    return out;
 }
 
 std::vector<ChunkTierTask> ChunkWorldSyncQueue::pop_tier_batch(std::size_t max_count) {

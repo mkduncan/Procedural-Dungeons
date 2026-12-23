@@ -31,9 +31,13 @@ struct QaDispatchContext {
     float* look_dz{nullptr};
     bool* paused{nullptr};
     bool menu_open{false};
+    bool startup_continue_prompt{false};
     std::uint64_t frame_num{0};
+    std::uint64_t autosave_count{0};
     bool mouse_captured{false};
     bool controls_hint_visible{false};
+    std::string last_caption{};
+    std::string continue_message{};
     bool* qa_stance_override{nullptr};
     bool* qa_crouch{nullptr};
     bool* qa_crawl{nullptr};

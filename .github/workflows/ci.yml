@@ -92,6 +92,7 @@ jobs:
           bash scripts/apt_install_resilient.sh --self-test
           python3 scripts/check_ci_apt_resilience.py --self-test
           python3 scripts/check_ci_apt_resilience.py --check
+          python3 scripts/verify_live_play_determinism.py --self-test
 
       - name: Check C++ formatting (clang-format-18)
         run: |
@@ -307,9 +308,7 @@ jobs:
             '^ole32\.dll$', '^oleaut32\.dll$', '^advapi32\.dll$', '^ws2_32\.dll$',
             '^winmm\.dll$', '^xinput1_4\.dll$', '^xinput9_1_0\.dll$', '^shcore\.dll$',
             '^dwmapi\.dll$', '^dbghelp\.dll$', '^psapi\.dll$', '^vulkan-1\.dll$',
-            '^vcruntime140(_1)?\.dll$',
-            '^msvcp140(_1|_2|_atomic_wait|_codecvt_ids)?\.dll$',
-            '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
+            '^api-ms-win-core-synch-l1-2-0\.dll$', '^ntdll\.dll$'
           )
           foreach ($exe in @(
             "islwe_game\islwe_game.exe",
@@ -328,6 +327,9 @@ jobs:
               $dlLow = $dll.ToLowerInvariant()
               if ($dlLow -match 'glslang|shaderc') {
                 throw "Disallowed shader compiler DLL '$dll' in $exe"
+              }
+              if ($dlLow -match '^(vcruntime|msvcp|concrt|vcomp|ucrtbase|api-ms-win-crt)') {
+                throw "Disallowed Visual C++ / dynamic CRT DLL '$dll' in $exe"
               }
               $ok = $false
               foreach ($pat in $allowedWinDlls) {
@@ -528,6 +530,8 @@ jobs:
             $out += "SEED_${s}_AUDIO_MIX: $aud"
           }
           [System.IO.File]::WriteAllText("$PWD\hashes-windows-msvc.txt", ($out -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+          python scripts/verify_live_play_determinism.py --game-exe "$gm" --frames 600 --seed 42 --tier low --min-crossings 1 --append-hash-file hashes-windows-msvc.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content hashes-windows-msvc.txt
 
       - name: Upload MSVC hashes and benchmark JSON
@@ -789,6 +793,9 @@ jobs:
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-gcc.txt
             echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-gcc.txt
           done
+          ISLWE_ALSA_DEVICE=null python3 scripts/verify_live_play_determinism.py \
+            --game-exe "$GM" --frames 600 --seed 42 --tier low --min-crossings 1 \
+            --append-hash-file hashes-linux-gcc.txt
           cat hashes-linux-gcc.txt
 
       - name: Upload GCC hashes and benchmark JSON
@@ -1002,6 +1009,9 @@ jobs:
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-clang.txt
             echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-clang.txt
           done
+          ISLWE_ALSA_DEVICE=null python3 scripts/verify_live_play_determinism.py \
+            --game-exe "$GM" --frames 600 --seed 42 --tier low --min-crossings 1 \
+            --append-hash-file hashes-linux-clang.txt
           cat hashes-linux-clang.txt
 
       - name: Upload Clang hashes and benchmark JSON
@@ -1430,6 +1440,9 @@ jobs:
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-arm64.txt
             echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-arm64.txt
           done
+          ISLWE_ALSA_DEVICE=null python3 scripts/verify_live_play_determinism.py \
+            --game-exe "$GM" --frames 600 --seed 42 --tier low --min-crossings 1 \
+            --append-hash-file hashes-linux-arm64.txt
           cat hashes-linux-arm64.txt
 
       - name: Upload ARM64 hashes

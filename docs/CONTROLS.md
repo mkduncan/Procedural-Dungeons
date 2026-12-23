@@ -7,7 +7,7 @@
 ### Pause, Settings & In-Game Key Rebinding
 - **Click** inside the game viewport (or press **`M`**) to capture the mouse for first-person look.
 - Press **`Esc`** while the mouse is captured to release the cursor. Press **`Esc`** again while uncaptured to open/close the **Pause & Settings Menu**:
-  - **Resume / Quick-Save / Quick-Load / Quit**
+  - **Resume / Continue Latest Save / Quick-Save / Quick-Load / Quit** (when saved games exist, an interactive launch opens the **Continue Expedition** screen with **`Continue`** pre-selected so one `Enter` press resumes the newest valid save; corrupt newest saves are automatically skipped with a message)
   - **Graphics Quality Tier** (`Low` / `Medium` / `High` / `Ultra` — reconfigures shadow cubemap, PBR atlas, light cap, and dust scatter live with zero effect on `identity_hash` or `gameplay_hash`)
   - **Audio Master Volume, FOV (`55°–105°`), Mouse Sensitivity, Invert Y, Fullscreen, VSync**
   - **In-Game Key & Mouse/Gamepad Rebinding** — saved automatically to per-user JSON (`%APPDATA%\ProceduralDungeons\settings.json` on Windows, `${XDG_CONFIG_HOME:-~/.config}/procedural-dungeons/settings.json` on Linux).
@@ -41,7 +41,8 @@
 | `1` / `2` / `3` / `4` | Gram-balanced field craft & engineering (`execute_recipe` in `w`): **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
 | `[` / `]` and `Tab` | Shift subterranean radar Z-slice (`dY = -2..+2`) / Toggle `5×5` vs. `7×7` radar zoom (with non-color-solely geometric icons: `+` shaft up, `-` shaft down, square Settlement keep, `!` gas) |
 | `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x–1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
-| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD5` + `PLS4` dual-superblock commit in per-user save dir) / Quick-Load / Release mouse capture (or Pause & Settings Menu when uncaptured) |
+| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD5` + `PLS4` dual-superblock commit in per-user save dir) / Quick-Load / Release mouse capture (or Pause & Settings Menu when uncaptured); interactive play also writes rotating atomic background autosaves (`autosave_0..2.islwe`) every 30 s |
+| `--continue` / `--autosave-interval-s <0\|5..600>` | Immediately resume the newest valid save (skipping any corrupt newest save with a message) / Override background autosave interval in seconds (default `30`, `0` disables) |
 | `--seed <0xhex128\|u64>` | Full 128-bit hex seed (`0x`-prefixed or containing `a-f`, e.g. `0x0000000000000000000000000000002a`) or 64-bit decimal seed (`42`) across all 8 tools (ambiguous unprefixed 32-digit decimal strings are rejected) |
 | `--tier\|--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`; defaults to `low` on integrated GPUs, CPU devices, and software rasterizers) |
 | `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |

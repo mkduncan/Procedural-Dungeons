@@ -34,14 +34,20 @@ struct UserSettings {
 
 struct PauseMenuState {
     bool open{false};
+    bool startup_prompt{false};
+    bool has_continue_save{false};
     int page{0};         // 0=Main, 1=Settings, 2=Controls
     int cursor{0};       // Keyboard highlight index on active page
     int rebind_slot{-1}; // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
+    bool trigger_continue{false};
     bool trigger_quicksave{false};
     bool trigger_quickload{false};
     bool renderer_dirty{false};
     bool bindings_dirty{false};
+    bool mouse_pos_initialized{false};
+    float last_mouse_x{0.0f};
+    float last_mouse_y{0.0f};
     std::string status_banner;
 };
 
@@ -134,44 +140,70 @@ struct ChunkTierTask {
     world::RealizationTier tier{world::RealizationTier::R0};
 };
 
-// Deterministic amortized chunk-crossing queue so live 20 Hz ticks never stall on 3x3x3
-// synchronous ChunkPlan builds or 5x3x5 tier-transition bursts.
+struct ChunkSyncTask {
+    ChunkCoord3D chunk{};
+    std::uint64_t due_tick{0};
+};
+
+// Deterministic simulation-tick chunk-crossing queue so live 20 Hz ticks join neighbor chunks
+// on fixed simulation ticks regardless of background worker completion timing.
 class ChunkWorldSyncQueue {
 public:
+    static constexpr std::uint64_t kDefaultSyncLeadTicks = 20u;
+    static constexpr std::uint64_t kDefaultSyncSpacingTicks = 2u;
+
     void clear() noexcept {
         tier_tasks_.clear();
         sync_chunks_.clear();
+        sync_tasks_.clear();
     }
 
-    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c);
+    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick = 0u);
 
     [[nodiscard]] std::vector<ChunkTierTask> pop_tier_batch(std::size_t max_count);
+
+    // Pops only front entries whose due_tick <= current_tick (never skips an unready front entry).
+    [[nodiscard]] std::vector<ChunkCoord3D> pop_due_sync_chunks(std::uint64_t current_tick, std::size_t max_count = 1u);
+
+    // Pops all queued sync chunks in deterministic (due_tick ASC, chunk ASC) order.
+    [[nodiscard]] std::vector<ChunkCoord3D> pop_all_sync_chunks();
 
     template <typename ReadyPred>
     [[nodiscard]] std::vector<ChunkCoord3D> pop_ready_sync_chunks(std::size_t max_count, ReadyPred&& is_ready) {
         std::vector<ChunkCoord3D> out;
-        if (sync_chunks_.empty()) return out;
-        const std::size_t limit = (max_count == 0u) ? sync_chunks_.size() : max_count;
-        auto it = sync_chunks_.begin();
-        while (it != sync_chunks_.end() && out.size() < limit) {
-            if (is_ready(*it)) {
-                out.push_back(*it);
-                it = sync_chunks_.erase(it);
+        if (sync_tasks_.empty()) return out;
+        const std::size_t limit = (max_count == 0u) ? sync_tasks_.size() : max_count;
+        auto it = sync_tasks_.begin();
+        while (it != sync_tasks_.end() && out.size() < limit) {
+            if (is_ready(it->chunk)) {
+                out.push_back(it->chunk);
+                it = sync_tasks_.erase(it);
             } else {
                 ++it;
             }
         }
+        rebuild_sync_chunks();
         return out;
     }
 
     [[nodiscard]] const std::vector<ChunkCoord3D>& pending_sync_chunks() const noexcept { return sync_chunks_; }
+    [[nodiscard]] const std::vector<ChunkSyncTask>& pending_sync_tasks() const noexcept { return sync_tasks_; }
     [[nodiscard]] std::size_t pending_tier_count() const noexcept { return tier_tasks_.size(); }
-    [[nodiscard]] std::size_t pending_sync_count() const noexcept { return sync_chunks_.size(); }
-    [[nodiscard]] bool empty() const noexcept { return tier_tasks_.empty() && sync_chunks_.empty(); }
+    [[nodiscard]] std::size_t pending_sync_count() const noexcept { return sync_tasks_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return tier_tasks_.empty() && sync_tasks_.empty(); }
 
 private:
+    void rebuild_sync_chunks() {
+        sync_chunks_.clear();
+        sync_chunks_.reserve(sync_tasks_.size());
+        for (const auto& t : sync_tasks_) {
+            sync_chunks_.push_back(t.chunk);
+        }
+    }
+
     std::vector<ChunkTierTask> tier_tasks_;
     std::vector<ChunkCoord3D> sync_chunks_;
+    std::vector<ChunkSyncTask> sync_tasks_;
 };
 
 [[nodiscard]] std::uint64_t nearest_rank_percentile_u64(std::vector<std::uint64_t> samples, double pct);
