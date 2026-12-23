@@ -34,14 +34,20 @@ struct UserSettings {
 
 struct PauseMenuState {
     bool open{false};
+    bool startup_prompt{false};
+    bool has_continue_save{false};
     int page{0};         // 0=Main, 1=Settings, 2=Controls
     int cursor{0};       // Keyboard highlight index on active page
     int rebind_slot{-1}; // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
+    bool trigger_continue{false};
     bool trigger_quicksave{false};
     bool trigger_quickload{false};
     bool renderer_dirty{false};
     bool bindings_dirty{false};
+    bool mouse_pos_initialized{false};
+    float last_mouse_x{0.0f};
+    float last_mouse_y{0.0f};
     std::string status_banner;
 };
 
