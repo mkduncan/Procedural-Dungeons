@@ -14,6 +14,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -80,6 +81,14 @@ def validate_runs(
     return (len(errors) == 0), errors
 
 
+def format_hash_line(seed: str, results: list[tuple[tuple[int, int], dict]]) -> str:
+    ref = results[0][1]
+    return (
+        f"LIVE_PLAY_SEED_{seed}: world_hash={ref['world_hash']} "
+        f"state_digest={ref['state_digest']} crossings={ref['chunk_border_crossings']}"
+    )
+
+
 def _run_one(game_exe: Path, frames: int, seed: str, tier: str, threads: int, delay_ms: int) -> dict:
     cmd = [
         str(game_exe),
@@ -143,7 +152,20 @@ def run_self_test() -> int:
     ok, errs = validate_runs([((1, 0), good)], 600, 1)
     assert not ok
 
-    print("OK: verify_live_play_determinism.py --self-test passed (1 positive, 5 negative checks).")
+    # format_hash_line and --append-hash-file output contract
+    line = format_hash_line("42", [((1, 0), good), ((4, 25), dict(good))])
+    assert line == (
+        f"LIVE_PLAY_SEED_42: world_hash={'a' * 64} state_digest={'b' * 64} crossings=2"
+    ), f"unexpected hash line: {line!r}"
+    with tempfile.TemporaryDirectory() as td:
+        hp = Path(td) / "hashes.txt"
+        hp.write_bytes(b"HEADER\n")
+        with hp.open("ab") as fh:
+            fh.write((line + "\n").encode("utf-8"))
+        raw = hp.read_bytes()
+        assert raw == f"HEADER\n{line}\n".encode("utf-8") and b"\r" not in raw
+
+    print("OK: verify_live_play_determinism.py --self-test passed (1 positive, 5 negative, hash-line checks).")
     return 0
 
 
@@ -156,6 +178,7 @@ def main() -> int:
     ap.add_argument("--tier", default="low")
     ap.add_argument("--min-crossings", type=int, default=1)
     ap.add_argument("--json-out", type=Path, default=None)
+    ap.add_argument("--append-hash-file", type=Path, default=None)
     args = ap.parse_args()
 
     if args.self_test:
@@ -196,6 +219,12 @@ def main() -> int:
         for e in errs:
             print(f"  - {e}", file=sys.stderr)
         return 1
+
+    if args.append_hash_file is not None:
+        args.append_hash_file.parent.mkdir(parents=True, exist_ok=True)
+        line = format_hash_line(str(args.seed), results)
+        with args.append_hash_file.open("ab") as fh:
+            fh.write((line + "\n").encode("utf-8"))
 
     print(
         f"OK: live-play determinism passed across {len(results)} configs "
