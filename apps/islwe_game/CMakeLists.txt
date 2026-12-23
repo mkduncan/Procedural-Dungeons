@@ -2,6 +2,7 @@ if(NOT ISLWE_HEADLESS_ONLY)
 # Shipping game executable — MUST NOT link ISLWE::debug_deck (ImmediateDeck)! (§2.2 #7, §15.5.1 #3)
 add_executable(islwe_game
     main.cpp
+    game_saves.cpp
     game_settings.cpp
     game_hud.cpp
     game_cli_modes.cpp
