@@ -1339,7 +1339,8 @@ struct StepWorldTiming {
 };
 
 void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
-                                 bool drain_all, std::uint64_t sim_step_index, StepWorldTiming* timing_out = nullptr) {
+                                 bool drain_all, std::uint64_t /*sim_step_index*/,
+                                 StepWorldTiming* timing_out = nullptr) {
     if (st.chunk_sync_queue.empty()) return;
     auto add_elapsed = [](std::uint64_t& dst, std::uint64_t t0) noexcept {
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
@@ -1397,7 +1398,8 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
     }
     if (timing_out) add_elapsed(timing_out->drain_warm_us, wm_t0);
     const std::uint64_t ds_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
-    const auto due = st.chunk_sync_queue.pop_due_sync_chunks(sim_step_index, 1u);
+    const auto due = st.chunk_sync_queue.pop_ready_sync_chunks(
+        1u, [&](ChunkCoord3D c) { return is_chunk_synced(c) || streamer.has_cached_plan(c, true); });
     for (const auto& c : due) {
         if (!is_chunk_synced(c)) {
             // If the background plan is late on due_tick, this tick waits synchronously for it.
