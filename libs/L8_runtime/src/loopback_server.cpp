@@ -356,6 +356,13 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
             rep["ok"] = false;
             rep["error"] = "screenshot_rejected";
         }
+    } else if (op == "toggle_frametime") {
+        if (!ctx.on_toggle_frametime) {
+            rep["ok"] = false;
+            rep["error"] = "frametime_overlay_unsupported";
+        } else {
+            ctx.frametime_overlay_visible = ctx.on_toggle_frametime();
+        }
     } else if (op == "creatures") {
         const ChunkCoord3D oc = ctx.streamer->origin_chunk();
         const bool has_track = obj.count("track_id_lo") && obj.at("track_id_lo").is_int();
@@ -411,6 +418,14 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["frame"] = static_cast<std::int64_t>(ctx.frame_num);
     rep["mouse_captured"] = ctx.mouse_captured;
     rep["controls_hint_visible"] = ctx.controls_hint_visible;
+    rep["frametime_overlay_visible"] = ctx.frametime_overlay_visible;
+    if (ctx.frametime_window_frames > 0u || ctx.frametime_overlay_visible) {
+        rep["frametime_p50_us"] = ctx.frametime_p50_us;
+        rep["frametime_p99_us"] = ctx.frametime_p99_us;
+        rep["frametime_max_us"] = ctx.frametime_max_us;
+        rep["frametime_window_frames"] = ctx.frametime_window_frames;
+        rep["frametime_overlay_text"] = ctx.frametime_overlay_text;
+    }
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
     rep["menu_open"] = ctx.menu_open;

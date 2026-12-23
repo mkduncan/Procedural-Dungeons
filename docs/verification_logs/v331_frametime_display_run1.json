@@ -1,0 +1,14 @@
+{
+  "exit_code": 0,
+  "frames_rendered": 620,
+  "overlay_visible_when_on": true,
+  "overlay_visible_when_off": false,
+  "overlay_region_changed_pixels": 28560,
+  "exit_log_p50_ms": 20.836,
+  "overlay_p50_ms": 20.847,
+  "overlay_p99_ms": 22.067,
+  "overlay_text": "FRAME 12.93ms | P50 20.85ms | P99 22.07ms | 48.0 FPS",
+  "startup_log_errors": [],
+  "ok": true,
+  "errors": []
+}

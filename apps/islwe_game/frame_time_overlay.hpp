@@ -12,6 +12,9 @@ namespace islwe::game {
 struct FrameTimeOverlaySnapshot {
     std::uint64_t total_frames{0u};
     std::size_t window_frames{0u};
+    std::uint64_t p50_us{0u};
+    std::uint64_t p99_us{0u};
+    std::uint64_t max_us{0u};
     double last_ms{0.0};
     double p50_ms{0.0};
     double p99_ms{0.0};

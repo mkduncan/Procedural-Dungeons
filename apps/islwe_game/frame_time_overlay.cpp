@@ -56,6 +56,9 @@ FrameTimeOverlaySnapshot FrameTimeOverlayTracker::snapshot() const {
     const std::uint64_t p99_us = nearest_rank_pct(sorted, window_count_, 99u);
     const std::uint64_t max_us = sorted[window_count_ - 1u];
 
+    out.p50_us = p50_us;
+    out.p99_us = p99_us;
+    out.max_us = max_us;
     out.last_ms = static_cast<double>(last_us_) * 0.001;
     out.p50_ms = static_cast<double>(p50_us) * 0.001;
     out.p99_ms = static_cast<double>(p99_us) * 0.001;
@@ -81,7 +84,7 @@ FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapsh
     std::snprintf(buf1, sizeof(buf1), "FRAME %.2fms | P50 %.2fms | P99 %.2fms | %.1f FPS", snap.last_ms, snap.p50_ms,
                   snap.p99_ms, snap.fps_from_p50);
     char buf2[160];
-    std::snprintf(buf2, sizeof(buf2), "MAX %.2fms (N=%zu) | [F3] HIDE", snap.max_ms, snap.window_frames);
+    std::snprintf(buf2, sizeof(buf2), "MAX %.2fms (N=%zu) | [F7] HIDE", snap.max_ms, snap.window_frames);
     return FrameTimeOverlayText{std::string(buf1), std::string(buf2)};
 }
 

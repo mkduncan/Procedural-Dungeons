@@ -2442,6 +2442,7 @@ int run_play(const tools::CliArgs& args) {
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
     }
     st.controls_hint.active = !offscreen && !st.user_settings.controls_hint_seen;
+    st.show_frametime_overlay = args.has("show-frametime") && !offscreen;
     const bool explicit_tier_cli =
         args.has("tier") || args.has("quality") || args.has("hardware-tier") || args.has("rules-toml");
     const bool has_explicit_tier = explicit_tier_cli || (!offscreen && st.user_settings.quality_tier_explicit);
@@ -3012,6 +3013,11 @@ int run_play(const tools::CliArgs& args) {
                                                                "LOD Tiers"};
                 st.push_caption(std::string("[SHADE F6] Diagnostic mode: ") + kShadeNames[st.shade_mode]);
             }
+            if (in.keys_pressed[0x76]) { // F7: On-screen frame-time display toggle
+                st.show_frametime_overlay = !st.show_frametime_overlay;
+                st.push_caption(st.show_frametime_overlay ? "[PERF F7] Frame-time display ON"
+                                                          : "[PERF F7] Frame-time display OFF");
+            }
         }
 
         const std::uint64_t now_us = platform::Platform::monotonic_time_us();
@@ -3096,8 +3102,22 @@ int run_play(const tools::CliArgs& args) {
             qctx.startup_continue_prompt = st.pause_menu.startup_prompt;
             qctx.frame_num = st.frame_num;
             qctx.autosave_count = st.autosave_count;
+            const game::FrameTimeOverlaySnapshot ft_snap = st.frametime_overlay.snapshot();
+            const game::FrameTimeOverlayText ft_txt = game::format_frame_time_overlay_text(ft_snap);
             qctx.mouse_captured = in.mouse_captured;
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
+            qctx.frametime_overlay_visible = st.show_frametime_overlay;
+            qctx.frametime_p50_us = ft_snap.p50_us;
+            qctx.frametime_p99_us = ft_snap.p99_us;
+            qctx.frametime_max_us = ft_snap.max_us;
+            qctx.frametime_window_frames = static_cast<std::uint64_t>(ft_snap.window_frames);
+            qctx.frametime_overlay_text = ft_txt.line1;
+            qctx.on_toggle_frametime = [&]() -> bool {
+                st.show_frametime_overlay = !st.show_frametime_overlay;
+                st.push_caption(st.show_frametime_overlay ? "[PERF F7] Frame-time display ON"
+                                                          : "[PERF F7] Frame-time display OFF");
+                return st.show_frametime_overlay;
+            };
             qctx.last_caption = st.caption;
             qctx.continue_message = st.continue_message;
             qctx.qa_stance_override = &st.qa_stance_override;
@@ -3333,6 +3353,7 @@ int run_play(const tools::CliArgs& args) {
             std::fflush(stderr);
         }
         record_sample(frame_samples.frame_us, st.frame_num, frame_us);
+        st.frametime_overlay.record_frame_us(frame_us);
         record_sample(frame_samples.sim_us, st.frame_num, sim_us);
         record_sample(frame_samples.render_us, st.frame_num, render_us);
         record_sample(frame_samples.sim_input_us, st.frame_num, f_sim_input_us);
@@ -3414,7 +3435,7 @@ int main(int argc, char** argv) {
                    "| "
                    "--hash-geometry | --inspect-presentation | --version]\n"
                 << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
-                << "                  [--startup-log <path>] [--no-messagebox]\n";
+                << "                  [--show-frametime] [--startup-log <path>] [--no-messagebox]\n";
             return 0;
         }
         const auto threads_res = args.try_get_i64("threads", 0);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frame_time_overlay.hpp"
 #include "game_saves.hpp"
 #include "game_settings.hpp"
 #include "infinite_world.hpp"
@@ -52,6 +53,8 @@ struct PlayState {
     UserSettings user_settings{};
     ControlsHintState controls_hint{};
     PauseMenuState pause_menu{};
+    bool show_frametime_overlay{false};
+    FrameTimeOverlayTracker frametime_overlay{};
     OperatingProfile operating_profile{OperatingProfile::ULive};
     std::vector<std::string> mounted_mod_ids;
     std::string caption{"WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-4 Craft/Shore | V Voice "

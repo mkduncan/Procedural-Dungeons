@@ -3,6 +3,7 @@
 #include "game_saves.hpp"
 #include "infinite_world.hpp"
 #ifndef ISLWE_HEADLESS_ONLY
+#include "frame_time_overlay.hpp"
 #include "game_settings.hpp"
 #endif
 
@@ -2667,6 +2668,57 @@ void gate_7_media_audio_klatt_bidi() {
                         min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
                         CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                    }
+                    // v3.3.1: FrameTimeOverlayTracker, formatting, ring wraparound & HUD draw
+                    {
+                        game::FrameTimeOverlayTracker ftd{};
+                        const auto empty_snap = ftd.snapshot();
+                        CHECK(empty_snap.total_frames == 0u && empty_snap.window_frames == 0u &&
+                              empty_snap.p50_us == 0u && empty_snap.p99_us == 0u && empty_snap.max_us == 0u);
+                        ftd.record_frame_us(0u);
+                        const auto clamped_snap = ftd.snapshot();
+                        CHECK(clamped_snap.total_frames == 1u && clamped_snap.window_frames == 1u &&
+                              clamped_snap.p50_us == 1u && clamped_snap.max_us == 1u);
+
+                        ftd.reset();
+                        CHECK(ftd.total_frames() == 0u && ftd.window_count() == 0u);
+
+                        game::FrameTimeSamples fts{};
+                        fts.frame_us.reserve(600u);
+                        for (std::size_t i = 0u; i < 600u; ++i) {
+                            const std::uint64_t sample_us = 18000u + static_cast<std::uint64_t>((i * 37u) % 6000u);
+                            fts.frame_us.push_back(sample_us);
+                            ftd.record_frame_us(sample_us);
+                        }
+                        const game::FrameTimeSummary sum_ref = game::summarize_frame_times(fts);
+                        const auto snap600 = ftd.snapshot();
+                        CHECK(snap600.total_frames == 600u && snap600.window_frames == 600u);
+                        CHECK(std::fabs(snap600.p50_ms - sum_ref.p50_ms) <= 0.001 &&
+                              std::fabs(snap600.p99_ms - sum_ref.p99_ms) <= 0.001 &&
+                              std::fabs(snap600.max_ms - sum_ref.max_ms) <= 0.001);
+                        CHECK(snap600.p50_us == static_cast<std::uint64_t>(std::llround(sum_ref.p50_ms * 1000.0)));
+                        CHECK(snap600.p99_us == static_cast<std::uint64_t>(std::llround(sum_ref.p99_ms * 1000.0)));
+                        CHECK(snap600.max_us == static_cast<std::uint64_t>(std::llround(sum_ref.max_ms * 1000.0)));
+
+                        const auto txt = game::format_frame_time_overlay_text(snap600);
+                        CHECK(txt.line1.find("P50 ") != std::string::npos &&
+                              txt.line2.find("[F7] HIDE") != std::string::npos);
+
+                        for (std::size_t i = 600u; i < 750u; ++i) {
+                            ftd.record_frame_us(20000u + static_cast<std::uint64_t>(i));
+                        }
+                        CHECK(ftd.total_frames() == 750u && ftd.window_count() == 600u);
+                        std::array<std::uint64_t, game::FrameTimeOverlayTracker::kSparklineSamples> recent{};
+                        const std::size_t got_recent = ftd.copy_recent_us(recent.data(), recent.size());
+                        CHECK(got_recent == game::FrameTimeOverlayTracker::kSparklineSamples &&
+                              recent.back() == 20749u && recent.front() == 20630u);
+
+                        render::HudCanvas ftd_hud(1440u, 900u, nullptr);
+                        game::draw_frame_time_overlay(ftd_hud, 1440u, 900u, 1.0f, 186.0f, ftd);
+                        CHECK(ftd_hud.vertices().size() > 500u);
+
+                        ftd.reset();
+                        CHECK(ftd.total_frames() == 0u && ftd.window_count() == 0u && ftd.snapshot().p50_us == 0u);
                     }
                 }
                 std::filesystem::remove(s_path, sec);

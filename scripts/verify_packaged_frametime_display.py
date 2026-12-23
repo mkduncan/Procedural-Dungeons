@@ -141,10 +141,12 @@ def _count_changed_pixels(off_bmp: pathlib.Path, on_bmp: pathlib.Path, threshold
     w1, h1, rgb1 = _read_bmp_rgb(on_bmp)
     if (w0, h0) != (w1, h1):
         raise ValueError(f"BMP dimensions differ: {(w0, h0)} vs {(w1, h1)}")
-    # Inspect the right half of the frame where the frame-time overlay lives (avoiding false 0 from unrelated HUD).
-    x_start = w0 // 2
+    # Inspect strictly the right-side overlay band below the radar (avoiding camera/HUD noise elsewhere).
+    x_start = max(w0 // 2, w0 - 380)
+    y_start = h0 // 6
+    y_end = min(h0, h0 // 2)
     changed = 0
-    for y in range(h0):
+    for y in range(y_start, y_end):
         row = y * w0 * 3
         for x in range(x_start, w0):
             i = row + x * 3
@@ -324,12 +326,6 @@ def _run_live(package_dir: pathlib.Path, target_frames: int, seed: str, out_json
 
                 st_off = wait_frames(3)
                 off_initially = bool(st_off.get("frametime_overlay_visible", True))
-                send_qa({"op": "screenshot", "path": str(off_bmp)})
-                wait_frames(2)
-
-                t_bmp = time.monotonic() + 10.0
-                while not off_bmp.is_file() and time.monotonic() < t_bmp:
-                    time.sleep(0.03)
 
                 st_tog_on = send_qa({"op": "toggle_frametime"})
                 overlay_visible_when_on = bool(st_tog_on.get("frametime_overlay_visible", False))
@@ -346,18 +342,28 @@ def _run_live(package_dir: pathlib.Path, target_frames: int, seed: str, out_json
                     sign = -sign
                     time.sleep(0.03)
 
+                # Stop moving camera, wait 2 frames, capture ON screenshot and read rolling overlay snapshot.
+                wait_frames(2)
                 send_qa({"op": "screenshot", "path": str(on_bmp)})
                 st_final = wait_frames(2)
                 t_bmp = time.monotonic() + 10.0
                 while not on_bmp.is_file() and time.monotonic() < t_bmp:
                     time.sleep(0.03)
 
-                overlay_p50_ms = float(st_final.get("frametime_p50_ms", 0.0))
-                overlay_p99_ms = float(st_final.get("frametime_p99_ms", 0.0))
+                overlay_p50_ms = float(st_final.get("frametime_p50_us", 0)) * 0.001
+                overlay_p99_ms = float(st_final.get("frametime_p99_us", 0)) * 0.001
                 overlay_text = str(st_final.get("frametime_overlay_text", ""))
 
                 st_tog_off = send_qa({"op": "toggle_frametime"})
                 overlay_visible_when_off = off_initially or bool(st_tog_off.get("frametime_overlay_visible", True))
+
+                # Camera stays stationary while capturing OFF screenshot for clean overlay-band pixel diff.
+                wait_frames(2)
+                send_qa({"op": "screenshot", "path": str(off_bmp)})
+                wait_frames(2)
+                t_bmp = time.monotonic() + 10.0
+                while not off_bmp.is_file() and time.monotonic() < t_bmp:
+                    time.sleep(0.03)
 
                 sock.close()
                 sock = None

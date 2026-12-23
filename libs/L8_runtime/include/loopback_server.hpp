@@ -36,6 +36,12 @@ struct QaDispatchContext {
     std::uint64_t autosave_count{0};
     bool mouse_captured{false};
     bool controls_hint_visible{false};
+    bool frametime_overlay_visible{false};
+    std::uint64_t frametime_p50_us{0u};
+    std::uint64_t frametime_p99_us{0u};
+    std::uint64_t frametime_max_us{0u};
+    std::uint64_t frametime_window_frames{0u};
+    std::string frametime_overlay_text{};
     std::string last_caption{};
     std::string continue_message{};
     bool* qa_stance_override{nullptr};
@@ -45,6 +51,7 @@ struct QaDispatchContext {
     std::function<void(bool hollow_behind, float wall_thickness_m, float echo_distance_m)> on_hammer_tap;
     std::function<void()> on_sluice_toggle;
     std::function<bool(const std::string&)> on_request_screenshot;
+    std::function<bool()> on_toggle_frametime;
 };
 
 [[nodiscard]] JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx);
