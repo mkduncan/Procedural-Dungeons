@@ -142,8 +142,74 @@ platform::GamepadButtonMap make_gamepad_button_map(const config::InputBindings& 
     return m;
 }
 
+std::uint8_t clamp_render_scale_pct(std::int64_t raw_pct) noexcept {
+    if (raw_pct <= 0LL) return 0u;
+    return static_cast<std::uint8_t>(std::clamp<std::int64_t>(raw_pct, 50LL, 100LL));
+}
+
+std::uint16_t render_scale_pct_to_q8(std::uint8_t pct, config::QualityTier fallback_tier) noexcept {
+    if (pct == 0u) {
+        return (fallback_tier == config::QualityTier::Low) ? 172u : 256u;
+    }
+    const std::uint8_t clamped = clamp_render_scale_pct(static_cast<std::int64_t>(pct));
+    return static_cast<std::uint16_t>(
+        std::clamp<std::uint32_t>((static_cast<std::uint32_t>(clamped) * 256u + 50u) / 100u, 128u, 256u));
+}
+
+static std::string trim_gpu_pref(std::string_view sv) {
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+        sv.remove_prefix(1u);
+    }
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+        sv.remove_suffix(1u);
+    }
+    if (sv.size() > 256u) sv = sv.substr(0u, 256u);
+    return std::string(sv);
+}
+
+std::string format_gpu_choice_label(std::string_view preferred_gpu, const std::vector<std::string>& available_gpus) {
+    const std::string trimmed = trim_gpu_pref(preferred_gpu);
+    if (trimmed.empty()) return "AUTO (BEST)";
+    const bool missing = !available_gpus.empty() &&
+                         std::find(available_gpus.begin(), available_gpus.end(), trimmed) == available_gpus.end();
+    if (missing) {
+        if (trimmed.size() > 18u) return trimmed.substr(0u, 15u) + "... (MISSING)";
+        return trimmed + " (MISSING)";
+    }
+    if (trimmed.size() > 28u) return trimmed.substr(0u, 25u) + "...";
+    return trimmed;
+}
+
+std::string cycle_preferred_gpu(std::string_view current, const std::vector<std::string>& available_gpus, int delta) {
+    std::vector<std::string> opts;
+    opts.emplace_back("");
+    for (const auto& g : available_gpus) {
+        const std::string tg = trim_gpu_pref(g);
+        if (!tg.empty() && std::find(opts.begin(), opts.end(), tg) == opts.end()) {
+            opts.push_back(tg);
+        }
+    }
+    const std::string cur = trim_gpu_pref(current);
+    if (!cur.empty() && std::find(opts.begin(), opts.end(), cur) == opts.end()) {
+        opts.push_back(cur);
+    }
+    std::size_t idx = 0u;
+    for (std::size_t i = 0u; i < opts.size(); ++i) {
+        if (opts[i] == cur) {
+            idx = i;
+            break;
+        }
+    }
+    const std::size_t n = opts.size();
+    const std::size_t next = (delta < 0) ? ((idx + n - 1u) % n) : ((idx + 1u) % n);
+    return opts[next];
+}
+
 void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStack& rules) {
     config::apply_quality_tier(rules, settings.quality_tier);
+    if (settings.render_scale_pct >= 50u && settings.render_scale_pct <= 100u) {
+        rules.presentation.render_scale_q8 = render_scale_pct_to_q8(settings.render_scale_pct, settings.quality_tier);
+    }
     rules.presentation.ui_scale_q8 = std::clamp<std::uint16_t>(settings.ui_scale_q8, 256u, 448u);
     if (config::is_supported_locale(settings.locale)) {
         rules.presentation.locale = settings.locale;
@@ -200,6 +266,12 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("quality_tier_explicit"); it != obj.end() && it->second.is_bool()) {
         out.quality_tier_explicit = it->second.as_bool();
     }
+    if (auto it = obj.find("render_scale_pct"); it != obj.end() && it->second.is_int()) {
+        out.render_scale_pct = clamp_render_scale_pct(it->second.as_int());
+    }
+    if (auto it = obj.find("preferred_gpu"); it != obj.end() && it->second.is_string()) {
+        out.preferred_gpu = trim_gpu_pref(it->second.as_string());
+    }
     if (auto it = obj.find("ui_scale_q8"); it != obj.end() && it->second.is_int()) {
         out.ui_scale_q8 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 256, 448));
     }
@@ -254,6 +326,8 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["controls_hint_seen"] = settings.controls_hint_seen;
     j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
     j["quality_tier_explicit"] = settings.quality_tier_explicit;
+    j["render_scale_pct"] = static_cast<std::int64_t>(clamp_render_scale_pct(settings.render_scale_pct));
+    j["preferred_gpu"] = trim_gpu_pref(settings.preferred_gpu);
     j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
     j["locale"] = settings.locale;
     j["flicker_cap_u16"] = static_cast<std::int64_t>(settings.flicker_cap_u16);
@@ -278,7 +352,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     hud.add_rect(0.0f, 0.0f, fw, fh, 0.02f, 0.03f, 0.05f, 0.70f);
 
     const float pw = std::min(fw - 36.0f, 620.0f * sc);
-    const float ph = std::min(fh - 36.0f, 540.0f * sc);
+    const float ph = std::min(fh - 36.0f, 560.0f * sc);
     const float px = (fw - pw) * 0.5f;
     const float py = (fh - ph) * 0.5f;
     hud.add_rect(px, py, pw, ph, 0.04f, 0.06f, 0.10f, 0.95f);
@@ -321,14 +395,14 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
 
     const int page0_count = menu.startup_prompt ? 5 : 7;
     const int item_count =
-        (menu.page == 0) ? page0_count : ((menu.page == 1) ? 13 : static_cast<int>(kRebindSlots.size()) + 3);
+        (menu.page == 0) ? page0_count : ((menu.page == 1) ? 15 : static_cast<int>(kRebindSlots.size()) + 3);
     if (menu.rebind_slot < 0) {
         if (in.keys_pressed[0x26]) menu.cursor = (menu.cursor + item_count - 1) % item_count;
         if (in.keys_pressed[0x28]) menu.cursor = (menu.cursor + 1) % item_count;
     }
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
-    const float row_h = (menu.page == 2 ? 23.0f : 31.0f) * sc;
+    const float row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 28.0f : 31.0f)) * sc;
     const float list_x = px + 24.0f;
     const float list_w = pw - 48.0f;
     float cur_y = py + 56.0f * sc;
@@ -437,18 +511,44 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             settings.quality_tier_explicit = true;
             menu.renderer_dirty = true;
         }
-        draw_row(1, "VSync (FIFO Present)", settings.vsync ? "ON" : "OFF", act, d);
+        if (settings.render_scale_pct == 0u) {
+            std::snprintf(vbuf, sizeof(vbuf), "AUTO (%u%%)",
+                          settings.quality_tier == config::QualityTier::Low ? 67u : 100u);
+        } else {
+            std::snprintf(vbuf, sizeof(vbuf), "%u%%", static_cast<unsigned>(settings.render_scale_pct));
+        }
+        draw_row(1, "Resolution Scale", vbuf, act, d);
+        if (act || d != 0) {
+            const int cur = static_cast<int>(clamp_render_scale_pct(settings.render_scale_pct));
+            int nxt = 0;
+            if (d < 0) {
+                nxt = (cur == 0) ? 100 : ((cur <= 50) ? 0 : (cur - 5));
+            } else {
+                nxt = (cur == 0) ? 50 : ((cur >= 100) ? 0 : (cur + 5));
+            }
+            settings.render_scale_pct = static_cast<std::uint8_t>(nxt);
+            menu.renderer_dirty = true;
+        }
+        const std::string gpu_lbl = format_gpu_choice_label(settings.preferred_gpu, menu.available_gpus);
+        draw_row(2, "Graphics Device", gpu_lbl, act, d);
+        if (act || d != 0) {
+            settings.preferred_gpu = cycle_preferred_gpu(settings.preferred_gpu, menu.available_gpus, d < 0 ? -1 : 1);
+            menu.gpu_restart_required = true;
+            (void)save_user_settings(settings_path, settings);
+            menu.status_banner = "Saved graphics device; restart to apply.";
+        }
+        draw_row(3, "VSync (FIFO Present)", settings.vsync ? "ON" : "OFF", act, d);
         if (act || d != 0) {
             settings.vsync = !settings.vsync;
             menu.renderer_dirty = true;
         }
-        draw_row(2, "Display Mode", settings.fullscreen ? "FULLSCREEN" : "WINDOWED", act, d);
+        draw_row(4, "Display Mode", settings.fullscreen ? "FULLSCREEN" : "WINDOWED", act, d);
         if (act || d != 0) {
             settings.fullscreen = !settings.fullscreen;
             menu.renderer_dirty = true;
         }
         std::snprintf(vbuf, sizeof(vbuf), "%.0f deg", settings.fov_deg);
-        draw_row(3, "Field of View (FOV)", vbuf, act, d);
+        draw_row(5, "Field of View (FOV)", vbuf, act, d);
         if (act || d != 0) {
             const float step = (d < 0) ? -5.0f : 5.0f;
             settings.fov_deg = settings.fov_deg + step;
@@ -465,13 +565,13 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 v = std::clamp(v, 0.0f, 1.0f);
             }
         };
-        vol_row(4, "Master Volume", settings.master_vol);
-        vol_row(5, "Music Volume", settings.music_vol);
-        vol_row(6, "SFX Volume", settings.sfx_vol);
-        vol_row(7, "Voice Volume", settings.voice_vol);
+        vol_row(6, "Master Volume", settings.master_vol);
+        vol_row(7, "Music Volume", settings.music_vol);
+        vol_row(8, "SFX Volume", settings.sfx_vol);
+        vol_row(9, "Voice Volume", settings.voice_vol);
 
         std::snprintf(vbuf, sizeof(vbuf), "%.2fx", static_cast<float>(settings.bindings.mouse_sensitivity_q8) / 256.0f);
-        draw_row(8, "Mouse Sensitivity", vbuf, act, d);
+        draw_row(10, "Mouse Sensitivity", vbuf, act, d);
         if (act || d != 0) {
             int q = static_cast<int>(settings.bindings.mouse_sensitivity_q8) + ((d < 0) ? -32 : 32);
             if (q > 1024) q = 128;
@@ -479,25 +579,25 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             settings.bindings.mouse_sensitivity_q8 = static_cast<std::uint16_t>(q);
             menu.bindings_dirty = true;
         }
-        draw_row(9, "Invert Look Y", settings.bindings.invert_look_y ? "ON" : "OFF", act, d);
+        draw_row(11, "Invert Look Y", settings.bindings.invert_look_y ? "ON" : "OFF", act, d);
         if (act || d != 0) {
             settings.bindings.invert_look_y = !settings.bindings.invert_look_y;
             menu.bindings_dirty = true;
         }
         std::snprintf(vbuf, sizeof(vbuf), "%.2fx | %s | <=%.0f%%", static_cast<float>(settings.ui_scale_q8) / 256.0f,
                       settings.locale.c_str(), (static_cast<float>(settings.flicker_cap_u16) / 65535.0f) * 100.0f);
-        draw_row(10, "UI Scale / Locale", vbuf, act, d);
+        draw_row(12, "UI Scale / Locale", vbuf, act, d);
         if (act || d != 0) {
             settings.ui_scale_q8 = (settings.ui_scale_q8 < 320u) ? 320u : ((settings.ui_scale_q8 < 384u) ? 384u : 256u);
             menu.renderer_dirty = true;
         }
-        draw_row(11, "Save Settings to Disk", "[SAVE]", act, d);
+        draw_row(13, "Save Settings to Disk", "[SAVE]", act, d);
         if (act) {
             menu.status_banner = save_user_settings(settings_path, settings)
                                      ? ("Saved " + settings_path.filename().string())
                                      : "Failed to save settings.json";
         }
-        draw_row(12, "Back to Pause Menu", "<<", act, d);
+        draw_row(14, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
             menu.cursor = menu.startup_prompt ? 2 : 4;

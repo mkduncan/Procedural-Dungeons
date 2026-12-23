@@ -380,11 +380,16 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
                       cand.has_graphics_present_queue ? 1 : 0, cand.has_swapchain_extension ? 1 : 0,
                       cand.supports_vk13_dynamic_and_sync2 ? 1 : 0, elig ? 1 : 0);
         emit_phase("vulkan_device_enum", true, enum_buf);
+        if (elig && !cand.name.empty() &&
+            std::find(s.telem.available_gpu_names.begin(), s.telem.available_gpu_names.end(), cand.name) ==
+                s.telem.available_gpu_names.end()) {
+            s.telem.available_gpu_names.push_back(cand.name);
+        }
         candidates.push_back(std::move(cand));
     }
 
-    const VulkanDeviceSelectionResult sel =
-        select_vulkan_physical_device(candidates, opts.offscreen, opts.preferred_gpu);
+    const VulkanDeviceSelectionResult sel = select_vulkan_physical_device(
+        candidates, opts.offscreen, opts.preferred_gpu, opts.preferred_gpu_allow_fallback);
     if (!sel.ok) {
         auto static_reason_msg = [](std::string_view r, VulkanInitFailureKind k) noexcept -> const char* {
             if (r == "no Vulkan GPU available") return "no Vulkan GPU available";
@@ -438,6 +443,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     const std::uint32_t selected_ts_valid_bits = chosen_cand.timestamp_valid_bits;
     s.telem.gpu_index = sel.chosen_index;
     s.telem.gpu_selection_reason = sel.reason;
+    s.telem.gpu_fallback_used = sel.used_fallback;
 
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(s.phys_device, &props);
@@ -537,22 +543,23 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             const std::string clean_ov = sanitize_vk_label(opts.preferred_gpu.c_str());
             std::snprintf(
                 dev_buf, sizeof(dev_buf),
-                "index=%u selection=%s override=\"%s\" device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u "
-                "device_type=%s software=%d vk13_req=%d",
-                s.telem.gpu_index, s.telem.gpu_selection_reason.c_str(), clean_ov.c_str(), clean_dev.c_str(),
-                clean_drv.c_str(), clean_info.c_str(), VK_VERSION_MAJOR(s.telem.api_version),
-                VK_VERSION_MINOR(s.telem.api_version), VK_VERSION_PATCH(s.telem.api_version),
-                vulkan_device_type_name(s.telem.device_type), s.telem.is_software_rasterizer ? 1 : 0,
-                want_vk13 ? 1 : 0);
+                "index=%u selection=%s fallback=%d saved_gpu=\"%s\" override=\"%s\" device=\"%s\" driver=\"%s\" "
+                "driver_info=\"%s\" api=%u.%u.%u device_type=%s software=%d vk13_req=%d",
+                s.telem.gpu_index, s.telem.gpu_selection_reason.c_str(), s.telem.gpu_fallback_used ? 1 : 0,
+                clean_ov.c_str(), clean_ov.c_str(), clean_dev.c_str(), clean_drv.c_str(), clean_info.c_str(),
+                VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
+                VK_VERSION_PATCH(s.telem.api_version), vulkan_device_type_name(s.telem.device_type),
+                s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
         } else {
             std::snprintf(
                 dev_buf, sizeof(dev_buf),
-                "index=%u selection=%s device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u device_type=%s "
-                "software=%d vk13_req=%d",
-                s.telem.gpu_index, s.telem.gpu_selection_reason.c_str(), clean_dev.c_str(), clean_drv.c_str(),
-                clean_info.c_str(), VK_VERSION_MAJOR(s.telem.api_version), VK_VERSION_MINOR(s.telem.api_version),
-                VK_VERSION_PATCH(s.telem.api_version), vulkan_device_type_name(s.telem.device_type),
-                s.telem.is_software_rasterizer ? 1 : 0, want_vk13 ? 1 : 0);
+                "index=%u selection=%s fallback=%d device=\"%s\" driver=\"%s\" driver_info=\"%s\" api=%u.%u.%u "
+                "device_type=%s software=%d vk13_req=%d",
+                s.telem.gpu_index, s.telem.gpu_selection_reason.c_str(), s.telem.gpu_fallback_used ? 1 : 0,
+                clean_dev.c_str(), clean_drv.c_str(), clean_info.c_str(), VK_VERSION_MAJOR(s.telem.api_version),
+                VK_VERSION_MINOR(s.telem.api_version), VK_VERSION_PATCH(s.telem.api_version),
+                vulkan_device_type_name(s.telem.device_type), s.telem.is_software_rasterizer ? 1 : 0,
+                want_vk13 ? 1 : 0);
         }
         emit_phase("vulkan_device", true, dev_buf);
     }

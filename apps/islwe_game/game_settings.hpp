@@ -26,6 +26,8 @@ struct UserSettings {
     bool controls_hint_seen{false};
     config::QualityTier quality_tier{config::QualityTier::High};
     bool quality_tier_explicit{false};
+    std::uint8_t render_scale_pct{0u}; // 0 = tier default (Auto), else 50..100 explicit percent
+    std::string preferred_gpu;         // Empty = Auto (best available Vulkan 1.2+ device)
     std::uint16_t ui_scale_q8{256u};
     std::string locale{"en"};
     std::uint16_t flicker_cap_u16{5243u}; // <= 8%
@@ -45,9 +47,11 @@ struct PauseMenuState {
     bool trigger_quickload{false};
     bool renderer_dirty{false};
     bool bindings_dirty{false};
+    bool gpu_restart_required{false};
     bool mouse_pos_initialized{false};
     float last_mouse_x{0.0f};
     float last_mouse_y{0.0f};
+    std::vector<std::string> available_gpus;
     std::string status_banner;
 };
 
@@ -213,6 +217,12 @@ summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vec
                       const std::vector<std::uint64_t>& gpu_main_us, const std::vector<std::uint64_t>& gpu_hud_us);
 [[nodiscard]] FrameTimeSummary summarize_frame_times(const FrameTimeSamples& samples);
 
+[[nodiscard]] std::uint8_t clamp_render_scale_pct(std::int64_t raw_pct) noexcept;
+[[nodiscard]] std::uint16_t render_scale_pct_to_q8(std::uint8_t pct, config::QualityTier fallback_tier) noexcept;
+[[nodiscard]] std::string format_gpu_choice_label(std::string_view preferred_gpu,
+                                                  const std::vector<std::string>& available_gpus);
+[[nodiscard]] std::string cycle_preferred_gpu(std::string_view current, const std::vector<std::string>& available_gpus,
+                                              int delta);
 [[nodiscard]] bool load_user_settings(const std::filesystem::path& path, UserSettings& out);
 [[nodiscard]] bool save_user_settings(const std::filesystem::path& path, const UserSettings& settings);
 void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStack& rules);

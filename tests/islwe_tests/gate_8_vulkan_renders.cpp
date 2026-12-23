@@ -1558,6 +1558,47 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         }
     }
 
+    // Graphics settings live Vulkan checks: device enumeration, missing-device fallback & 50%/75%/100% scale extents
+    {
+        render::VulkanRenderer fb_vk;
+        render::RendererInitOptions fb_opts{};
+        fb_opts.width = 640u;
+        fb_opts.height = 360u;
+        fb_opts.offscreen = true;
+        fb_opts.shadow_cubemap_size = 0u;
+        fb_opts.preferred_gpu = "Nonexistent-Unplugged-GPU-9999";
+        fb_opts.preferred_gpu_allow_fallback = true;
+        CHECK(fb_vk.init(fb_opts).ok());
+        const auto fb_tel = fb_vk.telemetry();
+        CHECK_MSG(!fb_tel.available_gpu_names.empty(), "available_gpu_names must list at least one eligible GPU");
+        const bool has_cur = std::find(fb_tel.available_gpu_names.begin(), fb_tel.available_gpu_names.end(),
+                                       fb_tel.gpu_name) != fb_tel.available_gpu_names.end();
+        CHECK(has_cur);
+        CHECK(fb_tel.gpu_fallback_used);
+        CHECK(fb_tel.gpu_selection_reason == "fallback_best_available");
+        fb_vk.shutdown();
+
+        render::VulkanRenderer exact_vk;
+        render::RendererInitOptions ex_opts{};
+        ex_opts.width = 640u;
+        ex_opts.height = 360u;
+        ex_opts.offscreen = true;
+        ex_opts.shadow_cubemap_size = 0u;
+        ex_opts.preferred_gpu = fb_tel.gpu_name;
+        ex_opts.preferred_gpu_allow_fallback = true;
+        CHECK(exact_vk.init(ex_opts).ok());
+        CHECK(exact_vk.telemetry().gpu_name == fb_tel.gpu_name);
+        CHECK(!exact_vk.telemetry().gpu_fallback_used);
+        CHECK(exact_vk.telemetry().gpu_selection_reason == "saved_name");
+        for (std::uint16_t sq8 : {std::uint16_t{128u}, std::uint16_t{192u}, std::uint16_t{256u}}) {
+            CHECK(exact_vk.set_render_scale(sq8).ok());
+            const auto exp = render::compute_scaled_scene_extent(640u, 360u, sq8);
+            const auto t = exact_vk.telemetry();
+            CHECK(t.render_scale_q8 == sq8 && t.scene_width == exp.width && t.scene_height == exp.height);
+        }
+        exact_vk.shutdown();
+    }
+
     if (!keep_captures) {
         std::filesystem::remove_all(capture_dir, ec);
     }
