@@ -2358,6 +2358,32 @@ void gate_7_media_audio_klatt_bidi() {
                         CHECK(defer_st.prebaked_dcal_count() == 0u);
                     }
 
+                    // v3.3.1 Faster Start: parallel synchronous fill parity (1T == 4T) and immediate_neighbors_only
+                    // (origin + 6 face neighbors = 7 LOD0 chunks, identical spawn & origin mesh hash).
+                    {
+                        const Seed128 fs_seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+                        runtime::InfiniteWorldStreamer fs_1t(fs_seed, 1u);
+                        runtime::InfiniteWorldStreamer fs_4t(fs_seed, 4u);
+                        runtime::InfiniteWorldStreamer fs_imm(fs_seed, 4u);
+                        float x1 = 0.0f, y1 = 0.0f, z1 = 0.0f;
+                        float x4 = 0.0f, y4 = 0.0f, z4 = 0.0f;
+                        float xi = 0.0f, yi = 0.0f, zi = 0.0f;
+                        fs_1t.teleport_to_chunk(0, 0, 0, x1, y1, z1, true, false);
+                        fs_4t.teleport_to_chunk(0, 0, 0, x4, y4, z4, true, false);
+                        fs_imm.teleport_to_chunk(0, 0, 0, xi, yi, zi, true, true);
+                        const auto h1 = runtime::hash_chunk_mesh_entry(fs_1t.build_chunk_mesh(0, 0, 0, 0u));
+                        const auto h4 = runtime::hash_chunk_mesh_entry(fs_4t.build_chunk_mesh(0, 0, 0, 0u));
+                        const auto hi = runtime::hash_chunk_mesh_entry(fs_imm.build_chunk_mesh(0, 0, 0, 0u));
+                        CHECK(h1 == h4 && h1 == hi);
+                        CHECK(fs_1t.cached_mesh_count() == fs_4t.cached_mesh_count());
+                        CHECK(fs_1t.active_entity_count() == fs_4t.active_entity_count());
+                        CHECK(x1 == x4 && y1 == y4 && z1 == z4);
+                        CHECK(fs_imm.cached_mesh_count() == 7u);
+                        CHECK(fs_imm.resident_hero_lod_vertex_count() > 0u &&
+                              fs_imm.resident_hero_lod_vertex_count() == fs_1t.resident_hero_lod_vertex_count());
+                        CHECK(xi == x1 && yi == y1 && zi == z1);
+                    }
+
                     // Work Item 2B: compute_scaled_scene_extent math & clamping
                     const auto sc_low = render::compute_scaled_scene_extent(1440u, 900u, 172u);
                     CHECK(sc_low.width == 968u && sc_low.height == 605u);

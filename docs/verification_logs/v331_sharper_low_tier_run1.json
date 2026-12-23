@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "errors": [],
+  "gpu_name": "Intel(R) Iris(R) Xe Graphics",
+  "gpu_upscale_p50_us_bench": 316,
+  "gpu_upscale_p50_us_bilinear": 85,
+  "gpu_upscale_p50_us_quality": 664,
+  "mean_bilinear_rmse_x1000": 7121,
+  "mean_bicubic_rmse_x1000": 6863,
+  "mean_bilinear_mae_x1000": 2100,
+  "mean_bicubic_mae_x1000": 1930,
+  "scenes": [
+    {
+      "bicubic_mae_x1000": 3074,
+      "bicubic_rmse_x1000": 8807,
+      "bilinear_mae_x1000": 3362,
+      "bilinear_rmse_x1000": 9077,
+      "ok": true,
+      "scene": "01_ancient_dungeon"
+    },
+    {
+      "bicubic_mae_x1000": 2293,
+      "bicubic_rmse_x1000": 7897,
+      "bilinear_mae_x1000": 2434,
+      "bilinear_rmse_x1000": 7931,
+      "ok": true,
+      "scene": "05_delver_mine"
+    },
+    {
+      "bicubic_mae_x1000": 1627,
+      "bicubic_rmse_x1000": 6502,
+      "bilinear_mae_x1000": 1811,
+      "bilinear_rmse_x1000": 6941,
+      "ok": true,
+      "scene": "06_crystal_rift"
+    },
+    {
+      "bicubic_mae_x1000": 726,
+      "bicubic_rmse_x1000": 4246,
+      "bilinear_mae_x1000": 794,
+      "bilinear_rmse_x1000": 4535,
+      "ok": true,
+      "scene": "19_subterranean_settlement"
+    }
+  ],
+  "game_frame_time_p50_ms": 20.72,
+  "game_frame_time_p99_ms": 349.823,
+  "game_gpu_main_p50_ms": 8.761,
+  "game_screenshot_mean_luma": 120.92414859259135
+}
