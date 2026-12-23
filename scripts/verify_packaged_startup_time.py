@@ -130,8 +130,15 @@ def _post_wm_close_to_pid(pid: int) -> bool:
     return len(found) > 0
 
 
+def resolve_package_game_exe(package_dir: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """Resolve package root and game executable to absolute paths for cwd-safe subprocess launches."""
+    pkg_root = package_dir.resolve()
+    exe = pkg_root / "bin" / ("islwe_game.exe" if sys.platform == "win32" else "islwe_game")
+    return pkg_root, exe
+
+
 def _run_once(package_dir: pathlib.Path, timeout_s: float) -> Dict[str, Any]:
-    exe = package_dir / "bin" / ("islwe_game.exe" if sys.platform == "win32" else "islwe_game")
+    pkg_root, exe = resolve_package_game_exe(package_dir)
     if not exe.is_file():
         raise FileNotFoundError(f"missing game binary: {exe}")
 
@@ -150,7 +157,7 @@ def _run_once(package_dir: pathlib.Path, timeout_s: float) -> Dict[str, Any]:
 
         proc = subprocess.Popen(
             [str(exe)],
-            cwd=str(package_dir),
+            cwd=str(pkg_root),
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -265,7 +272,18 @@ def run_self_test() -> int:
             raised = True
         assert raised, "expected ValueError on malformed log"
 
-    print("OK: verify_packaged_startup_time.py --self-test passed (1 positive, 5 negative checks).")
+        # Relative --package-dir resolves both cwd and exe to absolute paths
+        old_cwd = pathlib.Path.cwd()
+        try:
+            os.chdir(tmp)
+            rel_root, rel_exe = resolve_package_game_exe(pathlib.Path("rel_pkg"))
+            expected_root = (tmp / "rel_pkg").resolve()
+            assert rel_root.is_absolute() and rel_root == expected_root, rel_root
+            assert rel_exe.is_absolute() and rel_exe.parent == rel_root / "bin", rel_exe
+        finally:
+            os.chdir(old_cwd)
+
+    print("OK: verify_packaged_startup_time.py --self-test passed (1 positive, 5 negative, 1 relative-path checks).")
     return 0
 
 
