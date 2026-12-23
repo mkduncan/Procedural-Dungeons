@@ -1,0 +1,105 @@
+{
+  "ok": true,
+  "errors": [],
+  "runs_completed": 5,
+  "first_frame_ms_list": [
+    1395,
+    1053,
+    949,
+    962,
+    1099
+  ],
+  "median_first_frame_ms": 1053.0,
+  "min_first_frame_ms": 949,
+  "max_first_frame_ms": 1395,
+  "baseline_median_ms": 3971.0,
+  "max_median_ms": 1985.0,
+  "speedup_vs_baseline": 3.771,
+  "runs": [
+    {
+      "exit_code": 0,
+      "first_frame_ms": 1395,
+      "stages_ms": {
+        "window": 31,
+        "swapchain": 396,
+        "world_genesis": 414,
+        "audio_banks": 425,
+        "starting_chunk": 553,
+        "first_chunk": 1365,
+        "pbr_atlas": 1366,
+        "ready": 1382,
+        "first_frame": 1395
+      },
+      "missing_phases": [],
+      "exit_ok": true
+    },
+    {
+      "exit_code": 0,
+      "first_frame_ms": 1053,
+      "stages_ms": {
+        "window": 28,
+        "swapchain": 144,
+        "world_genesis": 159,
+        "audio_banks": 169,
+        "starting_chunk": 295,
+        "first_chunk": 1018,
+        "pbr_atlas": 1019,
+        "ready": 1041,
+        "first_frame": 1053
+      },
+      "missing_phases": [],
+      "exit_ok": true
+    },
+    {
+      "exit_code": 0,
+      "first_frame_ms": 949,
+      "stages_ms": {
+        "window": 26,
+        "swapchain": 130,
+        "world_genesis": 145,
+        "audio_banks": 153,
+        "starting_chunk": 265,
+        "first_chunk": 918,
+        "pbr_atlas": 919,
+        "ready": 937,
+        "first_frame": 949
+      },
+      "missing_phases": [],
+      "exit_ok": true
+    },
+    {
+      "exit_code": 0,
+      "first_frame_ms": 962,
+      "stages_ms": {
+        "window": 25,
+        "swapchain": 122,
+        "world_genesis": 136,
+        "audio_banks": 145,
+        "starting_chunk": 255,
+        "first_chunk": 934,
+        "pbr_atlas": 935,
+        "ready": 951,
+        "first_frame": 962
+      },
+      "missing_phases": [],
+      "exit_ok": true
+    },
+    {
+      "exit_code": 0,
+      "first_frame_ms": 1099,
+      "stages_ms": {
+        "window": 27,
+        "swapchain": 134,
+        "world_genesis": 151,
+        "audio_banks": 160,
+        "starting_chunk": 277,
+        "first_chunk": 1067,
+        "pbr_atlas": 1068,
+        "ready": 1085,
+        "first_frame": 1099
+      },
+      "missing_phases": [],
+      "exit_ok": true
+    }
+  ]
+}
