@@ -1975,6 +1975,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                                                               : "worker-delay-ms must be in 0..50");
     }
     const std::uint32_t worker_delay_us = static_cast<std::uint32_t>(*worker_delay_ms_res * 1000LL);
+    const bool cold_start = args.has("cold-start");
 
     auto rules_res = config::resolve_rule_stack(preset, seed);
     if (!rules_res) return game::emit_game_cli_error("failed to resolve rule stack");
@@ -2003,8 +2004,8 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     streamer.set_attached_world(&w);
     streamer.set_async_worker_delay_us(worker_delay_us);
     streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
-    streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, true);
-    {
+    streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, !cold_start);
+    if (!cold_start) {
         const ChunkCoord3D oc0 = streamer.origin_chunk();
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {

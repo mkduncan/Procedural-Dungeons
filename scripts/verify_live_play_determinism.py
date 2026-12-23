@@ -103,6 +103,7 @@ def _run_one(game_exe: Path, frames: int, seed: str, tier: str, threads: int, de
         str(threads),
         "--worker-delay-ms",
         str(delay_ms),
+        "--cold-start",
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
