@@ -179,6 +179,8 @@ def self_test() -> None:
             {"file": str(root / "libs/L0_core/src/a.cpp"), "command": "clang++ -std=c++23 -Wall -Wextra -Wpedantic -Wconversion -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math a.cpp"},
             {"file": str(root / "tests/islwe_tests/u.c"), "command": "clang -std=c11 -Wall -Wextra -Wpedantic -Wconversion -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math u.c"},
             {"file": str(root / "third_party/vendor/zstd/lib/z.c"), "command": "clang -std=c11 -w -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math z.c"},
+            {"file": str(root / "libs/L0_core/src/b.cpp"), "command": "ccache g++-14 -std=c++23 -Wall -Wextra -Wpedantic -Wconversion -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math b.cpp"},
+            {"file": str(root / "libs/L0_core/src/c.cpp"), "command": "ccache.exe cl.exe /std:c++latest /O2 /W4 /utf-8 /permissive- /fp:strict c.cpp"},
         ]), encoding="utf-8")
         assert check_compile_commands(cc, root) == [], check_compile_commands(cc, root)
         cc.write_text(json.dumps([
