@@ -230,6 +230,10 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                      "[ / ] SLICE | +UP -DN !GAS | TAB", 0.68f, 0.82f, 0.90f, 0.95f);
     }
 
+    if (st.show_frametime_overlay) {
+        draw_frame_time_overlay(hud, width, height, ui_sc, 12.0f + rad_h + 10.0f * rad_sc, st.frametime_overlay);
+    }
+
     if (st.fps_ctrl.damage_flash_s > 0.01f || st.fps_ctrl.is_dead) {
         const float a_fl = st.fps_ctrl.is_dead ? 0.52f : (st.fps_ctrl.damage_flash_s * 0.34f);
         hud.add_rect(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.72f, 0.06f, 0.06f, a_fl);
