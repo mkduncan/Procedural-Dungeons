@@ -807,8 +807,18 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
 }
 
 // From here on, autosaves and quicksaves go to this expedition's folder.
+void save_settings_or_say_so(PlayState& st) {
+    if (!game::save_user_settings(st.settings_file_path, st.user_settings)) {
+        st.push_caption("[SETTINGS] Could not write settings.json; the change lasts until you quit");
+    }
+}
+
 void enter_expedition_dir(PlayState& st, game::AsyncAutosaver& autosaver, const std::filesystem::path& dir) {
     st.expedition_dir = dir;
+    if (dir.empty()) {
+        st.save_file_path.clear();
+        return;
+    }
     st.save_file_path = game::quicksave_path(dir);
     autosaver.set_target(dir, game::choose_next_autosave_slot(dir));
 }
@@ -1028,7 +1038,7 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     }
     apply_loaded_world_and_player(std::move(cres.world), cres.has_player_state, cres.player_state, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
-    enter_expedition_dir(st, autosaver, cres.chosen_path.parent_path());
+    enter_expedition_dir(st, autosaver, game::expedition_dir_of_save(cres.chosen_path));
     st.world_loaded_this_frame = true;
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
 }
@@ -2484,8 +2494,9 @@ int run_play(const tools::CliArgs& args) {
     }
     if (!offscreen) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
-        // A tier that the game chose for the last graphics device is not kept: this start may use a faster one.
-        if (!st.user_settings.quality_tier_explicit) {
+        // Low that the game chose for the last graphics device is not kept: this start may use a faster one.
+        // Any other tier is the player's own, also in a file from before 3.3.0, which has no quality_tier_explicit.
+        if (!st.user_settings.quality_tier_explicit && st.user_settings.quality_tier == config::QualityTier::Low) {
             st.user_settings.quality_tier = rules_res->presentation.quality_tier;
         }
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
@@ -2581,6 +2592,8 @@ int run_play(const tools::CliArgs& args) {
         if (!vk_st.ok() && preferred_gpu_allow_fallback) {
             // The saved device is there but does not start. Without this the menu to choose another is out of reach.
             saved_gpu_failed = true;
+            const auto failed_tel = vk.telemetry();
+            if (!failed_tel.gpu_name.empty()) ropts.failed_gpu_index = failed_tel.gpu_index;
             ropts.preferred_gpu.clear();
             vk_st = vk.init(ropts);
         }
@@ -2730,7 +2743,7 @@ int run_play(const tools::CliArgs& args) {
         if (cres.found_valid) {
             w = std::move(cres.world);
             resolved_world_path = cres.chosen_path;
-            st.expedition_dir = cres.chosen_path.parent_path();
+            st.expedition_dir = game::expedition_dir_of_save(cres.chosen_path);
             loaded_existing_world = true;
             if (cres.has_player_state) {
                 init_player_state = std::move(cres.player_state);
@@ -3114,9 +3127,7 @@ int run_play(const tools::CliArgs& args) {
                 st.user_settings.show_frame_times = !st.user_settings.show_frame_times;
                 st.push_caption(st.user_settings.show_frame_times ? "[F7] Frame time display on"
                                                                   : "[F7] Frame time display off");
-                if (!offscreen) {
-                    (void)game::save_user_settings(st.settings_file_path, st.user_settings);
-                }
+                if (!offscreen) save_settings_or_say_so(st);
             }
         }
 
@@ -3333,9 +3344,7 @@ int run_play(const tools::CliArgs& args) {
         if (st.pause_menu.renderer_dirty) {
             st.pause_menu.renderer_dirty = false;
             game::apply_user_settings_to_rules(st.user_settings, w.Omega.rules);
-            if (!offscreen && !game::save_user_settings(st.settings_file_path, st.user_settings)) {
-                st.push_caption("[SETTINGS] Could not write settings.json; the change lasts until you quit");
-            }
+            if (!offscreen) save_settings_or_say_so(st);
             streamer_ptr->set_cache_budgets(w.Omega.rules.presentation.max_cached_chunk_meshes,
                                             w.Omega.rules.presentation.max_cached_chunk_plans);
             if (!offscreen) plat.set_fullscreen(st.user_settings.fullscreen);
@@ -3378,7 +3387,7 @@ int run_play(const tools::CliArgs& args) {
                                                  streamer_ptr->is_breadcrumb_beacon_active()};
             if (game::advance_first_session_guide(st.first_session_guide, guide_events, frame_dt_s, sim_paused)) {
                 st.user_settings.first_session_guide_step = static_cast<std::uint8_t>(st.first_session_guide.step);
-                (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+                save_settings_or_say_so(st);
             }
         }
 

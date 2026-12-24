@@ -3095,6 +3095,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
         const auto s_strict_miss = render::select_vulkan_physical_device(dev_list, false, "Missing-eGPU-9999", false);
         CHECK(!s_strict_miss.ok && !s_strict_miss.used_fallback);
 
+        // The device that did not start is not chosen again, unless there is no other
+        const auto s_not_again = render::select_vulkan_physical_device(dev_list, false, {}, true, 2u);
+        CHECK(s_not_again.ok && s_not_again.chosen_index == 1u);
+        const auto s_only_one = render::select_vulkan_physical_device({dev_list[2]}, false, {}, true, 2u);
+        CHECK(s_only_one.ok && s_only_one.chosen_index == 2u);
+
         const std::vector<render::VulkanPhysicalDeviceCandidate> no_elig = {
             {0u, "Old-VK11-Card", v11, render::VulkanDeviceType::DiscreteGpu, false, true, 0u, 64u, true, false},
         };

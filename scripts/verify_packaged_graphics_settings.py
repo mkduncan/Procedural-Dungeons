@@ -56,7 +56,8 @@ def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
         errors.append(f"50% did not apply at once: {first['live_scene_width']} of {first['display_width']} pixels")
     if second["render_scale_q8"] != 128 or abs(2 * int(second["scene_width"]) - int(second["display_width"])) > 4:
         errors.append(f"50% did not survive the restart: {second}")
-    if second["device"] != saved.get("preferred_gpu") or second["fallback"] != "0" or second["message"]:
+    if second["device"] != saved.get("preferred_gpu") or second["selection"] != "saved_name" \
+            or second["fallback"] != "0" or second["message"]:
         errors.append(f"the chosen device did not survive the restart: {second}")
     if third["fallback"] != "1" or third["selection"] != "fallback_best_available" or not third["device"]:
         errors.append(f"a missing device did not fall back to the best one left: {third}")

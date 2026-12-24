@@ -153,7 +153,8 @@ struct VulkanDeviceSelectionResult {
 
 [[nodiscard]] inline VulkanDeviceSelectionResult
 select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& candidates, bool offscreen,
-                              std::string_view gpu_override = {}, bool allow_fallback = false) {
+                              std::string_view gpu_override = {}, bool allow_fallback = false,
+                              std::uint32_t failed_index = 0xFFFFFFFFu) {
     auto ascii_lower = [](std::string_view sv) {
         std::string out;
         out.reserve(sv.size());
@@ -172,7 +173,10 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
         }
         return sv;
     };
-    auto is_better_rank = [](const VulkanPhysicalDeviceCandidate& cand, const VulkanPhysicalDeviceCandidate& best) {
+    auto is_better_rank = [failed_index](const VulkanPhysicalDeviceCandidate& cand,
+                                         const VulkanPhysicalDeviceCandidate& best) {
+        // A device that did not start is tried again only when there is no other.
+        if ((cand.index == failed_index) != (best.index == failed_index)) return best.index == failed_index;
         const int cr = vulkan_device_type_rank(cand.device_type, cand.is_software_rasterizer);
         const int br = vulkan_device_type_rank(best.device_type, best.is_software_rasterizer);
         if (cr != br) return cr > br;

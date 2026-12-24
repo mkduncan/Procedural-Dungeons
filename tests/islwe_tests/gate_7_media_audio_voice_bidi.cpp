@@ -3208,6 +3208,9 @@ void gate_7_media_audio_klatt_bidi() {
                         CHECK(latest.user_message.find("(Expedition 1)") != std::string::npos);
                         const auto older = game::resolve_continue_save(saves_dir);
                         CHECK(older.found_valid && older.player_state.auth_body_pos.x_mm == 26000);
+                        // An expedition continued from an earlier save never writes among those files again
+                        CHECK(game::expedition_dir_of_save(older.chosen_path).empty());
+                        CHECK(game::expedition_dir_of_save(latest.chosen_path) == *dir1);
 
                         // Only when nothing of the last expedition can be loaded does another one take its place
                         for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {

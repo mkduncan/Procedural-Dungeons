@@ -37,6 +37,9 @@ struct ExpeditionEntry {
 [[nodiscard]] std::vector<ExpeditionEntry> list_expeditions(const std::filesystem::path& saves_dir);
 // Creates the folder with the next free number.
 [[nodiscard]] Result<std::filesystem::path> create_expedition_dir(const std::filesystem::path& saves_dir);
+// Empty for a save of 3.3.1 or earlier: those of all expeditions lie in the saves folder itself, so an expedition that
+// continues from one goes on in a new folder.
+[[nodiscard]] std::filesystem::path expedition_dir_of_save(const std::filesystem::path& save_file);
 [[nodiscard]] std::string expedition_label(const std::filesystem::path& expedition_dir);
 [[nodiscard]] std::string format_save_age(std::int64_t seconds);
 

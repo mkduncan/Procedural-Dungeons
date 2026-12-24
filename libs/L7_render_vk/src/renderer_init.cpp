@@ -389,7 +389,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     }
 
     const VulkanDeviceSelectionResult sel = select_vulkan_physical_device(
-        candidates, opts.offscreen, opts.preferred_gpu, opts.preferred_gpu_allow_fallback);
+        candidates, opts.offscreen, opts.preferred_gpu, opts.preferred_gpu_allow_fallback, opts.failed_gpu_index);
     if (!sel.ok) {
         auto static_reason_msg = [](std::string_view r, VulkanInitFailureKind k) noexcept -> const char* {
             if (r == "no Vulkan GPU available") return "no Vulkan GPU available";

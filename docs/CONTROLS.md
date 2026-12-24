@@ -10,7 +10,7 @@
   - **Resume / Continue Latest Save / Quick-Save / Quick-Load / Quit** (when saved games exist, an interactive launch opens the **Continue Expedition** screen with **`Continue`** pre-selected so one `Enter` press resumes the newest valid save; corrupt newest saves are automatically skipped with a message). Every expedition keeps its own saves; with more than one, **`Continue Another Expedition`** lists the ten played last. `Start New Expedition` never overwrites an older one. To remove an expedition, delete its folder (`expedition_0001`, …) from the saves folder: `%LOCALAPPDATA%\ProceduralDungeons\saves` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/saves` on Linux.
   - **Graphics Quality Tier** (`Low` / `Medium` / `High` / `Ultra` — reconfigures shadow cubemap, PBR atlas, light cap, and dust scatter live with zero effect on `identity_hash` or `gameplay_hash`)
   - **Audio Master Volume, FOV (`55°–105°`), Mouse Sensitivity, Invert Y, Fullscreen, VSync**
-  - **In-Game Key & Mouse/Gamepad Rebinding** — saved automatically to per-user JSON (`%APPDATA%\ProceduralDungeons\settings.json` on Windows, `${XDG_CONFIG_HOME:-~/.config}/procedural-dungeons/settings.json` on Linux).
+  - **In-Game Key & Mouse/Gamepad Rebinding** — saved automatically to per-user JSON (`%LOCALAPPDATA%\ProceduralDungeons\settings.json` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/settings.json` on Linux).
 
 ### Movement, Gamepad & 6-Mode Traversal
 | Default Input | Action |

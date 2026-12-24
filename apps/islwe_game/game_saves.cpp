@@ -166,6 +166,11 @@ std::uint32_t choose_next_autosave_slot(const std::filesystem::path& expedition_
     return 0u;
 }
 
+std::filesystem::path expedition_dir_of_save(const std::filesystem::path& save_file) {
+    auto dir = save_file.parent_path();
+    return parse_expedition_number(utf8_filename(dir)) ? dir : std::filesystem::path{};
+}
+
 std::string expedition_label(const std::filesystem::path& expedition_dir) {
     const auto number = parse_expedition_number(utf8_filename(expedition_dir));
     return number ? "Expedition " + std::to_string(*number) : "Earlier saves";

@@ -109,6 +109,7 @@ struct RendererInitOptions {
     std::uint32_t display_refresh_hz{0u};
     std::string preferred_gpu;
     bool preferred_gpu_allow_fallback{false};
+    std::uint32_t failed_gpu_index{0xFFFFFFFFu}; // A device that did not start; taken only when there is no other
     platform::NativeWindowHandle window{};
     void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
     void* on_startup_phase_user{nullptr};
