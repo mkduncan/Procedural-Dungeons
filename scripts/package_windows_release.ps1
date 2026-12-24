@@ -430,7 +430,28 @@ try {
             throw "islwe_headless.exe --version failed with VC++ runtime decoys (exit=$($noVcHeadlessProc.ExitCode))"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, and unreachable-VC++-runtime smoke tests."
+        # (g) Forced fast-start loopback QA playtest on unpacked Windows binary
+        Write-Host "--- (g) Unpacked islwe_game.exe forced fast-start loopback playtest ---"
+        $winPlaytestLog = Join-Path $LogsDir "fast_start_playtest_startup.log"
+        $winPlaytestDir = Join-Path $LogsDir "fast_start_playtest"
+        $winPlaytestScript = Join-Path $RepoRoot "scripts\verify_linux_loopback_playtest.py"
+        & $py.Source $winPlaytestScript --self-test
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_linux_loopback_playtest.py --self-test failed with exit code $LASTEXITCODE"
+        }
+        & $py.Source $winPlaytestScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --startup-log $winPlaytestLog `
+            --out-dir $winPlaytestDir `
+            --frames 60 `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_linux_loopback_playtest.py --force-fast-start failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, and fast-start loopback playtest smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

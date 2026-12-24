@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Forced fast-start path on software renderers in CI & same-tick melee depenetration jitter (`v3.3.2`):** Added `FastStartPolicyInput`, `should_use_fast_live_startup`, and `choose_streamer_worker_threads` (`1` worker on software GPUs unless `--threads` is explicitly supplied) in `libs/L8_runtime/include/infinite_world.hpp`, plus `--force-fast-start` and `stream_threads=<n>` telemetry in `apps/islwe_game/main.cpp`. Clamped lateral depenetration in `libs/L8_runtime/src/infinite_world_physics.cpp` (`<= 180 mm` with strictly improving clearance across `scale_div : {1, 2, 4}`) to eliminate `730 mm` same-tick Z ping-pong that caused creature melee misses under slow software-rasterized frames (`51319568639`). Kept `max_dispatch=12u` fixed for thread-count determinism. Enabled `--force-fast-start` loopback playtests on both unpacked release packages (`scripts/package_linux_release.sh` and `scripts/package_windows_release.ps1` step `(g)`).
+
 ## [3.3.1] - 2026-12-24
 
 *(Playability & stability release off `main @ 5386936` targeting `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items — `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Active vendored Ring-1 libraries: `zstd 1.5.7` [`BSD-3-Clause`], `meshoptimizer 1.3` [`MIT`], `manifold 4.0.0` [`Apache-2.0`], and `joltphysics 5.7.0` [`MIT`]. Conformance ledger unchanged from `v3.3.0`: `6/121` parent units and `243/452` requirement lines `verified`. Tagged-commit CI run, 4-way determinism status, LLVM source coverage, and 4-target timings are appended automatically by `release.yml` below.)*
