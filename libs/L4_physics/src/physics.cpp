@@ -452,16 +452,9 @@ void PhysicsWorld::push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn&
         static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(nx_mm * nx_mm + nz_mm * nz_mm)));
     if (nh_mm <= 21LL) return; // The rock is above or below: 0.15 * (2 * 70 mm)
 
-    const std::int64_t push_mm = std::min<std::int64_t>(body.radius_mm - clearance_mm, kMaxSidewaysPushMm);
-    for (const std::int64_t divisor : {1LL, 2LL, 4LL}) {
-        const std::int64_t dx_mm = (nx_mm * push_mm) / (nh_mm * divisor);
-        const std::int64_t dz_mm = (nz_mm * push_mm) / (nh_mm * divisor);
-        if (sdf_mm_fn(Vec3Mm{mid.x + dx_mm, mid.y, mid.z + dz_mm}) > clearance_mm) {
-            body.pos.x_mm += dx_mm;
-            body.pos.z_mm += dz_mm;
-            return;
-        }
-    }
+    const std::int64_t push_mm = body.radius_mm - clearance_mm;
+    body.pos.x_mm += (nx_mm * push_mm) / nh_mm;
+    body.pos.z_mm += (nz_mm * push_mm) / nh_mm;
 }
 
 void PhysicsWorld::step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept {
