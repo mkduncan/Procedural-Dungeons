@@ -102,6 +102,7 @@ def render_evidence_block(
     ci_jobs: str,
     coverage: dict | None,
     timings: dict | None,
+    tagged_commit: str = "",
 ) -> str:
     lines = ["", "## Tagged-Commit Verification Evidence (Automated)", ""]
     if not ci_run_url or not CI_URL_RE.fullmatch(ci_run_url.strip()):
@@ -114,8 +115,15 @@ def render_evidence_block(
     if total == 0 or passed != total:
         raise RuntimeError(f"CI run is not fully green: {ci_jobs}")
 
-    lines.append(f"- **Tagged commit:** `{ci_commit.strip()[:12]}`")
-    lines.append(f"- **Tagged-commit CI (`{ci_jobs.strip()}` PASS):** {ci_run_url.strip()}")
+    t_commit = tagged_commit.strip() if tagged_commit.strip() else ci_commit.strip()
+    if t_commit[:12] != ci_commit.strip()[:12]:
+        lines.append(f"- **Tagged commit:** `{t_commit[:12]}`")
+        lines.append(
+            f"- **Full CI run (identical git tree, commit `{ci_commit.strip()[:12]}`, `{ci_jobs.strip()}` PASS):** {ci_run_url.strip()}"
+        )
+    else:
+        lines.append(f"- **Tagged commit:** `{ci_commit.strip()[:12]}`")
+        lines.append(f"- **Tagged-commit CI (`{ci_jobs.strip()}` PASS):** {ci_run_url.strip()}")
     if timings is not None:
         if timings.get("four_way_bit_identical") is not True:
             raise RuntimeError("Timing evidence missing four_way_bit_identical == true")
@@ -339,6 +347,19 @@ def run_self_test() -> int:
     except RuntimeError:
         pass
 
+    # Same-tree different-commit citation
+    same_tree_block = render_evidence_block(
+        "https://github.com/o/r/actions/runs/123456",
+        "abcdef1234567",
+        "13/13",
+        cov,
+        tim,
+        tagged_commit="9876543210fed",
+    )
+    assert "Tagged commit:** `9876543210fe`" in same_tree_block
+    assert "identical git tree, commit `abcdef123456`, `13/13` PASS" in same_tree_block
+    assert validate_release_notes(notes + same_tree_block) == []
+
     print("OK: extract_release_notes.py --self-test passed (all positive and negative checks).")
     return 0
 
@@ -352,7 +373,8 @@ def main() -> int:
     ap.add_argument("--expect-date", default="", help="Fail if CHANGELOG heading date differs from this YYYY-MM-DD UTC date")
     ap.add_argument("--require-figures", action="store_true", help="Fail if CI URL, coverage, timings are missing or placeholders remain")
     ap.add_argument("--ci-run-url", default="", help="Tagged-commit green CI run URL to append")
-    ap.add_argument("--ci-commit", default="", help="Tagged commit SHA (7-40 hex chars)")
+    ap.add_argument("--ci-commit", default="", help="Commit SHA on which the full CI run executed (7-40 hex chars)")
+    ap.add_argument("--tagged-commit", default="", help="Optional tagged commit SHA if different from --ci-commit (same git tree)")
     ap.add_argument("--ci-jobs", default="", help="Passed/total CI jobs (e.g. 11/11)")
     ap.add_argument("--coverage-json", type=Path, default=None, help="JSON file with coverage percentages")
     ap.add_argument("--timing-json", type=Path, default=None, help="JSON file with 4-target timing metrics")
@@ -383,7 +405,7 @@ def main() -> int:
     if args.ci_run_url or args.coverage_json or args.timing_json:
         cov = json.loads(args.coverage_json.read_text(encoding="utf-8")) if args.coverage_json else None
         tim = json.loads(args.timing_json.read_text(encoding="utf-8")) if args.timing_json else None
-        notes += render_evidence_block(args.ci_run_url, args.ci_commit, args.ci_jobs, cov, tim)
+        notes += render_evidence_block(args.ci_run_url, args.ci_commit, args.ci_jobs, cov, tim, tagged_commit=args.tagged_commit)
 
     if args.require_figures:
         errs = validate_release_notes(notes)
