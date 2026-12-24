@@ -3400,10 +3400,10 @@ int run_play(const tools::CliArgs& args) {
     if (game::should_save_on_normal_exit(quit_save_in)) {
         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
         world::World world_snap = game::clone_world_for_async_save(w);
-        persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+        const persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
         const std::uint64_t snap_us = elapsed_since(snap_t0);
         const game::AutosaveCompletion qres =
-            autosaver.save_sync(std::move(world_snap), std::move(ps_snap), st.operating_profile, snap_us);
+            autosaver.save_sync(std::move(world_snap), ps_snap, st.operating_profile, snap_us);
         st.autosave_count = qres.completed_count;
         char qs_buf[288];
         std::snprintf(qs_buf, sizeof(qs_buf), "file=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
