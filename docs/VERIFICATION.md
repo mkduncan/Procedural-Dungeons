@@ -464,6 +464,8 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `REL-3.3.1-DRY` | 2026-12-24 | `5b2193c` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51528336992 | Pre-tag release gate dry run for `v3.3.1`. |
 | `REL-3.3.1` | 2026-12-24 | `5b2193c` | `release.yml` tag `v3.3.1` | Win + Linux | PASS 4/4; Win `13,562,891 B` (`f4f549b3`), Linux `25,406,176 B` (`9e2b7332`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51532220947 | Published; digests match `SHA256SUMS.txt`. |
 | `TAG-CI-3.3.1` | 2026-12-24 | `5b2193c` | `ci.yml` tag `v3.3.1` | CI 3-OS | PASS 12/12; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51532220994 | Full 12/12 CI pass on published tag `v3.3.1`. |
+| `CI-157` | 2026-12-24 | `a17ee14` | `ci.yml` PR #157 | CI 3-OS | PASS 13/13 (draft `51539755355` 4/4); `vendor-v1` hit, `ccache` saved | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51544142797 | CI budget, tree dedup, vendor cache; merged as `950142e`. |
+| `CI-157m` | 2026-12-24 | `950142e` | `ci.yml` push `main` | CI plan | PASS (1/13 ran, 12 skipped); `TREE_DEDUP_MATCH` == `51544142797` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51549182999 | First live same-tree skip on `main` (`cef910af`). |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -585,6 +587,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `perf/3.3.1-faster-start` | `56ff1ba` | PR #153 | Merged into `main` as `fd9f3ee` (`2026-12-23`, `CI-153` `51337263466` `12/12` PASS, `ALL_FOUR_TARGETS_BIT_IDENTICAL`, `0` unresolved review threads); remote and local branches deleted on merge. |
 | `chore/3.3.1-item4-records-tooling` | `9769313` | PR #154 | Merged into `main` as `5386936` (`CI-154` `51348131301`, `CI-154m` `51364527587` `12/12`); branches deleted. |
 | `release/3.3.1` | `e2e8614` | PR #156 | Merged into `main` as `5b2193c`, tagged `v3.3.1` (`REL-3.3.1` `51532220947` `4/4` PASS); branches deleted. |
+| `ci/ci-budget` | `a17ee14` | PR #157 | Merged into `main` as `950142e` (`CI-157` `51544142797` `13/13`, `CI-157m` `51549182999` dedup); branches deleted. |
 ---
 
 ## Architectural Notes & Deferrals
