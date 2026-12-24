@@ -458,6 +458,11 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-153m` | 2026-12-23 | `fd9f3ee` | `ci.yml` push `main` | CI 3-OS | PASS 12/12; Win `53,235 us` (EPYC 7763, `cb=12`), ARM64 `38,577 us`, `0` apt timeouts | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51347980381 | Win streak 12/20; ARM64 25/20. |
 | `CI-154` | 2026-12-23 | `9769313` | `ci.yml` PR #154 | CI 3-OS | PASS 12/12; bench-table & release-gate tooling | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51348131301 | Merged as `5386936`. |
 | `CI-154m` | 2026-12-23 | `5386936` | `ci.yml` push `main` | CI 3-OS | PASS 12/12; Win `43,043`, GCC `36,648`, Clang `34,031`, ARM64 `38,763`, cov `90.03%`, `0` apt TO | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51364527587 | Win 13/20; ARM64 26/20; Item 5 7/10 accepted. |
+| `CI-156` | 2026-12-24 | `e2e8614` | `ci.yml` PR #156 | CI 3-OS | PASS 12/12; `ALL_FOUR_TARGETS_BIT_IDENTICAL`; `0` review threads | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51516582514 | `CHANGELOG.md:9` date set to `2026-12-24`; merged as `5b2193c`. |
+| `CI-156m` | 2026-12-24 | `5b2193c` | `ci.yml` push `main` | CI 3-OS | PASS 12/12; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51522669056 | Tagged `v3.3.1` (tree `7f0e2a3` == `e2e8614`). |
+| `FUZZ-09` | 2026-12-24 | `5b2193c` | `fuzz.yml` manual | Clang 18 | PASS 7/7 (`600 s` x 7 libFuzzer targets, `0` crashes) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51528340954 | Pre-tag fuzz check on `v3.3.1`. |
+| `REL-3.3.1-DRY` | 2026-12-24 | `5b2193c` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51528336992 | Pre-tag release gate dry run for `v3.3.1`. |
+| `REL-3.3.1` | 2026-12-24 | `5b2193c` | `release.yml` tag `v3.3.1` | Win + Linux | PASS 4/4; Win `13,562,891 B` (`f4f549b3`), Linux `25,406,176 B` (`9e2b7332`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51532220947 | Published; digests match `SHA256SUMS.txt`. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -578,6 +583,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `feat/3.3.1-sharper-low-tier` | `ee01d03` | PR #150 | Merged into `main` as `0d13de4` (`2026-12-23`, `CI-150` `51303290175` `12/12` PASS, `ALL_FOUR_TARGETS_BIT_IDENTICAL`, `0` unresolved review threads); remote and local branches deleted on merge. |
 | `perf/3.3.1-faster-start` | `56ff1ba` | PR #153 | Merged into `main` as `fd9f3ee` (`2026-12-23`, `CI-153` `51337263466` `12/12` PASS, `ALL_FOUR_TARGETS_BIT_IDENTICAL`, `0` unresolved review threads); remote and local branches deleted on merge. |
 | `chore/3.3.1-item4-records-tooling` | `9769313` | PR #154 | Merged into `main` as `5386936` (`CI-154` `51348131301`, `CI-154m` `51364527587` `12/12`); branches deleted. |
+| `release/3.3.1` | `e2e8614` | PR #156 | Merged into `main` as `5b2193c`, tagged `v3.3.1` (`REL-3.3.1` `51532220947` `4/4` PASS); branches deleted. |
 ---
 
 ## Architectural Notes & Deferrals
