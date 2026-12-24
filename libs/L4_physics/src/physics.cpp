@@ -33,12 +33,16 @@ inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64
     for (std::int64_t y = start_y - 50; y >= end_y; y -= 50) {
         const std::int64_t cur_d = sdf(Vec3Mm{x, y, z});
         if (prev_d > 0 && cur_d <= 0) {
-            // Linear integer interpolation of zero-crossing
-            const std::int64_t span = prev_d - cur_d;
-            const std::int64_t frac = (span > 0) ? ((-cur_d * 50LL) / span) : 25LL;
-            const std::int64_t candidate = y + frac;
-            if (candidate <= ref_y + max_up_mm) {
-                best_floor = candidate;
+            // Halve down to the millimetre: an interpolated height would depend on ref_y, and a body that stands on
+            // it would move up and down for ever.
+            std::int64_t rock_y = y;
+            std::int64_t void_y = y + 50LL;
+            while (void_y - rock_y > 1LL) {
+                const std::int64_t mid_y = rock_y + (void_y - rock_y) / 2LL;
+                (sdf(Vec3Mm{x, mid_y, z}) <= 0 ? rock_y : void_y) = mid_y;
+            }
+            if (rock_y <= ref_y + max_up_mm) {
+                best_floor = rock_y;
                 break;
             }
         }
@@ -439,7 +443,21 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
 }
 
 void PhysicsWorld::push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn& sdf_mm_fn) {
-    const Vec3Mm mid{body.pos.x_mm, body.pos.y_mm + (body.height_mm / 2LL), body.pos.z_mm};
+    constexpr std::int64_t kStepMm = 450LL;
+    const bool follows_floor =
+        body.vel_mm_s.y <= 0 && (body.mode == LocomotionMode::Stand || body.mode == LocomotionMode::Crouch ||
+                                 body.mode == LocomotionMode::Crawl);
+    // The middle of the body where it will stand at (x, z). On a slope the next step moves it up or down, so the room
+    // is compared at that height; otherwise two places could push the body to each other for ever.
+    const auto middle_at = [&](std::int64_t x, std::int64_t z) -> Vec3Mm {
+        if (!follows_floor) return Vec3Mm{x, body.pos.y_mm + (body.height_mm / 2LL), z};
+        const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, x, body.pos.y_mm, z, kStepMm, kStepMm);
+        const std::int64_t feet_y = (fl > kFloorNotFoundMm / 2) ? fl : body.pos.y_mm;
+        return Vec3Mm{x, feet_y + (body.height_mm / 2LL), z};
+    };
+    const Vec3Mm now{body.pos.x_mm, body.pos.y_mm + (body.height_mm / 2LL), body.pos.z_mm};
+    if (sdf_mm_fn(now) >= body.radius_mm + kStepMm) return; // Enough room at every height it can stand at
+    const Vec3Mm mid = middle_at(body.pos.x_mm, body.pos.z_mm);
     const std::int64_t clearance_mm = sdf_mm_fn(mid);
     if (clearance_mm >= body.radius_mm) return;
 
@@ -456,7 +474,7 @@ void PhysicsWorld::push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn&
     for (const std::int64_t divisor : {1LL, 2LL, 4LL}) {
         const std::int64_t dx_mm = (nx_mm * push_mm) / (nh_mm * divisor);
         const std::int64_t dz_mm = (nz_mm * push_mm) / (nh_mm * divisor);
-        if (sdf_mm_fn(Vec3Mm{mid.x + dx_mm, mid.y, mid.z + dz_mm}) > clearance_mm) {
+        if (sdf_mm_fn(middle_at(mid.x + dx_mm, mid.z + dz_mm)) > clearance_mm) {
             body.pos.x_mm += dx_mm;
             body.pos.z_mm += dz_mm;
             return;
