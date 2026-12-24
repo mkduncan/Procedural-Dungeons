@@ -6,8 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **New `--force-fast-start` CLI switch & software-GPU default streamer worker count (`v3.3.2`):** Added `--force-fast-start` (`FastStartPolicyInput` / `should_use_fast_live_startup`) in `libs/L8_runtime/include/infinite_world.hpp` and `apps/islwe_game/main.cpp` (with `fast_start`, `forced`, and `stream_threads` logged on `phase=first_chunk`), and changed `choose_streamer_worker_threads` to default software GPUs to `1` background streamer worker unless `--threads` is explicitly supplied. *What you must do:* nothing on hardware GPUs; pass `--threads <n>` on software GPUs to override the `1`-worker default; CI passes `--force-fast-start` on software renderers.
+
 ### Fixed
-- **Forced fast-start path on software renderers in CI & same-tick melee depenetration jitter (`v3.3.2`):** Added `FastStartPolicyInput`, `should_use_fast_live_startup`, and `choose_streamer_worker_threads` (`1` worker on software GPUs unless `--threads` is explicitly supplied) in `libs/L8_runtime/include/infinite_world.hpp`, plus `--force-fast-start` and `stream_threads=<n>` telemetry in `apps/islwe_game/main.cpp`. Clamped lateral depenetration in `libs/L8_runtime/src/infinite_world_physics.cpp` (`<= 180 mm` with strictly improving clearance across `scale_div : {1, 2, 4}`) to eliminate `730 mm` same-tick Z ping-pong that caused creature melee misses under slow software-rasterized frames (`51319568639`). Kept `max_dispatch=12u` fixed for thread-count determinism. Enabled `--force-fast-start` loopback playtests on both unpacked release packages (`scripts/package_linux_release.sh` and `scripts/package_windows_release.ps1` step `(g)`).
+- **Same-tick melee depenetration jitter & packaged fast-start loopback playtests (`v3.3.2`):** Clamped lateral depenetration in `libs/L8_runtime/src/infinite_world_physics.cpp` (`<= 180 mm` with strictly improving clearance across `scale_div : {1, 2, 4}`) to eliminate the `730 mm` same-tick Z ping-pong that caused creature melee misses under slow software-rasterized frames (`51319568639`). Kept `max_dispatch=12u` fixed for thread-count determinism. Enabled `--force-fast-start` loopback playtests on both unpacked release packages (`scripts/package_linux_release.sh` and `scripts/package_windows_release.ps1` step `(g)`).
 
 ## [3.3.1] - 2026-12-24
 
