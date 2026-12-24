@@ -9,7 +9,7 @@
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
 ![Version: 3.3.1](https://img.shields.io/badge/Version-3.3.1-2ea44f.svg)
 
-*(GitHub Actions CI runs 12 jobs on standard free `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm` runners across Windows MSVC x64, Linux GCC 14 x64, Linux Clang 18 x64, and Linux GCC 14 ARM64 — opening the packaged game window on Mesa Lavapipe on both Linux and Windows and running the 600-frame same-job play-loop benchmark — plus weekly ASan+UBSan `fuzz.yml` runs; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
+*(GitHub Actions CI runs 13 jobs on full runs — with 4 quick-check jobs on draft PRs, doc-only checks on `*.md`/`docs/`, and tree-SHA deduplication on `main`/tags — across standard free `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm` runners covering Windows MSVC x64, Linux GCC 14 x64, Linux Clang 18 x64, and Linux GCC 14 ARM64, opening the packaged game window on Mesa Lavapipe on both Linux and Windows and running the 600-frame same-job play-loop benchmark — plus weekly ASan+UBSan `fuzz.yml` runs; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
 
 ![First-Person Subterranean Settlement Gameplay HUD, Arched Bridge, Waterwheel Forge, and Multi-Slice Radar](docs/images/08_gameplay_hud_settlement.png)
 

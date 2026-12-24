@@ -103,6 +103,7 @@ jobs:
             ${EXPECT_DATE_ARGS[@]+"${EXPECT_DATE_ARGS[@]}"} \
             --ci-run-url "$CI_URL" \
             --ci-commit "$CI_COMMIT" \
+            --tagged-commit "${{ github.sha }}" \
             --ci-jobs "$CI_JOBS" \
             --coverage-json release-gate/coverage.json \
             --timing-json release-gate/timings.json \
