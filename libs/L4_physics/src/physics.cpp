@@ -438,6 +438,32 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     body.vel_mm_s.z = vz;
 }
 
+void PhysicsWorld::push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn& sdf_mm_fn) {
+    const Vec3Mm mid{body.pos.x_mm, body.pos.y_mm + (body.height_mm / 2LL), body.pos.z_mm};
+    const std::int64_t clearance_mm = sdf_mm_fn(mid);
+    if (clearance_mm >= body.radius_mm) return;
+
+    constexpr std::int64_t kEpsMm = 70LL;
+    const std::int64_t nx_mm =
+        sdf_mm_fn(Vec3Mm{mid.x + kEpsMm, mid.y, mid.z}) - sdf_mm_fn(Vec3Mm{mid.x - kEpsMm, mid.y, mid.z});
+    const std::int64_t nz_mm =
+        sdf_mm_fn(Vec3Mm{mid.x, mid.y, mid.z + kEpsMm}) - sdf_mm_fn(Vec3Mm{mid.x, mid.y, mid.z - kEpsMm});
+    const std::int64_t nh_mm =
+        static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(nx_mm * nx_mm + nz_mm * nz_mm)));
+    if (nh_mm <= 21LL) return; // The rock is above or below: 0.15 * (2 * 70 mm)
+
+    const std::int64_t push_mm = std::min<std::int64_t>(body.radius_mm - clearance_mm, kMaxSidewaysPushMm);
+    for (const std::int64_t divisor : {1LL, 2LL, 4LL}) {
+        const std::int64_t dx_mm = (nx_mm * push_mm) / (nh_mm * divisor);
+        const std::int64_t dz_mm = (nz_mm * push_mm) / (nh_mm * divisor);
+        if (sdf_mm_fn(Vec3Mm{mid.x + dx_mm, mid.y, mid.z + dz_mm}) > clearance_mm) {
+            body.pos.x_mm += dx_mm;
+            body.pos.z_mm += dz_mm;
+            return;
+        }
+    }
+}
+
 void PhysicsWorld::step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept {
     for (int iter = 0; iter < 4; ++iter) {
         if (state.phase == CombatPhase::Idle) {

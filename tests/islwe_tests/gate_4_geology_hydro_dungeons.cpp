@@ -733,6 +733,55 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "Mantle must be rejected when standing clearance above ledge is < 1800 mm");
         }
 
+        // C2. The sideways push out of rock: at most 180 mm at a time, and only to a place with more room
+        {
+            using physics::PhysicsWorld;
+            // A passage 300 mm wide between two rock faces, narrower than the body: a push by the whole missing
+            // distance throws it from one rock into the other and back.
+            auto slot_sdf = [](Vec3Mm p) -> std::int64_t { return std::min(p.x, 300LL - p.x); };
+            auto clearance = [](const physics::CharacterBody& b, const auto& sdf) -> std::int64_t {
+                return sdf(Vec3Mm{b.pos.x_mm, b.pos.y_mm + b.height_mm / 2LL, b.pos.z_mm});
+            };
+            physics::CharacterBody stuck{};
+            stuck.pos = QuantizedWorldPoint{-410, 10'000, 0};
+            std::int64_t longest_mm = 0LL;
+            bool always_more_room = true;
+            for (int i = 0; i < 12; ++i) {
+                const auto before = stuck.pos;
+                const std::int64_t room_before = clearance(stuck, slot_sdf);
+                PhysicsWorld::push_sideways_out_of_rock(stuck, slot_sdf);
+                const std::int64_t moved = std::llabs(stuck.pos.x_mm - before.x_mm);
+                longest_mm = std::max(longest_mm, moved);
+                if (moved != 0LL && clearance(stuck, slot_sdf) <= room_before) always_more_room = false;
+            }
+            CHECK_MSG(longest_mm == 180LL,
+                      "One push out of rock must move the body at most 180 mm; got " + std::to_string(longest_mm));
+            CHECK_MSG(always_more_room, "Every push must end in a place with more room");
+            CHECK_MSG(clearance(stuck, slot_sdf) >= 100LL, "The body must end near the middle of the passage; room=" +
+                                                               std::to_string(clearance(stuck, slot_sdf)));
+
+            // A diagonal rock face: the limit holds for the whole push, not for each axis.
+            auto diagonal_sdf = [](Vec3Mm p) -> std::int64_t { return ((p.x + p.z) * 46'341LL) / 65'536LL; };
+            physics::CharacterBody diag{};
+            diag.pos = QuantizedWorldPoint{-300, 10'000, -300};
+            PhysicsWorld::push_sideways_out_of_rock(diag, diagonal_sdf);
+            const std::int64_t ddx = diag.pos.x_mm + 300LL;
+            const std::int64_t ddz = diag.pos.z_mm + 300LL;
+            CHECK_MSG(ddx > 0LL && ddx == ddz && ddx * ddx + ddz * ddz <= 180LL * 180LL,
+                      "A diagonal push must also move at most 180 mm; got " + std::to_string(ddx) + ", " +
+                          std::to_string(ddz));
+
+            // A body with enough room, and a body whose rock is below it, stay where they are.
+            physics::CharacterBody clear_body{};
+            clear_body.pos = QuantizedWorldPoint{320, 10'000, 0};
+            PhysicsWorld::push_sideways_out_of_rock(clear_body, [](Vec3Mm p) -> std::int64_t { return p.x; });
+            physics::CharacterBody low_body{};
+            low_body.pos = QuantizedWorldPoint{0, 9'000, 0};
+            PhysicsWorld::push_sideways_out_of_rock(low_body, flat_floor_sdf);
+            CHECK(clear_body.pos.x_mm == 320 && clear_body.pos.z_mm == 0);
+            CHECK(low_body.pos.x_mm == 0 && low_body.pos.z_mm == 0);
+        }
+
         // D. Bisected survey hammer echolocation probe <= 1 mm accuracy (AP5-B11)
         {
             // Slab from x = 1234 mm to x = 2345 mm (thickness = 1111 mm < 1800 mm)
