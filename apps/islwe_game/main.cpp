@@ -3045,7 +3045,7 @@ int run_play(const tools::CliArgs& args) {
 
         if (st.pause_menu.trigger_continue) {
             st.pause_menu.trigger_continue = false;
-            execute_continue(startup_log, w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu,
+            execute_continue(startup_log, w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu,
                              last_pbr_size, autosaver, mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
@@ -3056,7 +3056,7 @@ int run_play(const tools::CliArgs& args) {
         }
         if (st.pause_menu.trigger_quickload) {
             st.pause_menu.trigger_quickload = false;
-            execute_quickload(w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
+            execute_quickload(w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
                               mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;

@@ -1277,7 +1277,9 @@ struct FastStartPolicyInput {
 
 [[nodiscard]] constexpr std::uint32_t choose_streamer_worker_threads(std::uint32_t sim_threads, bool is_software_gpu,
                                                                      bool explicit_threads_arg) noexcept {
-    if (is_software_gpu && !explicit_threads_arg) return 1u;
+    if (is_software_gpu && !explicit_threads_arg) {
+        return (sim_threads == 1u) ? 1u : 2u;
+    }
     return sim_threads;
 }
 

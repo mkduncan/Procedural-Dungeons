@@ -2962,10 +2962,12 @@ void gate_7_media_audio_klatt_bidi() {
                 t.has_screenshot_arg = true;
                 CHECK(!runtime::should_use_fast_live_startup(t));
             }
-            CHECK(runtime::choose_streamer_worker_threads(4u, true, false) == 1u);
+            CHECK(runtime::choose_streamer_worker_threads(0u, true, false) == 2u &&
+                  runtime::choose_streamer_worker_threads(4u, true, false) == 2u &&
+                  runtime::choose_streamer_worker_threads(1u, true, false) == 1u);
             CHECK(runtime::choose_streamer_worker_threads(4u, true, true) == 4u);
             CHECK(runtime::choose_streamer_worker_threads(4u, false, false) == 4u);
-            CHECK(runtime::choose_streamer_worker_threads(2u, false, true) == 2u);
+            CHECK(JobSystem(runtime::choose_streamer_worker_threads(0u, true, false), true).worker_count() == 2u);
         }
     }
 }
