@@ -67,7 +67,12 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
                     VulkanInitFailureKind kind = VulkanInitFailureKind::Other, std::uint32_t detected_api = 0u,
                     const char* detail = nullptr) -> Status {
         emit_phase(phase, false, detail ? detail : msg);
+        // The caller needs to know which device failed, to start with another one.
+        const std::string gpu_name = std::move(impl_->telem.gpu_name);
+        const std::uint32_t gpu_index = impl_->telem.gpu_index;
         shutdown();
+        impl_->telem.gpu_name = gpu_name;
+        impl_->telem.gpu_index = gpu_index;
         impl_->telem.failed_phase = phase;
         impl_->telem.failure_kind = kind;
         impl_->telem.detected_api_version = detected_api;
@@ -563,6 +568,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
         emit_phase("vulkan_device", true, dev_buf);
     }
+    if (opts.fail_after_device) return fail(StatusCode::BackendFailure, "failure requested by a test", "vulkan_device");
 
     if (want_vk13) {
         s.pfn_begin_rendering =

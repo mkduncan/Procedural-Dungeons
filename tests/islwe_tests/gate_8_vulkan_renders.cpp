@@ -1597,6 +1597,13 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             CHECK(t.render_scale_q8 == sq8 && t.scene_width == exp.width && t.scene_height == exp.height);
         }
         exact_vk.shutdown();
+
+        // A device that does not start is named, so that the next attempt can take another one.
+        ex_opts.fail_after_device = true;
+        CHECK(!exact_vk.init(ex_opts).ok());
+        CHECK(exact_vk.telemetry().failed_phase == "vulkan_device");
+        CHECK(exact_vk.telemetry().gpu_name == fb_tel.gpu_name);
+        CHECK(exact_vk.telemetry().gpu_index == fb_tel.gpu_index);
     }
 
     if (!keep_captures) {
