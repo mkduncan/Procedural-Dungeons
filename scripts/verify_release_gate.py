@@ -23,6 +23,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from ci_tree_dedup import run_has_all_full_jobs  # noqa: E402
+
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+")
 TOTAL_COV_RE = re.compile(
@@ -220,6 +226,68 @@ def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
     return errors
 
 
+def git_tree_sha(repo: str, sha: str) -> str:
+    res = subprocess.run(
+        ["git", "rev-parse", f"{sha}^{{tree}}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    data = gh_api_json(f"repos/{repo}/git/commits/{sha}")
+    if isinstance(data, dict):
+        tree = data.get("tree") or {}
+        tsha = str(tree.get("sha") or "")
+        if tsha:
+            return tsha
+    raise RuntimeError(f"Could not resolve git tree SHA for commit {sha}")
+
+
+def resolve_full_ci_run(
+    sha: str,
+    *,
+    tree_sha: str,
+    sha_runs: list[dict],
+    workflow_runs_fetcher,
+    jobs_fetcher,
+) -> tuple[dict | None, list[dict]]:
+    """Return (run, jobs) for a green full CI run on sha, or on another commit with the same git tree."""
+    def sort_key(r: dict) -> tuple[bool, int, int]:
+        return (r.get("event") == "push", int(r.get("run_number", 0)), int(r.get("id", 0)))
+
+    direct_green = [
+        r for r in sha_runs if r.get("status") == "completed" and r.get("conclusion") == "success"
+    ]
+    direct_green.sort(key=sort_key, reverse=True)
+    for r in direct_green:
+        jobs = jobs_fetcher(int(r["id"]))
+        if run_has_all_full_jobs(jobs):
+            return r, jobs
+
+    if tree_sha:
+        wf_runs = workflow_runs_fetcher()
+        same_tree = [
+            r
+            for r in wf_runs
+            if r.get("status") == "completed"
+            and r.get("conclusion") == "success"
+            and str((r.get("head_commit") or {}).get("tree_id") or "") == tree_sha
+        ]
+        same_tree.sort(key=lambda r: (str(r.get("created_at", "")), int(r.get("id", 0))), reverse=True)
+        seen_ids = {int(r["id"]) for r in direct_green}
+        for r in same_tree:
+            rid = int(r["id"])
+            if rid in seen_ids:
+                continue
+            jobs = jobs_fetcher(rid)
+            if run_has_all_full_jobs(jobs):
+                return r, jobs
+
+    return None, []
+
+
 def run_self_test() -> int:
     sample = (
         "CI: https://github.com/o/r/actions/runs/50367240535 and bare `50354835724` "
@@ -293,7 +361,37 @@ def run_self_test() -> int:
     )
     assert len(neg_cancel_errs) == 4 and all("did not fail as expected" in e for e in neg_cancel_errs), neg_cancel_errs
 
-    print("OK: verify_release_gate.py --self-test passed (URL, bare ID, probe-success, and negative-proof checks).")
+    # Same-tree full CI run resolution checks
+    from ci_tree_dedup import REQUIRED_FULL_CI_JOBS
+    full_job_list = [{"name": n, "conclusion": "success"} for n in REQUIRED_FULL_CI_JOBS]
+    skipped_job_list = [{"name": n, "conclusion": "skipped"} for n in REQUIRED_FULL_CI_JOBS]
+    t_sha = "1" * 40
+    other_tree = "2" * 40
+    deduped_run = {"id": 500, "event": "push", "status": "completed", "conclusion": "success", "head_sha": "aaa", "head_commit": {"tree_id": t_sha}}
+    pr_full_run = {"id": 499, "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "bbb", "head_commit": {"tree_id": t_sha}}
+    wrong_tree_run = {"id": 498, "event": "push", "status": "completed", "conclusion": "success", "head_sha": "ccc", "head_commit": {"tree_id": other_tree}}
+    r_jobs = {500: skipped_job_list, 499: full_job_list, 498: full_job_list}
+
+    chosen, chosen_jobs = resolve_full_ci_run(
+        "aaa",
+        tree_sha=t_sha,
+        sha_runs=[deduped_run],
+        workflow_runs_fetcher=lambda: [deduped_run, pr_full_run, wrong_tree_run],
+        jobs_fetcher=lambda rid: r_jobs[rid],
+    )
+    assert chosen is not None and chosen["id"] == 499 and len(chosen_jobs) == len(REQUIRED_FULL_CI_JOBS), chosen
+
+    # Must reject when only skipped runs match target tree (even if another tree has a full run)
+    none_chosen, _ = resolve_full_ci_run(
+        "aaa",
+        tree_sha=t_sha,
+        sha_runs=[deduped_run],
+        workflow_runs_fetcher=lambda: [deduped_run, wrong_tree_run],
+        jobs_fetcher=lambda rid: r_jobs[rid],
+    )
+    assert none_chosen is None, none_chosen
+
+    print("OK: verify_release_gate.py --self-test passed (URL, bare ID, probe-success, negative-proof, and same-tree checks).")
     return 0
 
 
@@ -338,11 +436,46 @@ def main() -> int:
     # Query all workflow runs on this exact commit SHA.
     data = gh_api_json(f"repos/{args.repo}/actions/runs?head_sha={args.sha}&per_page=100")
     all_runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
+    target_tree_sha = git_tree_sha(args.repo, args.sha)
 
     ci_run = None
+    ci_jobs: list[dict] = []
     for wf_name in push_wfs:
         wf_path = f".github/workflows/{wf_name}"
         matching = [r for r in all_runs if r.get("path") == wf_path]
+        if wf_name == "ci.yml":
+            def fetch_wf_runs() -> list[dict]:
+                wdata = gh_api_json(f"repos/{args.repo}/actions/workflows/ci.yml/runs?status=completed&per_page=50")
+                return wdata.get("workflow_runs", []) if isinstance(wdata, dict) else []
+
+            def fetch_run_jobs(rid: int) -> list[dict]:
+                jdata = gh_api_json(f"repos/{args.repo}/actions/runs/{rid}/jobs?per_page=100")
+                return jdata.get("jobs", []) if isinstance(jdata, dict) else []
+
+            chosen, ci_jobs = resolve_full_ci_run(
+                args.sha,
+                tree_sha=target_tree_sha,
+                sha_runs=matching,
+                workflow_runs_fetcher=fetch_wf_runs,
+                jobs_fetcher=fetch_run_jobs,
+            )
+            if chosen is None:
+                print(
+                    f"ERROR: No full green ci.yml run found on commit {args.sha} "
+                    f"or on any commit with identical tree {target_tree_sha}.",
+                    file=sys.stderr,
+                )
+                return 1
+            ci_run = chosen
+            if chosen.get("head_sha") == args.sha:
+                print(f"OK: 'ci.yml' full green on {args.sha[:12]} -> run {chosen['id']} ({chosen['html_url']})")
+            else:
+                print(
+                    f"OK: 'ci.yml' full green on identical tree {target_tree_sha[:12]} "
+                    f"(commit {str(chosen.get('head_sha', ''))[:12]}) -> run {chosen['id']} ({chosen['html_url']})"
+                )
+            continue
+
         if not matching:
             print(f"ERROR: Push workflow '{wf_name}' has NO workflow run on commit {args.sha}.", file=sys.stderr)
             return 1
@@ -359,14 +492,12 @@ def main() -> int:
             return 1
         chosen = green[0]
         print(f"OK: '{wf_name}' green on {args.sha[:12]} -> run {chosen['id']} ({chosen['html_url']})")
-        if wf_name == "ci.yml":
-            ci_run = chosen
 
     assert ci_run is not None
     ci_id = ci_run["id"]
     ci_url = ci_run["html_url"]
-    jobs_data = gh_api_json(f"repos/{args.repo}/actions/runs/{ci_id}/jobs?per_page=100")
-    jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
+    ci_commit = str(ci_run.get("head_sha") or args.sha)
+    jobs = ci_jobs
     passed = sum(1 for j in jobs if j.get("conclusion") == "success")
     total = len(jobs)
     if total == 0 or passed != total:
@@ -465,7 +596,9 @@ def main() -> int:
     timings = {
         "ci_run_id": ci_id,
         "ci_run_url": ci_url,
-        "ci_commit": args.sha,
+        "ci_commit": ci_commit,
+        "target_commit": args.sha,
+        "tree_sha": target_tree_sha,
         "ci_jobs": f"{passed}/{total}",
         "four_way_bit_identical": True,
         "suite_full": suite_full,
@@ -486,7 +619,7 @@ def main() -> int:
             fh.write(f"ci_run_id={ci_id}\n")
             fh.write(f"ci_run_url={ci_url}\n")
             fh.write(f"ci_jobs={passed}/{total}\n")
-            fh.write(f"ci_commit={args.sha}\n")
+            fh.write(f"ci_commit={ci_commit}\n")
     return 0
 
 
