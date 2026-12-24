@@ -2938,6 +2938,35 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(!hud_atlas.shape_and_layout_utf8(en).empty() && !hud_atlas.shape_and_layout_utf8(ar).empty() &&
                   !hud_atlas.shape_and_layout_utf8(xa).empty());
         }
+
+        // v3.3.2 Item 4: Fast-start policy and software-renderer streamer worker thread capping
+        {
+            runtime::FastStartPolicyInput fs_in{};
+            CHECK(runtime::should_use_fast_live_startup(fs_in));
+            fs_in.is_software_gpu = true;
+            CHECK(!runtime::should_use_fast_live_startup(fs_in));
+            fs_in.force_fast_start = true;
+            CHECK(runtime::should_use_fast_live_startup(fs_in));
+            {
+                auto t = fs_in;
+                t.offscreen = true;
+                CHECK(!runtime::should_use_fast_live_startup(t));
+            }
+            {
+                auto t = fs_in;
+                t.recording_replay = true;
+                CHECK(!runtime::should_use_fast_live_startup(t));
+            }
+            {
+                auto t = fs_in;
+                t.has_screenshot_arg = true;
+                CHECK(!runtime::should_use_fast_live_startup(t));
+            }
+            CHECK(runtime::choose_streamer_worker_threads(4u, true, false) == 1u);
+            CHECK(runtime::choose_streamer_worker_threads(4u, true, true) == 4u);
+            CHECK(runtime::choose_streamer_worker_threads(4u, false, false) == 4u);
+            CHECK(runtime::choose_streamer_worker_threads(2u, false, true) == 2u);
+        }
     }
 }
 

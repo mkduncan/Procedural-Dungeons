@@ -2710,12 +2710,14 @@ int run_play(const tools::CliArgs& args) {
 
     const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
     const bool force_fast_start = args.has("force-fast-start");
-    const bool fast_live_startup =
-        (!offscreen && !recording_replay && !args.has("screenshot") && (!is_software_gpu || force_fast_start));
+    const bool fast_live_startup = runtime::should_use_fast_live_startup(runtime::FastStartPolicyInput{
+        offscreen, recording_replay, args.has("screenshot"), is_software_gpu, force_fast_start});
+    const std::uint32_t stream_threads =
+        runtime::choose_streamer_worker_threads(sim_threads, is_software_gpu, args.has("threads"));
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads,
+    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, stream_threads,
                                                                          init_mesh_cap, init_plan_cap);
     streamer_ptr->set_attached_world(&w);
     if (recording_replay) {
@@ -2774,11 +2776,12 @@ int run_play(const tools::CliArgs& args) {
         const auto first_plan = streamer_ptr->ensure_plan(oc.x, oc.y, oc.z);
         const std::string_view arch =
             first_plan ? runtime::chunk_archetype_display_name(first_plan->archetype, "en") : std::string_view("?");
-        char chunk_buf[224];
+        char chunk_buf[256];
         std::snprintf(chunk_buf, sizeof(chunk_buf),
-                      "chunk=(%lld,%lld,%lld) archetype=\"%.*s\" fast_start=%d forced=%d",
+                      "chunk=(%lld,%lld,%lld) archetype=\"%.*s\" fast_start=%d forced=%d stream_threads=%u",
                       static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
-                      static_cast<int>(arch.size()), arch.data(), fast_live_startup ? 1 : 0, force_fast_start ? 1 : 0);
+                      static_cast<int>(arch.size()), arch.data(), fast_live_startup ? 1 : 0, force_fast_start ? 1 : 0,
+                      static_cast<unsigned>(stream_threads));
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
     }
     {
