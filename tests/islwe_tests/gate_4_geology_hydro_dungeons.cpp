@@ -738,7 +738,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             using physics::PhysicsWorld;
             // A passage 300 mm wide between two rock faces, narrower than the body: a push by the whole missing
             // distance throws it from one rock into the other and back.
-            auto slot_sdf = [](Vec3Mm p) -> std::int64_t { return std::min(p.x, 300LL - p.x); };
+            auto slot_sdf = [](Vec3Mm p) -> std::int64_t { return std::min<std::int64_t>(p.x, 300LL - p.x); };
             auto clearance = [](const physics::CharacterBody& b, const auto& sdf) -> std::int64_t {
                 return sdf(Vec3Mm{b.pos.x_mm, b.pos.y_mm + b.height_mm / 2LL, b.pos.z_mm});
             };

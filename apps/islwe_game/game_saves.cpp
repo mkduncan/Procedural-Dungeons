@@ -76,7 +76,8 @@ constexpr std::string_view kExpeditionPrefix = "expedition_";
 
 std::optional<std::uint32_t> parse_expedition_number(std::string_view dirname) noexcept {
     if (!dirname.starts_with(kExpeditionPrefix)) return std::nullopt;
-    const std::string_view digits = dirname.substr(kExpeditionPrefix.size());
+    std::string_view digits = dirname;
+    digits.remove_prefix(kExpeditionPrefix.size());
     std::uint32_t number = 0u;
     const auto [end, err] = std::from_chars(digits.data(), digits.data() + digits.size(), number);
     if (err != std::errc{} || end != digits.data() + digits.size() || number == 0u) return std::nullopt;
@@ -214,8 +215,8 @@ Result<std::filesystem::path> create_expedition_dir(const std::filesystem::path&
     // create_directory() reports false when the folder exists: another running game was faster.
     while (!ec && last < std::numeric_limits<std::uint32_t>::max()) {
         const std::string digits = std::to_string(++last);
-        const auto dir = saves_dir / (std::string(kExpeditionPrefix) +
-                                      std::string(digits.size() < 4u ? 4u - digits.size() : 0u, '0') + digits);
+        auto dir = saves_dir / (std::string(kExpeditionPrefix) +
+                                std::string(digits.size() < 4u ? 4u - digits.size() : 0u, '0') + digits);
         if (std::filesystem::create_directory(dir, ec)) return dir;
     }
     return std::unexpected(Error{FailureKind::InternalInvariant, "game_saves",
