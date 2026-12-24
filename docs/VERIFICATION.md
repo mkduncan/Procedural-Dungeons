@@ -466,6 +466,8 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `TAG-CI-3.3.1` | 2026-12-24 | `5b2193c` | `ci.yml` tag `v3.3.1` | CI 3-OS | PASS 12/12; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51532220994 | Full 12/12 CI pass on published tag `v3.3.1`. |
 | `CI-157` | 2026-12-24 | `a17ee14` | `ci.yml` PR #157 | CI 3-OS | PASS 13/13 (draft `51539755355` 4/4); `vendor-v1` hit, `ccache` saved | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51544142797 | CI budget, tree dedup, vendor cache; merged as `950142e`. |
 | `CI-157m` | 2026-12-24 | `950142e` | `ci.yml` push `main` | CI plan | PASS (1/13 ran, 12 skipped); `TREE_DEDUP_MATCH` == `51544142797` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51549182999 | First live same-tree skip on `main` (`cef910af`). |
+| `CI-158` | 2026-12-24 | `af06560` | `ci.yml` PR #158 | CI 3-OS | PASS 13/13 (draft `51570365886` 4/4); Win/Linux fast-start hit #1 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51575734927 | `--force-fast-start`, 2-worker cap; Codex clean; merged as `47f57ee`. |
+| `CI-158m` | 2026-12-24 | `47f57ee` | `ci.yml` push `main` | CI plan | PASS (1/13 ran, 12 skipped); `TREE_DEDUP_MATCH` == `51575734927` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51584101946 | Second live same-tree skip on `main` (`39b42e29`). |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -588,6 +590,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `chore/3.3.1-item4-records-tooling` | `9769313` | PR #154 | Merged into `main` as `5386936` (`CI-154` `51348131301`, `CI-154m` `51364527587` `12/12`); branches deleted. |
 | `release/3.3.1` | `e2e8614` | PR #156 | Merged into `main` as `5b2193c`, tagged `v3.3.1` (`REL-3.3.1` `51532220947` `4/4` PASS); branches deleted. |
 | `ci/ci-budget` | `a17ee14` | PR #157 | Merged into `main` as `950142e` (`CI-157` `51544142797` `13/13`, `CI-157m` `51549182999` dedup); branches deleted. |
+| `fix/3.3.2-ci-fast-start` | `af06560` | PR #158 | Merged into `main` as `47f57ee` (`CI-158` `51575734927` `13/13`, `CI-158m` `51584101946` dedup); branches deleted. |
 ---
 
 ## Architectural Notes & Deferrals

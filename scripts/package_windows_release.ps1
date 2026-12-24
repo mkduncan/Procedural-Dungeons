@@ -451,7 +451,25 @@ try {
             throw "verify_linux_loopback_playtest.py --force-fast-start failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, and fast-start loopback playtest smoke tests."
+        # (h) Normal-exit quit-save + single Continue recovery check on unpacked Windows binary
+        Write-Host "--- (h) Unpacked islwe_game.exe normal-exit quit-save + single Continue check ---"
+        $winQuitSaveDir = Join-Path $LogsDir "quit_save"
+        $winQuitSaveScript = Join-Path $RepoRoot "scripts\verify_packaged_quit_save.py"
+        & $py.Source $winQuitSaveScript --self-test
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_quit_save.py --self-test failed with exit code $LASTEXITCODE"
+        }
+        & $py.Source $winQuitSaveScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir $winQuitSaveDir `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_quit_save.py --force-fast-start failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, and quit-save smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

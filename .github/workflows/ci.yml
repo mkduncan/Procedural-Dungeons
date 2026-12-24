@@ -107,6 +107,7 @@ jobs:
           python3 scripts/verify_packaged_low_tier_sharpness.py --self-test
           python3 scripts/verify_packaged_startup_time.py --self-test
           python3 scripts/verify_packaged_autosave_continue.py --self-test
+          python3 scripts/verify_packaged_quit_save.py --self-test
 
       - name: Cache apt archives (format-and-tidy)
         if: needs.ci-plan.outputs.docs_only != 'true'
