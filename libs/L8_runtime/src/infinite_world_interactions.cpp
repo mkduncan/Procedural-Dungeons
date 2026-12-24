@@ -1217,7 +1217,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
 
     if (first_hit_t < 0.0f) {
         out.echo_distance_m = 34.0f;
-        out.report = "[ECHO] Deep abyssal void ahead (>34 m echo)";
+        out.report = excavate_rock ? "[EXCAVATE] Nothing within reach — no rock within 34 m."
+                                   : "[SWING] Nothing within reach — no echo within 34 m.";
         return out;
     }
 
@@ -1233,8 +1234,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     }
     if (!excavate_rock && first_hit_t > kTapReachM) {
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "[ECHO] Hammer impulse reflected off rock at %.1f m (%.1f ms)", first_hit_t,
-                      (2.0f * first_hit_t / 343.0f) * 1000.0f);
+        std::snprintf(buf, sizeof(buf), "[SWING] Nothing within reach — the echo comes from rock %.1f m away.",
+                      first_hit_t);
         out.report = buf;
         return out;
     }

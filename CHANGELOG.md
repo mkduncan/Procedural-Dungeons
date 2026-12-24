@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Recorded budgets are not a document:** a change to `docs/benchmarks/ci_benchmarks.json` now gets the full CI set, because the budget check reads that file.
 
 ### Fixed
+- **A blow that reaches nothing says so:** the message is now "Nothing within reach", with the distance to the rock that returns the echo. Before, it named only the echo, so it was not clear that the blow had hit neither a creature nor rock.
 - **Missed blows on very slow computers (PR #158):** the push described above moved the player between aiming and striking when several world steps ran in one frame (`51319568639`). A test now requires the 180 mm limit and more room after every push, in a passage narrower than the player and at a diagonal wall (`push_sideways_out_of_rock`, Gate 4). Both unpacked release packages run a loopback playtest with the faster start (`--force-fast-start`).
 
 ## [3.3.1] - 2026-12-24
