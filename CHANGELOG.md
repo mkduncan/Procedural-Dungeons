@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [3.3.1] - 2026-12-23
+## [3.3.1] - 2026-12-24
 
 *(Playability & stability release off `main @ 5386936` targeting `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items — `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Active vendored Ring-1 libraries: `zstd 1.5.7` [`BSD-3-Clause`], `meshoptimizer 1.3` [`MIT`], `manifold 4.0.0` [`Apache-2.0`], and `joltphysics 5.7.0` [`MIT`]. Conformance ledger unchanged from `v3.3.0`: `6/121` parent units and `243/452` requirement lines `verified`. Tagged-commit CI run, 4-way determinism status, LLVM source coverage, and 4-target timings are appended automatically by `release.yml` below.)*
 
