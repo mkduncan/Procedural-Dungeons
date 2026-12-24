@@ -2709,7 +2709,9 @@ int run_play(const tools::CliArgs& args) {
     }
 
     const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
-    const bool fast_live_startup = (!offscreen && !recording_replay && !args.has("screenshot") && !is_software_gpu);
+    const bool force_fast_start = args.has("force-fast-start");
+    const bool fast_live_startup =
+        (!offscreen && !recording_replay && !args.has("screenshot") && (!is_software_gpu || force_fast_start));
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
@@ -2772,10 +2774,11 @@ int run_play(const tools::CliArgs& args) {
         const auto first_plan = streamer_ptr->ensure_plan(oc.x, oc.y, oc.z);
         const std::string_view arch =
             first_plan ? runtime::chunk_archetype_display_name(first_plan->archetype, "en") : std::string_view("?");
-        char chunk_buf[192];
-        std::snprintf(chunk_buf, sizeof(chunk_buf), "chunk=(%lld,%lld,%lld) archetype=\"%.*s\"",
+        char chunk_buf[224];
+        std::snprintf(chunk_buf, sizeof(chunk_buf),
+                      "chunk=(%lld,%lld,%lld) archetype=\"%.*s\" fast_start=%d forced=%d",
                       static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
-                      static_cast<int>(arch.size()), arch.data());
+                      static_cast<int>(arch.size()), arch.data(), fast_live_startup ? 1 : 0, force_fast_start ? 1 : 0);
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
     }
     {
@@ -3398,7 +3401,7 @@ int main(int argc, char** argv) {
             std::cout
                 << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
                 << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-                << "                  [--continue] [--autosave-interval-s <0|5..600>]\n"
+                << "                  [--continue] [--autosave-interval-s <0|5..600>] [--force-fast-start]\n"
                 << "                  [--profile <live|bounded|cine|lab>]\n"
                 << "                  [--tier|--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
