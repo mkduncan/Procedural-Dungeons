@@ -119,7 +119,8 @@ void ensure_strictly_newer_mtime(const std::filesystem::path& dst_path,
             std::filesystem::last_write_time(dst_path, max_other + std::chrono::seconds(1), ec);
         }
     } catch (...) {
-        // Best-effort timestamp ordering adjustment only.
+        // The save itself is complete; only its place in the order may be wrong.
+        std::fprintf(stderr, "[SAVE] could not compare the time of the new save with the others\n");
     }
 }
 
@@ -402,7 +403,8 @@ bool AsyncAutosaver::submit(world::World world_snap, persistence::PlayerStateSna
     return true;
 }
 
-AutosaveCompletion AsyncAutosaver::save_sync(world::World world_snap, persistence::PlayerStateSnapshot player_state,
+AutosaveCompletion AsyncAutosaver::save_sync(world::World world_snap,
+                                             const persistence::PlayerStateSnapshot& player_state,
                                              OperatingProfile profile, std::uint64_t snap_us) {
     jobs_.wait_idle();
     if (profile == OperatingProfile::ULab) {

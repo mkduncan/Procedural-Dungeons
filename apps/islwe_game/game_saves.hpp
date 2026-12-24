@@ -106,7 +106,8 @@ public:
     void wait_idle();
     bool submit(world::World world_snap, persistence::PlayerStateSnapshot player_state, OperatingProfile profile,
                 std::uint64_t snap_us = 0u);
-    [[nodiscard]] AutosaveCompletion save_sync(world::World world_snap, persistence::PlayerStateSnapshot player_state,
+    [[nodiscard]] AutosaveCompletion save_sync(world::World world_snap,
+                                               const persistence::PlayerStateSnapshot& player_state,
                                                OperatingProfile profile, std::uint64_t snap_us = 0u);
     [[nodiscard]] bool take_completion(AutosaveCompletion& out);
 
