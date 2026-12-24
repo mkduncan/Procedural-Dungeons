@@ -41,6 +41,19 @@ struct StartupContinuePromptInput {
 
 [[nodiscard]] bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noexcept;
 
+struct QuitSavePolicyInput {
+    bool offscreen{false};
+    bool recording_replay{false};
+    OperatingProfile operating_profile{OperatingProfile::ULive};
+    double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};
+    bool has_frames_arg{false};
+    bool has_screenshot_arg{false};
+    bool startup_continue_prompt_active{false};
+    std::uint64_t frames_rendered{0u};
+};
+
+[[nodiscard]] bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept;
+
 // Deep-copies a World and clones every non-null SparseChunkVolume in V.chunks so background
 // serialization shares zero mutable state with the simulation thread (TSan-clean).
 [[nodiscard]] world::World clone_world_for_async_save(const world::World& src);
@@ -93,6 +106,9 @@ public:
     void wait_idle();
     bool submit(world::World world_snap, persistence::PlayerStateSnapshot player_state, OperatingProfile profile,
                 std::uint64_t snap_us = 0u);
+    [[nodiscard]] AutosaveCompletion save_sync(world::World world_snap,
+                                               persistence::PlayerStateSnapshot player_state,
+                                               OperatingProfile profile, std::uint64_t snap_us = 0u);
     [[nodiscard]] bool take_completion(AutosaveCompletion& out);
 
 private:

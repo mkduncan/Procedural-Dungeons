@@ -3370,6 +3370,53 @@ int run_play(const tools::CliArgs& args) {
 
     const auto raw_tel = plat.raw_mouse_telemetry();
     autosaver.wait_idle();
+    {
+        game::AutosaveCompletion ares{};
+        if (autosaver.take_completion(ares)) {
+            st.autosave_count = ares.completed_count;
+            char as_buf[288];
+            std::snprintf(as_buf, sizeof(as_buf), "file=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
+                          sanitize_log_detail(ares.path.filename().string()).c_str(),
+                          static_cast<unsigned long long>(ares.completed_count),
+                          static_cast<double>(ares.snap_us) * 0.001, static_cast<double>(ares.write_us) * 0.001);
+            if (ares.ok) {
+                startup_log.log_phase("autosave", "ok", as_buf);
+            } else {
+                const std::string err_d = std::string(as_buf) + " error=\"" + sanitize_log_detail(ares.error) + "\"";
+                startup_log.log_phase("autosave", "error", err_d);
+            }
+        }
+    }
+    const game::QuitSavePolicyInput quit_save_in{
+        offscreen,
+        recording_replay,
+        st.operating_profile,
+        st.autosave_interval_s,
+        args.has("frames"),
+        args.has("screenshot"),
+        st.pause_menu.startup_prompt,
+        st.frame_num,
+    };
+    if (game::should_save_on_normal_exit(quit_save_in)) {
+        const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
+        world::World world_snap = game::clone_world_for_async_save(w);
+        persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+        const std::uint64_t snap_us = elapsed_since(snap_t0);
+        const game::AutosaveCompletion qres =
+            autosaver.save_sync(std::move(world_snap), std::move(ps_snap), st.operating_profile, snap_us);
+        st.autosave_count = qres.completed_count;
+        char qs_buf[288];
+        std::snprintf(qs_buf, sizeof(qs_buf), "file=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
+                      sanitize_log_detail(qres.path.filename().string()).c_str(),
+                      static_cast<unsigned long long>(qres.completed_count),
+                      static_cast<double>(qres.snap_us) * 0.001, static_cast<double>(qres.write_us) * 0.001);
+        if (qres.ok) {
+            startup_log.log_phase("quit_save", "ok", qs_buf);
+        } else {
+            const std::string err_d = std::string(qs_buf) + " error=\"" + sanitize_log_detail(qres.error) + "\"";
+            startup_log.log_phase("quit_save", "error", err_d);
+        }
+    }
     audio_dev.stop();
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();

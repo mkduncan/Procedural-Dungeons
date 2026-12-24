@@ -95,6 +95,34 @@ std::vector<CandidateEntry> scan_candidate_entries(const std::filesystem::path& 
     return entries;
 }
 
+void ensure_strictly_newer_mtime(const std::filesystem::path& dst_path,
+                                 const std::filesystem::path& saves_dir) noexcept {
+    try {
+        const auto dst_name = dst_path.filename();
+        bool found_other = false;
+        std::filesystem::file_time_type max_other{};
+        for (const auto& entry : scan_candidate_entries(saves_dir)) {
+            if (entry.path.filename() == dst_name) continue;
+            if (!found_other || entry.mtime > max_other) {
+                found_other = true;
+                max_other = entry.mtime;
+            }
+        }
+        if (!found_other) return;
+        std::error_code ec;
+        auto dst_mtime = std::filesystem::last_write_time(dst_path, ec);
+        if (ec || dst_mtime > max_other) return;
+        std::filesystem::last_write_time(dst_path, max_other + std::chrono::milliseconds(50), ec);
+        if (ec) return;
+        dst_mtime = std::filesystem::last_write_time(dst_path, ec);
+        if (!ec && dst_mtime <= max_other) {
+            std::filesystem::last_write_time(dst_path, max_other + std::chrono::seconds(1), ec);
+        }
+    } catch (...) {
+        // Best-effort timestamp ordering adjustment only.
+    }
+}
+
 } // namespace
 
 std::filesystem::path autosave_slot_path(const std::filesystem::path& saves_dir, std::uint32_t slot) {
@@ -150,6 +178,12 @@ bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noe
     return !in.offscreen && !in.no_gpu && !in.has_world_arg && !in.has_new_arg && !in.has_continue_arg &&
            !in.has_seed_arg && !in.has_frames_arg && !in.has_screenshot_arg && !in.has_record_replay_arg &&
            in.has_save_candidate;
+}
+
+bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept {
+    return !in.offscreen && !in.recording_replay && in.operating_profile != OperatingProfile::ULab &&
+           in.autosave_interval_s > 0.0 && !in.has_frames_arg && !in.has_screenshot_arg &&
+           !in.startup_continue_prompt_active && in.frames_rendered > 0u;
 }
 
 world::World clone_world_for_async_save(const world::World& src) {
@@ -347,6 +381,9 @@ bool AsyncAutosaver::submit(world::World world_snap, persistence::PlayerStateSna
         const auto t0 = std::chrono::steady_clock::now();
         update_player_entity_for_save(snap, ps);
         const auto wr = write_world_snapshot_atomic(dst_path, snap, ps, profile);
+        if (wr.has_value()) {
+            ensure_strictly_newer_mtime(dst_path, saves_dir_);
+        }
         const auto t1 = std::chrono::steady_clock::now();
         const auto us = static_cast<std::uint64_t>(
             std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
@@ -363,6 +400,39 @@ bool AsyncAutosaver::submit(world::World world_snap, persistence::PlayerStateSna
         in_flight_ = false;
     });
     return true;
+}
+
+AutosaveCompletion AsyncAutosaver::save_sync(world::World world_snap, persistence::PlayerStateSnapshot player_state,
+                                             OperatingProfile profile, std::uint64_t snap_us) {
+    jobs_.wait_idle();
+    if (profile == OperatingProfile::ULab) {
+        return AutosaveCompletion{false, {}, "U-LAB operating profile cannot write U-LIVE saves (§1.3)", snap_us, 0u,
+                                  completed_count()};
+    }
+
+    std::filesystem::path dst_path;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        dst_path = autosave_slot_path(saves_dir_, next_slot_);
+        next_slot_ = (next_slot_ + 1u) % kAutosaveSlotCount;
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    update_player_entity_for_save(world_snap, player_state);
+    const auto wr = write_world_snapshot_atomic(dst_path, world_snap, player_state, profile);
+    if (wr.has_value()) {
+        ensure_strictly_newer_mtime(dst_path, saves_dir_);
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const auto us = static_cast<std::uint64_t>(
+        std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
+
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (wr.has_value()) {
+        ++completed_count_;
+        return AutosaveCompletion{true, std::move(dst_path), {}, snap_us, us, completed_count_};
+    }
+    return AutosaveCompletion{false, std::move(dst_path), wr.error().message, snap_us, us, completed_count_};
 }
 
 bool AsyncAutosaver::take_completion(AutosaveCompletion& out) {

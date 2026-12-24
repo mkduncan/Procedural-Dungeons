@@ -2918,6 +2918,90 @@ void gate_7_media_audio_klatt_bidi() {
                 CHECK(res_async.world.compute_authoritative_hash() == expected_hash);
                 CHECK(res_async.player_state.auth_body_pos.x_mm == 20000);
                 CHECK(res_async.player_state.health_hp == 88);
+
+                // v3.3.2 Item 5: Quit-save policy guards, synchronous flush, and wrap-around mtime ordering
+                {
+                    game::QuitSavePolicyInput qbase{};
+                    qbase.frames_rendered = 120u;
+                    CHECK(game::should_save_on_normal_exit(qbase));
+                    {
+                        auto t = qbase;
+                        t.offscreen = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.recording_replay = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.operating_profile = OperatingProfile::ULab;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.autosave_interval_s = 0.0;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.has_frames_arg = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.has_screenshot_arg = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.startup_continue_prompt_active = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.frames_rendered = 0u;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+
+                    const auto ps_ulab = make_ps(21000, 12000, 20000, 90, 90000);
+                    const auto q_ulab =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_ulab, OperatingProfile::ULab);
+                    CHECK(!q_ulab.ok);
+                    CHECK(q_ulab.completed_count == 1u);
+                    CHECK(saver.completed_count() == 1u);
+
+                    // Slot 1 quit-save after async slot 0
+                    live_w.Omega.now.ticks = 60000;
+                    const auto ps_sync1 = make_ps(24500, 12000, 20000, 84, 88000);
+                    const auto q1 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync1, OperatingProfile::ULive);
+                    CHECK(q1.ok && q1.completed_count == 2u && q1.path.filename() == "autosave_1.islwe");
+                    const auto r1 = game::resolve_continue_save(saves_dir);
+                    CHECK(r1.found_valid);
+                    CHECK(r1.chosen_path.filename() == "autosave_1.islwe");
+                    CHECK(r1.world.Omega.now.ticks == 60000);
+                    CHECK(r1.player_state.auth_body_pos.x_mm == 24500);
+
+                    // Rapid wrap-around: slot 2 then slot 0 immediately (must pick autosave_0.islwe, not slot 2)
+                    live_w.Omega.now.ticks = 72000;
+                    const auto ps_sync2 = make_ps(25000, 12000, 20000, 82, 87000);
+                    const auto q2 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync2, OperatingProfile::ULive);
+                    CHECK(q2.ok && q2.completed_count == 3u && q2.path.filename() == "autosave_2.islwe");
+
+                    live_w.Omega.now.ticks = 84000;
+                    const auto ps_sync3 = make_ps(26000, 12000, 20000, 80, 86000);
+                    const auto q3 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync3, OperatingProfile::ULive);
+                    CHECK(q3.ok && q3.completed_count == 4u && q3.path.filename() == "autosave_0.islwe");
+                    const auto r3 = game::resolve_continue_save(saves_dir);
+                    CHECK(r3.found_valid);
+                    CHECK(r3.chosen_path.filename() == "autosave_0.islwe");
+                    CHECK(r3.world.Omega.now.ticks == 84000);
+                    CHECK(r3.player_state.auth_body_pos.x_mm == 26000);
+                }
             }
             std::filesystem::remove_all(saves_dir, ec);
         }
