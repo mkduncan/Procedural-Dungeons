@@ -1029,6 +1029,7 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     apply_loaded_world_and_player(std::move(cres.world), cres.has_player_state, cres.player_state, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
     enter_expedition_dir(st, autosaver, cres.chosen_path.parent_path());
+    st.world_loaded_this_frame = true;
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
 }
 
@@ -1058,6 +1059,7 @@ void execute_quickload(world::World& w, std::unique_ptr<runtime::InfiniteWorldSt
     const persistence::PlayerStateSnapshot empty_ps{};
     apply_loaded_world_and_player(std::move(*loaded), ps.has_value(), ps.has_value() ? *ps : empty_ps, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
+    st.world_loaded_this_frame = true;
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
     st.push_caption("[QUICKLOAD F9] Restored verified V3 snapshot + PlayerState from " +
                     st.save_file_path.filename().string() + "!");
@@ -1204,6 +1206,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         const bool excavate = in.keys_pressed[bind.key_excavate];
         const auto hr =
             streamer.strike_survey_hammer(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, excavate, st.fps_ctrl);
+        st.hammer_hit_rock_this_frame = hr.hit_rock;
         st.push_caption(hr.report);
         if (hr.triggered_collapse) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.95f, 0.0f, 3800.0f);
@@ -2488,7 +2491,6 @@ int run_play(const tools::CliArgs& args) {
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
     }
     st.controls_hint.active = !offscreen && !st.user_settings.controls_hint_seen;
-    st.show_frametime_overlay = args.has("show-frametime") && !offscreen;
     const bool explicit_tier_cli =
         args.has("tier") || args.has("quality") || args.has("hardware-tier") || args.has("rules-toml");
     const bool has_explicit_tier = explicit_tier_cli || (!offscreen && st.user_settings.quality_tier_explicit);
@@ -2974,6 +2976,7 @@ int run_play(const tools::CliArgs& args) {
         if (tr_ms > 0) trace_slow_us = static_cast<std::uint64_t>(tr_ms) * 1000u;
     }
     std::filesystem::path pending_qa_screenshot_path;
+    std::vector<std::uint8_t> pending_qa_keys;
     auto record_sample = [](std::vector<std::uint64_t>& vec, std::uint64_t total_count, std::uint64_t val) {
         if (vec.size() < kMaxFrameSamples) {
             vec.push_back(val);
@@ -3016,6 +3019,18 @@ int run_play(const tools::CliArgs& args) {
                 }
             }
         }
+        if (!pending_qa_keys.empty()) {
+            auto& minp = plat.mutable_input();
+            for (const std::uint8_t vk_code : pending_qa_keys) {
+                if (vk_code < minp.keys_pressed.size()) {
+                    minp.keys_pressed[vk_code] = true;
+                }
+            }
+            pending_qa_keys.clear();
+        }
+        st.hammer_hit_rock_this_frame = false;
+        st.world_loaded_this_frame = false;
+        bool guide_lamp_toggled = false;
         const auto& in = plat.input();
         auto& pres = w.Omega.rules.presentation;
         auto& bind = pres.bindings;
@@ -3053,6 +3068,7 @@ int run_play(const tools::CliArgs& args) {
             }
             if (in.keys_pressed[bind.key_lantern]) {
                 st.fps_ctrl.lantern_lit = !st.fps_ctrl.lantern_lit;
+                guide_lamp_toggled = true;
                 st.push_caption(st.fps_ctrl.lantern_lit
                                     ? "[GAS] Davy Safety Lantern ignited."
                                     : "[GAS] Lantern doused — sighted NPCs lose visual lock in darkness!");
@@ -3095,9 +3111,12 @@ int run_play(const tools::CliArgs& args) {
                 st.push_caption(std::string("[SHADE F6] Diagnostic mode: ") + kShadeNames[st.shade_mode]);
             }
             if (in.keys_pressed[0x76]) { // F7: On-screen frame-time display toggle
-                st.show_frametime_overlay = !st.show_frametime_overlay;
-                st.push_caption(st.show_frametime_overlay ? "[PERF F7] Frame-time display ON"
-                                                          : "[PERF F7] Frame-time display OFF");
+                st.user_settings.show_frame_times = !st.user_settings.show_frame_times;
+                st.push_caption(st.user_settings.show_frame_times ? "[F7] Frame time display on"
+                                                                  : "[F7] Frame time display off");
+                if (!offscreen) {
+                    (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+                }
             }
         }
 
@@ -3173,21 +3192,21 @@ int run_play(const tools::CliArgs& args) {
             qctx.startup_continue_prompt = st.pause_menu.startup_prompt;
             qctx.frame_num = st.frame_num;
             qctx.autosave_count = st.autosave_count;
-            const game::FrameTimeOverlaySnapshot ft_snap = st.frametime_overlay.snapshot();
-            const game::FrameTimeOverlayText ft_txt = game::format_frame_time_overlay_text(ft_snap);
             qctx.mouse_captured = in.mouse_captured;
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
-            qctx.frametime_overlay_visible = st.show_frametime_overlay;
-            qctx.frametime_p50_us = ft_snap.p50_us;
-            qctx.frametime_p99_us = ft_snap.p99_us;
-            qctx.frametime_max_us = ft_snap.max_us;
-            qctx.frametime_window_frames = static_cast<std::uint64_t>(ft_snap.window_frames);
-            qctx.frametime_overlay_text = ft_txt.line1;
-            qctx.on_toggle_frametime = [&]() -> bool {
-                st.show_frametime_overlay = !st.show_frametime_overlay;
-                st.push_caption(st.show_frametime_overlay ? "[PERF F7] Frame-time display ON"
-                                                          : "[PERF F7] Frame-time display OFF");
-                return st.show_frametime_overlay;
+            qctx.frame_times_visible = st.user_settings.show_frame_times;
+            qctx.frame_times_text = game::format_frame_time_overlay_text(st.frametime_overlay.displayed()).line1;
+            const game::GuideHintContext guide_ctx{st.fps_ctrl.lantern_lit, streamer_ptr->has_checkpoint_breadcrumb()};
+            qctx.guide_visible = st.first_session_guide.visible() && !st.pause_menu.open;
+            qctx.guide_step = game::guide_step_name(st.first_session_guide.step);
+            qctx.guide_hint_text = game::format_first_session_guide_hint(
+                st.first_session_guide, w.Omega.rules.presentation.bindings, guide_ctx);
+            qctx.lamp_lit = guide_ctx.lamp_lit;
+            qctx.on_press_key = [&](const std::string& label) -> bool {
+                const std::uint8_t vk_code = game::parse_vk_label(label);
+                if (vk_code == 0u) return false;
+                pending_qa_keys.push_back(vk_code);
+                return true;
             };
             qctx.last_caption = st.caption;
             qctx.continue_message = st.continue_message;
@@ -3349,6 +3368,20 @@ int run_play(const tools::CliArgs& args) {
         f_sim_audio_us += elapsed_since(pump_t0);
         const std::uint64_t sim_end_us = platform::Platform::monotonic_time_us();
 
+        if (!offscreen) {
+            const auto saved_step = static_cast<game::GuideStep>(st.user_settings.first_session_guide_step);
+            if (saved_step != st.first_session_guide.step) { // At the start, and when switched in the settings
+                st.first_session_guide = game::FirstSessionGuideState{.step = saved_step};
+            }
+            const game::GuideEvents guide_events{guide_lamp_toggled, st.fps_ctrl.lantern_lit,
+                                                 st.hammer_hit_rock_this_frame,
+                                                 streamer_ptr->is_breadcrumb_beacon_active()};
+            if (game::advance_first_session_guide(st.first_session_guide, guide_events, frame_dt_s, sim_paused)) {
+                st.user_settings.first_session_guide_step = static_cast<std::uint8_t>(st.first_session_guide.step);
+                (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+            }
+        }
+
         if (!no_gpu) {
             const float interp_alpha =
                 (offscreen || has_capture_time || sim_paused) ? 1.0f : sim_clock.interpolation_alpha();
@@ -3436,7 +3469,11 @@ int run_play(const tools::CliArgs& args) {
             std::fflush(stderr);
         }
         record_sample(frame_samples.frame_us, st.frame_num, frame_us);
-        st.frametime_overlay.record_frame_us(frame_us);
+        if (st.world_loaded_this_frame) {
+            st.frametime_overlay.reset(); // Loading a world is not a slow frame of the game
+        } else {
+            st.frametime_overlay.record_frame_us(frame_us);
+        }
         record_sample(frame_samples.sim_us, st.frame_num, sim_us);
         record_sample(frame_samples.render_us, st.frame_num, render_us);
         record_sample(frame_samples.sim_input_us, st.frame_num, f_sim_input_us);
@@ -3554,7 +3591,7 @@ int main(int argc, char** argv) {
                    "| "
                    "--hash-geometry | --inspect-presentation | --version]\n"
                 << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
-                << "                  [--show-frametime] [--startup-log <path>] [--no-messagebox]\n";
+                << "                  [--startup-log <path>] [--no-messagebox]\n";
             return 0;
         }
         const auto threads_res = args.try_get_i64("threads", 0);

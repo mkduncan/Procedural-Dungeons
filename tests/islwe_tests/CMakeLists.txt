@@ -10,7 +10,12 @@ set(ISLWE_TEST_SOURCES
     ../../apps/islwe_game/game_saves.cpp
 )
 if(NOT ISLWE_HEADLESS_ONLY)
-    list(APPEND ISLWE_TEST_SOURCES gate_8_vulkan_renders.cpp ../../apps/islwe_game/game_settings.cpp ../../apps/islwe_game/frame_time_overlay.cpp)
+    list(APPEND ISLWE_TEST_SOURCES
+        gate_8_vulkan_renders.cpp
+        ../../apps/islwe_game/game_settings.cpp
+        ../../apps/islwe_game/frame_time_overlay.cpp
+        ../../apps/islwe_game/first_session_guide.cpp
+    )
 endif()
 
 add_library(islwe_upg_c11_abi STATIC upg_backend_c11_test.c)

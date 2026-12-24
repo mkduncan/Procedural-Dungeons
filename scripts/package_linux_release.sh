@@ -321,6 +321,19 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
             --seed 42 \
             --force-fast-start
 
+    echo "--- Tarball Xvfb (XCB) first steps guide + frame time display ---"
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=4 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        python3 "$REPO_ROOT/scripts/verify_packaged_first_steps.py" \
+            --exe "$DIST/bin/islwe_game" \
+            --workdir "$DIST" \
+            --out-dir "$STAGE_ROOT/first_steps" \
+            --seed 42 \
+            --force-fast-start
+
     echo "--- Tarball Xvfb (XCB) launcher check ---"
     for entry in "play_game.sh:--frames 2 --seed 42" "open_showcase.sh:--frames 2" "open_editor.sh:--frames 2"; do
         script="${entry%%:*}"

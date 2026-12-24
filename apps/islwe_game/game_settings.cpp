@@ -269,6 +269,15 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("controls_hint_seen"); it != obj.end() && it->second.is_bool()) {
         out.controls_hint_seen = it->second.as_bool();
     }
+    if (auto it = obj.find("first_session_guide_step"); it != obj.end() && it->second.is_int()) {
+        out.first_session_guide_step = static_cast<std::uint8_t>(std::clamp<std::int64_t>(it->second.as_int(), 0, 3));
+    } else {
+        // Settings of 3.3.1 and earlier: who has seen the controls hint has played before.
+        out.first_session_guide_step = out.controls_hint_seen ? 3u : 0u;
+    }
+    if (auto it = obj.find("show_frame_times"); it != obj.end() && it->second.is_bool()) {
+        out.show_frame_times = it->second.as_bool();
+    }
     if (auto it = obj.find("quality_tier"); it != obj.end() && it->second.is_string()) {
         if (auto qt = config::parse_quality_tier(it->second.as_string())) {
             out.quality_tier = *qt;
@@ -335,6 +344,8 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["fullscreen"] = settings.fullscreen;
     j["vsync"] = settings.vsync;
     j["controls_hint_seen"] = settings.controls_hint_seen;
+    j["first_session_guide_step"] = static_cast<std::int64_t>(settings.first_session_guide_step);
+    j["show_frame_times"] = settings.show_frame_times;
     j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
     j["quality_tier_explicit"] = settings.quality_tier_explicit;
     j["render_scale_pct"] = static_cast<std::int64_t>(clamp_render_scale_pct(settings.render_scale_pct));
@@ -414,7 +425,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         item_count = menu.startup_prompt ? 5 + choose_rows : 7;
         break;
     case 1:
-        item_count = 15;
+        item_count = 17;
         break;
     case 2:
         item_count = static_cast<int>(kRebindSlots.size()) + 3;
@@ -429,7 +440,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     }
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
-    const float row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 28.0f : 31.0f)) * sc;
+    const float row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 26.0f : 31.0f)) * sc;
     const float list_x = px + 24.0f;
     const float list_w = pw - 48.0f;
     float cur_y = py + 56.0f * sc;
@@ -624,13 +635,27 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             settings.ui_scale_q8 = (settings.ui_scale_q8 < 320u) ? 320u : ((settings.ui_scale_q8 < 384u) ? 384u : 256u);
             menu.renderer_dirty = true;
         }
-        draw_row(13, "Save Settings to Disk", "[SAVE]", act, d);
+        const auto save_now = [&](const char* done) {
+            menu.status_banner = save_user_settings(settings_path, settings) ? done : "Failed to save settings.json";
+        };
+        draw_row(13, "Frame Time Display (F7)", settings.show_frame_times ? "ON" : "OFF", act, d);
+        if (act || d != 0) {
+            settings.show_frame_times = !settings.show_frame_times;
+            save_now(settings.show_frame_times ? "The frame time display is on." : "The frame time display is off.");
+        }
+        draw_row(14, "First Steps Guide", settings.first_session_guide_step < 3u ? "ON" : "OFF", act, d);
+        if (act || d != 0) {
+            settings.first_session_guide_step = (settings.first_session_guide_step < 3u) ? 3u : 0u;
+            save_now(settings.first_session_guide_step < 3u ? "The guide starts from its first step."
+                                                            : "The guide is off.");
+        }
+        draw_row(15, "Save Settings to Disk", "[SAVE]", act, d);
         if (act) {
             menu.status_banner = save_user_settings(settings_path, settings)
                                      ? ("Saved " + settings_path.filename().string())
                                      : "Failed to save settings.json";
         }
-        draw_row(14, "Back to Pause Menu", "<<", act, d);
+        draw_row(16, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
             menu.cursor = menu.startup_prompt ? 2 + choose_rows : 4;

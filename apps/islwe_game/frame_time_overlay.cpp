@@ -25,6 +25,8 @@ void FrameTimeOverlayTracker::reset() noexcept {
     window_count_ = 0u;
     total_frames_ = 0u;
     last_us_ = 0u;
+    since_refresh_us_ = 0u;
+    displayed_ = {};
 }
 
 void FrameTimeOverlayTracker::record_frame_us(std::uint64_t frame_us) noexcept {
@@ -36,6 +38,11 @@ void FrameTimeOverlayTracker::record_frame_us(std::uint64_t frame_us) noexcept {
     }
     ++total_frames_;
     last_us_ = clamped_us;
+    since_refresh_us_ += clamped_us;
+    if (total_frames_ == 1u || since_refresh_us_ >= kTextRefreshUs) {
+        since_refresh_us_ = 0u;
+        displayed_ = snapshot();
+    }
 }
 
 FrameTimeOverlaySnapshot FrameTimeOverlayTracker::snapshot() const {
@@ -47,8 +54,10 @@ FrameTimeOverlaySnapshot FrameTimeOverlayTracker::snapshot() const {
     }
 
     std::array<std::uint64_t, kWindowFrames> sorted{};
+    std::uint64_t sum_us = 0u;
     for (std::size_t i = 0u; i < window_count_; ++i) {
         sorted[i] = ring_[i];
+        sum_us += ring_[i];
     }
     std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(window_count_));
 
@@ -63,7 +72,7 @@ FrameTimeOverlaySnapshot FrameTimeOverlayTracker::snapshot() const {
     out.p50_ms = static_cast<double>(p50_us) * 0.001;
     out.p99_ms = static_cast<double>(p99_us) * 0.001;
     out.max_ms = static_cast<double>(max_us) * 0.001;
-    out.fps_from_p50 = (out.p50_ms > 0.0) ? (1000.0 / out.p50_ms) : 0.0;
+    out.fps = 1.0e6 * static_cast<double>(window_count_) / static_cast<double>(sum_us);
     return out;
 }
 
@@ -82,7 +91,7 @@ std::size_t FrameTimeOverlayTracker::copy_recent_us(std::uint64_t* out, std::siz
 FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapshot& snap) {
     char buf1[160];
     std::snprintf(buf1, sizeof(buf1), "FRAME %.2fms | P50 %.2fms | P99 %.2fms | %.1f FPS", snap.last_ms, snap.p50_ms,
-                  snap.p99_ms, snap.fps_from_p50);
+                  snap.p99_ms, snap.fps);
     char buf2[160];
     std::snprintf(buf2, sizeof(buf2), "MAX %.2fms (N=%zu) | [F7] HIDE", snap.max_ms, snap.window_frames);
     return FrameTimeOverlayText{std::string(buf1), std::string(buf2)};
@@ -94,7 +103,7 @@ void draw_frame_time_overlay(render::HudCanvas& hud, std::uint32_t width, std::u
     const float vp_w = static_cast<float>(width > 0u ? width : 1u);
     const float vp_h = static_cast<float>(height > 0u ? height : 1u);
     const float pad_edge = 14.0f;
-    const float panel_w = std::min(std::max(180.0f, vp_w - 2.0f * pad_edge), 340.0f * sc);
+    const float panel_w = std::min(std::max(180.0f, vp_w - 2.0f * pad_edge), 420.0f * sc);
     const float chart_h = 28.0f * sc;
     const float panel_h = 46.0f * sc + chart_h + 10.0f * sc;
     const float x0 = std::max(pad_edge, vp_w - panel_w - pad_edge);
@@ -104,12 +113,11 @@ void draw_frame_time_overlay(render::HudCanvas& hud, std::uint32_t width, std::u
     hud.add_rect(x0, y0, panel_w, panel_h, 0.03f, 0.05f, 0.09f, 0.90f);
     hud.add_rect_outline(x0, y0, panel_w, panel_h, 1.2f, 0.34f, 0.68f, 0.82f, 0.90f);
 
-    const FrameTimeOverlaySnapshot snap = tracker.snapshot();
-    const FrameTimeOverlayText txt = format_frame_time_overlay_text(snap);
+    const FrameTimeOverlayText txt = format_frame_time_overlay_text(tracker.displayed());
 
     const float text_x = x0 + 8.0f * sc;
-    hud.add_text(text_x, y0 + 6.0f * sc, 0.80f * sc, txt.line1, 0.88f, 0.98f, 1.0f, 1.0f);
-    hud.add_text(text_x, y0 + 24.0f * sc, 0.76f * sc, txt.line2, 0.74f, 0.86f, 0.94f, 0.96f);
+    hud.add_text(text_x, y0 + 6.0f * sc, sc, txt.line1, 0.88f, 0.98f, 1.0f, 1.0f);
+    hud.add_text(text_x, y0 + 25.0f * sc, sc, txt.line2, 0.74f, 0.86f, 0.94f, 0.96f);
 
     const float chart_x = x0 + 8.0f * sc;
     const float chart_y = y0 + 44.0f * sc;

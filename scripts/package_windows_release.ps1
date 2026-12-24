@@ -495,7 +495,20 @@ try {
             throw "verify_packaged_graphics_settings.py failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, and graphics-settings smoke tests."
+        # (k) First steps guide and frame time display on unpacked Windows binary
+        Write-Host "--- (k) Unpacked islwe_game.exe first steps guide + frame time display check ---"
+        $winFirstStepsScript = Join-Path $RepoRoot "scripts\verify_packaged_first_steps.py"
+        & $py.Source $winFirstStepsScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "first_steps") `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_first_steps.py failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, graphics-settings, and first-steps smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

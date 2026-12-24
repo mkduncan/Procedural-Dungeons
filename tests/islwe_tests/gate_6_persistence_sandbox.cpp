@@ -842,7 +842,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     srv.poll(handler);
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
-                char rbuf[512]{};
+                char rbuf[4096]{};
 #ifdef _WIN32
                 const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
 #else

@@ -3,6 +3,7 @@
 #include "game_saves.hpp"
 #include "infinite_world.hpp"
 #ifndef ISLWE_HEADLESS_ONLY
+#include "first_session_guide.hpp"
 #include "frame_time_overlay.hpp"
 #include "game_settings.hpp"
 #endif
@@ -2706,22 +2707,17 @@ void gate_7_media_audio_klatt_bidi() {
                         press(back, {kDown, kDown, kEnter, kDown, kDown, kEnter});
                         CHECK(back.open && back.page == 0 && back.cursor == 2 && !back.trigger_continue);
                     }
-                    // v3.3.1: FrameTimeOverlayTracker, formatting, ring wraparound & HUD draw
+                    // Frame time display: the figures, the 600-frame window and the drawing
                     {
                         game::FrameTimeOverlayTracker ftd{};
-                        const auto empty_snap = ftd.snapshot();
-                        CHECK(empty_snap.total_frames == 0u && empty_snap.window_frames == 0u &&
-                              empty_snap.p50_us == 0u && empty_snap.p99_us == 0u && empty_snap.max_us == 0u);
+                        CHECK(ftd.snapshot().window_frames == 0u && ftd.snapshot().fps == 0.0);
                         ftd.record_frame_us(0u);
-                        const auto clamped_snap = ftd.snapshot();
-                        CHECK(clamped_snap.total_frames == 1u && clamped_snap.window_frames == 1u &&
-                              clamped_snap.p50_us == 1u && clamped_snap.max_us == 1u);
-
+                        CHECK(ftd.displayed().window_frames == 1u && ftd.displayed().max_us == 1u);
                         ftd.reset();
-                        CHECK(ftd.total_frames() == 0u && ftd.window_count() == 0u);
+                        CHECK(ftd.total_frames() == 0u && ftd.window_count() == 0u &&
+                              ftd.displayed().window_frames == 0u);
 
                         game::FrameTimeSamples fts{};
-                        fts.frame_us.reserve(600u);
                         for (std::size_t i = 0u; i < 600u; ++i) {
                             const std::uint64_t sample_us = 18000u + static_cast<std::uint64_t>((i * 37u) % 6000u);
                             fts.frame_us.push_back(sample_us);
@@ -2729,33 +2725,110 @@ void gate_7_media_audio_klatt_bidi() {
                         }
                         const game::FrameTimeSummary sum_ref = game::summarize_frame_times(fts);
                         const auto snap600 = ftd.snapshot();
-                        CHECK(snap600.total_frames == 600u && snap600.window_frames == 600u);
-                        CHECK(std::fabs(snap600.p50_ms - sum_ref.p50_ms) <= 0.001 &&
+                        CHECK(snap600.window_frames == 600u && std::fabs(snap600.p50_ms - sum_ref.p50_ms) <= 0.001 &&
                               std::fabs(snap600.p99_ms - sum_ref.p99_ms) <= 0.001 &&
                               std::fabs(snap600.max_ms - sum_ref.max_ms) <= 0.001);
-                        CHECK(snap600.p50_us == static_cast<std::uint64_t>(std::llround(sum_ref.p50_ms * 1000.0)));
-                        CHECK(snap600.p99_us == static_cast<std::uint64_t>(std::llround(sum_ref.p99_ms * 1000.0)));
-                        CHECK(snap600.max_us == static_cast<std::uint64_t>(std::llround(sum_ref.max_ms * 1000.0)));
-
-                        const auto txt = game::format_frame_time_overlay_text(snap600);
-                        CHECK(txt.line1.find("P50 ") != std::string::npos &&
-                              txt.line2.find("[F7] HIDE") != std::string::npos);
-
                         for (std::size_t i = 600u; i < 750u; ++i) {
                             ftd.record_frame_us(20000u + static_cast<std::uint64_t>(i));
                         }
                         CHECK(ftd.total_frames() == 750u && ftd.window_count() == 600u);
                         std::array<std::uint64_t, game::FrameTimeOverlayTracker::kSparklineSamples> recent{};
-                        const std::size_t got_recent = ftd.copy_recent_us(recent.data(), recent.size());
-                        CHECK(got_recent == game::FrameTimeOverlayTracker::kSparklineSamples &&
+                        CHECK(ftd.copy_recent_us(recent.data(), recent.size()) == recent.size() &&
                               recent.back() == 20749u && recent.front() == 20630u);
-
                         render::HudCanvas ftd_hud(1440u, 900u, nullptr);
                         game::draw_frame_time_overlay(ftd_hud, 1440u, 900u, 1.0f, 186.0f, ftd);
                         CHECK(ftd_hud.vertices().size() > 500u);
 
+                        // Nine frames of 10 ms and one of 110 ms are 10 frames in 0.2 s: 50, not the median's 100.
                         ftd.reset();
-                        CHECK(ftd.total_frames() == 0u && ftd.window_count() == 0u && ftd.snapshot().p50_us == 0u);
+                        for (int i = 0; i < 10; ++i) {
+                            ftd.record_frame_us(i == 4 ? 110000u : 10000u);
+                        }
+                        CHECK(std::fabs(ftd.snapshot().fps - 50.0) < 0.01);
+                        // The figures on the screen stay for half a second: 0.2 s of frames have not changed them yet.
+                        CHECK(ftd.displayed().window_frames == 1u);
+                        for (int i = 0; i < 31; ++i) {
+                            ftd.record_frame_us(10000u);
+                        }
+                        CHECK(ftd.displayed().window_frames == 41u);
+                    }
+                    // First steps guide: what ends a step, the player's own keys, and the saved progress
+                    {
+                        CHECK(game::parse_vk_label("l") == 'L' && game::parse_vk_label("5") == '5' &&
+                              game::parse_vk_label("SPACE") == 0x20u && game::parse_vk_label("F7") == 0x76u &&
+                              game::parse_vk_label("INVALID") == 0u && game::parse_vk_label("") == 0u);
+
+                        game::FirstSessionGuideState gs{.step = game::GuideStep::Lamp};
+                        config::InputBindings keys{};
+                        keys.key_lantern = 'U';
+                        keys.key_hammer = 'J';
+                        keys.key_breadcrumb = 'B';
+                        keys.key_beacon = 'N';
+                        const auto hint_names = [&](const char* key, bool lamp_lit, bool has_breadcrumb) {
+                            return game::format_first_session_guide_hint(gs, keys, {lamp_lit, has_breadcrumb})
+                                       .find(key) != std::string::npos;
+                        };
+                        const auto step_ends = [&](const game::GuideEvents& ev, bool paused = false) {
+                            return game::advance_first_session_guide(gs, ev, 0.05f, paused);
+                        };
+                        using Ev = game::GuideEvents;
+                        CHECK(gs.visible() && hint_names("[U]", true, false) && hint_names("[U]", false, false));
+                        CHECK(!step_ends(Ev{.lamp_lit = true}));                              // Lit from the start
+                        CHECK(!step_ends(Ev{.lamp_switched = true, .lamp_lit = true}, true)); // Paused
+                        CHECK(!step_ends(Ev{.lamp_switched = true, .lamp_lit = false}));      // Put out: go on
+                        CHECK(step_ends(Ev{.lamp_switched = true, .lamp_lit = true}));        // Lit again
+                        CHECK(gs.step == game::GuideStep::Hammer && hint_names("[J]", true, false));
+                        CHECK(!step_ends(Ev{.lamp_lit = true, .beacon_active = true})); // No rock was hit
+                        CHECK(step_ends(Ev{.lamp_lit = true, .hammer_hit_rock = true}));
+                        CHECK(gs.step == game::GuideStep::Beacon && hint_names("[B]", true, false) &&
+                              hint_names("[N]", true, true));
+                        CHECK(!step_ends(Ev{.lamp_lit = true, .hammer_hit_rock = true}));
+                        CHECK(step_ends(Ev{.lamp_lit = true, .beacon_active = true}));
+                        CHECK(gs.step == game::GuideStep::Done && gs.visible());
+                        render::HudCanvas guide_hud(1440u, 900u, nullptr);
+                        game::draw_first_session_guide(guide_hud, 1440u, 900u, 1.0f, 120.0f, 680.0f, gs, keys, {});
+                        CHECK(!guide_hud.vertices().empty());
+                        CHECK(!game::advance_first_session_guide(gs, Ev{}, 6.0f, false) && !gs.visible());
+
+                        game::UserSettings kept{};
+                        kept.first_session_guide_step = 2u;
+                        kept.show_frame_times = true;
+                        CHECK(game::save_user_settings(s_path, kept));
+                        game::UserSettings reread{};
+                        CHECK(game::load_user_settings(s_path, reread) && reread.first_session_guide_step == 2u &&
+                              reread.show_frame_times);
+                        // Settings of 3.3.1 have no step: who has played before does not get the guide.
+                        for (const bool played : {false, true}) {
+                            std::ofstream(s_path, std::ios::binary | std::ios::trunc)
+                                << "{\"schema_version\":2,\"controls_hint_seen\":" << (played ? "true" : "false")
+                                << "}\n";
+                            game::UserSettings old{};
+                            CHECK(game::load_user_settings(s_path, old) &&
+                                  old.first_session_guide_step == (played ? 3u : 0u) && !old.show_frame_times);
+                        }
+
+                        // Both can be switched on the Settings page, and each switch is saved at once
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::UserSettings ms{};
+                        game::PauseMenuState pm{};
+                        pm.open = true;
+                        pm.page = 1;
+                        const auto press_enter_on = [&](int row) {
+                            pm.cursor = row;
+                            platform::InputState in{};
+                            in.keys_pressed[platform::Platform::kKeyEnter] = true;
+                            game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
+                            game::UserSettings on_disk{};
+                            CHECK(game::load_user_settings(s_path, on_disk) &&
+                                  on_disk.show_frame_times == ms.show_frame_times &&
+                                  on_disk.first_session_guide_step == ms.first_session_guide_step);
+                        };
+                        press_enter_on(13);
+                        CHECK(ms.show_frame_times);
+                        press_enter_on(14);
+                        CHECK(ms.first_session_guide_step == 3u);
+                        press_enter_on(14);
+                        CHECK(ms.first_session_guide_step == 0u);
                     }
                 }
                 std::filesystem::remove(s_path, sec);

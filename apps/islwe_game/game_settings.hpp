@@ -24,6 +24,8 @@ struct UserSettings {
     bool fullscreen{false};
     bool vsync{true};
     bool controls_hint_seen{false};
+    std::uint8_t first_session_guide_step{0u}; // GuideStep; 3 = finished or switched off
+    bool show_frame_times{false};
     config::QualityTier quality_tier{config::QualityTier::High};
     bool quality_tier_explicit{false};
     std::uint8_t render_scale_pct{0u}; // 0 = tier default (Auto), else 50..100 explicit percent

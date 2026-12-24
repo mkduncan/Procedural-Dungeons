@@ -1,5 +1,6 @@
 #pragma once
 
+#include "first_session_guide.hpp"
 #include "frame_time_overlay.hpp"
 #include "game_saves.hpp"
 #include "game_settings.hpp"
@@ -54,9 +55,11 @@ struct PlayState {
     double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};
     UserSettings user_settings{};
     ControlsHintState controls_hint{};
+    FirstSessionGuideState first_session_guide{};
+    bool hammer_hit_rock_this_frame{false};
     PauseMenuState pause_menu{};
-    bool show_frametime_overlay{false};
     FrameTimeOverlayTracker frametime_overlay{};
+    bool world_loaded_this_frame{false};
     OperatingProfile operating_profile{OperatingProfile::ULive};
     std::vector<std::string> mounted_mod_ids;
     std::string caption{"WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-4 Craft/Shore | V Voice "

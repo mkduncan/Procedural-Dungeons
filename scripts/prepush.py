@@ -49,6 +49,7 @@ SCRIPT_CHECKS = (
     "verify_packaged_quit_save.py --self-test",
     "verify_packaged_expeditions.py --self-test",
     "verify_packaged_graphics_settings.py --self-test",
+    "verify_packaged_first_steps.py --self-test",
 )
 
 PS_PARSE = (
