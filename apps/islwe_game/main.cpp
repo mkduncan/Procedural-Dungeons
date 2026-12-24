@@ -3394,14 +3394,8 @@ int run_play(const tools::CliArgs& args) {
         }
     }
     const game::QuitSavePolicyInput quit_save_in{
-        offscreen,
-        recording_replay,
-        st.operating_profile,
-        st.autosave_interval_s,
-        args.has("frames"),
-        args.has("screenshot"),
-        st.pause_menu.startup_prompt,
-        st.frame_num,
+        offscreen,          recording_replay,       st.operating_profile,         st.autosave_interval_s,
+        args.has("frames"), args.has("screenshot"), st.pause_menu.startup_prompt, st.frame_num,
     };
     if (game::should_save_on_normal_exit(quit_save_in)) {
         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
@@ -3414,8 +3408,8 @@ int run_play(const tools::CliArgs& args) {
         char qs_buf[288];
         std::snprintf(qs_buf, sizeof(qs_buf), "file=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
                       sanitize_log_detail(qres.path.filename().string()).c_str(),
-                      static_cast<unsigned long long>(qres.completed_count),
-                      static_cast<double>(qres.snap_us) * 0.001, static_cast<double>(qres.write_us) * 0.001);
+                      static_cast<unsigned long long>(qres.completed_count), static_cast<double>(qres.snap_us) * 0.001,
+                      static_cast<double>(qres.write_us) * 0.001);
         if (qres.ok) {
             startup_log.log_phase("quit_save", "ok", qs_buf);
         } else {

@@ -406,8 +406,8 @@ AutosaveCompletion AsyncAutosaver::save_sync(world::World world_snap, persistenc
                                              OperatingProfile profile, std::uint64_t snap_us) {
     jobs_.wait_idle();
     if (profile == OperatingProfile::ULab) {
-        return AutosaveCompletion{false, {}, "U-LAB operating profile cannot write U-LIVE saves (§1.3)", snap_us, 0u,
-                                  completed_count()};
+        return AutosaveCompletion{false,   {}, "U-LAB operating profile cannot write U-LIVE saves (§1.3)",
+                                  snap_us, 0u, completed_count()};
     }
 
     std::filesystem::path dst_path;
