@@ -78,36 +78,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check hygiene, determinism lint, lockfile self-test, layering negative tests, CI budget, specification sync & documentation drift
-        run: |
-          python3 scripts/verify_dependency_lock.py --self-test
-          cmake -DISLWE_TEST_LAYERING_NEGATIVE=ON -P cmake/VerifyLayering.cmake
-          python3 scripts/check_hygiene_and_determinism.py --self-test
-          python3 scripts/extract_release_notes.py --self-test
-          python3 scripts/extract_release_notes.py --check-backticks CHANGELOG.md
-          python3 scripts/verify_release_gate.py --self-test
-          python3 scripts/verify_packaged_launch.py --self-test
-          python3 scripts/verify_packaged_walk_perf.py --self-test
-          python3 scripts/verify_win32_sendinput_camera.py --self-test
-          python3 scripts/verify_linux_loopback_playtest.py --self-test
-          python3 scripts/compare_play_loop_bench.py --self-test
-          python3 scripts/check_test_search_loops.py --self-test
-          python3 scripts/check_test_search_loops.py
-          python3 scripts/verify_doc_counts.py --self-test
-          python3 scripts/sync_spec.py --check
-          python3 scripts/verify_doc_counts.py
-          bash scripts/apt_install_resilient.sh --self-test
-          python3 scripts/check_ci_apt_resilience.py --self-test
-          python3 scripts/check_ci_apt_resilience.py --check
-          python3 scripts/ci_tree_dedup.py --self-test
-          python3 scripts/export_vendor_cache.py --self-test
-          python3 scripts/check_ci_budget.py --self-test
-          python3 scripts/check_ci_budget.py --check
-          python3 scripts/verify_live_play_determinism.py --self-test
-          python3 scripts/verify_packaged_low_tier_sharpness.py --self-test
-          python3 scripts/verify_packaged_startup_time.py --self-test
-          python3 scripts/verify_packaged_autosave_continue.py --self-test
-          python3 scripts/verify_packaged_quit_save.py --self-test
+      - name: Run the checks that need no build (the same script as before a push)
+        run: python3 scripts/prepush.py --ci
 
       - name: Cache apt archives (format-and-tidy)
         if: needs.ci-plan.outputs.docs_only != 'true'

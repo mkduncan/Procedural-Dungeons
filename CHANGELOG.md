@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Cross-platform quit-save & single-Continue verifier (`v3.3.2`):** Added `scripts/verify_packaged_quit_save.py` (Win32 `PostMessageW` and pure-Python `ctypes` `libxcb.so.1` key injection with `--self-test`), wired into `format-and-tidy` in `.github/workflows/ci.yml`, `scripts/package_linux_release.sh`, and `scripts/package_windows_release.ps1` step `(h)`.
 
+### Changed (development)
+- **One script before every push (`scripts/prepush.py`):** runs every check that needs no build, side by side, and is what CI's first job runs. Before, a stale count or an unformatted file was first noticed in CI.
+- **Recorded budgets are not a document:** a change to `docs/benchmarks/ci_benchmarks.json` now gets the full CI set, because the budget check reads that file.
+
 ### Fixed
 - **Same-tick melee depenetration jitter & packaged fast-start loopback playtests (`v3.3.2`):** Clamped lateral depenetration in `libs/L8_runtime/src/infinite_world_physics.cpp` (`<= 180 mm` with strictly improving clearance across `scale_div : {1, 2, 4}`) to eliminate the `730 mm` same-tick Z ping-pong that caused creature melee misses under slow software-rasterized frames (`51319568639`). Kept `max_dispatch=12u` fixed for thread-count determinism. Enabled `--force-fast-start` loopback playtests on both unpacked release packages (`scripts/package_linux_release.sh` and `scripts/package_windows_release.ps1` step `(g)`).
 
