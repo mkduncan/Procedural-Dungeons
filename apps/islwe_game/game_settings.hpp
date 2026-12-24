@@ -32,13 +32,22 @@ struct UserSettings {
     config::InputBindings bindings{};
 };
 
+// One row of the start screen's list of expeditions.
+struct ExpeditionChoice {
+    std::filesystem::path dir;
+    std::string label;
+    std::string age;
+};
+
 struct PauseMenuState {
+    static constexpr std::size_t kMaxExpeditionRows = 10u;
     bool open{false};
     bool startup_prompt{false};
-    bool has_continue_save{false};
-    int page{0};         // 0=Main, 1=Settings, 2=Controls
-    int cursor{0};       // Keyboard highlight index on active page
-    int rebind_slot{-1}; // >= 0 while awaiting a new key press for that action
+    std::vector<ExpeditionChoice> expeditions; // Last played first
+    std::filesystem::path continue_dir;        // The chosen expedition; empty for the last played
+    int page{0};                               // 0=Main, 1=Settings, 2=Controls, 3=Expeditions
+    int cursor{0};                             // Keyboard highlight index on active page
+    int rebind_slot{-1};                       // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
     bool trigger_continue{false};
     bool trigger_quicksave{false};

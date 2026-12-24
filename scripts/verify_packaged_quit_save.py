@@ -40,6 +40,8 @@ VK_W = 0x57
 SCAN_W = 0x11
 VK_RETURN = 0x0D
 SCAN_RETURN = 0x1C
+VK_DOWN = 0x28
+SCAN_DOWN = 0x150  # The arrow keys carry the extended-key bit
 
 XCB_KEY_PRESS = 2
 XCB_KEY_RELEASE = 3
@@ -47,6 +49,7 @@ XCB_EVENT_MASK_KEY_PRESS = 1
 XCB_EVENT_MASK_KEY_RELEASE = 2
 EVDEV_KEY_W_X11 = 17 + 8
 EVDEV_KEY_RETURN_X11 = 28 + 8
+EVDEV_KEY_DOWN_X11 = 108 + 8
 
 
 def _pick_free_port() -> int:
@@ -189,11 +192,17 @@ class _Win32KeySender:
     def set_w(self, down: bool) -> bool:
         return self.send_key(VK_W, SCAN_W, down)
 
-    def tap_enter(self) -> bool:
-        ok_d = self.send_key(VK_RETURN, SCAN_RETURN, True)
+    def _tap(self, vk: int, scan: int) -> bool:
+        ok_d = self.send_key(vk, scan, True)
         time.sleep(0.05)
-        ok_u = self.send_key(VK_RETURN, SCAN_RETURN, False)
+        ok_u = self.send_key(vk, scan, False)
         return ok_d and ok_u
+
+    def tap_enter(self) -> bool:
+        return self._tap(VK_RETURN, SCAN_RETURN)
+
+    def tap_down(self) -> bool:
+        return self._tap(VK_DOWN, SCAN_DOWN)
 
     def close_window(self) -> None:
         self._user32.PostMessageW(self._wt.HWND(self.hwnd), WM_CLOSE, 0, 0)
@@ -315,11 +324,17 @@ class _XcbKeySender:
     def set_w(self, down: bool) -> bool:
         return self._send_key(EVDEV_KEY_W_X11, down)
 
-    def tap_enter(self) -> bool:
-        ok_d = self._send_key(EVDEV_KEY_RETURN_X11, True)
+    def _tap(self, keycode: int) -> bool:
+        ok_d = self._send_key(keycode, True)
         time.sleep(0.05)
-        ok_u = self._send_key(EVDEV_KEY_RETURN_X11, False)
+        ok_u = self._send_key(keycode, False)
         return ok_d and ok_u
+
+    def tap_enter(self) -> bool:
+        return self._tap(EVDEV_KEY_RETURN_X11)
+
+    def tap_down(self) -> bool:
+        return self._tap(EVDEV_KEY_DOWN_X11)
 
     def close(self) -> None:
         if self._conn:
@@ -351,6 +366,27 @@ def _wait_for_frames(qa: _QaClient, target_frame: int, timeout_s: float = 45.0) 
             return last_st
         time.sleep(0.05)
     raise RuntimeError(f"Timed out waiting for frame >= {target_frame} (last={last_st.get('frame')!r})")
+
+
+def _wait_until_still(qa: _QaClient, timeout_s: float = 30.0) -> Dict[str, object]:
+    """Wait until the player has stopped, so that nothing but the save decides where the next session starts.
+
+    The keys are up, but the player may still be falling from the last step of the walk. Still means one
+    position over 10 frames and 0.5 s of game time.
+    """
+    deadline = time.monotonic() + timeout_s
+    since = qa.send({"op": "status"})
+    while time.monotonic() < deadline:
+        time.sleep(0.05)
+        st = qa.send({"op": "status"})
+        if _global_xyz_m(st) != _global_xyz_m(since):
+            since = st
+        elif (
+            int(st["frame"]) - int(since["frame"]) >= 10
+            and int(st["tick"]) - int(since["tick"]) >= TICKS_PER_SECOND // 2
+        ):
+            return st
+    raise RuntimeError(f"The player did not come to rest within {timeout_s} s (last={_pose_dict(since)})")
 
 
 def _close_gracefully(proc: subprocess.Popen, win_sender: Optional[_Win32KeySender], timeout_s: float = 20.0) -> int:
@@ -495,6 +531,28 @@ def run_self_test() -> int:
     errs = evaluate_quit_save_report(bad_prompt)
     assert len(errs) == 4, errs
 
+    # A falling player is not still; the wait ends 10 frames and 0.5 s of game time after the last movement.
+    class _FallingPlayer:
+        def __init__(self, lands_at: int) -> None:
+            self.frame, self.lands_at = 0, lands_at
+
+        def send(self, _payload: Dict[str, object]) -> Dict[str, object]:
+            self.frame += 1
+            lz = 21000 - 10 * min(self.frame, self.lands_at)
+            return {
+                "cx": 0, "cy": 0, "cz": 0, "lx_mm": 0, "ly_mm": 0, "lz_mm": lz,
+                "frame": self.frame, "tick": self.frame * TICKS_PER_SECOND // 10,
+            }  # fmt: skip
+
+    still = _wait_until_still(_FallingPlayer(4))  # type: ignore[arg-type]
+    assert still["lz_mm"] == 20960 and still["frame"] == 14, still
+    try:
+        _wait_until_still(_FallingPlayer(10**6), timeout_s=0.3)  # type: ignore[arg-type]
+    except RuntimeError as exc:
+        assert "did not come to rest" in str(exc), exc
+    else:
+        raise AssertionError("a player who never lands was taken for still")
+
     print("OK: verify_packaged_quit_save.py self-test passed.")
     return 0
 
@@ -597,8 +655,7 @@ def run_live_check(args: argparse.Namespace) -> int:
                     sender1.set_w(True)
                 sender1.set_w(False)
 
-                st_settle0 = qa1.send({"op": "status"})
-                st_settle = _wait_for_frames(qa1, int(st_settle0.get("frame", 0)) + 2, timeout_s=30.0)
+                st_settle = _wait_until_still(qa1)
                 pre_quit_pose = _pose_dict(st_settle)
                 moved_m = _dist_3d_m(st0, pre_quit_pose)
                 autosave_count_before_quit = int(st_settle.get("autosave_count", 0))

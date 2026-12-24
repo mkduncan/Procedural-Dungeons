@@ -469,7 +469,20 @@ try {
             throw "verify_packaged_quit_save.py --force-fast-start failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, and quit-save smoke tests."
+        # (i) Separate expeditions + crash recovery check on unpacked Windows binary
+        Write-Host "--- (i) Unpacked islwe_game.exe separate expeditions + crash recovery check ---"
+        $winExpeditionsScript = Join-Path $RepoRoot "scripts\verify_packaged_expeditions.py"
+        & $py.Source $winExpeditionsScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "expeditions") `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_expeditions.py failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, and separate-expedition smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

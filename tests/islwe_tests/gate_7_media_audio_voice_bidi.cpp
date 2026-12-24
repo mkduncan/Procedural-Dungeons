@@ -31,6 +31,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -2653,7 +2654,6 @@ void gate_7_media_audio_klatt_bidi() {
                         game::PauseMenuState pm{};
                         pm.open = true;
                         pm.startup_prompt = true;
-                        pm.has_continue_save = true;
                         pm.page = 0;
                         pm.cursor = 0;
                         render::HudCanvas menu_hud(1280u, 720u, nullptr);
@@ -2667,6 +2667,43 @@ void gate_7_media_audio_klatt_bidi() {
                         min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
                         CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                        CHECK(pm.continue_dir.empty());
+                    }
+                    // Start screen: another expedition can be chosen when there are several
+                    {
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::UserSettings ms{};
+                        const auto press = [&](game::PauseMenuState& pm, std::initializer_list<int> keys) {
+                            for (const int key : keys) {
+                                platform::InputState in{};
+                                in.keys_pressed[static_cast<std::size_t>(key)] = true;
+                                game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
+                            }
+                        };
+                        constexpr int kDown = 0x28;
+                        constexpr int kEnter = platform::Platform::kKeyEnter;
+                        game::PauseMenuState two{};
+                        two.open = two.startup_prompt = true;
+                        two.expeditions = {{"saves/expedition_0002", "Expedition 2", "just now"},
+                                           {"saves/expedition_0001", "Expedition 1", "2 days ago"}};
+                        press(two, {kDown, kDown, kEnter});
+                        CHECK(two.open && two.page == 3 && two.cursor == 0 && !two.trigger_continue);
+                        press(two, {kDown, kEnter});
+                        CHECK(two.trigger_continue && !two.open && !two.startup_prompt && two.page == 0);
+                        CHECK(two.continue_dir == std::filesystem::path("saves/expedition_0001"));
+
+                        game::PauseMenuState one = {};
+                        one.open = one.startup_prompt = true;
+                        one.expeditions = {{"saves/expedition_0001", "Expedition 1", "just now"}};
+                        press(one, {kDown, kDown, kEnter});
+                        CHECK(one.page == 1); // Settings follows directly
+
+                        // "Back" is the last row of the list, and leads back to the row it came from
+                        game::PauseMenuState back{};
+                        back.open = back.startup_prompt = true;
+                        back.expeditions = two.expeditions;
+                        press(back, {kDown, kDown, kEnter, kDown, kDown, kEnter});
+                        CHECK(back.open && back.page == 0 && back.cursor == 2 && !back.trigger_continue);
                     }
                 }
                 std::filesystem::remove(s_path, sec);
@@ -2696,7 +2733,7 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(!game::is_continue_save_candidate_filename("autosave_3.islwe"));
             CHECK(!game::is_continue_save_candidate_filename("autosave_2.islwe.tmp"));
             CHECK(!game::is_continue_save_candidate_filename("unrelated.islwe"));
-            CHECK(!game::has_any_save_candidate(saves_dir));
+            CHECK(game::list_expeditions(saves_dir).empty());
             CHECK(game::choose_next_autosave_slot(saves_dir) == 0u);
 
             // Startup Continue-menu policy predicate truth table
@@ -2779,7 +2816,7 @@ void gate_7_media_audio_klatt_bidi() {
                 const auto base_t = std::filesystem::file_time_type::clock::now();
                 std::filesystem::last_write_time(p0, base_t - std::chrono::seconds(40), ec);
                 std::filesystem::last_write_time(p1, base_t - std::chrono::seconds(20), ec);
-                CHECK(game::has_any_save_candidate(saves_dir));
+                CHECK(game::list_expeditions(saves_dir).size() == 1u);
                 CHECK(game::choose_next_autosave_slot(saves_dir) == 2u);
 
                 // Orphan .tmp file with newest mtime must be ignored
@@ -3001,6 +3038,70 @@ void gate_7_media_audio_klatt_bidi() {
                     CHECK(r3.chosen_path.filename() == "autosave_0.islwe");
                     CHECK(r3.world.Omega.now.ticks == 84000);
                     CHECK(r3.player_state.auth_body_pos.x_mm == 26000);
+                }
+
+                // v3.3.2: every expedition has its own folder, and a new one leaves the others' files alone
+                {
+                    const auto read_file = [](const std::filesystem::path& path) {
+                        std::ifstream ifs(path, std::ios::binary);
+                        return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    };
+                    // 3.3.1 wrote into the saves folder itself; the files are there from the block above.
+                    std::map<std::string, std::string> earlier;
+                    for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {
+                        const auto path = game::autosave_slot_path(saves_dir, slot);
+                        earlier[path.filename().string()] = read_file(path);
+                    }
+                    CHECK(earlier.size() == 3u && !earlier.at("autosave_0.islwe").empty());
+
+                    const auto dir1 = game::create_expedition_dir(saves_dir);
+                    CHECK(dir1.has_value() && dir1->filename() == "expedition_0001");
+                    std::filesystem::create_directories(saves_dir / "expedition_12x", ec);
+                    std::filesystem::create_directories(saves_dir / "expedition_0", ec);
+                    if (dir1.has_value()) {
+                        CHECK(game::list_expeditions(saves_dir).size() == 1u); // A folder without saves is not offered
+                        saver.set_target(*dir1, 0u);
+                        for (std::int32_t i = 0; i < 4; ++i) { // Once around the three slots, and one more
+                            live_w.Omega.now.ticks = 90000 + i * 1200;
+                            const auto ps_new = make_ps(30000 + i * 1000, 12000, 20000, 70, 0);
+                            CHECK(saver
+                                      .save_sync(game::clone_world_for_async_save(live_w), ps_new,
+                                                 OperatingProfile::ULive)
+                                      .ok);
+                        }
+                        for (const auto& [name, bytes] : earlier) {
+                            CHECK(read_file(saves_dir / name) == bytes);
+                        }
+                        const auto played = game::list_expeditions(saves_dir);
+                        CHECK(played.size() == 2u);
+                        if (played.size() == 2u) {
+                            CHECK(played[0].dir == *dir1 && played[0].label == "Expedition 1");
+                            CHECK(played[1].dir == saves_dir && played[1].label == "Earlier saves");
+                        }
+                        const auto latest = game::resolve_continue_latest(saves_dir);
+                        CHECK(latest.found_valid && latest.player_state.auth_body_pos.x_mm == 33000);
+                        CHECK(latest.user_message.find("(Expedition 1)") != std::string::npos);
+                        const auto older = game::resolve_continue_save(saves_dir);
+                        CHECK(older.found_valid && older.player_state.auth_body_pos.x_mm == 26000);
+
+                        // Only when nothing of the last expedition can be loaded does another one take its place
+                        for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {
+                            std::ofstream ofs(game::autosave_slot_path(*dir1, slot),
+                                              std::ios::binary | std::ios::trunc);
+                            ofs << "BAD";
+                        }
+                        const auto fallback = game::resolve_continue_latest(saves_dir);
+                        CHECK(fallback.found_valid && fallback.skipped_corrupt.size() == 3u);
+                        CHECK(fallback.player_state.auth_body_pos.x_mm == 26000);
+                        CHECK(fallback.user_message.find("(Earlier saves)") != std::string::npos);
+                    }
+                    const auto dir2 = game::create_expedition_dir(saves_dir);
+                    CHECK(dir2.has_value() && dir2->filename() == "expedition_0002");
+                    CHECK(!game::create_expedition_dir(saves_dir / "autosave_0.islwe").has_value());
+
+                    CHECK(game::format_save_age(-5) == "just now" && game::format_save_age(59) == "just now");
+                    CHECK(game::format_save_age(60) == "1 minute ago" && game::format_save_age(7199) == "1 hour ago");
+                    CHECK(game::format_save_age(86400 * 3) == "3 days ago");
                 }
             }
             std::filesystem::remove_all(saves_dir, ec);

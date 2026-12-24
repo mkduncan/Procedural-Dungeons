@@ -287,7 +287,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     const char* title =
         (menu.page == 0)
             ? (menu.startup_prompt ? "PROCEDURAL DUNGEONS — CONTINUE EXPEDITION" : "PROCEDURAL DUNGEONS — PAUSED")
-            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)" : "CONTROLS & KEY REBINDING");
+            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)"
+                                : ((menu.page == 2) ? "CONTROLS & KEY REBINDING" : "CHOOSE AN EXPEDITION"));
     hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
     hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
 
@@ -319,9 +320,24 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     menu.last_mouse_x = in.mouse_x;
     menu.last_mouse_y = in.mouse_y;
 
-    const int page0_count = menu.startup_prompt ? 5 : 7;
-    const int item_count =
-        (menu.page == 0) ? page0_count : ((menu.page == 1) ? 13 : static_cast<int>(kRebindSlots.size()) + 3);
+    // The start screen has one row more when there are several expeditions to choose from.
+    const int choose_rows = (menu.startup_prompt && menu.expeditions.size() > 1u) ? 1 : 0;
+    const std::size_t expedition_rows = std::min(menu.expeditions.size(), PauseMenuState::kMaxExpeditionRows);
+    int item_count = 0;
+    switch (menu.page) {
+    case 0:
+        item_count = menu.startup_prompt ? 5 + choose_rows : 7;
+        break;
+    case 1:
+        item_count = 13;
+        break;
+    case 2:
+        item_count = static_cast<int>(kRebindSlots.size()) + 3;
+        break;
+    default:
+        item_count = static_cast<int>(expedition_rows) + 1;
+        break;
+    }
     if (menu.rebind_slot < 0) {
         if (in.keys_pressed[0x26]) menu.cursor = (menu.cursor + item_count - 1) % item_count;
         if (in.keys_pressed[0x28]) menu.cursor = (menu.cursor + 1) % item_count;
@@ -362,9 +378,13 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         bool act = false;
         int d = 0;
         if (menu.startup_prompt) {
-            draw_row(0, "Continue", "[ENTER]", act, d);
+            const std::string last_played = menu.expeditions.empty()
+                                                ? "[ENTER]"
+                                                : menu.expeditions.front().label + ", " + menu.expeditions.front().age;
+            draw_row(0, "Continue", last_played, act, d);
             if (act) {
                 menu.trigger_continue = true;
+                menu.continue_dir.clear();
                 menu.open = false;
                 menu.startup_prompt = false;
             }
@@ -373,18 +393,25 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 menu.open = false;
                 menu.startup_prompt = false;
             }
-            draw_row(2, "Settings (Video, Audio, Accessibility)", ">>", act, d);
+            if (choose_rows > 0) {
+                draw_row(2, "Continue Another Expedition", ">>", act, d);
+                if (act) {
+                    menu.page = 3;
+                    menu.cursor = 0;
+                }
+            }
+            draw_row(2 + choose_rows, "Settings (Video, Audio, Accessibility)", ">>", act, d);
             if (act) {
                 menu.page = 1;
                 menu.cursor = 0;
             }
-            draw_row(3, "Controls & Key Rebinding", ">>", act, d);
+            draw_row(3 + choose_rows, "Controls & Key Rebinding", ">>", act, d);
             if (act) {
                 menu.page = 2;
                 menu.cursor = 0;
                 menu.rebind_slot = -1;
             }
-            draw_row(4, "Quit to Desktop", "[QUIT]", act, d);
+            draw_row(4 + choose_rows, "Quit to Desktop", "[QUIT]", act, d);
             if (act) {
                 (void)save_user_settings(settings_path, settings);
                 menu.quit_requested = true;
@@ -395,6 +422,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             draw_row(1, "Continue Latest Save", "[LOAD]", act, d);
             if (act) {
                 menu.trigger_continue = true;
+                menu.continue_dir.clear();
                 menu.open = false;
             }
             draw_row(2, "Quick-Save World (V3 Snapshot)", "[F5]", act, d);
@@ -500,7 +528,31 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(12, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = menu.startup_prompt ? 2 : 4;
+            menu.cursor = menu.startup_prompt ? 2 + choose_rows : 4;
+        }
+    } else if (menu.page == 3) {
+        bool act = false;
+        int d = 0;
+        for (std::size_t i = 0; i < expedition_rows; ++i) {
+            draw_row(static_cast<int>(i), menu.expeditions[i].label, menu.expeditions[i].age, act, d);
+            if (act) {
+                menu.trigger_continue = true;
+                menu.continue_dir = menu.expeditions[i].dir;
+                menu.open = false;
+                menu.startup_prompt = false;
+                menu.page = 0;
+            }
+        }
+        draw_row(static_cast<int>(expedition_rows), "Back", "<<", act, d);
+        if (act) {
+            menu.page = 0;
+            menu.cursor = 2;
+        }
+        if (menu.expeditions.size() > expedition_rows) {
+            hud.add_text(px + 24.0f, py + ph - 50.0f * sc, 0.90f * sc,
+                         "The " + std::to_string(expedition_rows) + " played last, of " +
+                             std::to_string(menu.expeditions.size()) + ". The others stay in the saves folder.",
+                         0.92f, 0.95f, 0.98f, 1.0f);
         }
     } else {
         bool act = false;
@@ -531,7 +583,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(base + 2, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = menu.startup_prompt ? 3 : 5;
+            menu.cursor = menu.startup_prompt ? 3 + choose_rows : 5;
             menu.rebind_slot = -1;
         }
     }

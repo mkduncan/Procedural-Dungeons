@@ -43,6 +43,7 @@ struct PlayState {
     float hoist_sfx_cd{0.0f};
     float surge_sfx_cd{0.0f};
     std::filesystem::path saves_dir;
+    std::filesystem::path expedition_dir; // Empty until a new expedition is saved for the first time
     std::filesystem::path save_file_path;
     std::filesystem::path settings_file_path;
     std::string continue_message;

@@ -47,6 +47,7 @@ SCRIPT_CHECKS = (
     "verify_packaged_startup_time.py --self-test",
     "verify_packaged_autosave_continue.py --self-test",
     "verify_packaged_quit_save.py --self-test",
+    "verify_packaged_expeditions.py --self-test",
 )
 
 PS_PARSE = (
