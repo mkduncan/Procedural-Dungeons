@@ -693,7 +693,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
@@ -701,7 +701,7 @@ jobs:
 
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -726,7 +726,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run full 8-gate CTest suite and verify doc/citation/recipe counts (Mesa Lavapipe)
@@ -991,7 +991,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-
@@ -999,7 +999,7 @@ jobs:
 
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1026,7 +1026,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run full 8-gate CTest suite and verify doc/citation/recipe counts (Mesa Lavapipe)
@@ -1236,7 +1236,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-
@@ -1244,7 +1244,7 @@ jobs:
 
       - name: Configure and build full suite (including Wayland, XCB & Vulkan renderer) with ASan + UBSan
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1293,7 +1293,7 @@ jobs:
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1326,7 +1326,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
   linux-tsan:
@@ -1382,7 +1382,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-
@@ -1390,7 +1390,7 @@ jobs:
 
       - name: Configure and build full suite with ThreadSanitizer
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1415,7 +1415,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run Gates 1-7 and multi-threaded determinism workloads under TSan
@@ -1474,7 +1474,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-
@@ -1482,7 +1482,7 @@ jobs:
 
       - name: Build Debug, Dev, Release, Determinism, and Headless presets and verify golden hashes match
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "250M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1515,7 +1515,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
   linux-coverage:
@@ -1553,7 +1553,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-
@@ -1561,7 +1561,7 @@ jobs:
 
       - name: Configure and build headless suite with source-based coverage
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1584,7 +1584,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run Gates 1-7 and publish per-library line & branch coverage report
@@ -1661,7 +1661,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-
@@ -1669,7 +1669,7 @@ jobs:
 
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1694,7 +1694,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run full 8-gate CTest suite and golden hashes on Linux ARM64 (Mesa Lavapipe)
@@ -1812,7 +1812,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-
@@ -1820,7 +1820,7 @@ jobs:
 
       - name: Build headless islwe_tests against reverted 2.3.3 fixes
         env:
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1841,7 +1841,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run Gate 3 and assert both 3.27 and 3.28 fail
@@ -1919,7 +1919,7 @@ jobs:
         id: ccache_restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-
@@ -1929,7 +1929,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CCACHE_DIR: ${{ runner.home }}/.cache/ccache
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_MAXSIZE: "150M"
           CCACHE_COMPRESS: "1"
         run: |
@@ -1997,7 +1997,7 @@ jobs:
         if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ccache
+          path: ${{ runner.temp }}/islwe-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
   cross-compiler-determinism:

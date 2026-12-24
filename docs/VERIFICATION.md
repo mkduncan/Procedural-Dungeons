@@ -463,6 +463,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `FUZZ-09` | 2026-12-24 | `5b2193c` | `fuzz.yml` manual | Clang 18 | PASS 7/7 (`600 s` x 7 libFuzzer targets, `0` crashes) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51528340954 | Pre-tag fuzz check on `v3.3.1`. |
 | `REL-3.3.1-DRY` | 2026-12-24 | `5b2193c` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51528336992 | Pre-tag release gate dry run for `v3.3.1`. |
 | `REL-3.3.1` | 2026-12-24 | `5b2193c` | `release.yml` tag `v3.3.1` | Win + Linux | PASS 4/4; Win `13,562,891 B` (`f4f549b3`), Linux `25,406,176 B` (`9e2b7332`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51532220947 | Published; digests match `SHA256SUMS.txt`. |
+| `TAG-CI-3.3.1` | 2026-12-24 | `5b2193c` | `ci.yml` tag `v3.3.1` | CI 3-OS | PASS 12/12; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51532220994 | Full 12/12 CI pass on published tag `v3.3.1`. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)

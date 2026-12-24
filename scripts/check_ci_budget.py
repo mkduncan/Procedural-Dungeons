@@ -148,6 +148,10 @@ def check_ci_budget(repo_root: Path, *, ci_yml_path: Path | None = None) -> list
         if marker not in text:
             errors.append(f"ci.yml: missing required performance budget gate marker {marker!r}")
 
+    # 7. Disallow non-existent GitHub Actions context property runner.home (use runner.temp)
+    if "runner.home" in text:
+        errors.append("ci.yml: invalid context 'runner.home' (use runner.temp for ccache paths)")
+
     return errors
 
 
@@ -244,7 +248,11 @@ def run_self_test() -> int:
         ci.write_text(valid.replace("compare_play_loop_bench.py", "removed.py"), encoding="utf-8")
         assert any("compare_play_loop_bench.py" in e for e in check_ci_budget(root))
 
-    print("OK: check_ci_budget.py --self-test passed (positive + 5 negative checks).")
+        # Negative 6: invalid runner.home context
+        ci.write_text(valid + "    # CCACHE_DIR: ${{ runner.home }}/.cache/ccache\n", encoding="utf-8")
+        assert any("runner.home" in e for e in check_ci_budget(root))
+
+    print("OK: check_ci_budget.py --self-test passed (positive + 6 negative checks).")
     return 0
 
 
