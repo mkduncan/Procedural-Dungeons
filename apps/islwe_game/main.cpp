@@ -2709,11 +2709,15 @@ int run_play(const tools::CliArgs& args) {
     }
 
     const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
-    const bool fast_live_startup = (!offscreen && !recording_replay && !args.has("screenshot") && !is_software_gpu);
+    const bool force_fast_start = args.has("force-fast-start");
+    const bool fast_live_startup = runtime::should_use_fast_live_startup(runtime::FastStartPolicyInput{
+        offscreen, recording_replay, args.has("screenshot"), is_software_gpu, force_fast_start});
+    const std::uint32_t stream_threads =
+        runtime::choose_streamer_worker_threads(sim_threads, is_software_gpu, args.has("threads"));
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads,
+    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, stream_threads,
                                                                          init_mesh_cap, init_plan_cap);
     streamer_ptr->set_attached_world(&w);
     if (recording_replay) {
@@ -2772,10 +2776,12 @@ int run_play(const tools::CliArgs& args) {
         const auto first_plan = streamer_ptr->ensure_plan(oc.x, oc.y, oc.z);
         const std::string_view arch =
             first_plan ? runtime::chunk_archetype_display_name(first_plan->archetype, "en") : std::string_view("?");
-        char chunk_buf[192];
-        std::snprintf(chunk_buf, sizeof(chunk_buf), "chunk=(%lld,%lld,%lld) archetype=\"%.*s\"",
+        char chunk_buf[256];
+        std::snprintf(chunk_buf, sizeof(chunk_buf),
+                      "chunk=(%lld,%lld,%lld) archetype=\"%.*s\" fast_start=%d forced=%d stream_threads=%u",
                       static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
-                      static_cast<int>(arch.size()), arch.data());
+                      static_cast<int>(arch.size()), arch.data(), fast_live_startup ? 1 : 0, force_fast_start ? 1 : 0,
+                      static_cast<unsigned>(stream_threads));
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
     }
     {
@@ -3039,7 +3045,7 @@ int run_play(const tools::CliArgs& args) {
 
         if (st.pause_menu.trigger_continue) {
             st.pause_menu.trigger_continue = false;
-            execute_continue(startup_log, w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu,
+            execute_continue(startup_log, w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu,
                              last_pbr_size, autosaver, mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
@@ -3050,7 +3056,7 @@ int run_play(const tools::CliArgs& args) {
         }
         if (st.pause_menu.trigger_quickload) {
             st.pause_menu.trigger_quickload = false;
-            execute_quickload(w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
+            execute_quickload(w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
                               mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
@@ -3398,7 +3404,7 @@ int main(int argc, char** argv) {
             std::cout
                 << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
                 << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-                << "                  [--continue] [--autosave-interval-s <0|5..600>]\n"
+                << "                  [--continue] [--autosave-interval-s <0|5..600>] [--force-fast-start]\n"
                 << "                  [--profile <live|bounded|cine|lab>]\n"
                 << "                  [--tier|--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"

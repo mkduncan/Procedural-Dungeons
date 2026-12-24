@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **New `--force-fast-start` CLI switch & software-GPU default streamer worker count (`v3.3.2`):** Added `--force-fast-start` (`FastStartPolicyInput` / `should_use_fast_live_startup`) in `libs/L8_runtime/include/infinite_world.hpp` and `apps/islwe_game/main.cpp` (with `fast_start`, `forced`, and `stream_threads` logged on `phase=first_chunk`), and changed `choose_streamer_worker_threads` to default software GPUs to `2` background streamer workers (the minimum async `JobSystem` pool size; keeping `1` only when `--threads 1` is explicit) unless `--threads` is explicitly supplied. *What you must do:* nothing on hardware GPUs; pass `--threads <n>` on software GPUs to override the `2`-worker default; CI passes `--force-fast-start` on software renderers.
+
+### Fixed
+- **Same-tick melee depenetration jitter & packaged fast-start loopback playtests (`v3.3.2`):** Clamped lateral depenetration in `libs/L8_runtime/src/infinite_world_physics.cpp` (`<= 180 mm` with strictly improving clearance across `scale_div : {1, 2, 4}`) to eliminate the `730 mm` same-tick Z ping-pong that caused creature melee misses under slow software-rasterized frames (`51319568639`). Kept `max_dispatch=12u` fixed for thread-count determinism. Enabled `--force-fast-start` loopback playtests on both unpacked release packages (`scripts/package_linux_release.sh` and `scripts/package_windows_release.ps1` step `(g)`).
+
 ## [3.3.1] - 2026-12-24
 
 *(Playability & stability release off `main @ 5386936` targeting `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items — `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Active vendored Ring-1 libraries: `zstd 1.5.7` [`BSD-3-Clause`], `meshoptimizer 1.3` [`MIT`], `manifold 4.0.0` [`Apache-2.0`], and `joltphysics 5.7.0` [`MIT`]. Conformance ledger unchanged from `v3.3.0`: `6/121` parent units and `243/452` requirement lines `verified`. Tagged-commit CI run, 4-way determinism status, LLVM source coverage, and 4-target timings are appended automatically by `release.yml` below.)*

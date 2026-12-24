@@ -278,7 +278,8 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
             --startup-log "$STAGE_ROOT/playtest_600.log" \
             --out-dir "$STAGE_ROOT/playtest_600" \
             --frames 600 \
-            --seed 42
+            --seed 42 \
+            --force-fast-start
 
     echo "--- Tarball Xvfb (XCB) launcher check ---"
     for entry in "play_game.sh:--frames 2 --seed 42" "open_showcase.sh:--frames 2" "open_editor.sh:--frames 2"; do

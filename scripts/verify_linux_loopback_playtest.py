@@ -78,7 +78,9 @@ def _compute_approach_point(
     return (int(round(tx + rx * standoff_mm)), int(round(tz + rz * standoff_mm)))
 
 
-def evaluate_playtest_report(report: Dict[str, object], min_frames: int = 600) -> List[str]:
+def evaluate_playtest_report(
+    report: Dict[str, object], min_frames: int = 600, require_fast_start: bool = False
+) -> List[str]:
     """Validate spawn clearance, live creature hammer hit, mid-run BMP, frame count, and clean exit."""
     errors: List[str] = []
 
@@ -136,6 +138,11 @@ def evaluate_playtest_report(report: Dict[str, object], min_frames: int = 600) -
             errors.append(f"run: frames_rendered={run.get('frames_rendered')!r} < {min_frames}")
         if run.get("startup_log_errors"):
             errors.append(f"run: startup_log_errors={run.get('startup_log_errors')!r}")
+        if require_fast_start:
+            if int(run.get("fast_start", 0)) != 1:
+                errors.append(f"run: expected fast_start=1, got {run.get('fast_start')!r}")
+            if int(run.get("fast_start_forced", 0)) != 1:
+                errors.append(f"run: expected fast_start_forced=1, got {run.get('fast_start_forced')!r}")
 
     return errors
 
@@ -206,6 +213,17 @@ def run_self_test() -> int:
     errs = evaluate_playtest_report(bad_run)
     assert len(errs) == 4, errs
 
+    # Fast-start enforcement checks
+    fs_ok = json.loads(json.dumps(ok_rep))
+    fs_ok["run"]["fast_start"] = 1
+    fs_ok["run"]["fast_start_forced"] = 1
+    assert evaluate_playtest_report(fs_ok, require_fast_start=True) == []
+    assert len(evaluate_playtest_report(ok_rep, require_fast_start=True)) == 2
+    fs_bad = json.loads(json.dumps(ok_rep))
+    fs_bad["run"]["fast_start"] = 1
+    fs_bad["run"]["fast_start_forced"] = 0
+    assert len(evaluate_playtest_report(fs_bad, require_fast_start=True)) == 1
+
     # Pure helper checks: 3D creature sorting & rotated approach point calculation
     c_elev_offset = {"id_lo": 1, "lx_mm": 1000, "ly_mm": 5000, "lz_mm": 0}
     c_same_elev = {"id_lo": 2, "lx_mm": 2000, "ly_mm": 0, "lz_mm": 0}
@@ -237,6 +255,7 @@ def _run_live_playtest(
     out_dir: pathlib.Path,
     target_frames: int,
     seed: str,
+    force_fast_start: bool = False,
 ) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     startup_log.parent.mkdir(parents=True, exist_ok=True)
@@ -257,23 +276,30 @@ def _run_live_playtest(
         env["HOME"] = tmp_home
         env["XDG_DATA_HOME"] = str(pathlib.Path(tmp_home) / ".local" / "share")
         env["XDG_CONFIG_HOME"] = str(pathlib.Path(tmp_home) / ".config")
+        if sys.platform == "win32":
+            env["LOCALAPPDATA"] = tmp_home
+            env["APPDATA"] = tmp_home
         env["ISLWE_VK_VALIDATION"] = "0"
         env["ISLWE_NO_MESSAGEBOX"] = "1"
         env["ISLWE_STARTUP_LOG"] = str(startup_log)
         env.setdefault("LP_NUM_THREADS", "4")
 
+        cmd = [
+            str(exe),
+            "--seed",
+            seed,
+            "--input-listen",
+            str(port),
+            "--startup-log",
+            str(startup_log),
+            "--no-messagebox",
+        ]
+        if force_fast_start:
+            cmd.append("--force-fast-start")
+
         with open(stdout_path, "wb") as fout, open(stderr_path, "wb") as ferr:
             proc = subprocess.Popen(
-                [
-                    str(exe),
-                    "--seed",
-                    seed,
-                    "--input-listen",
-                    str(port),
-                    "--startup-log",
-                    str(startup_log),
-                    "--no-messagebox",
-                ],
+                cmd,
                 cwd=str(workdir),
                 env=env,
                 stdout=fout,
@@ -600,6 +626,10 @@ def _run_live_playtest(
         )
     )
     entries = vpl.parse_startup_log(startup_log)
+    fc_entries = [e for e in entries if e.get("phase") == "first_chunk" and e.get("status") == "ok"]
+    fc_kv = fc_entries[-1].get("kv", {}) if fc_entries else {}
+    if not isinstance(fc_kv, dict):
+        fc_kv = {}
     exit_entries = [e for e in entries if e.get("phase") == "exit"]
     exit_kv = exit_entries[-1].get("kv", {}) if exit_entries else {}
     if not isinstance(exit_kv, dict):
@@ -610,9 +640,11 @@ def _run_live_playtest(
         "exit_code": exit_code,
         "frames_rendered": frames_rendered,
         "startup_log_errors": log_errs,
+        "fast_start": int(fc_kv.get("fast_start", 0)),
+        "fast_start_forced": int(fc_kv.get("forced", 0)),
     }
     print(json.dumps(report, indent=2))
-    errors = evaluate_playtest_report(report, min_frames=target_frames)
+    errors = evaluate_playtest_report(report, min_frames=target_frames, require_fast_start=force_fast_start)
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
@@ -630,13 +662,26 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out-dir", type=pathlib.Path, help="Output directory for logs and BMP.")
     ap.add_argument("--frames", type=int, default=600, help="Minimum frame count to drive (default: 600).")
     ap.add_argument("--seed", type=str, default="42", help="World seed (default: 42).")
+    ap.add_argument(
+        "--force-fast-start",
+        action="store_true",
+        help="Pass --force-fast-start and assert fast_start=1 forced=1 in startup.log.",
+    )
     args = ap.parse_args(argv)
 
     if args.self_test:
         return run_self_test()
     if not (args.exe and args.workdir and args.startup_log and args.out_dir):
         ap.error("--exe, --workdir, --startup-log, and --out-dir are required unless --self-test is given")
-    return _run_live_playtest(args.exe, args.workdir, args.startup_log, args.out_dir, args.frames, args.seed)
+    return _run_live_playtest(
+        args.exe,
+        args.workdir,
+        args.startup_log,
+        args.out_dir,
+        args.frames,
+        args.seed,
+        force_fast_start=args.force_fast_start,
+    )
 
 
 if __name__ == "__main__":
