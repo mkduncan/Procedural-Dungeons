@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -624,6 +625,11 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
         rules.presentation.flicker_cap_u16 = static_cast<std::uint16_t>(std::llround((fc_pct / 100.0) * 65535.0));
         settings.flicker_cap_u16 = rules.presentation.flicker_cap_u16;
     }
+    // The tier flags set the tier's own scale; a scale that the user saved still counts.
+    if (!args.has("rules-toml") && settings.render_scale_pct >= 50u && settings.render_scale_pct <= 100u) {
+        rules.presentation.render_scale_q8 =
+            game::render_scale_pct_to_q8(settings.render_scale_pct, settings.quality_tier);
+    }
     settings.bindings = rules.presentation.bindings;
     rules.presentation_hash = config::compute_presentation_hash(rules);
     return true;
@@ -800,11 +806,45 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
     return true;
 }
 
-void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
-                       const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
+// From here on, autosaves and quicksaves go to this expedition's folder.
+void enter_expedition_dir(PlayState& st, game::AsyncAutosaver& autosaver, const std::filesystem::path& dir) {
+    st.expedition_dir = dir;
+    st.save_file_path = game::quicksave_path(dir);
+    autosaver.set_target(dir, game::choose_next_autosave_slot(dir));
+}
+
+// A new expedition gets its folder when it is saved for the first time.
+Result<void> claim_expedition_dir(PlayState& st, game::AsyncAutosaver& autosaver) {
+    if (!st.expedition_dir.empty()) return {};
+    const auto dir = game::create_expedition_dir(st.saves_dir);
+    if (!dir) return std::unexpected(dir.error());
+    const std::filesystem::path world_file = st.save_file_path;
+    enter_expedition_dir(st, autosaver, *dir);
+    if (!world_file.empty()) st.save_file_path = world_file; // --world: F5 keeps writing to that file
+    return {};
+}
+
+std::string autosave_log_detail(const game::AutosaveCompletion& res) {
+    char buf[288];
+    std::snprintf(buf, sizeof(buf), "file=\"%s\" expedition=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
+                  sanitize_log_detail(res.path.filename().string()).c_str(),
+                  sanitize_log_detail(game::expedition_label(res.path.parent_path())).c_str(),
+                  static_cast<unsigned long long>(res.completed_count), static_cast<double>(res.snap_us) * 0.001,
+                  static_cast<double>(res.write_us) * 0.001);
+    return res.ok ? std::string(buf) : std::string(buf) + " error=\"" + sanitize_log_detail(res.error) + "\"";
+}
+
+void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer, game::AsyncAutosaver& autosaver,
+                       audio::Mixer& mixer, const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
     if (st.operating_profile == OperatingProfile::ULab) {
         st.push_caption("[QUICKSAVE DENIED] U-LAB operating profile cannot write U-LIVE saves (§1.3)");
         return;
+    }
+    if (st.save_file_path.empty()) {
+        if (const auto claimed = claim_expedition_dir(st, autosaver); !claimed) {
+            st.push_caption("[QUICKSAVE FAILED] " + claimed.error().message);
+            return;
+        }
     }
     const ChunkCoord3D oc = streamer.origin_chunk();
     world::EntityRecord* p_ent = nullptr;
@@ -973,7 +1013,9 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
                       bool recording_replay, simulation::ReplaySession& replay_rec, render::VulkanRenderer& vk,
                       bool no_gpu, std::uint32_t last_pbr_size, game::AsyncAutosaver& autosaver, audio::Mixer& mixer,
                       const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
-    game::ContinueSaveResolution cres = game::resolve_continue_save(st.saves_dir);
+    game::ContinueSaveResolution cres = st.pause_menu.continue_dir.empty()
+                                            ? game::resolve_continue_latest(st.saves_dir)
+                                            : game::resolve_continue_save(st.pause_menu.continue_dir);
     log_continue_resolution(startup_log, cres);
     st.continue_message = cres.user_message;
     st.pause_menu.status_banner = cres.user_message;
@@ -986,7 +1028,7 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     }
     apply_loaded_world_and_player(std::move(cres.world), cres.has_player_state, cres.player_state, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
-    autosaver.set_next_slot(game::choose_next_autosave_slot(st.saves_dir));
+    enter_expedition_dir(st, autosaver, cres.chosen_path.parent_path());
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
 }
 
@@ -994,8 +1036,8 @@ void execute_quickload(world::World& w, std::unique_ptr<runtime::InfiniteWorldSt
                        std::uint32_t sim_threads, bool recording_replay, simulation::ReplaySession& replay_rec,
                        render::VulkanRenderer& vk, bool no_gpu, std::uint32_t last_pbr_size, audio::Mixer& mixer,
                        const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
-    if (!std::filesystem::exists(st.save_file_path)) {
-        st.push_caption("[QUICKLOAD FAILED] No save file exists at " + st.save_file_path.string());
+    if (st.save_file_path.empty() || !std::filesystem::exists(st.save_file_path)) {
+        st.push_caption("[QUICKLOAD FAILED] This expedition has no quick-save yet.");
         return;
     }
     std::filesystem::path migrated_path;
@@ -1304,7 +1346,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         }
     }
 
-    if (in.keys_pressed[bind.key_quicksave]) execute_quicksave(w, streamer, mixer, sfx, st, lp_cut);
+    if (in.keys_pressed[bind.key_quicksave]) st.pause_menu.trigger_quicksave = true;
     if (in.keys_pressed[bind.key_quickload]) st.pause_menu.trigger_quickload = true;
 
     if (in.keys_pressed[bind.key_transit]) {
@@ -2439,6 +2481,10 @@ int run_play(const tools::CliArgs& args) {
     }
     if (!offscreen) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
+        // A tier that the game chose for the last graphics device is not kept: this start may use a faster one.
+        if (!st.user_settings.quality_tier_explicit) {
+            st.user_settings.quality_tier = rules_res->presentation.quality_tier;
+        }
         game::apply_user_settings_to_rules(st.user_settings, *rules_res);
     }
     st.controls_hint.active = !offscreen && !st.user_settings.controls_hint_seen;
@@ -2527,7 +2573,14 @@ int run_play(const tools::CliArgs& args) {
     ropts.on_startup_phase = StartupLogger::vulkan_phase_cb;
     ropts.on_startup_phase_user = &startup_log;
     if (!no_gpu) {
-        const Status vk_st = vk.init(ropts);
+        Status vk_st = vk.init(ropts);
+        bool saved_gpu_failed = false;
+        if (!vk_st.ok() && preferred_gpu_allow_fallback) {
+            // The saved device is there but does not start. Without this the menu to choose another is out of reach.
+            saved_gpu_failed = true;
+            ropts.preferred_gpu.clear();
+            vk_st = vk.init(ropts);
+        }
         if (!vk_st.ok()) {
             const auto vtel = vk.telemetry();
             const std::string fail_phase = vtel.failed_phase.empty() ? std::string("vulkan_init") : vtel.failed_phase;
@@ -2538,8 +2591,9 @@ int run_play(const tools::CliArgs& args) {
         }
         const auto vtel = vk.telemetry();
         st.pause_menu.available_gpus = vtel.available_gpu_names;
-        if (vtel.gpu_fallback_used && !preferred_gpu.empty()) {
-            st.push_caption("[GPU] Saved device \"" + preferred_gpu + "\" unavailable; using " + vtel.gpu_name);
+        if ((vtel.gpu_fallback_used || saved_gpu_failed) && !preferred_gpu.empty()) {
+            st.gpu_message = "[GPU] Saved device \"" + preferred_gpu + "\" unavailable; using " + vtel.gpu_name;
+            st.push_caption(st.gpu_message);
         }
         if (vtel.width >= 64u && vtel.height >= 64u) {
             ropts.width = vtel.width;
@@ -2663,7 +2717,7 @@ int run_play(const tools::CliArgs& args) {
     persistence::PlayerStateSnapshot init_player_state{};
     std::string startup_continue_msg;
     if (args.has("continue")) {
-        game::ContinueSaveResolution cres = game::resolve_continue_save(st.saves_dir);
+        game::ContinueSaveResolution cres = game::resolve_continue_latest(st.saves_dir);
         log_continue_resolution(startup_log, cres);
         startup_continue_msg = cres.user_message;
         st.continue_message = cres.user_message;
@@ -2673,6 +2727,7 @@ int run_play(const tools::CliArgs& args) {
         if (cres.found_valid) {
             w = std::move(cres.world);
             resolved_world_path = cres.chosen_path;
+            st.expedition_dir = cres.chosen_path.parent_path();
             loaded_existing_world = true;
             if (cres.has_player_state) {
                 init_player_state = std::move(cres.player_state);
@@ -2710,8 +2765,11 @@ int run_play(const tools::CliArgs& args) {
     }
 
     st.prefer_natural_voice = args.has("natural-voice");
-    st.save_file_path =
-        (!resolved_world_path.empty() && args.has("world")) ? resolved_world_path : game::quicksave_path(st.saves_dir);
+    if (args.has("world")) {
+        st.save_file_path = resolved_world_path;
+    } else if (!st.expedition_dir.empty()) {
+        st.save_file_path = game::quicksave_path(st.expedition_dir);
+    }
 
     JobSystem sim_jobs(sim_threads);
     std::vector<float> prebuilt_air_bed;
@@ -2722,11 +2780,15 @@ int run_play(const tools::CliArgs& args) {
     }
 
     const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
-    const bool fast_live_startup = (!offscreen && !recording_replay && !args.has("screenshot") && !is_software_gpu);
+    const bool force_fast_start = args.has("force-fast-start");
+    const bool fast_live_startup = runtime::should_use_fast_live_startup(runtime::FastStartPolicyInput{
+        offscreen, recording_replay, args.has("screenshot"), is_software_gpu, force_fast_start});
+    const std::uint32_t stream_threads =
+        runtime::choose_streamer_worker_threads(sim_threads, is_software_gpu, args.has("threads"));
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads,
+    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, stream_threads,
                                                                          init_mesh_cap, init_plan_cap);
     streamer_ptr->set_attached_world(&w);
     if (recording_replay) {
@@ -2785,15 +2847,21 @@ int run_play(const tools::CliArgs& args) {
         const auto first_plan = streamer_ptr->ensure_plan(oc.x, oc.y, oc.z);
         const std::string_view arch =
             first_plan ? runtime::chunk_archetype_display_name(first_plan->archetype, "en") : std::string_view("?");
-        char chunk_buf[192];
-        std::snprintf(chunk_buf, sizeof(chunk_buf), "chunk=(%lld,%lld,%lld) archetype=\"%.*s\"",
+        char chunk_buf[256];
+        std::snprintf(chunk_buf, sizeof(chunk_buf),
+                      "chunk=(%lld,%lld,%lld) archetype=\"%.*s\" fast_start=%d forced=%d stream_threads=%u",
                       static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
-                      static_cast<int>(arch.size()), arch.data());
+                      static_cast<int>(arch.size()), arch.data(), fast_live_startup ? 1 : 0, force_fast_start ? 1 : 0,
+                      static_cast<unsigned>(stream_threads));
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
     }
     {
-        const bool has_saves = game::has_any_save_candidate(st.saves_dir);
-        st.pause_menu.has_continue_save = has_saves;
+        const auto now = std::filesystem::file_time_type::clock::now();
+        for (auto& expedition : game::list_expeditions(st.saves_dir)) {
+            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - expedition.last_saved).count();
+            st.pause_menu.expeditions.push_back(game::ExpeditionChoice{
+                std::move(expedition.dir), std::move(expedition.label), game::format_save_age(age)});
+        }
         game::StartupContinuePromptInput prompt_in{};
         prompt_in.offscreen = offscreen;
         prompt_in.no_gpu = no_gpu;
@@ -2804,15 +2872,15 @@ int run_play(const tools::CliArgs& args) {
         prompt_in.has_frames_arg = args.has("frames");
         prompt_in.has_screenshot_arg = args.has("screenshot");
         prompt_in.has_record_replay_arg = recording_replay;
-        prompt_in.has_save_candidate = has_saves;
+        prompt_in.has_save_candidate = !st.pause_menu.expeditions.empty();
         if (game::should_open_startup_continue_menu(prompt_in)) {
             st.pause_menu.open = true;
             st.pause_menu.startup_prompt = true;
             st.pause_menu.page = 0;
             st.pause_menu.cursor = 0;
             st.pause_menu.mouse_pos_initialized = false;
-            const auto cand_count = game::list_continue_save_candidates(st.saves_dir).size();
-            startup_log.log_phase("continue_prompt", "ok", "candidates=" + std::to_string(cand_count));
+            startup_log.log_phase("continue_prompt", "ok",
+                                  "expeditions=" + std::to_string(st.pause_menu.expeditions.size()));
         }
     }
 
@@ -2834,7 +2902,7 @@ int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp_post_init;
 
     AsyncMusicComposer music_composer;
-    game::AsyncAutosaver autosaver(st.saves_dir, game::choose_next_autosave_slot(st.saves_dir));
+    game::AsyncAutosaver autosaver(st.expedition_dir, game::choose_next_autosave_slot(st.expedition_dir));
     const bool autosave_enabled = !offscreen && !recording_replay && st.operating_profile != OperatingProfile::ULab &&
                                   st.autosave_interval_s > 0.0;
     if (!offscreen) {
@@ -3052,18 +3120,18 @@ int run_play(const tools::CliArgs& args) {
 
         if (st.pause_menu.trigger_continue) {
             st.pause_menu.trigger_continue = false;
-            execute_continue(startup_log, w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu,
+            execute_continue(startup_log, w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu,
                              last_pbr_size, autosaver, mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
         }
         if (st.pause_menu.trigger_quicksave) {
             st.pause_menu.trigger_quicksave = false;
-            execute_quicksave(w, *streamer_ptr, mixer, sfx, st, lp_cut);
+            execute_quicksave(w, *streamer_ptr, autosaver, mixer, sfx, st, lp_cut);
         }
         if (st.pause_menu.trigger_quickload) {
             st.pause_menu.trigger_quickload = false;
-            execute_quickload(w, streamer_ptr, sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
+            execute_quickload(w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
                               mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
@@ -3073,18 +3141,8 @@ int run_play(const tools::CliArgs& args) {
             game::AutosaveCompletion ares{};
             if (autosaver.take_completion(ares)) {
                 st.autosave_count = ares.completed_count;
-                char as_buf[288];
-                std::snprintf(as_buf, sizeof(as_buf), "file=\"%s\" count=%llu snap_ms=%.3f write_ms=%.3f",
-                              sanitize_log_detail(ares.path.filename().string()).c_str(),
-                              static_cast<unsigned long long>(ares.completed_count),
-                              static_cast<double>(ares.snap_us) * 0.001, static_cast<double>(ares.write_us) * 0.001);
-                if (ares.ok) {
-                    startup_log.log_phase("autosave", "ok", as_buf);
-                } else {
-                    std::string err_d = std::string(as_buf) + " error=\"" + sanitize_log_detail(ares.error) + "\"";
-                    startup_log.log_phase("autosave", "error", err_d);
-                    st.push_caption("[AUTOSAVE FAILED] " + ares.error);
-                }
+                startup_log.log_phase("autosave", ares.ok ? "ok" : "error", autosave_log_detail(ares));
+                if (!ares.ok) st.push_caption("[AUTOSAVE FAILED] " + ares.error);
             }
         }
 
@@ -3113,6 +3171,8 @@ int run_play(const tools::CliArgs& args) {
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
             qctx.last_caption = st.caption;
             qctx.continue_message = st.continue_message;
+            qctx.gpu_message = st.gpu_message;
+            qctx.scene_width = no_gpu ? 0u : vk.telemetry().scene_width;
             qctx.qa_stance_override = &st.qa_stance_override;
             qctx.qa_crouch = &st.qa_crouch;
             qctx.qa_crawl = &st.qa_crawl;
@@ -3203,11 +3263,18 @@ int run_play(const tools::CliArgs& args) {
                 st.autosave_timer_s += static_cast<double>(frame_dt_s);
                 if (st.autosave_timer_s >= st.autosave_interval_s && !autosaver.busy()) {
                     st.autosave_timer_s = 0.0;
-                    const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
-                    world::World world_snap = game::clone_world_for_async_save(w);
-                    persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
-                    const std::uint64_t snap_us = elapsed_since(snap_t0);
-                    (void)autosaver.submit(std::move(world_snap), std::move(ps_snap), st.operating_profile, snap_us);
+                    if (const auto claimed = claim_expedition_dir(st, autosaver); claimed) {
+                        const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
+                        world::World world_snap = game::clone_world_for_async_save(w);
+                        persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+                        const std::uint64_t snap_us = elapsed_since(snap_t0);
+                        (void)autosaver.submit(std::move(world_snap), std::move(ps_snap), st.operating_profile,
+                                               snap_us);
+                    } else {
+                        startup_log.log_phase("autosave", "error",
+                                              "error=\"" + sanitize_log_detail(claimed.error().message) + "\"");
+                        st.push_caption("[AUTOSAVE FAILED] " + claimed.error().message);
+                    }
                 }
             }
         } else {
@@ -3227,8 +3294,8 @@ int run_play(const tools::CliArgs& args) {
         if (st.pause_menu.renderer_dirty) {
             st.pause_menu.renderer_dirty = false;
             game::apply_user_settings_to_rules(st.user_settings, w.Omega.rules);
-            if (!offscreen) {
-                (void)game::save_user_settings(st.settings_file_path, st.user_settings);
+            if (!offscreen && !game::save_user_settings(st.settings_file_path, st.user_settings)) {
+                st.push_caption("[SETTINGS] Could not write settings.json; the change lasts until you quit");
             }
             streamer_ptr->set_cache_budgets(w.Omega.rules.presentation.max_cached_chunk_meshes,
                                             w.Omega.rules.presentation.max_cached_chunk_plans);
@@ -3236,18 +3303,18 @@ int run_play(const tools::CliArgs& args) {
             if (!no_gpu && vk.initialized()) {
                 const Status sh_st = vk.reconfigure_shadow_cubemap(w.Omega.rules.presentation.shadow_cubemap_size);
                 if (!sh_st.ok()) {
-                    st.caption = std::string("[RENDER] Shadow cubemap reconfigure failed: ") +
-                                 (sh_st.message ? sh_st.message : "unknown error");
+                    st.push_caption(std::string("[RENDER] Shadow cubemap reconfigure failed: ") +
+                                    (sh_st.message ? sh_st.message : "unknown error"));
                 }
                 const Status rs_st = vk.set_render_scale(w.Omega.rules.presentation.render_scale_q8);
                 if (!rs_st.ok()) {
-                    st.caption = std::string("[RENDER] Render scale reconfigure failed: ") +
-                                 (rs_st.message ? rs_st.message : "unknown error");
+                    st.push_caption(std::string("[RENDER] Render scale reconfigure failed: ") +
+                                    (rs_st.message ? rs_st.message : "unknown error"));
                 }
                 const Status vs_st = vk.set_vsync(st.user_settings.vsync);
                 if (!vs_st.ok()) {
-                    st.caption = std::string("[RENDER] VSync reconfigure failed: ") +
-                                 (vs_st.message ? vs_st.message : "unknown error");
+                    st.push_caption(std::string("[RENDER] VSync reconfigure failed: ") +
+                                    (vs_st.message ? vs_st.message : "unknown error"));
                 }
                 if (w.Omega.rules.presentation.pbr_texture_size != last_pbr_size) {
                     last_pbr_size = w.Omega.rules.presentation.pbr_texture_size;
@@ -3386,10 +3453,46 @@ int run_play(const tools::CliArgs& args) {
 
     const auto raw_tel = plat.raw_mouse_telemetry();
     autosaver.wait_idle();
+    {
+        game::AutosaveCompletion ares{};
+        if (autosaver.take_completion(ares)) {
+            st.autosave_count = ares.completed_count;
+            startup_log.log_phase("autosave", ares.ok ? "ok" : "error", autosave_log_detail(ares));
+        }
+    }
+    const game::QuitSavePolicyInput quit_save_in{
+        offscreen,          recording_replay,       st.operating_profile,         st.autosave_interval_s,
+        args.has("frames"), args.has("screenshot"), st.pause_menu.startup_prompt, st.frame_num,
+    };
+    std::string quit_save_error;
+    if (game::should_save_on_normal_exit(quit_save_in)) {
+        const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
+        world::World world_snap = game::clone_world_for_async_save(w);
+        const persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+        const std::uint64_t snap_us = elapsed_since(snap_t0);
+        if (const auto claimed = claim_expedition_dir(st, autosaver); claimed) {
+            const game::AutosaveCompletion qres =
+                autosaver.save_sync(std::move(world_snap), ps_snap, st.operating_profile, snap_us);
+            st.autosave_count = qres.completed_count;
+            startup_log.log_phase("quit_save", qres.ok ? "ok" : "error", autosave_log_detail(qres));
+            if (!qres.ok) quit_save_error = qres.error;
+        } else {
+            quit_save_error = claimed.error().message;
+            startup_log.log_phase("quit_save", "error",
+                                  "error=\"" + sanitize_log_detail(claimed.error().message) + "\"");
+        }
+    }
     audio_dev.stop();
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();
     plat.shutdown();
+    if (!quit_save_error.empty()) {
+        (void)platform::show_fatal_error_dialog(
+            "Procedural Dungeons — Not Saved",
+            "The expedition could not be saved when you quit, so it continues from the save before that.\n\n" +
+                quit_save_error,
+            suppress_dialog || g_play_quit_signal != 0);
+    }
     startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit", &raw_tel,
                          st.max_look_delta_rad, &frame_summary);
     return 0;
@@ -3414,7 +3517,7 @@ int main(int argc, char** argv) {
             std::cout
                 << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
                 << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-                << "                  [--continue] [--autosave-interval-s <0|5..600>]\n"
+                << "                  [--continue] [--autosave-interval-s <0|5..600>] [--force-fast-start]\n"
                 << "                  [--profile <live|bounded|cine|lab>]\n"
                 << "                  [--tier|--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"

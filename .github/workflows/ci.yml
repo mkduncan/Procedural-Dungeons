@@ -7,10 +7,12 @@ on:
     tags:
       - "v*.*.*"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -26,15 +28,61 @@ env:
   GLSLANG_VERSION: "16.7.0"
 
 jobs:
+  ci-plan:
+    name: CI Execution Plan (Tree Dedup / Docs-Only / Draft Budget)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tree_sha: ${{ steps.plan.outputs.tree_sha }}
+      skip_same_tree: ${{ steps.plan.outputs.skip_same_tree }}
+      matched_run_id: ${{ steps.plan.outputs.matched_run_id }}
+      matched_run_url: ${{ steps.plan.outputs.matched_run_url }}
+      matched_commit: ${{ steps.plan.outputs.matched_commit }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Compute tree deduplication, docs-only, and draft CI plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_DRAFT: ${{ github.event.pull_request.draft || false }}
+        run: |
+          python3 scripts/ci_tree_dedup.py --plan \
+            --repo "${{ github.repository }}" \
+            --workflow ci.yml \
+            --event-name "${{ github.event_name }}" \
+            --ref "${{ github.ref }}" \
+            --ref-type "${{ github.ref_type }}" \
+            --sha "${{ github.sha }}" \
+            --before "${BEFORE_SHA:-}" \
+            --base-sha "${BASE_SHA:-}" \
+            --pr-draft "${PR_DRAFT}" \
+            --run-id "${{ github.run_id }}" \
+            --github-output "$GITHUB_OUTPUT" \
+            --step-summary "$GITHUB_STEP_SUMMARY"
+
   format-and-tidy:
     name: Format & Static Analysis (clang-format-18 / clang-tidy-18)
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.skip_same_tree != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Run the checks that need no build (the same script as before a push)
+        run: python3 scripts/prepush.py --ci
+
       - name: Cache apt archives (format-and-tidy)
+        if: needs.ci-plan.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/islwe-apt-archives
@@ -43,6 +91,7 @@ jobs:
             apt-v1-${{ runner.os }}-${{ runner.arch }}-format-and-tidy-
 
       - name: Install clang-format-18, clang-tidy-18, Clang 18, and build headers
+        if: needs.ci-plan.outputs.docs_only != 'true'
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
@@ -54,6 +103,7 @@ jobs:
           clang++-18 --version
 
       - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        if: needs.ci-plan.outputs.docs_only != 'true'
         id: glslangcache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -61,6 +111,7 @@ jobs:
           key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        if: needs.ci-plan.outputs.docs_only != 'true'
         run: |
           GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
           if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
@@ -69,40 +120,13 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
-      - name: Check hygiene, determinism lint, lockfile self-test, layering negative tests, specification sync & documentation drift
-        run: |
-          python3 scripts/verify_dependency_lock.py --self-test
-          cmake -DISLWE_TEST_LAYERING_NEGATIVE=ON -P cmake/VerifyLayering.cmake
-          python3 scripts/check_hygiene_and_determinism.py --self-test
-          python3 scripts/extract_release_notes.py --self-test
-          python3 scripts/extract_release_notes.py --check-backticks CHANGELOG.md
-          python3 scripts/verify_release_gate.py --self-test
-          python3 scripts/verify_packaged_launch.py --self-test
-          python3 scripts/verify_packaged_walk_perf.py --self-test
-          python3 scripts/verify_win32_sendinput_camera.py --self-test
-          python3 scripts/verify_linux_loopback_playtest.py --self-test
-          python3 scripts/compare_play_loop_bench.py --self-test
-          python3 scripts/compute_windows_mesh_streak.py --self-test
-          python3 scripts/check_test_search_loops.py --self-test
-          python3 scripts/check_test_search_loops.py
-          python3 scripts/compute_windows_mesh_streak.py --check
-          python3 scripts/verify_doc_counts.py --self-test
-          python3 scripts/sync_spec.py --check
-          python3 scripts/verify_doc_counts.py
-          bash scripts/apt_install_resilient.sh --self-test
-          python3 scripts/check_ci_apt_resilience.py --self-test
-          python3 scripts/check_ci_apt_resilience.py --check
-          python3 scripts/verify_live_play_determinism.py --self-test
-          python3 scripts/verify_packaged_low_tier_sharpness.py --self-test
-          python3 scripts/verify_packaged_startup_time.py --self-test
-          python3 scripts/verify_packaged_autosave_continue.py --self-test
-          python3 scripts/verify_packaged_graphics_settings.py --self-test
-
       - name: Check C++ formatting (clang-format-18)
+        if: needs.ci-plan.outputs.docs_only != 'true'
         run: |
           python3 scripts/check_format.py --clang-format clang-format-18
 
       - name: Configure and generate SPIR-V / Wayland headers / lookup tables for clang-tidy-18
+        if: needs.ci-plan.outputs.docs_only != 'true'
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
@@ -117,6 +141,7 @@ jobs:
           cmake --build --preset determinism --target islwe_tablegen_generate islwe_render_vk islwe_platform
 
       - name: Run clang-tidy-18 across all C++ translation units
+        if: needs.ci-plan.outputs.docs_only != 'true'
         run: |
           python3 scripts/run_clang_tidy.py \
             --build-dir build/determinism \
@@ -125,7 +150,8 @@ jobs:
 
   windows-msvc:
     name: Windows x64 (MSVC Determinism)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -258,21 +284,56 @@ jobs:
         with:
           arch: x64
 
-      - name: Record toolchain versions and ensure Ninja is installed
+      - name: Record toolchain versions and ensure Ninja and ccache are installed
+        timeout-minutes: 10
         shell: pwsh
         run: |
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
             choco install ninja -y --no-progress
           }
+          if (-not (Get-Command ccache -ErrorAction SilentlyContinue)) {
+            choco install ccache -y --no-progress
+          }
           cl 2>&1 | Select-Object -First 2
           cmake --version
           ninja --version
+          ccache --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (windows-msvc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\islwe-vendor-msvc
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (windows-msvc)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-
 
       - name: Configure and build (Determinism preset)
         shell: pwsh
+        env:
+          CCACHE_DIR: C:\islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
-          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON -DISLWE_PREBUILT_VENDOR_DIR=C:\islwe-vendor-msvc -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build --preset determinism
+          python scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir C:\islwe-vendor-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ccache -s
+
+      - name: Save ccache (windows-msvc)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run per-gate CTest suite and verify --skip-gpu semantics (Gates 1-7; hosted runner has no GPU)
         shell: pwsh
@@ -550,7 +611,8 @@ jobs:
 
   linux-gcc:
     name: Linux x64 (GCC 14 Determinism)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -569,7 +631,7 @@ jobs:
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
             libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \
             weston libxcb1-dev libasound2-dev xvfb xauth python3
           g++-14 --version
@@ -594,7 +656,27 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-gcc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-gcc
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-gcc)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           set -o pipefail
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
@@ -602,11 +684,23 @@ jobs:
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-gcc" \
             -DISLWE_ENABLE_GPU_TESTS=ON \
             -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log
           grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_gcc.log
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_gcc.log
           cmake --build --preset determinism
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/linux-gcc"
+          ccache -s
+
+      - name: Save ccache (linux-gcc)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run full 8-gate CTest suite and verify doc/citation/recipe counts (Mesa Lavapipe)
         env:
@@ -814,7 +908,8 @@ jobs:
 
   linux-clang:
     name: Linux x64 (Clang 18 Determinism)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -833,7 +928,7 @@ jobs:
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake curl \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake ccache curl \
             ca-certificates libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin \
             wayland-protocols weston libxcb1-dev libasound2-dev xvfb xauth \
             python3
@@ -859,7 +954,27 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-clang)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-clang
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-clang)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-
+
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           set -o pipefail
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
@@ -867,6 +982,9 @@ jobs:
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-clang" \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
             -DISLWE_ENABLE_GPU_TESTS=ON \
@@ -874,6 +992,15 @@ jobs:
           grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_clang.log
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_clang.log
           cmake --build --preset determinism
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/linux-clang"
+          ccache -s
+
+      - name: Save ccache (linux-clang)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run full 8-gate CTest suite and verify doc/citation/recipe counts (Mesa Lavapipe)
         env:
@@ -1030,7 +1157,8 @@ jobs:
 
   linux-sanitizers:
     name: Linux x64 (Clang 18 ASan + LSan + UBSan + Fuzzers)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1050,7 +1178,7 @@ jobs:
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
             clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \
-            g++-14 ninja-build cmake curl ca-certificates libvulkan-dev \
+            g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev \
             mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev
           clang++-18 --version
           ld.lld-18 --version
@@ -1071,18 +1199,43 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-sanitizers)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-sanitizers
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-sanitizers)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
       - name: Configure and build full suite (including Wayland, XCB & Vulkan renderer) with ASan + UBSan
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
           cmake --preset sanitize \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-sanitizers" \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
             -DISLWE_HEADLESS_ONLY=OFF \
             -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset sanitize
+          python3 scripts/export_vendor_cache.py --export --build-dir build/sanitize --cache-dir "$HOME/.cache/islwe-vendor/linux-sanitizers"
+          ccache -s
 
       - name: Run Gates 1-7 under ASan + LSan + UBSan
         env:
@@ -1113,6 +1266,9 @@ jobs:
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           LIBSTDCXX="$(readlink -f "$(g++-14 -print-file-name=libstdc++.so.6)")"
           echo "Linking libFuzzer runtime against $LIBSTDCXX via ld.lld-18"
@@ -1121,6 +1277,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Dev \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fuse-ld=/usr/bin/ld.lld-18" \
             -DCMAKE_CXX_STANDARD_LIBRARIES="-Wl,--no-as-needed ${LIBSTDCXX} -Wl,--as-needed" \
@@ -1129,6 +1287,7 @@ jobs:
             -DISLWE_BUILD_FUZZERS=ON
           cmake --build build/fuzz --target \
             fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak
+          ccache -s
           for tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak; do
             CORPUS="tests/fuzz/corpus/$tgt"
             mkdir -p "$CORPUS"
@@ -1136,9 +1295,17 @@ jobs:
             "./build/fuzz/tests/fuzz/$tgt" "$CORPUS" -max_total_time=15 -max_len=65536 -print_final_stats=1
           done
 
+      - name: Save ccache (linux-sanitizers)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+
   linux-tsan:
     name: Linux x64 (Clang 18 ThreadSanitizer)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1158,7 +1325,7 @@ jobs:
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
             clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \
-            cmake curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
+            cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
             wayland-protocols libxcb1-dev libasound2-dev python3
           clang++-18 --version
 
@@ -1178,7 +1345,27 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-tsan)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-tsan
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-tsan)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
       - name: Configure and build full suite with ThreadSanitizer
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
@@ -1186,11 +1373,23 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-tsan" \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fsanitize=thread" \
             -DISLWE_HEADLESS_ONLY=OFF \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build build/tsan
+          python3 scripts/export_vendor_cache.py --export --build-dir build/tsan --cache-dir "$HOME/.cache/islwe-vendor/linux-tsan"
+          ccache -s
+
+      - name: Save ccache (linux-tsan)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run Gates 1-7 and multi-threaded determinism workloads under TSan
         env:
@@ -1204,7 +1403,8 @@ jobs:
 
   cross-config-determinism:
     name: Cross-Config Determinism (Dev == Release == Determinism == Headless)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1223,7 +1423,7 @@ jobs:
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
             libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \
             python3
 
@@ -1243,7 +1443,21 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Restore ccache (cross-config-determinism)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-
+
       - name: Build Debug, Dev, Release, Determinism, and Headless presets and verify golden hashes match
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "250M"
+          CCACHE_COMPRESS: "1"
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
@@ -1252,6 +1466,8 @@ jobs:
             cmake --preset "$preset" \
               -DCMAKE_C_COMPILER=gcc-14 \
               -DCMAKE_CXX_COMPILER=g++-14 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DISLWE_ENABLE_GPU_TESTS=OFF \
               -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
             if [ "$preset" = "headless" ]; then
@@ -1266,10 +1482,19 @@ jobs:
               python3 scripts/verify_golden_hashes.py --build-dir "build/$preset"
             fi
           done
+          ccache -s
+
+      - name: Save ccache (cross-config-determinism)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
   linux-coverage:
     name: Linux x64 (Clang 18 LLVM Source Coverage)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1289,19 +1514,51 @@ jobs:
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
             clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \
-            cmake python3
+            cmake ccache python3
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-coverage)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-coverage
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-coverage)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-
 
       - name: Configure and build headless suite with source-based coverage
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           cmake -B build/coverage -G Ninja \
             -DCMAKE_BUILD_TYPE=Dev \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-coverage" \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fprofile-instr-generate -fcoverage-mapping" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fprofile-instr-generate -fcoverage-mapping" \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build build/coverage --target islwe_tests
+          python3 scripts/export_vendor_cache.py --export --build-dir build/coverage --cache-dir "$HOME/.cache/islwe-vendor/linux-coverage"
+          ccache -s
+
+      - name: Save ccache (linux-coverage)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run Gates 1-7 and publish per-library line & branch coverage report
         env:
@@ -1323,7 +1580,8 @@ jobs:
 
   linux-arm64:
     name: Linux ARM64 (GCC 14 Determinism)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -1342,7 +1600,7 @@ jobs:
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
             libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \
             libxcb1-dev libasound2-dev python3
           uname -m
@@ -1366,7 +1624,27 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-arm64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-arm64
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-arm64)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-
+
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           set -o pipefail
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
@@ -1374,11 +1652,23 @@ jobs:
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-arm64" \
             -DISLWE_ENABLE_GPU_TESTS=ON \
             -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_arm64.log
           grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_arm64.log
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_arm64.log
           cmake --build --preset determinism
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/linux-arm64"
+          ccache -s
+
+      - name: Save ccache (linux-arm64)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run full 8-gate CTest suite and golden hashes on Linux ARM64 (Mesa Lavapipe)
         env:
@@ -1458,7 +1748,8 @@ jobs:
 
   verify-233-regressions:
     name: Regression Guard (Revert 2.3.3 Fixes -> Expect 3.27 & 3.28 Fail)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1479,20 +1770,52 @@ jobs:
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            gcc-14 g++-14 ninja-build cmake python3
+            gcc-14 g++-14 ninja-build cmake ccache python3
 
       - name: Revert 2.3.3 production fixes while retaining 3.27 and 3.28 regression tests
         run: python3 scripts/revert_233_fixes_for_guard.py
 
+      - name: Cache prebuilt Ring-1 vendor libraries (verify-233-regressions)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/verify-233-regressions
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-regressions-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (verify-233-regressions)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-
+
       - name: Build headless islwe_tests against reverted 2.3.3 fixes
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           cmake -B build/revert-check -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/verify-233-regressions" \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build build/revert-check --target islwe_tests
+          python3 scripts/export_vendor_cache.py --export --build-dir build/revert-check --cache-dir "$HOME/.cache/islwe-vendor/verify-233-regressions"
+          ccache -s
+
+      - name: Save ccache (verify-233-regressions)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Run Gate 3 and assert both 3.27 and 3.28 fail
         run: |
@@ -1517,7 +1840,8 @@ jobs:
 
   play-loop-bench:
     name: Play-Loop Benchmark (600-Frame Same-Job 1.25x Gate)
-    needs: [format-and-tidy]
+    needs: [ci-plan, format-and-tidy]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1538,7 +1862,7 @@ jobs:
         timeout-minutes: 10
         run: |
           APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
             libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \
             python3
 
@@ -1558,10 +1882,29 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
+      - name: Cache prebuilt Ring-1 vendor libraries (play-loop-bench)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/play-loop-bench
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (play-loop-bench)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-
+
       - name: Build head islwe_game and run 600-frame play-loop benchmark gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
         run: |
           set -euo pipefail
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
@@ -1569,9 +1912,14 @@ jobs:
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/play-loop-bench" \
             -DISLWE_ENABLE_GPU_TESTS=OFF \
             -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset determinism --target islwe_game
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/play-loop-bench"
+          ccache -s
           HEAD_BIN="build/determinism/apps/islwe_game/islwe_game"
           set +e
           "$HEAD_BIN" --play-loop-bench --frames 0 >/dev/null 2>&1
@@ -1618,10 +1966,17 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Save ccache (play-loop-bench)
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+
   cross-compiler-determinism:
     name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
-    needs: [windows-msvc, linux-gcc, linux-clang, linux-arm64]
-    if: always()
+    needs: [ci-plan, format-and-tidy, windows-msvc, linux-gcc, linux-clang, linux-arm64]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true' && needs.ci-plan.result == 'success' && needs.format-and-tidy.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

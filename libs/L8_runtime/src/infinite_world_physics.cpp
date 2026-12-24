@@ -513,27 +513,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     };
     physics::PhysicsWorld::move_character(auth_char_body_, minp, eprobe, auth_sdf, dt_ms);
 
-    // Subtle solid-collider lateral depenetration against diagonal props/columns in pure integer mm (2.20)
-    {
-        const std::int64_t rad_mm = auth_char_body_.radius_mm;
-        const std::int64_t mid_y_mm = auth_char_body_.pos.y_mm + (auth_char_body_.height_mm / 2LL);
-        const Vec3Mm mid_p{auth_char_body_.pos.x_mm, mid_y_mm, auth_char_body_.pos.z_mm};
-        const std::int64_t d_lat_mm = auth_sdf(mid_p);
-        if (d_lat_mm < rad_mm) {
-            constexpr std::int64_t kEpsMm = 70LL;
-            const std::int64_t nx_mm = auth_sdf(Vec3Mm{mid_p.x + kEpsMm, mid_p.y, mid_p.z}) -
-                                       auth_sdf(Vec3Mm{mid_p.x - kEpsMm, mid_p.y, mid_p.z});
-            const std::int64_t nz_mm = auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z + kEpsMm}) -
-                                       auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z - kEpsMm});
-            const std::uint64_t nh2 = static_cast<std::uint64_t>(nx_mm * nx_mm + nz_mm * nz_mm);
-            const std::int64_t nh_mm = static_cast<std::int64_t>(isqrt64(nh2));
-            if (nh_mm > 21LL) { // > 0.15 * (2 * 70 mm)
-                const std::int64_t pen_mm = rad_mm - d_lat_mm;
-                auth_char_body_.pos.x_mm += (nx_mm * pen_mm) / nh_mm;
-                auth_char_body_.pos.z_mm += (nz_mm * pen_mm) / nh_mm;
-            }
-        }
-    }
+    // Keep the body clear of diagonal props and columns, in pure integer mm (2.20)
+    physics::PhysicsWorld::push_sideways_out_of_rock(auth_char_body_, auth_sdf);
 
     last_synced_auth_feet_mm_ = Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm};
 

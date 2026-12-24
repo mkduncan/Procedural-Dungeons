@@ -5391,6 +5391,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(!hr0.hit_enemy && !hr0.hit_prop && ctrl.pending_melee_strike &&
                               !ctrl.pending_strike_had_target,
                           "3.32b: Out-of-reach swing must unconditionally arm pending_melee_strike without a target");
+                CHECK_MSG(!hr0.hit_rock && hr0.report.starts_with("[SWING] Nothing within reach"),
+                          "3.32b: a swing without a target must tell the player so");
                 // Walk inside melee reach during Windup.
                 px = lkx - 2.20f;
                 st_wi.sync_authoritative_body_from_local(px, py, pz, ctrl);

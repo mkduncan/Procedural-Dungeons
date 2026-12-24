@@ -31,6 +31,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -2653,7 +2654,6 @@ void gate_7_media_audio_klatt_bidi() {
                         game::PauseMenuState pm{};
                         pm.open = true;
                         pm.startup_prompt = true;
-                        pm.has_continue_save = true;
                         pm.page = 0;
                         pm.cursor = 0;
                         render::HudCanvas menu_hud(1280u, 720u, nullptr);
@@ -2667,6 +2667,43 @@ void gate_7_media_audio_klatt_bidi() {
                         min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
                         CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                        CHECK(pm.continue_dir.empty());
+                    }
+                    // Start screen: another expedition can be chosen when there are several
+                    {
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::UserSettings ms{};
+                        const auto press = [&](game::PauseMenuState& pm, std::initializer_list<int> keys) {
+                            for (const int key : keys) {
+                                platform::InputState in{};
+                                in.keys_pressed[static_cast<std::size_t>(key)] = true;
+                                game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
+                            }
+                        };
+                        constexpr int kDown = 0x28;
+                        constexpr int kEnter = platform::Platform::kKeyEnter;
+                        game::PauseMenuState two{};
+                        two.open = two.startup_prompt = true;
+                        two.expeditions = {{"saves/expedition_0002", "Expedition 2", "just now"},
+                                           {"saves/expedition_0001", "Expedition 1", "2 days ago"}};
+                        press(two, {kDown, kDown, kEnter});
+                        CHECK(two.open && two.page == 3 && two.cursor == 0 && !two.trigger_continue);
+                        press(two, {kDown, kEnter});
+                        CHECK(two.trigger_continue && !two.open && !two.startup_prompt && two.page == 0);
+                        CHECK(two.continue_dir == std::filesystem::path("saves/expedition_0001"));
+
+                        game::PauseMenuState one = {};
+                        one.open = one.startup_prompt = true;
+                        one.expeditions = {{"saves/expedition_0001", "Expedition 1", "just now"}};
+                        press(one, {kDown, kDown, kEnter});
+                        CHECK(one.page == 1); // Settings follows directly
+
+                        // "Back" is the last row of the list, and leads back to the row it came from
+                        game::PauseMenuState back{};
+                        back.open = back.startup_prompt = true;
+                        back.expeditions = two.expeditions;
+                        press(back, {kDown, kDown, kEnter, kDown, kDown, kEnter});
+                        CHECK(back.open && back.page == 0 && back.cursor == 2 && !back.trigger_continue);
                     }
                 }
                 std::filesystem::remove(s_path, sec);
@@ -2696,7 +2733,7 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(!game::is_continue_save_candidate_filename("autosave_3.islwe"));
             CHECK(!game::is_continue_save_candidate_filename("autosave_2.islwe.tmp"));
             CHECK(!game::is_continue_save_candidate_filename("unrelated.islwe"));
-            CHECK(!game::has_any_save_candidate(saves_dir));
+            CHECK(game::list_expeditions(saves_dir).empty());
             CHECK(game::choose_next_autosave_slot(saves_dir) == 0u);
 
             // Startup Continue-menu policy predicate truth table
@@ -2779,7 +2816,7 @@ void gate_7_media_audio_klatt_bidi() {
                 const auto base_t = std::filesystem::file_time_type::clock::now();
                 std::filesystem::last_write_time(p0, base_t - std::chrono::seconds(40), ec);
                 std::filesystem::last_write_time(p1, base_t - std::chrono::seconds(20), ec);
-                CHECK(game::has_any_save_candidate(saves_dir));
+                CHECK(game::list_expeditions(saves_dir).size() == 1u);
                 CHECK(game::choose_next_autosave_slot(saves_dir) == 2u);
 
                 // Orphan .tmp file with newest mtime must be ignored
@@ -2918,6 +2955,154 @@ void gate_7_media_audio_klatt_bidi() {
                 CHECK(res_async.world.compute_authoritative_hash() == expected_hash);
                 CHECK(res_async.player_state.auth_body_pos.x_mm == 20000);
                 CHECK(res_async.player_state.health_hp == 88);
+
+                // v3.3.2 Item 5: Quit-save policy guards, synchronous flush, and wrap-around mtime ordering
+                {
+                    game::QuitSavePolicyInput qbase{};
+                    qbase.frames_rendered = 120u;
+                    CHECK(game::should_save_on_normal_exit(qbase));
+                    {
+                        auto t = qbase;
+                        t.offscreen = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.recording_replay = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.operating_profile = OperatingProfile::ULab;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.autosave_interval_s = 0.0;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.has_frames_arg = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.has_screenshot_arg = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.startup_continue_prompt_active = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.frames_rendered = 0u;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+
+                    const auto ps_ulab = make_ps(21000, 12000, 20000, 90, 90000);
+                    const auto q_ulab =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_ulab, OperatingProfile::ULab);
+                    CHECK(!q_ulab.ok);
+                    CHECK(q_ulab.completed_count == 1u);
+                    CHECK(saver.completed_count() == 1u);
+
+                    // Slot 1 quit-save after async slot 0
+                    live_w.Omega.now.ticks = 60000;
+                    const auto ps_sync1 = make_ps(24500, 12000, 20000, 84, 88000);
+                    const auto q1 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync1, OperatingProfile::ULive);
+                    CHECK(q1.ok && q1.completed_count == 2u && q1.path.filename() == "autosave_1.islwe");
+                    const auto r1 = game::resolve_continue_save(saves_dir);
+                    CHECK(r1.found_valid);
+                    CHECK(r1.chosen_path.filename() == "autosave_1.islwe");
+                    CHECK(r1.world.Omega.now.ticks == 60000);
+                    CHECK(r1.player_state.auth_body_pos.x_mm == 24500);
+
+                    // Rapid wrap-around: slot 2 then slot 0 immediately (must pick autosave_0.islwe, not slot 2)
+                    live_w.Omega.now.ticks = 72000;
+                    const auto ps_sync2 = make_ps(25000, 12000, 20000, 82, 87000);
+                    const auto q2 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync2, OperatingProfile::ULive);
+                    CHECK(q2.ok && q2.completed_count == 3u && q2.path.filename() == "autosave_2.islwe");
+
+                    live_w.Omega.now.ticks = 84000;
+                    const auto ps_sync3 = make_ps(26000, 12000, 20000, 80, 86000);
+                    const auto q3 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync3, OperatingProfile::ULive);
+                    CHECK(q3.ok && q3.completed_count == 4u && q3.path.filename() == "autosave_0.islwe");
+                    const auto r3 = game::resolve_continue_save(saves_dir);
+                    CHECK(r3.found_valid);
+                    CHECK(r3.chosen_path.filename() == "autosave_0.islwe");
+                    CHECK(r3.world.Omega.now.ticks == 84000);
+                    CHECK(r3.player_state.auth_body_pos.x_mm == 26000);
+                }
+
+                // v3.3.2: every expedition has its own folder, and a new one leaves the others' files alone
+                {
+                    const auto read_file = [](const std::filesystem::path& path) {
+                        std::ifstream ifs(path, std::ios::binary);
+                        return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    };
+                    // 3.3.1 wrote into the saves folder itself; the files are there from the block above.
+                    std::map<std::string, std::string> earlier;
+                    for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {
+                        const auto path = game::autosave_slot_path(saves_dir, slot);
+                        earlier[path.filename().string()] = read_file(path);
+                    }
+                    CHECK(earlier.size() == 3u && !earlier.at("autosave_0.islwe").empty());
+
+                    const auto dir1 = game::create_expedition_dir(saves_dir);
+                    CHECK(dir1.has_value() && dir1->filename() == "expedition_0001");
+                    std::filesystem::create_directories(saves_dir / "expedition_12x", ec);
+                    std::filesystem::create_directories(saves_dir / "expedition_0", ec);
+                    if (dir1.has_value()) {
+                        CHECK(game::list_expeditions(saves_dir).size() == 1u); // A folder without saves is not offered
+                        saver.set_target(*dir1, 0u);
+                        for (std::int32_t i = 0; i < 4; ++i) { // Once around the three slots, and one more
+                            live_w.Omega.now.ticks = 90000 + i * 1200;
+                            const auto ps_new = make_ps(30000 + i * 1000, 12000, 20000, 70, 0);
+                            CHECK(saver
+                                      .save_sync(game::clone_world_for_async_save(live_w), ps_new,
+                                                 OperatingProfile::ULive)
+                                      .ok);
+                        }
+                        for (const auto& [name, bytes] : earlier) {
+                            CHECK(read_file(saves_dir / name) == bytes);
+                        }
+                        const auto played = game::list_expeditions(saves_dir);
+                        CHECK(played.size() == 2u);
+                        if (played.size() == 2u) {
+                            CHECK(played[0].dir == *dir1 && played[0].label == "Expedition 1");
+                            CHECK(played[1].dir == saves_dir && played[1].label == "Earlier saves");
+                        }
+                        const auto latest = game::resolve_continue_latest(saves_dir);
+                        CHECK(latest.found_valid && latest.player_state.auth_body_pos.x_mm == 33000);
+                        CHECK(latest.user_message.find("(Expedition 1)") != std::string::npos);
+                        const auto older = game::resolve_continue_save(saves_dir);
+                        CHECK(older.found_valid && older.player_state.auth_body_pos.x_mm == 26000);
+
+                        // Only when nothing of the last expedition can be loaded does another one take its place
+                        for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {
+                            std::ofstream ofs(game::autosave_slot_path(*dir1, slot),
+                                              std::ios::binary | std::ios::trunc);
+                            ofs << "BAD";
+                        }
+                        const auto fallback = game::resolve_continue_latest(saves_dir);
+                        CHECK(fallback.found_valid && fallback.skipped_corrupt.size() == 3u);
+                        CHECK(fallback.player_state.auth_body_pos.x_mm == 26000);
+                        CHECK(fallback.user_message.find("(Earlier saves)") != std::string::npos);
+                    }
+                    const auto dir2 = game::create_expedition_dir(saves_dir);
+                    CHECK(dir2.has_value() && dir2->filename() == "expedition_0002");
+                    CHECK(!game::create_expedition_dir(saves_dir / "autosave_0.islwe").has_value());
+
+                    CHECK(game::format_save_age(-5) == "just now" && game::format_save_age(59) == "just now");
+                    CHECK(game::format_save_age(60) == "1 minute ago" && game::format_save_age(7199) == "1 hour ago");
+                    CHECK(game::format_save_age(86400 * 3) == "3 days ago");
+                }
             }
             std::filesystem::remove_all(saves_dir, ec);
         }
@@ -2937,6 +3122,37 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(en != key && ar != key && xa != key && en.find(' ') != std::string_view::npos);
             CHECK(!hud_atlas.shape_and_layout_utf8(en).empty() && !hud_atlas.shape_and_layout_utf8(ar).empty() &&
                   !hud_atlas.shape_and_layout_utf8(xa).empty());
+        }
+
+        // v3.3.2 Item 4: Fast-start policy and software-renderer streamer worker thread capping
+        {
+            runtime::FastStartPolicyInput fs_in{};
+            CHECK(runtime::should_use_fast_live_startup(fs_in));
+            fs_in.is_software_gpu = true;
+            CHECK(!runtime::should_use_fast_live_startup(fs_in));
+            fs_in.force_fast_start = true;
+            CHECK(runtime::should_use_fast_live_startup(fs_in));
+            {
+                auto t = fs_in;
+                t.offscreen = true;
+                CHECK(!runtime::should_use_fast_live_startup(t));
+            }
+            {
+                auto t = fs_in;
+                t.recording_replay = true;
+                CHECK(!runtime::should_use_fast_live_startup(t));
+            }
+            {
+                auto t = fs_in;
+                t.has_screenshot_arg = true;
+                CHECK(!runtime::should_use_fast_live_startup(t));
+            }
+            CHECK(runtime::choose_streamer_worker_threads(0u, true, false) == 2u &&
+                  runtime::choose_streamer_worker_threads(4u, true, false) == 2u &&
+                  runtime::choose_streamer_worker_threads(1u, true, false) == 1u);
+            CHECK(runtime::choose_streamer_worker_threads(4u, true, true) == 4u);
+            CHECK(runtime::choose_streamer_worker_threads(4u, false, false) == 4u);
+            CHECK(JobSystem(runtime::choose_streamer_worker_threads(0u, true, false), true).worker_count() == 2u);
         }
     }
 }

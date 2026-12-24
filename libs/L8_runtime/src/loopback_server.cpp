@@ -418,6 +418,9 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["autosave_count"] = static_cast<std::int64_t>(ctx.autosave_count);
     rep["last_caption"] = ctx.last_caption;
     rep["continue_message"] = ctx.continue_message;
+    rep["gpu_message"] = ctx.gpu_message;
+    rep["scene_width"] = static_cast<std::int64_t>(ctx.scene_width);
+    rep["in_water"] = ctx.fps_ctrl->submergence > 0.0f;
     rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");
     rep["hp"] = static_cast<std::int64_t>(ctx.fps_ctrl->health_hp);
     rep["entities"] = static_cast<std::int64_t>(ctx.streamer->active_entity_count());

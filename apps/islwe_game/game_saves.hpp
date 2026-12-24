@@ -22,9 +22,23 @@ inline constexpr std::int64_t kMaxAutosaveIntervalSeconds = 600;
 [[nodiscard]] std::filesystem::path autosave_slot_path(const std::filesystem::path& saves_dir, std::uint32_t slot);
 [[nodiscard]] std::filesystem::path quicksave_path(const std::filesystem::path& saves_dir);
 [[nodiscard]] bool is_continue_save_candidate_filename(std::string_view filename) noexcept;
-[[nodiscard]] bool has_any_save_candidate(const std::filesystem::path& saves_dir);
-[[nodiscard]] std::vector<std::filesystem::path> list_continue_save_candidates(const std::filesystem::path& saves_dir);
-[[nodiscard]] std::uint32_t choose_next_autosave_slot(const std::filesystem::path& saves_dir);
+[[nodiscard]] std::uint32_t choose_next_autosave_slot(const std::filesystem::path& expedition_dir);
+
+// Every expedition keeps its saves in a folder of its own below the saves folder ("expedition_0001", ...),
+// so a new one never overwrites another's files. 3.3.1 and earlier wrote into the saves folder itself;
+// what lies there counts as one more expedition.
+struct ExpeditionEntry {
+    std::filesystem::path dir;
+    std::string label; // "Expedition 1", or "Earlier saves" for the saves folder itself
+    std::filesystem::file_time_type last_saved{};
+};
+
+// Last played first. Folders without a save are left out.
+[[nodiscard]] std::vector<ExpeditionEntry> list_expeditions(const std::filesystem::path& saves_dir);
+// Creates the folder with the next free number.
+[[nodiscard]] Result<std::filesystem::path> create_expedition_dir(const std::filesystem::path& saves_dir);
+[[nodiscard]] std::string expedition_label(const std::filesystem::path& expedition_dir);
+[[nodiscard]] std::string format_save_age(std::int64_t seconds);
 
 struct StartupContinuePromptInput {
     bool offscreen{false};
@@ -40,6 +54,19 @@ struct StartupContinuePromptInput {
 };
 
 [[nodiscard]] bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noexcept;
+
+struct QuitSavePolicyInput {
+    bool offscreen{false};
+    bool recording_replay{false};
+    OperatingProfile operating_profile{OperatingProfile::ULive};
+    double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};
+    bool has_frames_arg{false};
+    bool has_screenshot_arg{false};
+    bool startup_continue_prompt_active{false};
+    std::uint64_t frames_rendered{0u};
+};
+
+[[nodiscard]] bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept;
 
 // Deep-copies a World and clones every non-null SparseChunkVolume in V.chunks so background
 // serialization shares zero mutable state with the simulation thread (TSan-clean).
@@ -68,7 +95,10 @@ struct ContinueSaveResolution {
     std::string user_message;
 };
 
-[[nodiscard]] ContinueSaveResolution resolve_continue_save(const std::filesystem::path& saves_dir);
+// The newest save of one expedition that can be loaded.
+[[nodiscard]] ContinueSaveResolution resolve_continue_save(const std::filesystem::path& expedition_dir);
+// The same for the expedition played last; the others are tried only when none of its saves can be loaded.
+[[nodiscard]] ContinueSaveResolution resolve_continue_latest(const std::filesystem::path& saves_dir);
 
 struct AutosaveCompletion {
     bool ok{false};
@@ -81,7 +111,7 @@ struct AutosaveCompletion {
 
 class AsyncAutosaver {
 public:
-    explicit AsyncAutosaver(std::filesystem::path saves_dir, std::uint32_t initial_slot = 0u);
+    explicit AsyncAutosaver(std::filesystem::path expedition_dir, std::uint32_t initial_slot = 0u);
     ~AsyncAutosaver();
 
     AsyncAutosaver(const AsyncAutosaver&) = delete;
@@ -89,16 +119,19 @@ public:
 
     [[nodiscard]] bool busy() const;
     [[nodiscard]] std::uint64_t completed_count() const;
-    void set_next_slot(std::uint32_t slot);
+    void set_target(std::filesystem::path expedition_dir, std::uint32_t slot);
     void wait_idle();
     bool submit(world::World world_snap, persistence::PlayerStateSnapshot player_state, OperatingProfile profile,
                 std::uint64_t snap_us = 0u);
+    [[nodiscard]] AutosaveCompletion save_sync(world::World world_snap,
+                                               const persistence::PlayerStateSnapshot& player_state,
+                                               OperatingProfile profile, std::uint64_t snap_us = 0u);
     [[nodiscard]] bool take_completion(AutosaveCompletion& out);
 
 private:
     JobSystem jobs_{2u, true}; // 1 low-priority background worker thread (same idiom as AsyncMusicComposer)
     mutable std::mutex mtx_;
-    std::filesystem::path saves_dir_;
+    std::filesystem::path expedition_dir_;
     std::uint32_t next_slot_{0u};
     bool in_flight_{false};
     bool has_completion_{false};

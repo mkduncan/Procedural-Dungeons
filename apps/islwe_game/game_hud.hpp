@@ -43,9 +43,11 @@ struct PlayState {
     float hoist_sfx_cd{0.0f};
     float surge_sfx_cd{0.0f};
     std::filesystem::path saves_dir;
+    std::filesystem::path expedition_dir; // Empty until a new expedition is saved for the first time
     std::filesystem::path save_file_path;
     std::filesystem::path settings_file_path;
     std::string continue_message;
+    std::string gpu_message;
     std::uint64_t autosave_count{0u};
     double autosave_timer_s{0.0};
     double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};

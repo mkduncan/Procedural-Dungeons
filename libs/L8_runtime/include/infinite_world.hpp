@@ -1262,4 +1262,25 @@ struct WorldGeometryHashReport {
 [[nodiscard]] Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh);
 [[nodiscard]] WorldGeometryHashReport hash_canonical_world_geometry(const Seed128& seed);
 
+struct FastStartPolicyInput {
+    bool offscreen{false};
+    bool recording_replay{false};
+    bool has_screenshot_arg{false};
+    bool is_software_gpu{false};
+    bool force_fast_start{false};
+};
+
+[[nodiscard]] constexpr bool should_use_fast_live_startup(const FastStartPolicyInput& in) noexcept {
+    return !in.offscreen && !in.recording_replay && !in.has_screenshot_arg &&
+           (!in.is_software_gpu || in.force_fast_start);
+}
+
+[[nodiscard]] constexpr std::uint32_t choose_streamer_worker_threads(std::uint32_t sim_threads, bool is_software_gpu,
+                                                                     bool explicit_threads_arg) noexcept {
+    if (is_software_gpu && !explicit_threads_arg) {
+        return (sim_threads == 1u) ? 1u : 2u;
+    }
+    return sim_threads;
+}
+
 } // namespace islwe::runtime

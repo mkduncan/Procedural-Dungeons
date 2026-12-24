@@ -166,6 +166,11 @@ public:
     static void move_character(CharacterBody& body, const MoveInput& input, const EnvironmentProbe& env,
                                const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms);
 
+    // Pushes a body whose middle is closer to rock than its radius sideways, away from the rock. One call moves it at
+    // most kMaxSidewaysPushMm, and only to a place with more room; otherwise the body stays where it is.
+    static constexpr std::int64_t kMaxSidewaysPushMm = 180;
+    static void push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn& sdf_mm_fn);
+
     // Advances explicit Windup -> ActiveArc -> Recovery combat/strike state machine
     static void step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept;
 

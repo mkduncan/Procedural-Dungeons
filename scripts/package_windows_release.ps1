@@ -430,7 +430,72 @@ try {
             throw "islwe_headless.exe --version failed with VC++ runtime decoys (exit=$($noVcHeadlessProc.ExitCode))"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, and unreachable-VC++-runtime smoke tests."
+        # (g) Forced fast-start loopback QA playtest on unpacked Windows binary
+        Write-Host "--- (g) Unpacked islwe_game.exe forced fast-start loopback playtest ---"
+        $winPlaytestLog = Join-Path $LogsDir "fast_start_playtest_startup.log"
+        $winPlaytestDir = Join-Path $LogsDir "fast_start_playtest"
+        $winPlaytestScript = Join-Path $RepoRoot "scripts\verify_linux_loopback_playtest.py"
+        & $py.Source $winPlaytestScript --self-test
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_linux_loopback_playtest.py --self-test failed with exit code $LASTEXITCODE"
+        }
+        & $py.Source $winPlaytestScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --startup-log $winPlaytestLog `
+            --out-dir $winPlaytestDir `
+            --frames 60 `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_linux_loopback_playtest.py --force-fast-start failed with exit code $LASTEXITCODE"
+        }
+
+        # (h) Normal-exit quit-save + single Continue recovery check on unpacked Windows binary
+        Write-Host "--- (h) Unpacked islwe_game.exe normal-exit quit-save + single Continue check ---"
+        $winQuitSaveDir = Join-Path $LogsDir "quit_save"
+        $winQuitSaveScript = Join-Path $RepoRoot "scripts\verify_packaged_quit_save.py"
+        & $py.Source $winQuitSaveScript --self-test
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_quit_save.py --self-test failed with exit code $LASTEXITCODE"
+        }
+        & $py.Source $winQuitSaveScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir $winQuitSaveDir `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_quit_save.py --force-fast-start failed with exit code $LASTEXITCODE"
+        }
+
+        # (i) Separate expeditions + crash recovery check on unpacked Windows binary
+        Write-Host "--- (i) Unpacked islwe_game.exe separate expeditions + crash recovery check ---"
+        $winExpeditionsScript = Join-Path $RepoRoot "scripts\verify_packaged_expeditions.py"
+        & $py.Source $winExpeditionsScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "expeditions") `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_expeditions.py failed with exit code $LASTEXITCODE"
+        }
+
+        # (j) Render scale and graphics device survive a restart on unpacked Windows binary
+        Write-Host "--- (j) Unpacked islwe_game.exe graphics settings check ---"
+        $winGraphicsScript = Join-Path $RepoRoot "scripts\verify_packaged_graphics_settings.py"
+        & $py.Source $winGraphicsScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "graphics_settings") `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_graphics_settings.py failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, and graphics-settings smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

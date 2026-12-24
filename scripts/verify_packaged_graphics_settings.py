@@ -1,335 +1,162 @@
 #!/usr/bin/env python3
-"""Verify packaged islwe_game graphics settings persistence (50%-100% scale & GPU fallback)."""
+"""Check on an unpacked package that the graphics settings survive a restart.
+
+Three sessions share one empty data folder. Keys are real OS key events.
+  1. Resolution Scale goes from Auto to 50% and Graphics Device from Auto to the first device, in the menu.
+     The scale must change the drawn picture at once.
+  2. The next start must use both without any key press or flag.
+  3. The saved device is replaced by one that does not exist. The game must start on the best one left and say so.
+"""
 
 from __future__ import annotations
 
 import argparse
-import ctypes
-import ctypes.wintypes
+import copy
 import json
-import os
 import pathlib
-import subprocess
 import sys
 import tempfile
-import time
-from typing import Any, Dict, List, Tuple
+from typing import Dict, List
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from verify_packaged_launch import parse_startup_log
+from verify_packaged_expeditions import Game  # noqa: E402
+from verify_packaged_launch import parse_startup_log  # noqa: E402
 
-MISSING_GPU_SENTINEL = "Nonexistent-Unplugged-GPU-9999"
-
-
-def resolve_package_game_exe(package_dir: pathlib.Path) -> Tuple[pathlib.Path, pathlib.Path]:
-    """Resolve package root and game executable to absolute paths for cwd-safe subprocess launches."""
-    pkg_root = package_dir.resolve()
-    exe = pkg_root / "bin" / ("islwe_game.exe" if sys.platform == "win32" else "islwe_game")
-    return pkg_root, exe
+MISSING_GPU = "Unplugged Test Device"
 
 
-def _extract_graphics_run(log_path: pathlib.Path, settings_path: pathlib.Path, exit_code: int) -> Dict[str, Any]:
-    events = parse_startup_log(log_path)
-    qt_kv: Dict[str, str] = {}
-    dev_kv: Dict[str, str] = {}
-    saw_first_frame = False
-    exit_ok = False
-    for ev in events:
-        phase = str(ev["phase"])
-        status = str(ev["status"])
-        if phase == "quality_tier" and status == "ok":
-            qt_kv = {k: str(v) for k, v in ev["kv"].items()}
-        elif phase == "vulkan_device" and status == "ok":
-            dev_kv = {k: str(v) for k, v in ev["kv"].items()}
-        elif phase == "first_frame" and status == "ok":
-            saw_first_frame = True
-        elif phase == "exit" and status == "ok":
-            exit_ok = True
-    saved: Dict[str, Any] = {}
-    if settings_path.is_file():
-        saved = json.loads(settings_path.read_text(encoding="utf-8"))
+def _session(game: Game) -> Dict[str, object]:
+    """What the start log says about the device and the scale, and the message about the device."""
+    found = {str(ev["phase"]): ev["kv"] for ev in parse_startup_log(game.log) if str(ev["status"]) == "ok"}
+    tier, device = found.get("quality_tier", {}), found.get("vulkan_device", {})
     return {
-        "exit_code": exit_code,
-        "saw_first_frame": saw_first_frame,
-        "exit_ok": exit_ok,
-        "quality_tier": qt_kv,
-        "vulkan_device": dev_kv,
-        "settings": saved,
+        "render_scale_q8": int(tier.get("render_scale_q8", 0)),
+        "scene_width": int(tier.get("scene_width", 0)),
+        "display_width": int(tier.get("display_width", 0)),
+        "device": str(device.get("device", "")),
+        "selection": str(device.get("selection", "")),
+        "fallback": str(device.get("fallback", "")),
+        "message": str(game.status().get("gpu_message", "")),
     }
 
 
-def _check_launch_ok(label: str, run: Dict[str, Any], errors: List[str]) -> None:
-    if run.get("exit_code") != 0:
-        errors.append(f"{label}: exit_code={run.get('exit_code')} != 0")
-    if not run.get("saw_first_frame"):
-        errors.append(f"{label}: missing phase=first_frame status=ok")
-    if not run.get("exit_ok"):
-        errors.append(f"{label}: missing phase=exit status=ok")
-
-
-def evaluate_graphics_settings_runs(
-    run_scale50_1: Dict[str, Any],
-    run_scale50_restart: Dict[str, Any],
-    run_scale100_gpu: Dict[str, Any],
-    run_missing_gpu_fallback: Dict[str, Any],
-) -> Dict[str, Any]:
+def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
     errors: List[str] = []
-    for label, run in (
-        ("scale50_1", run_scale50_1),
-        ("scale50_restart", run_scale50_restart),
-        ("scale100_gpu", run_scale100_gpu),
-        ("missing_gpu_fallback", run_missing_gpu_fallback),
-    ):
-        _check_launch_ok(label, run, errors)
-
-    for label, run in (("scale50_1", run_scale50_1), ("scale50_restart", run_scale50_restart)):
-        qt = run.get("quality_tier", {})
-        if qt.get("render_scale_q8") != "128":
-            errors.append(f"{label}: expected render_scale_q8=128, got {qt.get('render_scale_q8')!r}")
-        if run.get("settings", {}).get("render_scale_pct") != 50:
-            errors.append(
-                f"{label}: expected settings.render_scale_pct=50, got {run.get('settings', {}).get('render_scale_pct')!r}"
-            )
-        try:
-            sw = int(qt.get("scene_width", "0"))
-            dw = int(qt.get("display_width", "0"))
-            if dw <= 0 or abs(sw - (dw // 2)) > 4:
-                errors.append(f"{label}: scene_width={sw} does not match ~50% of display_width={dw}")
-        except ValueError:
-            errors.append(f"{label}: non-integer scene_width/display_width")
-
-    qt100 = run_scale100_gpu.get("quality_tier", {})
-    dv100 = run_scale100_gpu.get("vulkan_device", {})
-    st100 = run_scale100_gpu.get("settings", {})
-    if qt100.get("render_scale_q8") != "256":
-        errors.append(f"scale100_gpu: expected render_scale_q8=256, got {qt100.get('render_scale_q8')!r}")
-    if qt100.get("scene_width") != qt100.get("display_width"):
-        errors.append(
-            f"scale100_gpu: scene_width={qt100.get('scene_width')!r} != display_width={qt100.get('display_width')!r}"
-        )
-    if st100.get("render_scale_pct") != 100:
-        errors.append(f"scale100_gpu: expected settings.render_scale_pct=100, got {st100.get('render_scale_pct')!r}")
-    if dv100.get("fallback") != "0":
-        errors.append(f"scale100_gpu: expected fallback=0, got {dv100.get('fallback')!r}")
-    if not st100.get("preferred_gpu"):
-        errors.append("scale100_gpu: expected non-empty settings.preferred_gpu")
-    elif dv100.get("device") != st100.get("preferred_gpu"):
-        errors.append(
-            f"scale100_gpu: selected device={dv100.get('device')!r} != saved preferred_gpu={st100.get('preferred_gpu')!r}"
-        )
-
-    dv_fb = run_missing_gpu_fallback.get("vulkan_device", {})
-    if dv_fb.get("fallback") != "1":
-        errors.append(f"missing_gpu_fallback: expected fallback=1, got {dv_fb.get('fallback')!r}")
-    if dv_fb.get("selection") != "fallback_best_available":
-        errors.append(
-            f"missing_gpu_fallback: expected selection=fallback_best_available, got {dv_fb.get('selection')!r}"
-        )
-    if not dv_fb.get("device"):
-        errors.append("missing_gpu_fallback: missing fallback device name")
-
-    return {
-        "ok": len(errors) == 0,
-        "errors": errors,
-        "scale50_1": run_scale50_1,
-        "scale50_restart": run_scale50_restart,
-        "scale100_gpu": run_scale100_gpu,
-        "missing_gpu_fallback": run_missing_gpu_fallback,
-    }
-
-
-def _post_wm_close_to_pid(pid: int) -> bool:
-    if sys.platform != "win32":
-        return False
-    user32 = ctypes.windll.user32
-    WM_CLOSE = 0x0010
-    found: List[int] = []
-    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
-
-    def cb(hwnd: int, _lparam: int) -> bool:
-        win_pid = ctypes.wintypes.DWORD(0)
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
-        if win_pid.value == pid and user32.IsWindowVisible(hwnd):
-            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
-            found.append(hwnd)
-        return True
-
-    user32.EnumWindows(EnumWindowsProc(cb), 0)
-    return len(found) > 0
-
-
-def _launch_and_collect(
-    package_dir: pathlib.Path,
-    data_dir: pathlib.Path,
-    settings_path: pathlib.Path,
-    timeout_s: float,
-) -> Dict[str, Any]:
-    pkg_root, exe = resolve_package_game_exe(package_dir)
-    if not exe.is_file():
-        raise FileNotFoundError(f"missing game binary: {exe}")
-    log_path = data_dir / "startup.log"
-    if log_path.exists():
-        log_path.unlink()
-    env = os.environ.copy()
-    env["ISLWE_STARTUP_LOG"] = str(log_path)
-    env["ISLWE_NO_MESSAGEBOX"] = "1"
-    if sys.platform == "win32":
-        env["LOCALAPPDATA"] = str(data_dir)
-    else:
-        env["XDG_DATA_HOME"] = str(data_dir)
-
-    proc = subprocess.Popen(
-        [str(exe)],
-        cwd=str(pkg_root),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    t0 = time.monotonic()
-    saw_first = False
-    while time.monotonic() - t0 < timeout_s:
-        if log_path.is_file():
-            txt = log_path.read_text(encoding="utf-8", errors="replace")
-            if "phase=first_frame status=ok" in txt:
-                saw_first = True
-                break
-        if proc.poll() is not None:
-            break
-        time.sleep(0.05)
-
-    if saw_first:
-        time.sleep(0.15)
-        if sys.platform == "win32":
-            _post_wm_close_to_pid(proc.pid)
-        else:
-            proc.terminate()
-        try:
-            rc = proc.wait(timeout=10.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            rc = proc.wait(timeout=5.0)
-    else:
-        if proc.poll() is None:
-            proc.kill()
-        rc = proc.wait(timeout=5.0)
-    return _extract_graphics_run(log_path, settings_path, rc)
-
-
-def _settings_file_for_data_dir(data_dir: pathlib.Path) -> pathlib.Path:
-    if sys.platform == "win32":
-        return data_dir / "ProceduralDungeons" / "settings.json"
-    return data_dir / "procedural-dungeons" / "settings.json"
-
-
-def _write_settings(settings_path: pathlib.Path, obj: Dict[str, Any]) -> None:
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
-    settings_path.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8", newline="\n")
-
-
-def _mock_run(
-    q8: str,
-    sw: str,
-    dw: str,
-    pct: int,
-    dev: str,
-    saved_gpu: str,
-    fallback: str,
-    selection: str,
-    exit_code: int = 0,
-    first_frame: bool = True,
-) -> Dict[str, Any]:
-    return {
-        "exit_code": exit_code,
-        "saw_first_frame": first_frame,
-        "exit_ok": exit_code == 0,
-        "quality_tier": {"render_scale_q8": q8, "scene_width": sw, "display_width": dw},
-        "vulkan_device": {"device": dev, "fallback": fallback, "selection": selection},
-        "settings": {"render_scale_pct": pct, "preferred_gpu": saved_gpu},
-    }
+    first, second, third = report["1_change"], report["2_restart"], report["3_missing"]
+    saved = first["settings"]
+    assert isinstance(saved, dict)
+    if saved.get("render_scale_pct") != 50 or not saved.get("preferred_gpu"):
+        errors.append(f"the menu did not save scale and device: {saved}")
+    if first["render_scale_q8"] == 128:
+        errors.append("the first start already used 50%, so the restart proves nothing")
+    if abs(2 * int(first["live_scene_width"]) - int(first["display_width"])) > 4:
+        errors.append(f"50% did not apply at once: {first['live_scene_width']} of {first['display_width']} pixels")
+    if second["render_scale_q8"] != 128 or abs(2 * int(second["scene_width"]) - int(second["display_width"])) > 4:
+        errors.append(f"50% did not survive the restart: {second}")
+    if second["device"] != saved.get("preferred_gpu") or second["fallback"] != "0" or second["message"]:
+        errors.append(f"the chosen device did not survive the restart: {second}")
+    if third["fallback"] != "1" or third["selection"] != "fallback_best_available" or not third["device"]:
+        errors.append(f"a missing device did not fall back to the best one left: {third}")
+    if MISSING_GPU not in str(third["message"]) or str(third["device"]) not in str(third["message"]):
+        errors.append(f"the message does not name both devices: {third['message']!r}")
+    for name, session in report.items():
+        if session["exit_code"] != 0:
+            errors.append(f"{name}: exit code {session['exit_code']}")
+    return errors
 
 
 def run_self_test() -> int:
-    gpu = "Intel(R) Iris(R) Xe Graphics"
-    ok50 = _mock_run("128", "720", "1440", 50, gpu, "", "0", "auto_ranked")
-    ok100 = _mock_run("256", "1440", "1440", 100, gpu, gpu, "0", "saved_name")
-    okfb = _mock_run("256", "1440", "1440", 100, gpu, MISSING_GPU_SENTINEL, "1", "fallback_best_available")
+    def session(q8: int, width: int, fallback: str, selection: str, message: str) -> Dict[str, object]:
+        return {
+            "render_scale_q8": q8, "scene_width": width, "display_width": 1280, "device": "Device A",
+            "selection": selection, "fallback": fallback, "message": message, "exit_code": 0,
+        }
 
-    assert evaluate_graphics_settings_runs(ok50, ok50, ok100, okfb)["ok"]
-    assert not evaluate_graphics_settings_runs(
-        _mock_run("172", "968", "1440", 50, gpu, "", "0", "auto_ranked"), ok50, ok100, okfb
-    )["ok"]
-    assert not evaluate_graphics_settings_runs(
-        ok50, _mock_run("128", "720", "1440", 75, gpu, "", "0", "auto_ranked"), ok100, okfb
-    )["ok"]
-    assert not evaluate_graphics_settings_runs(
-        ok50, ok50, _mock_run("256", "968", "1440", 100, gpu, gpu, "0", "saved_name"), okfb
-    )["ok"]
-    assert not evaluate_graphics_settings_runs(
-        ok50, ok50, _mock_run("256", "1440", "1440", 100, "Other GPU", gpu, "0", "saved_name"), okfb
-    )["ok"]
-    assert not evaluate_graphics_settings_runs(
-        ok50, ok50, ok100, _mock_run("256", "1440", "1440", 100, gpu, MISSING_GPU_SENTINEL, "0", "auto_ranked")
-    )["ok"]
-    assert not evaluate_graphics_settings_runs(
-        ok50, ok50, ok100, _mock_run("256", "1440", "1440", 100, gpu, MISSING_GPU_SENTINEL, "1", "fallback_best_available", exit_code=1)
-    )["ok"]
-
-    old_cwd = pathlib.Path.cwd()
-    with tempfile.TemporaryDirectory(prefix="islwe-gfx-rel-") as td:
-        try:
-            os.chdir(td)
-            rel_root, rel_exe = resolve_package_game_exe(pathlib.Path("rel_pkg"))
-            expected_root = (pathlib.Path(td) / "rel_pkg").resolve()
-            assert rel_root.is_absolute() and rel_root == expected_root, rel_root
-            assert rel_exe.is_absolute() and rel_exe.parent == rel_root / "bin", rel_exe
-        finally:
-            os.chdir(old_cwd)
-
-    print("OK: verify_packaged_graphics_settings.py --self-test passed (1 positive, 6 negative, 1 relative-path checks).")
+    good: Dict[str, Dict[str, object]] = {
+        "1_change": {
+            **session(172, 860, "0", "auto_ranked", ""),
+            "live_scene_width": 640,
+            "settings": {"render_scale_pct": 50, "preferred_gpu": "Device A"},
+        },
+        "2_restart": session(128, 640, "0", "saved_name", ""),
+        "3_missing": session(128, 640, "1", "fallback_best_available", f'[GPU] Saved device "{MISSING_GPU}" unavailable; using Device A'),
+    }
+    assert not evaluate(good), evaluate(good)
+    for name, key, value in (
+        ("1_change", "settings", {"render_scale_pct": 0, "preferred_gpu": "Device A"}),
+        ("1_change", "settings", {"render_scale_pct": 50, "preferred_gpu": ""}),
+        ("1_change", "render_scale_q8", 128),
+        ("1_change", "live_scene_width", 860),
+        ("2_restart", "render_scale_q8", 172),
+        ("2_restart", "scene_width", 860),
+        ("2_restart", "device", "Device B"),
+        ("2_restart", "fallback", "1"),
+        ("3_missing", "fallback", "0"),
+        ("3_missing", "message", ""),
+        ("3_missing", "exit_code", 1),
+    ):
+        bad = copy.deepcopy(good)
+        bad[name][key] = value
+        assert evaluate(bad), f"a wrong {name}.{key} passed"
+    print("OK: verify_packaged_graphics_settings.py self-test passed.")
     return 0
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--package-dir", type=pathlib.Path, help="Unpacked release package directory containing bin/")
-    ap.add_argument("--timeout-s", type=float, default=30.0)
-    ap.add_argument("--out-json", type=pathlib.Path, help="Optional JSON output report path")
-    ap.add_argument("--self-test", action="store_true")
-    args = ap.parse_args()
+def run_live_check(args: argparse.Namespace) -> int:
+    out_dir = pathlib.Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report: Dict[str, Dict[str, object]] = {}
+    with tempfile.TemporaryDirectory(prefix="islwe_graphics_") as td:
+        data_root = pathlib.Path(td)
 
+        with Game(args, data_root, "1_change", ["--seed", str(args.seed)]) as game:
+            report["1_change"] = _session(game)
+            game.press("escape", "down", "down", "down", "down", "enter")  # Pause menu, then Settings
+            game.press("down", "enter", "down", "enter")  # Resolution Scale, then Graphics Device
+            report["1_change"]["live_scene_width"] = int(game.status().get("scene_width", 0))
+            path = next(data_root.rglob("settings.json"))
+            report["1_change"]["settings"] = json.loads(path.read_text(encoding="utf-8"))
+            report["1_change"]["exit_code"] = game.close_normally()
+
+        with Game(args, data_root, "2_restart", []) as game:
+            report["2_restart"] = _session(game)
+            report["2_restart"]["exit_code"] = game.close_normally()
+
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        settings["preferred_gpu"] = MISSING_GPU
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8", newline="\n")
+        with Game(args, data_root, "3_missing", []) as game:
+            report["3_missing"] = _session(game)
+            report["3_missing"]["exit_code"] = game.close_normally()
+
+    errors = evaluate(report)
+    text = json.dumps({**report, "errors": errors}, indent=2)
+    (out_dir / "graphics_settings_report.json").write_text(text + "\n", encoding="utf-8")
+    print(text)
+    for err in errors:
+        print(f"FAIL: {err}", file=sys.stderr)
+    if not errors:
+        print("OK: render scale and graphics device survive a restart, and a missing device falls back with a message.")
+    return 1 if errors else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Check the graphics settings on an unpacked package.")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--exe", default="")
+    parser.add_argument("--workdir", default="")
+    parser.add_argument("--out-dir", default="")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--force-fast-start", action="store_true")
+    args = parser.parse_args()
     if args.self_test:
         return run_self_test()
-    if args.package_dir is None:
-        ap.error("--package-dir is required unless --self-test is passed")
-
-    with tempfile.TemporaryDirectory(prefix="islwe-gfx-settings-") as td:
-        data_dir = pathlib.Path(td)
-        sp = _settings_file_for_data_dir(data_dir)
-        _write_settings(sp, {"schema_version": 2, "render_scale_pct": 50, "preferred_gpu": ""})
-        r50_1 = _launch_and_collect(args.package_dir, data_dir, sp, args.timeout_s)
-        r50_2 = _launch_and_collect(args.package_dir, data_dir, sp, args.timeout_s)
-
-        detected_gpu = r50_1.get("vulkan_device", {}).get("device", "")
-        _write_settings(sp, {"schema_version": 2, "render_scale_pct": 100, "preferred_gpu": detected_gpu})
-        r100 = _launch_and_collect(args.package_dir, data_dir, sp, args.timeout_s)
-
-        _write_settings(sp, {"schema_version": 2, "render_scale_pct": 100, "preferred_gpu": MISSING_GPU_SENTINEL})
-        rfb = _launch_and_collect(args.package_dir, data_dir, sp, args.timeout_s)
-
-    report = evaluate_graphics_settings_runs(r50_1, r50_2, r100, rfb)
-    if args.out_json is not None:
-        args.out_json.parent.mkdir(parents=True, exist_ok=True)
-        args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
-    if report["ok"]:
-        print("OK: packaged graphics settings persistence & missing-GPU fallback passed.")
-        return 0
-    print("FAIL: packaged graphics settings check failed:", file=sys.stderr)
-    for err in report["errors"]:
-        print(f"  - {err}", file=sys.stderr)
-    return 1
+    if not args.exe or not args.workdir or not args.out_dir:
+        parser.error("--exe, --workdir and --out-dir are required unless --self-test is set")
+    return run_live_check(args)
 
 
 if __name__ == "__main__":
