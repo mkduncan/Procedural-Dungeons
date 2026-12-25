@@ -1970,6 +1970,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
     }
+    streamer.register_spawn_window();
     return env;
 }
 
@@ -2250,6 +2251,26 @@ std::size_t count_sdf_edits(const world::World& w) {
     return n;
 }
 
+// The state after one world step of the scripted fight: world, player, creatures, props and rock edits
+std::string live_step_hashes(const world::World& w, const runtime::InfiniteWorldStreamer& streamer,
+                             const PlayState& st) {
+    const ChunkCoord3D oc = streamer.origin_chunk();
+    std::vector<std::uint8_t> player;
+    for (const std::int64_t v : {oc.x, oc.y, oc.z, static_cast<std::int64_t>(std::llround(st.lx * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.ly * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.lz * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.yaw * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.pitch * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.fps_ctrl.health_hp * 1000.0f))}) {
+        append_i64_le(player, v);
+    }
+    const runtime::LiveStateHashes live = streamer.live_state_hashes();
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.8s-%.8s-%08x-%08x-%08x", hex_encode(w.compute_authoritative_hash()).c_str(),
+                  hex_encode(blake3_hash(player)).c_str(), live.creatures, live.props, live.edits);
+    return buf;
+}
+
 int run_play_loop_bench(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     const std::string preset = args.get("preset", "default");
@@ -2385,6 +2406,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     std::uint64_t chunk_border_crossings = 0u;
     ScriptedFight fight{};
     platform::InputState fight_input{};
+    std::vector<std::string> step_hashes;
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
         const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
@@ -2454,6 +2476,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                 st.last_env =
                     step_play_world_and_audio(w, streamer, mixer, sfx, st, false, false, dummy_replay,
                                               sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, &music_composer);
+                if (script == "fight") step_hashes.push_back(live_step_hashes(w, streamer, st));
                 f_sim_creatures_us += swt.creatures_us;
                 cb_audio_us += swt.audio_us;
             },
@@ -2501,12 +2524,14 @@ int run_play_loop_bench(const tools::CliArgs& args) {
 
     const ChunkCoord3D final_oc = streamer.origin_chunk();
     const Blake3Hash world_hash = w.compute_authoritative_hash();
-    const std::string digest_input =
+    std::string digest_input =
         hex_encode(world_hash) + "|" + std::to_string(final_oc.x) + "," + std::to_string(final_oc.y) + "," +
         std::to_string(final_oc.z) + "|" + std::to_string(sim_clock.total_steps()) + "|" +
         std::to_string(sim_clock.total_steps()) + "|" + std::to_string(std::llround(st.lx * 1000.0f)) + "," +
         std::to_string(std::llround(st.ly * 1000.0f)) + "," + std::to_string(std::llround(st.lz * 1000.0f)) + "|" +
         std::to_string(std::llround(st.yaw * 1000.0f)) + "," + std::to_string(std::llround(st.pitch * 1000.0f));
+    for (const auto& h : step_hashes)
+        digest_input += "|" + h;
     const Blake3Hash state_digest = blake3_hash(digest_input);
 
     const std::uint64_t step_p50_us = game::nearest_rank_percentile_u64(step_us_samples, 50.0);
@@ -2557,6 +2582,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["final_chunk_z"] = final_oc.z;
     out["world_hash"] = hex_encode(world_hash);
     out["state_digest"] = hex_encode(state_digest);
+    if (!step_hashes.empty()) out["step_hashes"] = JsonValue::Array(step_hashes.begin(), step_hashes.end());
     std::cout << out.to_canonical_json() << "\n";
     return ok ? 0 : 1;
 }

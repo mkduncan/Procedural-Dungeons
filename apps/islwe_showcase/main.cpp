@@ -689,6 +689,7 @@ int main(int argc, char** argv) try {
         }
 
         streamer.update_player(lx, ly, lz, fps_ctrl.vx, fps_ctrl.vy, fps_ctrl.vz, offscreen);
+        streamer.register_spawn_window();
         if (streamer.origin_chunk() != prev_acoustics_chunk) {
             prev_acoustics_chunk = streamer.origin_chunk();
             const auto acp =

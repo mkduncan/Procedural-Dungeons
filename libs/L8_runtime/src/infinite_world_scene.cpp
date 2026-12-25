@@ -942,7 +942,8 @@ std::vector<ChunkMapEntry> InfiniteWorldStreamer::map_snapshot(int radius, std::
         for (std::int64_t dx = -r; dx <= r; ++dx) {
             const std::int64_t cx = origin_chunk_.x + dx;
             const std::int64_t cz = origin_chunk_.z + dz;
-            const auto p = ensure_plan(cx, cy, cz);
+            // Looking at the map must not bring creatures into the world
+            const auto p = ensure_plan_impl(cx, cy, cz, nullptr, false);
             ChunkMapEntry e{};
             e.cx = cx;
             e.cy = cy;
@@ -1013,9 +1014,44 @@ std::size_t InfiniteWorldStreamer::active_entity_count() const {
     return n;
 }
 
+void InfiniteWorldStreamer::register_spawn_window() {
+    const ChunkCoord3D oc = origin_chunk();
+    for (std::int64_t dz = -2; dz <= 2; ++dz) {
+        for (std::int64_t dx = -2; dx <= 2; ++dx) {
+            (void)ensure_plan(oc.x + dx, oc.y, oc.z + dz);
+        }
+    }
+}
+
 std::vector<WorldInteractiveEntity> InfiniteWorldStreamer::snapshot_entities() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     return entities_;
+}
+
+LiveStateHashes InfiniteWorldStreamer::live_state_hashes() const {
+    const auto put = [](std::vector<std::uint8_t>& buf, auto... values) {
+        (append_i64_le(buf, static_cast<std::int64_t>(values)), ...);
+    };
+    const auto first_word = [](const std::vector<std::uint8_t>& buf) {
+        const Blake3Hash h = blake3_hash(buf);
+        return static_cast<std::uint32_t>(h[0]) | (static_cast<std::uint32_t>(h[1]) << 8u) |
+               (static_cast<std::uint32_t>(h[2]) << 16u) | (static_cast<std::uint32_t>(h[3]) << 24u);
+    };
+    std::vector<std::uint8_t> creatures;
+    std::vector<std::uint8_t> props;
+    std::vector<std::uint8_t> edits;
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (const auto& e : entities_) {
+        put(creatures, e.id.hi, e.id.lo, e.pos_mm.x, e.pos_mm.y, e.pos_mm.z, std::llround(e.hp * 1000.0f), e.active,
+            e.toggled, e.alerted_sight, e.alerted_sound, e.nav_waypoints_mm.size());
+    }
+    for (const auto& p : physics_props_) {
+        put(props, p.body.id, p.body.pos_mm.x, p.body.pos_mm.y, p.body.pos_mm.z, p.active, p.lit);
+    }
+    for (const auto& [c, count] : applied_dcal_counts_) {
+        if (count > 0u) put(edits, c.x, c.y, c.z, count);
+    }
+    return LiveStateHashes{first_word(creatures), first_word(props), first_word(edits)};
 }
 
 bool InfiniteWorldStreamer::has_checkpoint_breadcrumb() const noexcept {

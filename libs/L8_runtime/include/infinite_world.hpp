@@ -307,6 +307,13 @@ struct LivingWorldAudioEvents {
     std::int32_t talus_baked_radius_mm{0};
 };
 
+// Hashes of the state that live play keeps outside the World, to compare two runs step by step
+struct LiveStateHashes {
+    std::uint32_t creatures{0};
+    std::uint32_t props{0};
+    std::uint32_t edits{0}; // Rock edits of the World that the terrain already shows
+};
+
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
     float vx{}, vy{}, vz{};
@@ -912,6 +919,8 @@ public:
 
     // Multi-slice 2D/3D underground radar (§15.5)
     [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);
+    // The creatures and props of the 5x5 chunks around the player join in the next world steps, the nearest first
+    void register_spawn_window();
 
     [[nodiscard]] ChunkCoord3D origin_chunk() const noexcept {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -943,6 +952,7 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
     [[nodiscard]] std::size_t active_beacon_waypoint_count() const;
