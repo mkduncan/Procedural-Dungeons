@@ -33,6 +33,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <queue>
@@ -3257,6 +3258,58 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     CHECK_MSG(same_chunks >= 9u && near_rock > 500u,
                               "1.6b: only " + std::to_string(same_chunks) + " chunks and " + std::to_string(near_rock) +
                                   " points within 1 m of a rock face were compared");
+
+                    // 1.6c: The search for the floor asks only where rock can be, so it must find the same millimetre
+                    // as a search that asks at every 50 mm: a body is put on, in and just above floors of all chunks.
+                    const auto rock_at = [&st_auth](std::int64_t x, std::int64_t y, std::int64_t z) {
+                        return st_auth.eval_collision_sdf_mm(Vec3Mm{x, y, z}) <= 0;
+                    };
+                    constexpr std::int64_t kNoFloor = std::numeric_limits<std::int64_t>::min();
+                    const auto plain_search = [&](std::int64_t x, std::int64_t from_y, std::int64_t to_y,
+                                                  std::int64_t z) -> std::int64_t {
+                        bool above_is_rock = rock_at(x, from_y, z);
+                        for (std::int64_t y = from_y - 50LL; y >= to_y; y -= 50LL) {
+                            const bool is_rock = rock_at(x, y, z);
+                            if (is_rock && !above_is_rock) {
+                                std::int64_t floor_y = y;
+                                while (rock_at(x, floor_y + 1LL, z))
+                                    ++floor_y;
+                                return floor_y;
+                            }
+                            above_is_rock = is_rock;
+                        }
+                        return kNoFloor;
+                    };
+                    std::size_t floors = 0u, wrong_floors = 0u;
+                    std::string first_wrong;
+                    for (std::int64_t ci = 0; ci < 27; ++ci) {
+                        const Vec3Mm lo{(ci % 3 - 1) * kChunkExtentMm, ((ci / 3) % 3 - 1) * kChunkExtentMm,
+                                        (ci / 9 - 1) * kChunkExtentMm};
+                        for (int k = 0; k < 250; ++k) {
+                            const std::int64_t x = lo.x + next_mm(), y = lo.y + next_mm(), z = lo.z + next_mm();
+                            const std::int64_t near_floor = plain_search(x, y, y - 4'000LL, z);
+                            if (near_floor == kNoFloor) continue;
+                            const std::int64_t feet_y = near_floor + 24LL - next_mm() % 475LL;
+                            const std::int64_t expected = plain_search(x, feet_y + 500LL, feet_y - 2'400LL, z);
+                            if (expected == kNoFloor || expected > feet_y + 450LL || expected < feet_y - 24LL) continue;
+                            physics::CharacterBody body{};
+                            body.pos = QuantizedWorldPoint{x, feet_y, z};
+                            body.grounded = true;
+                            physics::PhysicsWorld::move_character(
+                                body, physics::MoveInput{}, physics::EnvironmentProbe{},
+                                [&st_auth](Vec3Mm at) { return st_auth.eval_collision_sdf_mm(at); }, 50);
+                            ++floors;
+                            if (body.pos.y_mm != expected && wrong_floors++ == 0u) {
+                                first_wrong = std::to_string(body.pos.y_mm) + " instead of " +
+                                              std::to_string(expected) + " mm at " + std::to_string(x) + "," +
+                                              std::to_string(z);
+                            }
+                        }
+                    }
+                    CHECK_MSG(wrong_floors == 0u, "1.6c: " + std::to_string(wrong_floors) + " of " +
+                                                      std::to_string(floors) + " floors were not found, first " +
+                                                      first_wrong);
+                    CHECK_MSG(floors >= 500u, "1.6c: only " + std::to_string(floors) + " floors were compared");
 
                     // 1.11: Settlement chunk sync populates all 8 non-overlapping CityPlanV3 district anchors in
                     // World::A (idempotently)

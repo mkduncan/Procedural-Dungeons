@@ -25,30 +25,37 @@ inline bool has_clearance(const PhysicsWorld::SdfMmFn& sdf, Vec3Mm feet_mm, std:
 inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64_t x, std::int64_t ref_y,
                                     std::int64_t z, std::int64_t max_up_mm, std::int64_t max_down_mm) {
     if (!sdf) return kFloorNotFoundMm;
-    std::int64_t best_floor = kFloorNotFoundMm;
+    constexpr std::int64_t kSampleMm = 50LL;
+    constexpr std::int64_t kMaxSkippedSamples = 6LL;
     // Start 50 mm above max_up_mm in open void (d > 0) so floors right at ref_y + max_up_mm are detected
-    const std::int64_t start_y = ref_y + max_up_mm + 50LL;
-    const std::int64_t end_y = ref_y - max_down_mm;
-    std::int64_t prev_d = sdf(Vec3Mm{x, start_y, z});
-    for (std::int64_t y = start_y - 50; y >= end_y; y -= 50) {
+    std::int64_t prev_y = ref_y + max_up_mm + kSampleMm;
+    std::int64_t prev_d = sdf(Vec3Mm{x, prev_y, z});
+    const std::int64_t last_y = prev_y - ((max_up_mm + kSampleMm + max_down_mm) / kSampleMm) * kSampleMm;
+    while (prev_y > last_y) {
+        // The next rock is at least half the distance away, so the samples before that are void and need no question
+        const std::int64_t samples = std::clamp<std::int64_t>(prev_d / (2LL * kSampleMm), 1LL, kMaxSkippedSamples);
+        const std::int64_t y = std::max(last_y, prev_y - samples * kSampleMm);
         const std::int64_t cur_d = sdf(Vec3Mm{x, y, z});
         if (prev_d > 0 && cur_d <= 0) {
             // Halve down to the millimetre: an interpolated height would depend on ref_y, and a body that stands on
             // it would move up and down for ever.
             std::int64_t rock_y = y;
-            std::int64_t void_y = y + 50LL;
-            while (void_y - rock_y > 1LL) {
-                const std::int64_t mid_y = rock_y + (void_y - rock_y) / 2LL;
-                (sdf(Vec3Mm{x, mid_y, z}) <= 0 ? rock_y : void_y) = mid_y;
-            }
-            if (rock_y <= ref_y + max_up_mm) {
-                best_floor = rock_y;
-                break;
-            }
+            std::int64_t void_y = prev_y;
+            const auto ask = [&](std::int64_t at_y) {
+                if (at_y > rock_y && at_y < void_y) (sdf(Vec3Mm{x, at_y, z}) <= 0 ? rock_y : void_y) = at_y;
+            };
+            // A straight line between the two distances mostly meets the surface within 2 mm: ask on both sides first
+            const std::int64_t line_y = y - (cur_d * (prev_y - y)) / (prev_d - cur_d);
+            ask(line_y);
+            ask(rock_y == line_y ? line_y + 2LL : line_y - 2LL);
+            while (void_y - rock_y > 1LL)
+                ask(rock_y + (void_y - rock_y) / 2LL);
+            if (rock_y <= ref_y + max_up_mm) return rock_y;
         }
+        prev_y = y;
         prev_d = cur_d;
     }
-    return best_floor;
+    return kFloorNotFoundMm;
 }
 
 } // namespace
@@ -456,9 +463,13 @@ void PhysicsWorld::push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn&
         return Vec3Mm{x, feet_y + (body.height_mm / 2LL), z};
     };
     const Vec3Mm now{body.pos.x_mm, body.pos.y_mm + (body.height_mm / 2LL), body.pos.z_mm};
-    if (sdf_mm_fn(now) >= body.radius_mm + kStepMm) return; // Enough room at every height it can stand at
-    const Vec3Mm mid = middle_at(body.pos.x_mm, body.pos.z_mm);
-    const std::int64_t clearance_mm = sdf_mm_fn(mid);
+    const std::int64_t room_now_mm = sdf_mm_fn(now);
+    if (room_now_mm >= body.radius_mm + kStepMm) return; // Enough room at every height it can stand at
+    // A body on a floor stays at its height, which needs no search
+    const bool on_floor = follows_floor && sdf_mm_fn(Vec3Mm{now.x, body.pos.y_mm + 1LL, now.z}) > 0 &&
+                          sdf_mm_fn(Vec3Mm{now.x, body.pos.y_mm, now.z}) <= 0;
+    const Vec3Mm mid = on_floor ? now : middle_at(body.pos.x_mm, body.pos.z_mm);
+    const std::int64_t clearance_mm = on_floor ? room_now_mm : sdf_mm_fn(mid);
     if (clearance_mm >= body.radius_mm) return;
 
     constexpr std::int64_t kEpsMm = 70LL;
