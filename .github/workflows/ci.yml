@@ -601,7 +601,9 @@ jobs:
             $out += "SEED_${s}_AUDIO_MIX: $aud"
           }
           [System.IO.File]::WriteAllText("$PWD\hashes-windows-msvc.txt", ($out -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
-          python scripts/verify_live_play_determinism.py --game-exe "$gm" --frames 600 --seed 42 --tier low --min-crossings 1 --append-hash-file hashes-windows-msvc.txt
+          python scripts/verify_live_play_determinism.py --game-exe "$gm" --seed 42 --append-hash-file hashes-windows-msvc.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_live_play_determinism.py --game-exe "$gm" --script fight --seed ($env:DETERMINISM_SEEDS -split " ") --append-hash-file hashes-windows-msvc.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content hashes-windows-msvc.txt
 
@@ -898,8 +900,9 @@ jobs:
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-gcc.txt
             echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-gcc.txt
           done
-          ISLWE_ALSA_DEVICE=null python3 scripts/verify_live_play_determinism.py \
-            --game-exe "$GM" --frames 600 --seed 42 --tier low --min-crossings 1 \
+          export ISLWE_ALSA_DEVICE=null
+          python3 scripts/verify_live_play_determinism.py --game-exe "$GM" --seed 42 --append-hash-file hashes-linux-gcc.txt
+          python3 scripts/verify_live_play_determinism.py --game-exe "$GM" --script fight --seed $DETERMINISM_SEEDS \
             --append-hash-file hashes-linux-gcc.txt
           cat hashes-linux-gcc.txt
 
@@ -1148,8 +1151,9 @@ jobs:
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-clang.txt
             echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-clang.txt
           done
-          ISLWE_ALSA_DEVICE=null python3 scripts/verify_live_play_determinism.py \
-            --game-exe "$GM" --frames 600 --seed 42 --tier low --min-crossings 1 \
+          export ISLWE_ALSA_DEVICE=null
+          python3 scripts/verify_live_play_determinism.py --game-exe "$GM" --seed 42 --append-hash-file hashes-linux-clang.txt
+          python3 scripts/verify_live_play_determinism.py --game-exe "$GM" --script fight --seed $DETERMINISM_SEEDS \
             --append-hash-file hashes-linux-clang.txt
           cat hashes-linux-clang.txt
 
@@ -1743,8 +1747,9 @@ jobs:
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-arm64.txt
             echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-arm64.txt
           done
-          ISLWE_ALSA_DEVICE=null python3 scripts/verify_live_play_determinism.py \
-            --game-exe "$GM" --frames 600 --seed 42 --tier low --min-crossings 1 \
+          export ISLWE_ALSA_DEVICE=null
+          python3 scripts/verify_live_play_determinism.py --game-exe "$GM" --seed 42 --append-hash-file hashes-linux-arm64.txt
+          python3 scripts/verify_live_play_determinism.py --game-exe "$GM" --script fight --seed $DETERMINISM_SEEDS \
             --append-hash-file hashes-linux-arm64.txt
           cat hashes-linux-arm64.txt
 

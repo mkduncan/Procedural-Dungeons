@@ -168,6 +168,26 @@ inline void commit_or_append_flux(world::World& w, std::vector<tx::FluxReceipt>&
     }
 }
 
+// Moves dripping water into a chamber and books it. The transaction id does not take a number from
+// next_flux_tx_ordinal, because that is part of the world hash: recorded replays keep their hashes.
+inline void drip_into_chamber(world::World& w, std::uint32_t dst_idx, StableId from_id, std::int64_t& from_mL,
+                              std::int64_t drip_mL) {
+    auto& dst = w.Hcal.chambers[dst_idx];
+    const StableId dst_id = hydro_chamber_flux_owner(w, dst_idx);
+    ensure_zero_balance_seeded(w, from_id, tx::ConservedQuantity::WaterMilliliters, 0u, from_mL);
+    ensure_zero_balance_seeded(w, dst_id, tx::ConservedQuantity::WaterMilliliters, 0u, dst.water_mL);
+    std::array<std::uint8_t, 32> scope{};
+    encode_stable_id_le(scope.data(), dst_id);
+    encode_i64_le(scope.data() + 16, w.Omega.now.ticks);
+    encode_i64_le(scope.data() + 24, dst.water_mL); // Loading a save can repeat a drip in the same tick
+    std::vector<tx::FluxReceipt> receipts{
+        tx::FluxReceipt{derive_stable_id(w.Omega.world_key, "ISLWE/FLUX/DRIP", scope, 0u), dst_id, from_id, dst_id,
+                        w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, drip_mL}};
+    from_mL -= drip_mL;
+    dst.water_mL += drip_mL;
+    commit_or_append_flux(w, receipts, nullptr);
+}
+
 inline void credit_recipe_completion(world::World& w, std::size_t hold_index, const RecipeDef& r,
                                      std::vector<tx::FluxReceipt>* out_flux, StableId escrowed_job_id) {
     if (hold_index < w.Xi.holds.size()) {
@@ -3029,19 +3049,19 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             psi.last_drip_rate_hz = static_cast<float>(drip_tips) * 0.25f;
             // Conserved drip transfer: condense from conserved_vapor_sink_mL or overlying chamber (c.y + 1) -> c
             const std::int64_t drip_mL = static_cast<std::int64_t>(drip_tips) * 5LL;
-            world::HydroChamberNode* dst = nullptr;
-            world::HydroChamberNode* above = nullptr;
-            for (auto& ch : w.Hcal.chambers) {
-                if (ch.chunk == cmd.chunk) dst = &ch;
-                if (ch.chunk == ChunkCoord3D{cmd.chunk.x, cmd.chunk.y + 1, cmd.chunk.z}) above = &ch;
+            auto& chambers = w.Hcal.chambers;
+            const std::uint32_t n_ch = static_cast<std::uint32_t>(chambers.size());
+            std::uint32_t dst = n_ch;
+            std::uint32_t above = n_ch;
+            for (std::uint32_t ci = 0u; ci < n_ch; ++ci) {
+                if (chambers[ci].chunk == cmd.chunk) dst = ci;
+                if (chambers[ci].chunk == ChunkCoord3D{cmd.chunk.x, cmd.chunk.y + 1, cmd.chunk.z}) above = ci;
             }
-            if (dst && dst->water_mL + drip_mL <= dst->capacity_mL) {
-                if (above && above->water_mL >= drip_mL) {
-                    above->water_mL -= drip_mL;
-                    dst->water_mL += drip_mL;
+            if (dst < n_ch && chambers[dst].water_mL + drip_mL <= chambers[dst].capacity_mL) {
+                if (above < n_ch && chambers[above].water_mL >= drip_mL) {
+                    drip_into_chamber(w, dst, hydro_chamber_flux_owner(w, above), chambers[above].water_mL, drip_mL);
                 } else if (w.Hcal.conserved_vapor_sink_mL >= drip_mL) {
-                    w.Hcal.conserved_vapor_sink_mL -= drip_mL;
-                    dst->water_mL += drip_mL;
+                    drip_into_chamber(w, dst, hold_vapor_sink_id(), w.Hcal.conserved_vapor_sink_mL, drip_mL);
                 }
             }
         }
