@@ -8,11 +8,26 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace islwe::game {
+
+// What the player had set where the command line gave another value for this start. settings.json keeps these values
+// until the player changes the setting in the game.
+struct OwnSettings {
+    struct Quality {
+        config::QualityTier tier{config::QualityTier::High};
+        bool is_explicit{false};
+    };
+    std::optional<Quality> quality;
+    std::optional<std::uint16_t> ui_scale_q8;
+    std::optional<std::string> locale;
+    std::optional<std::uint16_t> flicker_cap_u16;
+    std::optional<config::InputBindings> bindings;
+};
 
 struct UserSettings {
     float master_vol{0.90f};
@@ -34,7 +49,17 @@ struct UserSettings {
     std::string locale{"en"};
     std::uint16_t flicker_cap_u16{5243u}; // <= 8%
     config::InputBindings bindings{};
+    OwnSettings own;
+
+    // Changes a binding now and, where the command line gave its own key map, in the player's saved one too.
+    template <typename Edit> void edit_bindings(Edit&& edit) {
+        edit(bindings);
+        if (own.bindings) edit(*own.bindings);
+    }
 };
+
+// Remembers the player's own value of every setting that differs from `before`, the settings without the command line.
+void keep_own_settings(const UserSettings& before, UserSettings& settings);
 
 // One row of the start screen's list of expeditions.
 struct ExpeditionChoice {
@@ -45,11 +70,12 @@ struct ExpeditionChoice {
 
 struct PauseMenuState {
     static constexpr std::size_t kMaxExpeditionRows = 10u;
+    static constexpr int kNewExpeditionPage = 4;
     bool open{false};
     bool startup_prompt{false};
     std::vector<ExpeditionChoice> expeditions; // Last played first
     std::filesystem::path continue_dir;        // The chosen expedition; empty for the last played
-    int page{0};                               // 0=Main, 1=Settings, 2=Controls, 3=Expeditions
+    int page{0};                               // 0=Main, 1=Settings, 2=Controls, 3=Expeditions, 4=New expedition?
     int cursor{0};                             // Keyboard highlight index on active page
     int rebind_slot{-1};                       // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
@@ -89,6 +115,7 @@ struct MouseCapturePauseInput {
     bool pause_menu_open{false};
     int pause_menu_page{0};
     int pause_menu_rebind_slot{-1};
+    bool startup_prompt{false};
 };
 
 struct MouseCapturePauseAction {
@@ -98,6 +125,7 @@ struct MouseCapturePauseAction {
     bool open_pause_menu{false};
     bool close_pause_menu{false};
     bool return_to_pause_main_page{false};
+    bool ask_new_expedition{false};
     bool released_by_escape{false};
 };
 

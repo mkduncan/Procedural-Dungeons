@@ -1,5 +1,7 @@
 #include "frame_time_overlay.hpp"
 
+#include "game_settings.hpp"
+
 #include <algorithm>
 #include <cstdio>
 
@@ -88,17 +90,18 @@ std::size_t FrameTimeOverlayTracker::copy_recent_us(std::uint64_t* out, std::siz
     return n;
 }
 
-FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapshot& snap) {
+FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapshot& snap, std::uint8_t hide_key) {
     char buf1[160];
     std::snprintf(buf1, sizeof(buf1), "FRAME %.2fms | P50 %.2fms | P99 %.2fms | %.1f FPS", snap.last_ms, snap.p50_ms,
                   snap.p99_ms, snap.fps);
     char buf2[160];
-    std::snprintf(buf2, sizeof(buf2), "MAX %.2fms (N=%zu) | [F7] HIDE", snap.max_ms, snap.window_frames);
+    std::snprintf(buf2, sizeof(buf2), "MAX %.2fms (N=%zu) | [%s] HIDE", snap.max_ms, snap.window_frames,
+                  format_vk_label(hide_key).c_str());
     return FrameTimeOverlayText{std::string(buf1), std::string(buf2)};
 }
 
 void draw_frame_time_overlay(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_scale,
-                             float top_y, const FrameTimeOverlayTracker& tracker) {
+                             float top_y, const FrameTimeOverlayTracker& tracker, std::uint8_t hide_key) {
     const float sc = std::clamp(ui_scale, 1.0f, 1.75f);
     const float vp_w = static_cast<float>(width > 0u ? width : 1u);
     const float vp_h = static_cast<float>(height > 0u ? height : 1u);
@@ -113,7 +116,7 @@ void draw_frame_time_overlay(render::HudCanvas& hud, std::uint32_t width, std::u
     hud.add_rect(x0, y0, panel_w, panel_h, 0.03f, 0.05f, 0.09f, 0.90f);
     hud.add_rect_outline(x0, y0, panel_w, panel_h, 1.2f, 0.34f, 0.68f, 0.82f, 0.90f);
 
-    const FrameTimeOverlayText txt = format_frame_time_overlay_text(tracker.displayed());
+    const FrameTimeOverlayText txt = format_frame_time_overlay_text(tracker.displayed(), hide_key);
 
     const float text_x = x0 + 8.0f * sc;
     hud.add_text(text_x, y0 + 6.0f * sc, sc, txt.line1, 0.88f, 0.98f, 1.0f, 1.0f);

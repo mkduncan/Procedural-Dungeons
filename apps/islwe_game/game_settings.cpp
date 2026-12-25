@@ -22,7 +22,7 @@ struct RebindSlotInfo {
     // clang-format on
 };
 
-constexpr std::array<RebindSlotInfo, 14> kRebindSlots{{
+constexpr std::array<RebindSlotInfo, 15> kRebindSlots{{
     {"Move Forward", &config::InputBindings::key_forward},
     {"Move Back", &config::InputBindings::key_back},
     {"Strafe Left", &config::InputBindings::key_left},
@@ -37,6 +37,7 @@ constexpr std::array<RebindSlotInfo, 14> kRebindSlots{{
     {"Chalk Blaze", &config::InputBindings::key_blaze},
     {"Breadcrumb", &config::InputBindings::key_breadcrumb},
     {"Return Beacon", &config::InputBindings::key_beacon},
+    {"Frame Time Display", &config::InputBindings::key_frame_times},
 }};
 
 bool point_in_rect(float px, float py, float x, float y, float w, float h) noexcept {
@@ -230,6 +231,17 @@ void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStac
     rules.presentation_hash = config::compute_presentation_hash(rules);
 }
 
+void keep_own_settings(const UserSettings& before, UserSettings& settings) {
+    if (settings.quality_tier != before.quality_tier ||
+        settings.quality_tier_explicit != before.quality_tier_explicit) {
+        settings.own.quality = OwnSettings::Quality{before.quality_tier, before.quality_tier_explicit};
+    }
+    if (settings.ui_scale_q8 != before.ui_scale_q8) settings.own.ui_scale_q8 = before.ui_scale_q8;
+    if (settings.locale != before.locale) settings.own.locale = before.locale;
+    if (settings.flicker_cap_u16 != before.flicker_cap_u16) settings.own.flicker_cap_u16 = before.flicker_cap_u16;
+    if (settings.bindings != before.bindings) settings.own.bindings = before.bindings;
+}
+
 void apply_user_settings_to_mixer(const UserSettings& settings, audio::Mixer& mixer) noexcept {
     mixer.set_bus_gain(audio::BusId::Master, std::clamp(settings.master_vol, 0.0f, 1.0f));
     mixer.set_bus_gain(audio::BusId::Music, std::clamp(settings.music_vol, 0.0f, 1.0f));
@@ -333,6 +345,9 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
         std::error_code ec;
         std::filesystem::create_directories(parent, ec);
     }
+    const OwnSettings& own = settings.own;
+    const auto quality =
+        own.quality.value_or(OwnSettings::Quality{settings.quality_tier, settings.quality_tier_explicit});
     JsonValue j = JsonValue::object();
     j["schema_version"] = 2;
     j["master_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.master_vol * 100.0f));
@@ -346,14 +361,14 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["controls_hint_seen"] = settings.controls_hint_seen;
     j["first_session_guide_step"] = static_cast<std::int64_t>(settings.first_session_guide_step);
     j["show_frame_times"] = settings.show_frame_times;
-    j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
-    j["quality_tier_explicit"] = settings.quality_tier_explicit;
+    j["quality_tier"] = std::string(config::quality_tier_name(quality.tier));
+    j["quality_tier_explicit"] = quality.is_explicit;
     j["render_scale_pct"] = static_cast<std::int64_t>(clamp_render_scale_pct(settings.render_scale_pct));
     j["preferred_gpu"] = trim_gpu_pref(settings.preferred_gpu);
-    j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
-    j["locale"] = settings.locale;
-    j["flicker_cap_u16"] = static_cast<std::int64_t>(settings.flicker_cap_u16);
-    j["bindings"] = config::input_bindings_to_json(settings.bindings);
+    j["ui_scale_q8"] = static_cast<std::int64_t>(own.ui_scale_q8.value_or(settings.ui_scale_q8));
+    j["locale"] = own.locale.value_or(settings.locale);
+    j["flicker_cap_u16"] = static_cast<std::int64_t>(own.flicker_cap_u16.value_or(settings.flicker_cap_u16));
+    j["bindings"] = config::input_bindings_to_json(own.bindings.value_or(settings.bindings));
 
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs) return false;
@@ -383,8 +398,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     const char* title =
         (menu.page == 0)
             ? (menu.startup_prompt ? "PROCEDURAL DUNGEONS — CONTINUE EXPEDITION" : "PROCEDURAL DUNGEONS — PAUSED")
-            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)"
-                                : ((menu.page == 2) ? "CONTROLS & KEY REBINDING" : "CHOOSE AN EXPEDITION"));
+            : ((menu.page == 1)
+                   ? "SETTINGS (SAVED TO USER CONFIG)"
+                   : ((menu.page == 2) ? "CONTROLS & KEY REBINDING"
+                                       : ((menu.page == 3) ? "CHOOSE AN EXPEDITION" : "START A NEW EXPEDITION?")));
     hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
     hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
 
@@ -397,8 +414,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             for (int vk = 8; vk < 255; ++vk) {
                 if (vk == platform::Platform::kKeyEscape) continue;
                 if (in.keys_pressed[static_cast<std::size_t>(vk)]) {
-                    settings.bindings.*(kRebindSlots[static_cast<std::size_t>(menu.rebind_slot)].member) =
-                        static_cast<std::uint8_t>(vk);
+                    const auto member = kRebindSlots[static_cast<std::size_t>(menu.rebind_slot)].member;
+                    settings.edit_bindings([&](auto& b) { b.*member = static_cast<std::uint8_t>(vk); });
                     menu.bindings_dirty = true;
                     menu.status_banner = std::string("Bound ") +
                                          kRebindSlots[static_cast<std::size_t>(menu.rebind_slot)].label + " -> [" +
@@ -429,6 +446,9 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         break;
     case 2:
         item_count = static_cast<int>(kRebindSlots.size()) + 3;
+        break;
+    case PauseMenuState::kNewExpeditionPage:
+        item_count = 2;
         break;
     default:
         item_count = static_cast<int>(expedition_rows) + 1;
@@ -488,7 +508,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 menu.open = false;
                 menu.startup_prompt = false;
             }
-            draw_row(1, "Start New Expedition", "[ESC]", act, d);
+            draw_row(1, "Start New Expedition", "[NEW]", act, d);
             if (act) {
                 menu.open = false;
                 menu.startup_prompt = false;
@@ -563,6 +583,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             const int nxt = (cur + (d < 0 ? 3 : 1)) % 4;
             settings.quality_tier = static_cast<config::QualityTier>(nxt);
             settings.quality_tier_explicit = true;
+            settings.own.quality.reset();
             menu.renderer_dirty = true;
         }
         if (settings.render_scale_pct == 0u) {
@@ -624,12 +645,12 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             int q = static_cast<int>(settings.bindings.mouse_sensitivity_q8) + ((d < 0) ? -32 : 32);
             if (q > 1024) q = 128;
             if (q < 128) q = 1024;
-            settings.bindings.mouse_sensitivity_q8 = static_cast<std::uint16_t>(q);
+            settings.edit_bindings([&](auto& b) { b.mouse_sensitivity_q8 = static_cast<std::uint16_t>(q); });
             menu.bindings_dirty = true;
         }
         draw_row(11, "Invert Look Y", settings.bindings.invert_look_y ? "ON" : "OFF", act, d);
         if (act || d != 0) {
-            settings.bindings.invert_look_y = !settings.bindings.invert_look_y;
+            settings.edit_bindings([invert = !settings.bindings.invert_look_y](auto& b) { b.invert_look_y = invert; });
             menu.bindings_dirty = true;
         }
         std::snprintf(vbuf, sizeof(vbuf), "%.2fx | %s | <=%.0f%%", static_cast<float>(settings.ui_scale_q8) / 256.0f,
@@ -637,12 +658,14 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(12, "UI Scale / Locale", vbuf, act, d);
         if (act || d != 0) {
             settings.ui_scale_q8 = (settings.ui_scale_q8 < 320u) ? 320u : ((settings.ui_scale_q8 < 384u) ? 384u : 256u);
+            settings.own.ui_scale_q8.reset();
             menu.renderer_dirty = true;
         }
         const auto save_now = [&](const char* done) {
             menu.status_banner = save_user_settings(settings_path, settings) ? done : "Failed to save settings.json";
         };
-        draw_row(13, "Frame Time Display (F7)", settings.show_frame_times ? "ON" : "OFF", act, d);
+        draw_row(13, "Frame Time Display (" + format_vk_label(settings.bindings.key_frame_times) + ")",
+                 settings.show_frame_times ? "ON" : "OFF", act, d);
         if (act || d != 0) {
             settings.show_frame_times = !settings.show_frame_times;
             save_now(settings.show_frame_times ? "The frame time display is on." : "The frame time display is off.");
@@ -688,6 +711,22 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                              std::to_string(menu.expeditions.size()) + ". The others stay in the saves folder.",
                          0.92f, 0.95f, 0.98f, 1.0f);
         }
+    } else if (menu.page == PauseMenuState::kNewExpeditionPage) {
+        bool act = false;
+        int d = 0;
+        draw_row(0, "Start New Expedition", "[NEW]", act, d);
+        if (act) {
+            menu.open = false;
+            menu.startup_prompt = false;
+            menu.page = 0;
+        }
+        draw_row(1, "Back", "<<", act, d);
+        if (act) {
+            menu.page = 0;
+            menu.cursor = 0;
+        }
+        hud.add_text(px + 24.0f, cur_y + 8.0f * sc, 0.90f * sc, "The expeditions you have keep their own saves.", 0.92f,
+                     0.95f, 0.98f, 1.0f);
     } else {
         bool act = false;
         int d = 0;
@@ -705,6 +744,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(base + 0, "Reset Default Bindings", "[RESET]", act, d);
         if (act) {
             settings.bindings = config::InputBindings{};
+            settings.own.bindings.reset();
             menu.bindings_dirty = true;
             menu.status_banner = "Restored default keyboard, mouse & gamepad bindings.";
         }
@@ -747,6 +787,8 @@ MouseCapturePauseAction evaluate_mouse_capture_and_pause(const MouseCapturePause
             if (in.pause_menu_rebind_slot < 0) {
                 if (in.pause_menu_page != 0) {
                     act.return_to_pause_main_page = true;
+                } else if (in.startup_prompt) {
+                    act.ask_new_expedition = true;
                 } else {
                     act.close_pause_menu = true;
                 }
