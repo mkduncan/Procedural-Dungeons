@@ -508,7 +508,20 @@ try {
             throw "verify_packaged_first_steps.py failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, graphics-settings, and first-steps smoke tests."
+        # (l) Start screen, start options and world files on unpacked Windows binary
+        Write-Host "--- (l) Unpacked islwe_game.exe start screen, start options and world file check ---"
+        $winStartOptionsScript = Join-Path $RepoRoot "scripts\verify_packaged_start_options.py"
+        & $py.Source $winStartOptionsScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "start_options") `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_start_options.py failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, graphics-settings, first-steps, and start-options smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

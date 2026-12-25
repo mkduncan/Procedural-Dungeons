@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Check on an unpacked package what the start screen, the start options and a world file do for a player.
+
+Four sessions share one data folder with the settings of a player who has played before. Keys are real OS key events,
+except F7 and F8, which go to the game's own key handling ("press_key").
+  1. Options for one start (--tier, --ui-scale, --locale, --flicker-cap, --toggle-crouch) apply. The frame time display
+     is on F8 for this player: F7 does nothing, F8 shows it, and that saves the settings. They still hold the player's
+     own values, not the options.
+  2. Esc on the start screen asks. Enter goes back to the start screen, and only "Start New Expedition" starts one.
+  3. A world is created with --world, and the player walks and quits. No expedition folder appears.
+  4. The same world file goes on where the player stopped, still without an expedition folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import pathlib
+import sys
+import tempfile
+import time
+from typing import Dict, List
+
+SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import verify_packaged_quit_save as qs  # noqa: E402
+from verify_packaged_expeditions import Game  # noqa: E402
+
+OWN_SETTINGS: Dict[str, object] = {
+    "schema_version": 2,
+    "quality_tier": "Medium",
+    "quality_tier_explicit": True,
+    "ui_scale_q8": 320,
+    "locale": "ar",
+    "flicker_cap_u16": 1000,
+    "controls_hint_seen": True,
+    "first_session_guide_step": 3,
+    "show_frame_times": False,
+    "bindings": {"key_frame_times": 0x77, "toggle_crouch": False},
+}
+START_OPTIONS = ["--tier", "low", "--ui-scale", "1.5", "--locale", "en-XA", "--flicker-cap", "4", "--toggle-crouch"]
+MIN_WALK_M = 1.0
+MAX_RETURN_DIST_M = 0.5
+MAX_RETURN_DIFF_S = 1.0
+
+
+def _user_dir(data_root: pathlib.Path) -> pathlib.Path:
+    return data_root / ("ProceduralDungeons" if sys.platform == "win32" else "procedural-dungeons")
+
+
+def _expeditions(data_root: pathlib.Path) -> List[str]:
+    return sorted(p.name for p in (_user_dir(data_root) / "saves").glob("expedition_*"))
+
+
+def _start_screen(game: Game) -> Dict[str, object]:
+    st = game.status()
+    return {"menu_open": st.get("menu_open"), "start_screen": st.get("startup_continue_prompt")}
+
+
+def _press_function_key(game: Game, key: str) -> object:
+    """Press the key and tell whether the frame times show a few frames later."""
+    assert game.qa is not None
+    frame = int(game.status()["frame"])
+    if not game.qa.send({"op": "press_key", "key": key}).get("ok"):
+        raise RuntimeError(f"the game did not take {key}")
+    return qs._wait_for_frames(game.qa, frame + 3).get("frame_times_visible")
+
+
+def _walk(game: Game, timeout_s: float = 60.0) -> None:
+    """Walk, turning at obstacles, until the player is MIN_WALK_M from where he started."""
+    assert game.qa is not None and game.keys is not None
+    start = prev = qs._pose_dict(game.status())
+    deadline = time.monotonic() + timeout_s
+    try:
+        while time.monotonic() < deadline:
+            game.keys.set_w(True)
+            time.sleep(0.75)
+            pose = qs._pose_dict(game.status())
+            if qs._dist_3d_m(start, pose) >= MIN_WALK_M:
+                return
+            if qs._dist_3d_m(prev, pose) < 0.35:
+                game.qa.send({"op": "look", "dyaw_mrad": 900, "dpitch_mrad": 0})
+            prev = pose
+    finally:
+        game.keys.set_w(False)
+    raise RuntimeError(f"the player did not get {MIN_WALK_M} m away in {timeout_s:.0f} s")
+
+
+def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
+    errors: List[str] = []
+
+    def need(name: str, **want: object) -> None:
+        for key, value in want.items():
+            if report[name].get(key) != value:
+                errors.append(f"{name}: {key} is {report[name].get(key)!r}, not {value!r}")
+
+    need("options", low_tier=True, frame_times_after_f7=False, frame_times_after_f8=True)
+    own = {k: v for k, v in OWN_SETTINGS.items() if k != "bindings"}
+    need("saved_settings", **{**own, "show_frame_times": True, "key_frame_times": 0x77, "toggle_crouch": False})
+    need("start_screen_before", menu_open=True, start_screen=True)
+    need("start_screen_after_esc", menu_open=True, start_screen=True)
+    need("start_screen_after_back", menu_open=True, start_screen=True)
+    need("expeditions", after_question=["expedition_0001"], after_start=["expedition_0001", "expedition_0002"],
+         after_new_world=["expedition_0001", "expedition_0002"], after_world_again=["expedition_0001", "expedition_0002"])
+    if float(report["world_file"]["dist_m"]) > MAX_RETURN_DIST_M:
+        errors.append(f"world_file: {report['world_file']['dist_m']} m from where the player stopped")
+    if abs(float(report["world_file"]["diff_s"])) > MAX_RETURN_DIFF_S:
+        errors.append(f"world_file: {report['world_file']['diff_s']} s from when the player stopped")
+    need("exit_codes", options=0, start_screen=0, new_world=0, world_again=0)
+    return errors
+
+
+def run_self_test() -> int:
+    asked = {"menu_open": True, "start_screen": True}
+    both = ["expedition_0001", "expedition_0002"]
+    good: Dict[str, Dict[str, object]] = {
+        "options": {"low_tier": True, "frame_times_after_f7": False, "frame_times_after_f8": True},
+        "saved_settings": {**OWN_SETTINGS, "show_frame_times": True, "key_frame_times": 0x77, "toggle_crouch": False},
+        "start_screen_before": dict(asked),
+        "start_screen_after_esc": dict(asked),
+        "start_screen_after_back": dict(asked),
+        "expeditions": {"after_question": both[:1], "after_start": both, "after_new_world": both, "after_world_again": both},
+        "world_file": {"dist_m": 0.1, "diff_s": 0.1},
+        "exit_codes": {"options": 0, "start_screen": 0, "new_world": 0, "world_again": 0},
+    }
+    assert evaluate(good) == [], evaluate(good)
+    for part, key, value in (
+        ("options", "low_tier", False),
+        ("options", "frame_times_after_f7", True),
+        ("options", "frame_times_after_f8", False),
+        ("saved_settings", "quality_tier", "Low"),
+        ("saved_settings", "ui_scale_q8", 384),
+        ("saved_settings", "locale", "en-XA"),
+        ("saved_settings", "flicker_cap_u16", 2621),
+        ("saved_settings", "toggle_crouch", True),
+        ("saved_settings", "key_frame_times", 0x76),
+        ("start_screen_after_esc", "menu_open", False),
+        ("start_screen_after_back", "start_screen", False),
+        ("expeditions", "after_question", both),
+        ("expeditions", "after_new_world", [*both, "expedition_0003"]),
+        ("expeditions", "after_world_again", [*both, "expedition_0003"]),
+        ("world_file", "dist_m", 0.6),
+        ("world_file", "diff_s", -1.5),
+        ("exit_codes", "new_world", 1),
+    ):
+        bad = copy.deepcopy(good)
+        bad[part][key] = value
+        assert len(evaluate(bad)) == 1, (part, key, evaluate(bad))
+    print("OK: verify_packaged_start_options.py self-test passed.")
+    return 0
+
+
+def run_live_check(args: argparse.Namespace) -> int:
+    out_dir = pathlib.Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report: Dict[str, Dict[str, object]] = {"expeditions": {}, "exit_codes": {}}
+    folders, exits = report["expeditions"], report["exit_codes"]
+    with tempfile.TemporaryDirectory(prefix="islwe_start_options_") as td:
+        data_root = pathlib.Path(td)
+        settings = _user_dir(data_root) / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps(OWN_SETTINGS), encoding="utf-8")
+
+        with Game(args, data_root, "1_options", ["--seed", str(args.seed), *START_OPTIONS]) as game:
+            log = game.log.read_text(encoding="utf-8", errors="replace")
+            report["options"] = {
+                "low_tier": "tier=low source=cli" in log,
+                "frame_times_after_f7": _press_function_key(game, "F7"),
+                "frame_times_after_f8": _press_function_key(game, "F8"),
+            }
+            exits["options"] = game.close_normally()
+        saved = json.loads(settings.read_text(encoding="utf-8"))
+        report["saved_settings"] = {
+            **{k: saved.get(k) for k in OWN_SETTINGS if k != "bindings"},
+            **{k: saved["bindings"].get(k) for k in ("key_frame_times", "toggle_crouch")},
+        }
+
+        with Game(args, data_root, "2_start_screen", ["--tier", "low"]) as game:
+            report["start_screen_before"] = _start_screen(game)
+            game.press("escape")
+            report["start_screen_after_esc"] = _start_screen(game)
+            game.press("enter")
+            report["start_screen_after_back"] = _start_screen(game)
+            folders["after_question"] = _expeditions(data_root)
+            game.press("escape", "down", "enter")  # From "Back" to "Start New Expedition"
+            game.wait_for_play()
+            exits["start_screen"] = game.close_normally()
+        folders["after_start"] = _expeditions(data_root)
+
+        world = ["--world", str(data_root / "world.islwe"), "--tier", "low", "--autosave-interval-s", "600"]
+        with Game(args, data_root, "3_new_world", [*world, "--new", "--seed", str(args.seed)]) as game:
+            _walk(game)
+            assert game.qa is not None
+            stopped = qs._pose_dict(qs._wait_until_still(game.qa))
+            exits["new_world"] = game.close_normally()
+        folders["after_new_world"] = _expeditions(data_root)
+
+        with Game(args, data_root, "4_world_again", world) as game:
+            pose = qs._pose_dict(game.wait_for_play())
+            report["world_file"] = {
+                "dist_m": round(qs._dist_3d_m(stopped, pose), 3),
+                "diff_s": round((pose["tick"] - stopped["tick"]) / qs.TICKS_PER_SECOND, 2),
+            }
+            exits["world_again"] = game.close_normally()
+        folders["after_world_again"] = _expeditions(data_root)
+
+    errors = evaluate(report)
+    text = json.dumps({**report, "errors": errors}, indent=2)
+    (out_dir / "start_options_report.json").write_text(text + "\n", encoding="utf-8")
+    print(text)
+    for err in errors:
+        print(f"FAIL: {err}", file=sys.stderr)
+    if not errors:
+        print("OK: Esc asks, options last for one start, the frame time key can be changed, and a world file is enough.")
+    return 1 if errors else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Check the start screen, start options and world files on a package.")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--exe", default="")
+    parser.add_argument("--workdir", default="")
+    parser.add_argument("--out-dir", default="")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--force-fast-start", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        return run_self_test()
+    if not args.exe or not args.workdir or not args.out_dir:
+        parser.error("--exe, --workdir and --out-dir are required unless --self-test is set")
+    return run_live_check(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
