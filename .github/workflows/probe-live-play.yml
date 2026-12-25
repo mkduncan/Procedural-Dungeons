@@ -36,7 +36,7 @@ jobs:
         run: |
           bash scripts/apt_install_resilient.sh \
             gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
-            libvulkan-dev libwayland-dev libwayland-bin wayland-protocols \
+            libvulkan-dev mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols \
             libxcb1-dev libasound2-dev python3
 
       - name: Restore pinned upstream glslang (${{ env.GLSLANG_VERSION }})
@@ -70,6 +70,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DISLWE_ENABLE_GPU_TESTS=ON -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset determinism --target islwe_game
+          if [ "${{ matrix.repair }}" = nothing ]; then cmake --build --preset determinism --target islwe_tests islwe_showcase; fi
 
       - name: The scripted fight at 1, 2 and 4 threads with delays, five seeds
         env:
@@ -77,3 +78,9 @@ jobs:
         run: |
           python3 scripts/verify_live_play_determinism.py --game-exe ./build/determinism/apps/islwe_game/islwe_game \
             --script fight --seed 42 777 99999 108 2026
+
+      - name: All gates, with nothing undone
+        if: matrix.repair == 'nothing' && (success() || failure())
+        env:
+          LP_NUM_THREADS: "2"
+        run: ./build/determinism/tests/islwe_tests/islwe_tests
