@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check on an unpacked package what the start screen, the start options and a world file do for a player.
 
-Five sessions share one data folder with the settings of a player who has played before. Keys are real OS key events,
+Six sessions share one data folder with the settings of a player who has played before. Keys are real OS key events,
 except F7 and F8, which go to the game's own key handling ("press_key").
   1. Options for one start (--tier, --ui-scale, --locale, --flicker-cap, --toggle-crouch) apply. The frame time display
      is on F8 for this player: F7 does nothing, F8 shows it, and that saves the settings. They still hold the player's
@@ -11,6 +11,8 @@ except F7 and F8, which go to the game's own key handling ("press_key").
   4. The same world file goes on where the player stopped, still without an expedition folder.
   5. The world file is played until an autosave makes a folder, and that folder is taken away. On quitting, the
      player is told that the world file holds the game and the expedition does not.
+  6. A world from before 3.0 is opened, and the converted copy next to it is damaged. The world is converted again;
+     the damaged copy is kept under another name, which the console and the startup log tell.
 """
 
 from __future__ import annotations
@@ -45,9 +47,11 @@ OWN_SETTINGS: Dict[str, object] = {
     "bindings": {"key_frame_times": 0x77, "toggle_crouch": False},
 }
 START_OPTIONS = ["--tier", "low", "--ui-scale", "1.5", "--locale", "en-XA", "--flicker-cap", "4", "--toggle-crouch"]
+OLD_WORLD = SCRIPT_DIR.parent / "tests" / "fixtures" / "v233_genesis_seed42.islwe"
+DAMAGED_COPY = b"not a world any more" * 100
 MIN_WALK_M = 1.0
 MAX_RETURN_DIST_M = 0.5
-MAX_RETURN_DIFF_S = 1.0
+MAX_LOST_S = 1.0
 
 
 def _user_dir(data_root: pathlib.Path) -> pathlib.Path:
@@ -124,10 +128,15 @@ def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
          after_new_world=["expedition_0001", "expedition_0002"], after_world_again=["expedition_0001", "expedition_0002"])
     if float(report["world_file"]["dist_m"]) > MAX_RETURN_DIST_M:
         errors.append(f"world_file: {report['world_file']['dist_m']} m from where the player stopped")
-    if abs(float(report["world_file"]["diff_s"])) > MAX_RETURN_DIFF_S:
-        errors.append(f"world_file: {report['world_file']['diff_s']} s from when the player stopped")
+    # The world goes on until the first answer, longer on a slow computer, but not longer than the game has run
+    ahead_s, ran_s = float(report["world_file"]["ahead_s"]), float(report["world_file"]["ran_s"])
+    if ahead_s < -MAX_LOST_S:
+        errors.append(f"world_file: {-ahead_s} s of play are lost")
+    if ahead_s > ran_s:
+        errors.append(f"world_file: {ahead_s} s after the player stopped, but the game ran for {ran_s} s")
     need("lost_folder", told=True, world_file_written=True)
-    need("exit_codes", options=0, start_screen=0, new_world=0, world_again=0, lost_folder=0)
+    need("old_world", converted=True, damaged_copy_kept=True, told=True, logged=True)
+    need("exit_codes", options=0, start_screen=0, new_world=0, world_again=0, lost_folder=0, old_world=0)
     return errors
 
 
@@ -141,9 +150,12 @@ def run_self_test() -> int:
         "start_screen_after_esc": dict(asked),
         "start_screen_after_back": dict(asked),
         "expeditions": {"after_question": both[:1], "after_start": both, "after_new_world": both, "after_world_again": both},
-        "world_file": {"dist_m": 0.1, "diff_s": 0.1},
+        "world_file": {"dist_m": 0.1, "ahead_s": 1.1, "ran_s": 9.0},
         "lost_folder": {"told": True, "world_file_written": True},
-        "exit_codes": {"options": 0, "start_screen": 0, "new_world": 0, "world_again": 0, "lost_folder": 0},
+        "old_world": {"converted": True, "damaged_copy_kept": True, "told": True, "logged": True},
+        "exit_codes": {
+            "options": 0, "start_screen": 0, "new_world": 0, "world_again": 0, "lost_folder": 0, "old_world": 0,
+        },
     }
     assert evaluate(good) == [], evaluate(good)
     for part, key, value in (
@@ -162,9 +174,14 @@ def run_self_test() -> int:
         ("expeditions", "after_new_world", [*both, "expedition_0003"]),
         ("expeditions", "after_world_again", [*both, "expedition_0003"]),
         ("world_file", "dist_m", 0.6),
-        ("world_file", "diff_s", -1.5),
+        ("world_file", "ahead_s", -1.05),
+        ("world_file", "ahead_s", 9.1),
         ("lost_folder", "told", False),
         ("lost_folder", "world_file_written", False),
+        ("old_world", "converted", False),
+        ("old_world", "damaged_copy_kept", False),
+        ("old_world", "told", False),
+        ("old_world", "logged", False),
         ("exit_codes", "new_world", 1),
     ):
         bad = copy.deepcopy(good)
@@ -219,11 +236,13 @@ def run_live_check(args: argparse.Namespace) -> int:
             exits["new_world"] = game.close_normally()
         folders["after_new_world"] = _expeditions(data_root)
 
+        started = time.monotonic()
         with Game(args, data_root, "4_world_again", world) as game:
             pose = qs._pose_dict(game.wait_for_play())
             report["world_file"] = {
                 "dist_m": round(qs._dist_3d_m(stopped, pose), 3),
-                "diff_s": round((pose["tick"] - stopped["tick"]) / qs.TICKS_PER_SECOND, 2),
+                "ahead_s": round((pose["tick"] - stopped["tick"]) / qs.TICKS_PER_SECOND, 2),
+                "ran_s": round(time.monotonic() - started, 2),
             }
             exits["world_again"] = game.close_normally()
         folders["after_world_again"] = _expeditions(data_root)
@@ -241,6 +260,21 @@ def run_live_check(args: argparse.Namespace) -> int:
             "world_file_written": (data_root / "world.islwe").stat().st_mtime_ns > before,
         }
 
+        shutil.copyfile(OLD_WORLD, data_root / "old.islwe")
+        converted, kept = data_root / "old.v3.islwe", data_root / "old.v3.old-1.islwe"
+        converted.write_bytes(DAMAGED_COPY)
+        with Game(args, data_root, "6_old_world", ["--world", str(data_root / "old.islwe"), "--tier", "low"]) as game:
+            game.wait_for_play()
+            log = game.log.read_text(encoding="utf-8", errors="replace")
+            exits["old_world"] = game.close_normally()
+        told = (out_dir / "stderr_6_old_world.log").read_text(encoding="utf-8", errors="replace")
+        report["old_world"] = {
+            "converted": converted.is_file() and converted.read_bytes() != DAMAGED_COPY,
+            "damaged_copy_kept": kept.is_file() and kept.read_bytes() == DAMAGED_COPY,
+            "told": kept.name in told,
+            "logged": any("phase=world_convert" in line and kept.name in line for line in log.splitlines()),
+        }
+
     errors = evaluate(report)
     text = json.dumps({**report, "errors": errors}, indent=2)
     (out_dir / "start_options_report.json").write_text(text + "\n", encoding="utf-8")
@@ -248,7 +282,8 @@ def run_live_check(args: argparse.Namespace) -> int:
     for err in errors:
         print(f"FAIL: {err}", file=sys.stderr)
     if not errors:
-        print("OK: Esc asks, options last for one start, the frame time key can be changed, and a world file is enough.")
+        print("OK: Esc asks, options last for one start, the frame time key can be changed, a world file is enough, "
+              "and a converted copy is never replaced.")
     return 1 if errors else 0
 
 

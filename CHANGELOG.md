@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The Linux benchmark jobs name their processor** (`PRE_BENCH_HOST … cpu=`), as the one on Windows does. Times of two runs are compared only when it is the same.
 
 ### Fixed
-- **Worlds from before 3.0 that are opened with `--world`:** the converted copy (`….v3.islwe`) was made anew at every start and replaced everything saved in it. It is now kept, unless the old file was changed after it. To begin again from the old file, delete the copy.
+- **Worlds from before 3.0 that are opened with `--world`:** the converted copy (`….v3.islwe`) was made anew at every start and replaced everything saved in it. It is now kept and opened. When the old file was changed after it, or the copy cannot be opened, the old file is converted again, and the copy moves to a free name first (`….v3.old-1.islwe`), which the console and `startup.log` tell. If it cannot be moved, the game does not start and says so. To begin again from the old file, move the copy away.
 
 ## [3.3.2] - 2026-12-25
 

@@ -106,6 +106,7 @@ struct ContinueSaveResolution {
     bool has_player_state{false};
     persistence::PlayerStateSnapshot player_state{};
     std::vector<SkippedCorruptSave> skipped_corrupt;
+    std::vector<std::filesystem::path> kept_copies; // Of saves from before 3.0 that were converted again
     std::string user_message;
 };
 

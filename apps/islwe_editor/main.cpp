@@ -64,9 +64,14 @@ int main(int argc, char** argv) try {
     world::World w{};
     bool loaded_from_file = false;
     if (!world_in_path.empty()) {
-        std::filesystem::path migrated_path;
-        auto sc = persistence::open_or_migrate_world_container(world_in_path, ParserLimits{}, nullptr, &migrated_path);
+        std::filesystem::path migrated_path, kept_copy;
+        auto sc = persistence::open_or_migrate_world_container(world_in_path, ParserLimits{}, nullptr, &migrated_path,
+                                                               &kept_copy);
         if (!sc) return fail_cli("failed to open world: " + sc.error().message);
+        if (!kept_copy.empty()) {
+            std::cerr << "[islwe_editor] The earlier converted copy was kept as \"" << kept_copy.filename().string()
+                      << "\".\n";
+        }
         if (!migrated_path.empty() && save_out_arg.empty()) {
             active_save_path = migrated_path;
         }

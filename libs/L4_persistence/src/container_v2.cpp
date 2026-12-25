@@ -4020,14 +4020,44 @@ Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_
     return report;
 }
 
+namespace {
+
+// Moves the file of an earlier migration to a free name next to it, because it can hold everything that was saved
+// since. Returns an empty path when there is no such file.
+Result<std::filesystem::path> set_aside_earlier_migration(const std::filesystem::path& migrated) {
+    std::error_code ec;
+    if (!std::filesystem::exists(migrated, ec) && !ec) return std::filesystem::path{};
+    std::filesystem::path kept;
+    for (int n = 1; !ec; ++n) {
+        kept = migrated;
+        kept.replace_extension();
+        kept += ".old-" + std::to_string(n) + ".islwe";
+        if (!std::filesystem::exists(kept, ec)) break;
+    }
+    if (!ec) std::filesystem::rename(migrated, kept, ec);
+    if (ec) {
+        return std::unexpected(Error{FailureKind::InputValidation, "open_or_migrate_world_container",
+                                     "the world has to be converted again, but its earlier converted copy \"" +
+                                         migrated.filename().string() +
+                                         "\" could not be moved out of the way and is not replaced, because it can "
+                                         "hold saved progress. Rename it and start again (" +
+                                         ec.message() + ")"});
+    }
+    return kept;
+}
+
+} // namespace
+
 Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::path& path, const ParserLimits& limits,
                                                       RecoveryReport* report_out,
-                                                      std::filesystem::path* migrated_out_path) {
+                                                      std::filesystem::path* migrated_out_path,
+                                                      std::filesystem::path* kept_out_path) {
     if (migrated_out_path) migrated_out_path->clear();
+    if (kept_out_path) kept_out_path->clear();
     auto sc_res = SaveContainer::open_existing(path, limits, report_out);
     if (!sc_res) return std::unexpected(sc_res.error());
     if (sc_res->header().container_version == kContainerVersionV2) {
-        // The migrated file holds everything that was saved since; migrating again would replace it.
+        // The migrated file holds everything that was saved since
         const std::filesystem::path migrated = default_migration_path(path);
         std::error_code v2_ec, v3_ec;
         const auto v2_time = std::filesystem::last_write_time(path, v2_ec);
@@ -4039,8 +4069,14 @@ Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::pat
                 return earlier;
             }
         }
+        const auto kept = set_aside_earlier_migration(migrated);
+        if (!kept) return std::unexpected(kept.error());
         auto mig_res = migrate_v2_to_v3(path, {}, limits);
-        if (!mig_res) return std::unexpected(mig_res.error());
+        if (!mig_res) {
+            if (!kept->empty()) std::filesystem::rename(*kept, migrated, v3_ec);
+            return std::unexpected(mig_res.error());
+        }
+        if (kept_out_path) *kept_out_path = *kept;
         if (migrated_out_path) *migrated_out_path = mig_res->output_v3_path;
         return SaveContainer::open_existing(mig_res->output_v3_path, limits, report_out);
     }

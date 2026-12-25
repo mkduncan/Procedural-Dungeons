@@ -362,8 +362,10 @@ namespace {
 // Loads the newest intact save of the folder into res. Damaged ones are added to res.skipped_corrupt.
 void load_newest_intact_save(const std::filesystem::path& expedition_dir, ContinueSaveResolution& res) {
     for (const auto& entry : scan_candidate_entries(expedition_dir)) {
-        std::filesystem::path migrated_path;
-        auto sc = persistence::open_or_migrate_world_container(entry.path, ParserLimits{}, nullptr, &migrated_path);
+        std::filesystem::path migrated_path, kept_copy;
+        auto sc = persistence::open_or_migrate_world_container(entry.path, ParserLimits{}, nullptr, &migrated_path,
+                                                               &kept_copy);
+        if (!kept_copy.empty()) res.kept_copies.push_back(kept_copy);
         if (!sc) {
             res.skipped_corrupt.push_back(SkippedCorruptSave{entry.path, entry.filename, sc.error().message});
             continue;

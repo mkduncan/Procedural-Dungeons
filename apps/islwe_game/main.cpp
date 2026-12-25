@@ -743,10 +743,20 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     streamer.restore_visited_chunks(ps.visited_chunks);
 }
 
+// A world from before 3.0 was converted again: names the file that keeps what was saved in the earlier copy.
+void report_kept_copy(StartupLogger& startup_log, const std::filesystem::path& kept_copy) {
+    const std::string name = kept_copy.filename().string();
+    startup_log.log_phase("world_convert", "ok", "earlier_copy_kept_as=\"" + sanitize_log_detail(name) + "\"");
+    std::cerr << "[islwe_game] This world from before 3.0 was converted again. Its earlier converted copy, with "
+                 "everything saved in it, was kept as \""
+              << name << "\".\n";
+}
+
 bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleStack& rules, const Seed128& seed,
                                OperatingProfile profile, world::World& w,
                                std::filesystem::path& resolved_world_path_out, bool& loaded_existing_out,
-                               bool& has_player_state_out, persistence::PlayerStateSnapshot& player_state_out) {
+                               bool& has_player_state_out, persistence::PlayerStateSnapshot& player_state_out,
+                               std::filesystem::path& kept_copy_out, std::string& open_error_out) {
     const std::string world_path = args.get("world", "");
     const bool create_new = args.has("new");
     resolved_world_path_out = world_path.empty() ? std::filesystem::path{} : std::filesystem::path(world_path);
@@ -761,8 +771,10 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
         }
         if (std::filesystem::exists(world_path)) {
             std::filesystem::path migrated_path;
-            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path);
+            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path,
+                                                                   &kept_copy_out);
             if (!sc) {
+                open_error_out = "failed to open world: " + sc.error().message;
                 (void)game::emit_game_cli_error("failed to open world: " + sc.error().message);
                 return false;
             }
@@ -1030,6 +1042,8 @@ void log_continue_resolution(StartupLogger& startup_log, const game::ContinueSav
     }
     detail += " message=\"" + sanitize_log_detail(cres.user_message) + "\"";
     startup_log.log_phase("continue_save", cres.found_valid ? "ok" : "warn", detail);
+    for (const auto& kept_copy : cres.kept_copies)
+        report_kept_copy(startup_log, kept_copy);
 }
 
 void execute_continue(StartupLogger& startup_log, world::World& w,
@@ -1057,20 +1071,23 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
 }
 
-void execute_quickload(world::World& w, std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr,
-                       std::uint32_t sim_threads, bool recording_replay, simulation::ReplaySession& replay_rec,
-                       render::VulkanRenderer& vk, bool no_gpu, std::uint32_t last_pbr_size, audio::Mixer& mixer,
-                       const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
+void execute_quickload(StartupLogger& startup_log, world::World& w,
+                       std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr, std::uint32_t sim_threads,
+                       bool recording_replay, simulation::ReplaySession& replay_rec, render::VulkanRenderer& vk,
+                       bool no_gpu, std::uint32_t last_pbr_size, audio::Mixer& mixer, const PlaySfxBank& sfx,
+                       PlayState& st, float lp_cut) {
     if (st.save_file_path.empty() || !std::filesystem::exists(st.save_file_path)) {
         st.push_caption("[QUICKLOAD FAILED] This expedition has no quick-save yet.");
         return;
     }
-    std::filesystem::path migrated_path;
-    auto sc = persistence::open_or_migrate_world_container(st.save_file_path, ParserLimits{}, nullptr, &migrated_path);
+    std::filesystem::path migrated_path, kept_copy;
+    auto sc = persistence::open_or_migrate_world_container(st.save_file_path, ParserLimits{}, nullptr, &migrated_path,
+                                                           &kept_copy);
     if (!sc) {
         st.push_caption("[QUICKLOAD FAILED] " + sc.error().message);
         return;
     }
+    if (!kept_copy.empty()) report_kept_copy(startup_log, kept_copy);
     if (!migrated_path.empty()) {
         st.save_file_path = migrated_path;
     }
@@ -2767,13 +2784,19 @@ int run_play(const tools::CliArgs& args) {
             }
         }
     }
-    if (!loaded_existing_world &&
-        !load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
-                                   loaded_existing_world, loaded_player_state, init_player_state)) {
+    std::filesystem::path kept_copy;
+    std::string open_error;
+    const bool have_world =
+        loaded_existing_world ||
+        load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
+                                  loaded_existing_world, loaded_player_state, init_player_state, kept_copy, open_error);
+    if (!kept_copy.empty()) report_kept_copy(startup_log, kept_copy);
+    if (!have_world) {
         if (!no_gpu) vk.shutdown();
         plat.shutdown();
-        return report_fatal_startup_error(startup_log, "world_load", "failed to load or create world", suppress_dialog,
-                                          0u, 2);
+        return report_fatal_startup_error(startup_log, "world_load",
+                                          open_error.empty() ? "failed to load or create world" : open_error,
+                                          suppress_dialog, 0u, 2);
     }
     // Always preserve session presentation preferences (quality/locale/bindings/UI scale) over loaded snapshots
     w.Omega.rules.presentation = rules_res->presentation;
@@ -3193,8 +3216,8 @@ int run_play(const tools::CliArgs& args) {
         }
         if (st.pause_menu.trigger_quickload) {
             st.pause_menu.trigger_quickload = false;
-            execute_quickload(w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
-                              mixer, sfx, st, lp_cut);
+            execute_quickload(startup_log, w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu,
+                              last_pbr_size, mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
         }

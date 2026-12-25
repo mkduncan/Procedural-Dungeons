@@ -341,11 +341,14 @@ struct MigrationReport {
                                                        const std::filesystem::path& output_v3_path = {},
                                                        const ParserLimits& limits = {});
 
-// Direct open helper for runtime/tools: automatically runs non-destructive migrate_v2_to_v3 on V2 files (§16.1.3 #5)
+// Direct open helper for runtime/tools: automatically runs non-destructive migrate_v2_to_v3 on V2 files (§16.1.3 #5).
+// The file of an earlier migration is opened instead, unless V2 was changed after it. It is never replaced: before V2
+// is migrated again, that file is moved to a free name (`<name>.v3.old-1.islwe`), which kept_out_path returns.
 [[nodiscard]] Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::path& path,
                                                                     const ParserLimits& limits = {},
                                                                     RecoveryReport* report_out = nullptr,
-                                                                    std::filesystem::path* migrated_out_path = nullptr);
+                                                                    std::filesystem::path* migrated_out_path = nullptr,
+                                                                    std::filesystem::path* kept_out_path = nullptr);
 
 // Local save-branch conflict detection & non-merging explicit fork (§16.1.1 ForkedBranch, §16.2)
 struct BranchConflictInfo {
