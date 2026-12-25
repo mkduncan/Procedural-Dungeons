@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **`Esc` on the start screen asks:** it now opens "Start a new expedition?", where `Esc` or **Back** returns to the start screen. Before, one press started a new expedition at once. The row **Start New Expedition** still starts one directly. *What you must do:* nothing.
+- **A world file is enough (`--world`):** quitting now saves into the file that `--world` names, so the same command goes on where you stopped. Before, that save went to a new expedition folder that held nothing else, and the world file went on from the last `F5`. A folder now appears only when autosaves are written, from 30 seconds of play on; it then gets the save on quitting too, so **Continue** works as before. If the world file cannot be written, the game saves as an expedition and says so. *What you must do:* nothing. To keep the state of an earlier `F5`, copy the file before you play on.
+- **Options on the command line are for one start:** quality level, interface scale, language, flicker limit, key map and the `--toggle-…` switches are no longer written to `settings.json`. A setting that you change in the game is saved as before. *What you must do:* if you relied on an option being saved, set it once in Settings.
+- **The key of the frame time display can be changed** under Controls & Key Rebinding (`F7` stays the default; `key_frame_times` in a `--bindings` file). The display and Settings name the key that is set. *What you must do:* nothing.
+
+### Added
+- **A test of all four on both unpacked packages (`scripts/verify_packaged_start_options.py`).**
+
+### Fixed
+- **Worlds from before 3.0 that are opened with `--world`:** the converted copy (`….v3.islwe`) was made anew at every start and replaced everything saved in it. It is now kept, unless the old file was changed after it. To begin again from the old file, delete the copy.
+
 ## [3.3.2] - 2026-12-25
 
 *(Nothing lost: quitting saves, every expedition keeps its own saves, and both are tested on the unpacked packages with a killed game and a damaged file. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.1`: `6/121` parent units and `243/452` requirement lines `verified`; this release works on the game around the specification's phases and closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
