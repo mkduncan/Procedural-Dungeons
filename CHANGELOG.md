@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.3.3] - 2026-12-26
+
+*(Small faults at the start repaired, the same creatures at every frame rate, and a test of live play with a fight and digging for five seeds. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.2`: `6/121` parent units and `243/452` requirement lines `verified`; this release closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Changed behaviour
 - **`Esc` on the start screen asks:** it now opens "Start a new expedition?", where `Esc` or **Back** returns to the start screen. Before, one press started a new expedition at once. The row **Start New Expedition** still starts one directly. *What you must do:* nothing.
 - **A world file is enough (`--world`):** quitting now saves into the file that `--world` names, so the same command goes on where you stopped. Before, that save went to a new expedition folder that held nothing else, and the world file went on from the last `F5`. A folder now appears only when autosaves are written, from 30 seconds of play on; it then gets the save on quitting too, so **Continue** works as before. If the world file cannot be written, the game saves as an expedition and says so; if only that folder cannot be updated, it says that too. On Linux, a failed save on quitting is now reported on the console; before, nothing told you. *What you must do:* nothing. To keep the state of an earlier `F5`, copy the file before you play on.
@@ -463,7 +467,8 @@ Every row below remains `open` with its exact gap and assigned phase (full line-
 ### Added
 - Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
 
-[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...HEAD
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.3...HEAD
+[3.3.3]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...v3.3.3
 [3.3.2]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.1...v3.3.2
 [3.3.1]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.2.2...v3.3.0
