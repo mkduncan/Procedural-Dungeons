@@ -81,7 +81,8 @@ struct InputBindings {
     std::uint8_t key_quickload{0x78}; // F9
     std::uint8_t key_mouse_capture{'M'};
     std::uint8_t key_parchment_map{'P'};
-    std::uint8_t key_pause{0x1B}; // Esc
+    std::uint8_t key_pause{0x1B};       // Esc
+    std::uint8_t key_frame_times{0x76}; // F7
 
     // Mouse button bindings (0=None, 1=LMB, 2=RMB, 3=MMB) (§15.5, AP8-A9)
     std::uint8_t mouse_btn_hammer{1};
@@ -109,6 +110,8 @@ struct InputBindings {
     bool toggle_crawl{false};
     bool toggle_sprint{false};
     bool toggle_climb{false};
+
+    bool operator==(const InputBindings&) const = default;
 };
 
 struct PresentationConfig {

@@ -6,9 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **`Esc` on the start screen asks:** it now opens "Start a new expedition?", where `Esc` or **Back** returns to the start screen. Before, one press started a new expedition at once. The row **Start New Expedition** still starts one directly. *What you must do:* nothing.
+- **A world file is enough (`--world`):** quitting now saves into the file that `--world` names, so the same command goes on where you stopped. Before, that save went to a new expedition folder that held nothing else, and the world file went on from the last `F5`. A folder now appears only when autosaves are written, from 30 seconds of play on; it then gets the save on quitting too, so **Continue** works as before. If the world file cannot be written, the game saves as an expedition and says so; if only that folder cannot be updated, it says that too. On Linux, a failed save on quitting is now reported on the console; before, nothing told you. *What you must do:* nothing. To keep the state of an earlier `F5`, copy the file before you play on.
+- **Options on the command line are for one start:** quality level, interface scale, language, flicker limit, key map and the `--toggle-…` switches are no longer written to `settings.json`. A setting that you change in the game is saved as before. *What you must do:* if you relied on an option being saved, set it once in Settings.
+- **The key of the frame time display can be changed** under Controls & Key Rebinding (`F7` stays the default; `key_frame_times` in a `--bindings` file). The display and Settings name the key that is set. *What you must do:* nothing.
+
+### Added
+- **A test of all four on both unpacked packages (`scripts/verify_packaged_start_options.py`).**
+
 ### Changed (development)
 - **CI checks the runs that the changelog cites** for the next release (`verify_release_gate.py --check-changelog-runs`), as the release gate does. Before, a wrong citation was first noticed at the release.
 - **The Linux benchmark jobs name their processor** (`PRE_BENCH_HOST … cpu=`), as the one on Windows does. Times of two runs are compared only when it is the same.
+
+### Fixed
+- **Worlds from before 3.0 that are opened with `--world`:** the converted copy (`….v3.islwe`) was made anew at every start and replaced everything saved in it. It is now kept and opened. When the old file was changed after it, or the copy cannot be opened, the old file is converted again, and the copy moves to a free name first (`….v3.old-1.islwe`), which the console and `startup.log` tell. If it cannot be moved, the game does not start and says so. To begin again from the old file, move the copy away.
 
 ## [3.3.2] - 2026-12-25
 

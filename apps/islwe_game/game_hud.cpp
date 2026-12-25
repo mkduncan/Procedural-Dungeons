@@ -237,7 +237,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     }
 
     if (st.user_settings.show_frame_times) {
-        draw_frame_time_overlay(hud, width, height, ui_sc, 12.0f + rad_h + 10.0f * rad_sc, st.frametime_overlay);
+        draw_frame_time_overlay(hud, width, height, ui_sc, 12.0f + rad_h + 10.0f * rad_sc, st.frametime_overlay,
+                                st.user_settings.bindings.key_frame_times);
     }
 
     if (st.fps_ctrl.damage_flash_s > 0.01f || st.fps_ctrl.is_dead) {

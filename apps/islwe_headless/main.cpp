@@ -373,8 +373,9 @@ int main(int argc, char** argv) try {
 
     if (cmd == "stats") {
         if (!world_path.empty()) {
-            std::filesystem::path migrated_path;
-            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path);
+            std::filesystem::path migrated_path, kept_copy;
+            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path,
+                                                                   &kept_copy);
             if (!sc) {
                 JsonValue err = JsonValue::object();
                 err["ok"] = false;
@@ -392,6 +393,7 @@ int main(int argc, char** argv) try {
             if (!migrated_path.empty()) {
                 out["migrated_v3_path"] = migrated_path.generic_string();
             }
+            if (!kept_copy.empty()) out["kept_earlier_copy"] = kept_copy.generic_string();
             std::cout << out.to_canonical_json() << "\n";
             return 0;
         }

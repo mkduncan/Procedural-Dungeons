@@ -54,9 +54,10 @@ private:
     FrameTimeOverlaySnapshot displayed_{};
 };
 
-[[nodiscard]] FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapshot& snap);
+[[nodiscard]] FrameTimeOverlayText format_frame_time_overlay_text(const FrameTimeOverlaySnapshot& snap,
+                                                                  std::uint8_t hide_key);
 
 void draw_frame_time_overlay(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_scale,
-                             float top_y, const FrameTimeOverlayTracker& tracker);
+                             float top_y, const FrameTimeOverlayTracker& tracker, std::uint8_t hide_key);
 
 } // namespace islwe::game
