@@ -440,7 +440,11 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     }
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
-    const float row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 26.0f : 31.0f)) * sc;
+    // In a low window with large text, the rows shrink until the whole list fits above the lines at the bottom.
+    const float footer_h = ((menu.page == 3 && menu.expeditions.size() > expedition_rows) ? 54.0f : 30.0f) * sc;
+    const float full_row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 26.0f : 31.0f)) * sc;
+    const float row_h = std::min(full_row_h, (ph - 56.0f * sc - footer_h) / static_cast<float>(item_count));
+    const float row_sc = sc * row_h / full_row_h;
     const float list_x = px + 24.0f;
     const float list_w = pw - 48.0f;
     float cur_y = py + 56.0f * sc;
@@ -456,10 +460,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         if (sel) {
             hud.add_rect_outline(list_x, cur_y, list_w, row_h - 3.0f, 1.2f, 0.72f, 0.88f, 0.98f, 0.95f);
         }
-        const float text_sc = (menu.page == 2 ? 0.88f : 1.00f) * sc;
-        hud.add_text(list_x + 10.0f, cur_y + 5.0f * sc, text_sc, label, 0.92f, 0.95f, 0.98f, 1.0f);
+        const float text_sc = (menu.page == 2 ? 0.88f : 1.00f) * row_sc;
+        hud.add_text(list_x + 10.0f, cur_y + 5.0f * row_sc, text_sc, label, 0.92f, 0.95f, 0.98f, 1.0f);
         if (!value.empty()) {
-            hud.add_text(list_x + list_w * 0.58f, cur_y + 5.0f * sc, text_sc, value, 0.98f, 0.86f, 0.48f, 1.0f);
+            hud.add_text(list_x + list_w * 0.58f, cur_y + 5.0f * row_sc, text_sc, value, 0.98f, 0.86f, 0.48f, 1.0f);
         }
         if (menu.rebind_slot < 0) {
             if (hover && in.lmb_pressed) activate_out = true;

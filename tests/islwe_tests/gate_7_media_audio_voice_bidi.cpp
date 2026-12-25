@@ -41,6 +41,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace islwe::tests {
@@ -2670,6 +2672,37 @@ void gate_7_media_audio_klatt_bidi() {
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
                         CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
                         CHECK(pm.continue_dir.empty());
+                    }
+                    // Every row of the menu can be reached with the mouse, also in a low window with large text
+                    for (const auto& [mw, mh, m_sc] :
+                         {std::tuple{1280u, 720u, 1.0f}, std::tuple{1280u, 720u, 1.5f}, std::tuple{800u, 600u, 1.0f},
+                          std::tuple{800u, 600u, 1.25f}, std::tuple{1024u, 600u, 1.5f}}) {
+                        for (const auto& [m_page, m_rows] : {std::pair{0, 7}, std::pair{1, 17}, std::pair{2, 17}}) {
+                            render::HudCanvas menu_hud(mw, mh, nullptr);
+                            game::UserSettings ms{};
+                            game::PauseMenuState pm{};
+                            pm.open = true;
+                            pm.page = m_page;
+                            std::set<int> pointed_at;
+                            float last_row_y = 0.0f;
+                            for (float my = 1.0f; my < static_cast<float>(mh); my += 2.0f) {
+                                platform::InputState point{};
+                                point.mouse_x = static_cast<float>(mw) * 0.5f;
+                                point.mouse_y = my;
+                                pm.cursor = 0;
+                                game::step_and_draw_pause_menu(menu_hud, mw, mh, m_sc, point, ms, pm, s_path);
+                                pointed_at.insert(pm.cursor);
+                                if (pm.cursor == m_rows - 1) last_row_y = my;
+                            }
+                            CHECK(pointed_at.size() == static_cast<std::size_t>(m_rows));
+                            if (m_page == 0) continue; // Its last row quits
+                            platform::InputState click{};
+                            click.mouse_x = static_cast<float>(mw) * 0.5f;
+                            click.mouse_y = last_row_y;
+                            click.lmb_pressed = true;
+                            game::step_and_draw_pause_menu(menu_hud, mw, mh, m_sc, click, ms, pm, s_path);
+                            CHECK(pm.page == 0 && pm.open);
+                        }
                     }
                     // Start screen: another expedition can be chosen when there are several
                     {
