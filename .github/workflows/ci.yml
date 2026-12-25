@@ -82,6 +82,7 @@ jobs:
         run: python3 scripts/prepush.py --ci
 
       - name: Check the runs that the next release's notes cite, as the release gate does
+        if: github.repository == 'mkduncan/Procedural-Dungeons' # A fork does not have these runs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/verify_release_gate.py --repo "${{ github.repository }}" --check-changelog-runs CHANGELOG.md
