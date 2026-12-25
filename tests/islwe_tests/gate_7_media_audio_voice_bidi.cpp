@@ -2608,6 +2608,19 @@ void gate_7_media_audio_klatt_bidi() {
                         const auto a_main = game::evaluate_mouse_capture_and_pause(inp_main);
                         CHECK(a_main.close_pause_menu && !a_main.return_to_pause_main_page);
                     }
+                    // 5b. On the start screen, Esc asks before a new expedition starts, and Esc again goes back
+                    {
+                        game::MouseCapturePauseInput inp{};
+                        inp.pause_key_pressed = true;
+                        inp.pause_menu_open = true;
+                        inp.startup_prompt = true;
+                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(a.ask_new_expedition && !a.close_pause_menu);
+                        inp.pause_menu_page = game::PauseMenuState::kNewExpeditionPage;
+                        const auto a_back = game::evaluate_mouse_capture_and_pause(inp);
+                        CHECK(a_back.return_to_pause_main_page && !a_back.ask_new_expedition &&
+                              !a_back.close_pause_menu);
+                    }
                     // 6. Open pause menu LMB does not capture
                     {
                         game::MouseCapturePauseInput inp{};
@@ -2677,7 +2690,8 @@ void gate_7_media_audio_klatt_bidi() {
                     for (const auto& [mw, mh, m_sc] :
                          {std::tuple{1280u, 720u, 1.0f}, std::tuple{1280u, 720u, 1.5f}, std::tuple{800u, 600u, 1.0f},
                           std::tuple{800u, 600u, 1.25f}, std::tuple{1024u, 600u, 1.5f}}) {
-                        for (const auto& [m_page, m_rows] : {std::pair{0, 7}, std::pair{1, 17}, std::pair{2, 17}}) {
+                        for (const auto& [m_page, m_rows] : {std::pair{0, 7}, std::pair{1, 17}, std::pair{2, 18},
+                                                             std::pair{game::PauseMenuState::kNewExpeditionPage, 2}}) {
                             render::HudCanvas menu_hud(mw, mh, nullptr);
                             game::UserSettings ms{};
                             game::PauseMenuState pm{};
@@ -2739,6 +2753,77 @@ void gate_7_media_audio_klatt_bidi() {
                         back.expeditions = two.expeditions;
                         press(back, {kDown, kDown, kEnter, kDown, kDown, kEnter});
                         CHECK(back.open && back.page == 0 && back.cursor == 2 && !back.trigger_continue);
+
+                        // The question before a new expedition: only its first row starts one
+                        game::PauseMenuState ask{};
+                        ask.open = ask.startup_prompt = true;
+                        ask.page = game::PauseMenuState::kNewExpeditionPage;
+                        ask.cursor = 1;
+                        press(ask, {kEnter});
+                        CHECK(ask.open && ask.startup_prompt && ask.page == 0);
+                        ask.page = game::PauseMenuState::kNewExpeditionPage;
+                        ask.cursor = 1;
+                        press(ask, {kDown, kEnter});
+                        CHECK(!ask.open && !ask.startup_prompt && !ask.trigger_continue);
+                    }
+                    // What the command line sets for one start is not saved, unless the player changes it in the game
+                    {
+                        game::UserSettings own{};
+                        own.quality_tier = config::QualityTier::Medium;
+                        own.ui_scale_q8 = 320u;
+                        own.locale = "ar";
+                        own.flicker_cap_u16 = 1000u;
+                        own.bindings.key_hammer = 'J';
+                        game::UserSettings now = own;
+                        now.quality_tier = config::QualityTier::Low;
+                        now.quality_tier_explicit = true;
+                        now.ui_scale_q8 = 384u;
+                        now.locale = "en-XA";
+                        now.flicker_cap_u16 = 2000u;
+                        now.bindings = config::InputBindings{};
+                        now.bindings.toggle_crouch = true;
+                        game::keep_own_settings(own, now);
+                        const auto on_disk = [&]() {
+                            CHECK(game::save_user_settings(s_path, now));
+                            game::UserSettings out{};
+                            CHECK(game::load_user_settings(s_path, out));
+                            return out;
+                        };
+                        const auto saved = on_disk();
+                        CHECK(saved.quality_tier == own.quality_tier && !saved.quality_tier_explicit);
+                        CHECK(saved.ui_scale_q8 == own.ui_scale_q8);
+                        CHECK(saved.locale == own.locale);
+                        CHECK(saved.flicker_cap_u16 == own.flicker_cap_u16);
+                        CHECK(saved.bindings == own.bindings);
+
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::PauseMenuState pm{};
+                        const auto press_on = [&](int page, int row, std::initializer_list<int> keys) {
+                            pm.open = true;
+                            pm.page = page;
+                            pm.cursor = row;
+                            for (const int key : keys) {
+                                platform::InputState in{};
+                                in.keys_pressed[static_cast<std::size_t>(key)] = true;
+                                game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, now, pm, s_path);
+                            }
+                        };
+                        constexpr int kEnter = platform::Platform::kKeyEnter;
+                        press_on(1, 0, {kEnter});        // Quality: Low -> Medium
+                        press_on(1, 0, {kEnter});        // -> High
+                        press_on(1, 12, {kEnter});       // Interface scale: 1.5 -> 1.0
+                        press_on(1, 11, {kEnter});       // Invert Look Y
+                        press_on(2, 14, {kEnter, 0x77}); // Frame Time Display -> F8
+                        const auto changed = on_disk();
+                        CHECK(changed.quality_tier == config::QualityTier::High && changed.quality_tier_explicit);
+                        CHECK(changed.ui_scale_q8 == 256u && changed.locale == own.locale);
+                        // Both changes are in the player's own key map; that of the command line is not
+                        CHECK(changed.bindings.invert_look_y && changed.bindings.key_frame_times == 0x77u &&
+                              changed.bindings.key_hammer == 'J' && !changed.bindings.toggle_crouch);
+                        CHECK(now.bindings.key_frame_times == 0x77u && now.bindings.key_hammer == 'H' &&
+                              now.bindings.toggle_crouch);
+                        press_on(2, 15, {kEnter}); // Reset Default Bindings
+                        CHECK(on_disk().bindings == config::InputBindings{});
                     }
                     // Frame time display: the figures, the 600-frame window and the drawing
                     {
@@ -2769,8 +2854,9 @@ void gate_7_media_audio_klatt_bidi() {
                         CHECK(ftd.copy_recent_us(recent.data(), recent.size()) == recent.size() &&
                               recent.back() == 20749u && recent.front() == 20630u);
                         render::HudCanvas ftd_hud(1440u, 900u, nullptr);
-                        game::draw_frame_time_overlay(ftd_hud, 1440u, 900u, 1.0f, 186.0f, ftd);
+                        game::draw_frame_time_overlay(ftd_hud, 1440u, 900u, 1.0f, 186.0f, ftd, 0x76u);
                         CHECK(ftd_hud.vertices().size() > 500u);
+                        CHECK(game::format_frame_time_overlay_text(snap600, 0x77u).line2.ends_with("[F8] HIDE"));
 
                         // Nine frames of 10 ms and one of 110 ms are 10 frames in 0.2 s: 50, not the median's 100.
                         ftd.reset();

@@ -320,6 +320,7 @@ JsonValue input_bindings_to_json(const InputBindings& b) {
     j["key_mouse_capture"] = static_cast<std::int64_t>(b.key_mouse_capture);
     j["key_parchment_map"] = static_cast<std::int64_t>(b.key_parchment_map);
     j["key_pause"] = static_cast<std::int64_t>(b.key_pause);
+    j["key_frame_times"] = static_cast<std::int64_t>(b.key_frame_times);
     j["mouse_btn_hammer"] = static_cast<std::int64_t>(b.mouse_btn_hammer);
     j["mouse_btn_look"] = static_cast<std::int64_t>(b.mouse_btn_look);
     j["mouse_btn_interact"] = static_cast<std::int64_t>(b.mouse_btn_interact);
@@ -472,7 +473,7 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
         !read_key("key_craft_4", b.key_craft_4) || !read_key("key_quicksave", b.key_quicksave) ||
         !read_key("key_quickload", b.key_quickload) || !read_key("key_mouse_capture", b.key_mouse_capture) ||
         !read_key("key_parchment_map", b.key_parchment_map) || !read_key("key_pause", b.key_pause) ||
-        !read_mouse_btn("mouse_btn_hammer", b.mouse_btn_hammer) ||
+        !read_key("key_frame_times", b.key_frame_times) || !read_mouse_btn("mouse_btn_hammer", b.mouse_btn_hammer) ||
         !read_mouse_btn("mouse_btn_look", b.mouse_btn_look) ||
         !read_mouse_btn("mouse_btn_interact", b.mouse_btn_interact) || !read_key("pad_btn_south", b.pad_btn_south) ||
         !read_key("pad_btn_east", b.pad_btn_east) || !read_key("pad_btn_west", b.pad_btn_west) ||
