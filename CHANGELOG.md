@@ -35,10 +35,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Small text that lost strokes:** at 100% interface scale, the texts of the map in the corner and the second line of the controls hint were drawn smaller than the font, so that letters and digits could be misread. They are drawn at full size now.
 - **The menus fit into low windows:** with large text in a low window, for example 600 pixels high at 1.5x, the last rows of Settings and Controls were below the window, where the mouse could not reach them. The rows now shrink until the list fits.
 - **A blow that reaches nothing says so:** the message is now "Nothing within reach", with the distance to the rock that returns the echo. Before, it named only the echo, so it was not clear that the blow had hit neither a creature nor rock.
-- **Missed blows on very slow computers (PR #158):** the push described above moved the player between aiming and striking when several world steps ran in one frame (`51319568639`). A test now requires the 180 mm limit and more room after every push, in a passage narrower than the player and at a diagonal wall (`push_sideways_out_of_rock`, Gate 4). Both unpacked release packages run a loopback playtest with the faster start (`--force-fast-start`).
+- **Missed blows on very slow computers (PR #158):** the push described above moved the player between aiming and striking when several world steps ran in one frame (ledger row `CI-153a-FAIL`). A test now requires the 180 mm limit and more room after every push, in a passage narrower than the player and at a diagonal wall (`push_sideways_out_of_rock`, Gate 4). Both unpacked release packages run a loopback playtest with the faster start (`--force-fast-start`).
 
 ### Regressions and known limitations (compared with 3.3.1)
-@REG@
+- **The world step of the scripted walk takes 9% longer:** 5.09 ms instead of 4.66 ms (median), and 14.1 ms instead of 13.1 ms (99th percentile), both measured in one job on one machine against `main` before PR #155 ([`51695718339`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51695718339) on `39f1cf5`). The new search for the floor costs time, and the player walks a slightly different way, so it is not known how much is due to which. A step has 50 ms.
+- **CI timings per target** ([`51522669056`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51522669056) on `5b2193c`, version 3.3.1, against [`51695718339`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51695718339) on `39f1cf5`; finest chunk mesh / world tick on one thread / tick in the budget check / audio block):
+  - *Windows MSVC:* `46.86` -> `52.85` ms / `106` -> `122` µs / `320` -> `399` µs / `14` -> `16` µs. The second run had another processor (Xeon 8573C instead of EPYC 9V74). On the EPYC 9V74, the commit before it gave `44.57` ms / `103` µs / `337` µs / `14` µs ([`51688098496`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51688098496) on `5bec30d`).
+  - *Linux GCC:* `42.02` -> `32.33` ms / `83` -> `56` µs / `294` -> `212` µs / `12` -> `9` µs.
+  - *Linux Clang:* `45.04` -> `39.54` ms / `91` -> `78` µs / `346` -> `259` µs / `11` -> `9` µs.
+  - *Linux ARM64:* `38.28` -> `38.09` ms / `84` -> `82` µs / `203` -> `200` µs / `13` -> `13` µs.
+  - No speed-up is claimed for Linux: the processors of these jobs are not recorded.
+- **Coverage:** lines `89.98%` -> `90.16%`, functions `92.18%` -> `92.46%`, branches `75.98%` -> `76.08%`, regions `87.02%` -> `86.96%` (`-0.06` points).
+- **Tests:** `244,134` checks at `3,615` places -> `244,348` at `3,776`; no test was removed. The play test of both packages now aims ahead of a moving creature; before, it could miss a creature that swims in a circle.
+- **`Esc` on the start screen starts a new expedition,** as in 3.3.1.
+- **A world opened with `--world` gets an expedition folder,** because quitting saves there too.
+- **Resolution scale and graphics device given on the command line are saved** when the settings are saved in that session.
+- **`F7` (frame times) cannot be set to another key.**
+- **Not tested:** the game on a hardware graphics card in CI, and quitting while Windows shuts down.
+- **For the owner:** please unzip the Windows package, start `islwe_game.exe` with a double click, walk for two minutes, quit, and start again with **Continue**. Say whether it loads, whether it feels smooth, and whether you are back where you were.
 
 ## [3.3.1] - 2026-12-24
 
