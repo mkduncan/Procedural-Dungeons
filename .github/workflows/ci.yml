@@ -81,6 +81,11 @@ jobs:
       - name: Run the checks that need no build (the same script as before a push)
         run: python3 scripts/prepush.py --ci
 
+      - name: Check the runs that the next release's notes cite, as the release gate does
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/verify_release_gate.py --repo "${{ github.repository }}" --check-changelog-runs CHANGELOG.md
+
       - name: Cache apt archives (format-and-tidy)
         if: needs.ci-plan.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -763,6 +768,7 @@ jobs:
           test "${A0_RC:-0}" -eq 0
           python3 scripts/check_budget_json.py budgets-linux-gcc-a0.json --expect hardware_tier=A0 --expect quality_tier=Low --expect runs=1 --expect sim_threads=4
           if "$BIN/islwe_game/islwe_game" --verify-budgets --runs 1 --frames 1 --hardware-tier A9 >/dev/null 2>&1; then exit 1; fi
+          echo "PRE_BENCH_HOST runner=$RUNNER_NAME cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
           "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
           python3 scripts/check_budget_json.py bench-linux-gcc.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-gcc.json --runner-key linux_gcc --tolerance 3.0
@@ -1045,6 +1051,7 @@ jobs:
           python3 scripts/generate_bench_table.py --self-test
           "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-clang.json
           python3 scripts/check_budget_json.py budgets-linux-clang.json
+          echo "PRE_BENCH_HOST runner=$RUNNER_NAME cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
           "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-clang.json
           python3 scripts/check_budget_json.py bench-linux-clang.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-clang.json --runner-key linux_clang --tolerance 3.0
@@ -1692,6 +1699,7 @@ jobs:
           python3 scripts/generate_bench_table.py --self-test
           "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-arm64.json
           python3 scripts/check_budget_json.py budgets-linux-arm64.json
+          echo "PRE_BENCH_HOST runner=$RUNNER_NAME cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
           "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-arm64.json
           python3 scripts/check_budget_json.py bench-linux-arm64.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-arm64.json --runner-key linux_arm64 --tolerance 3.0
@@ -1921,6 +1929,7 @@ jobs:
           python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/play-loop-bench"
           ccache -s
           HEAD_BIN="build/determinism/apps/islwe_game/islwe_game"
+          echo "PRE_BENCH_HOST runner=$RUNNER_NAME cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
           set +e
           "$HEAD_BIN" --play-loop-bench --frames 0 >/dev/null 2>&1
           NEG_RC=$?
