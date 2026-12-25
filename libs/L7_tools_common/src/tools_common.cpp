@@ -493,15 +493,16 @@ Result<std::vector<world::ModPackageManifest>> mount_mod_packages(const std::fil
 std::filesystem::path default_user_data_dir() {
     std::filesystem::path base;
 #ifdef _WIN32
-    char* local_app = nullptr;
+    // Wide, because the narrow environment replaces every letter outside the system's code page with '?'.
+    wchar_t* local_app = nullptr;
     std::size_t len = 0;
-    if (_dupenv_s(&local_app, &len, "LOCALAPPDATA") == 0 && local_app != nullptr && local_app[0] != '\0') {
+    if (_wdupenv_s(&local_app, &len, L"LOCALAPPDATA") == 0 && local_app != nullptr && local_app[0] != L'\0') {
         base = std::filesystem::path(local_app) / "ProceduralDungeons";
     }
     std::free(local_app);
     if (base.empty()) {
-        char* user_prof = nullptr;
-        if (_dupenv_s(&user_prof, &len, "USERPROFILE") == 0 && user_prof != nullptr && user_prof[0] != '\0') {
+        wchar_t* user_prof = nullptr;
+        if (_wdupenv_s(&user_prof, &len, L"USERPROFILE") == 0 && user_prof != nullptr && user_prof[0] != L'\0') {
             base = std::filesystem::path(user_prof) / "AppData" / "Local" / "ProceduralDungeons";
         }
         std::free(user_prof);

@@ -389,6 +389,48 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(max_impact > 8.0f, "Expected hard fall impact, got " + std::to_string(max_impact));
     }
 
+    // 3.7b A player who does nothing comes to rest. In these places of world 42 the body once shook for ever: the
+    // floor's height depended on where the search began, and two places on a slope pushed the body to each other.
+    {
+        runtime::InfiniteWorldStreamer rest_stream(seed128_from_u64(0x1517E2026ull, 42ull), 1u, 16u, 320u);
+        float px = 21.753f, py = 14.017f, pz = 22.902f;
+        rest_stream.teleport_to_chunk(0, 0, -1, px, py, pz, false);
+        rest_stream.flush_streaming();
+        struct RestCase {
+            float x;
+            float z;
+            int octant;
+        };
+        for (const RestCase& rc : {RestCase{20.853f, 22.902f, 2}, RestCase{21.153f, 21.402f, 4},
+                                   RestCase{21.453f, 22.002f, 1}, RestCase{21.753f, 22.902f, 3}}) {
+            runtime::FpsControllerState ctrl{};
+            ctrl.free_fly = false;
+            px = rc.x;
+            py = 14.017f;
+            pz = rc.z;
+            rest_stream.sync_authoritative_body_from_local(px, py, pz, ctrl);
+            const float yaw = 0.785f * static_cast<float>(rc.octant);
+            const auto step = [&](float wish) {
+                rest_stream.step_fps_controller(px, py, pz, ctrl, wish * std::sin(yaw), -wish * std::cos(yaw), 0.0f,
+                                                false, false, false, false, 0.05f, 0.0f, yaw);
+            };
+            for (int i = 0; i < 13; ++i)
+                step(1.0f);
+            for (int i = 0; i < 200; ++i)
+                step(0.0f);
+            const auto rest = rest_stream.authoritative_character_body().pos;
+            int moves = 0;
+            for (int i = 0; i < 40; ++i) {
+                step(0.0f);
+                const auto now = rest_stream.authoritative_character_body().pos;
+                if (now.x_mm != rest.x_mm || now.y_mm != rest.y_mm || now.z_mm != rest.z_mm) ++moves;
+            }
+            CHECK_MSG(moves == 0, "3.7b: 10 s after the last key press the player still moves, from (" +
+                                      std::to_string(rc.x) + ", " + std::to_string(rc.z) + "), in " +
+                                      std::to_string(moves) + " of 40 steps");
+        }
+    }
+
     // 3.8 Multi-Tier Hierarchical LOD (LOD0 / LOD1 / LOD2) Complexity & Active Render Stats
     {
         const auto m_lod0 = streamer.build_chunk_mesh(0, 0, 0, 0u);
@@ -5391,6 +5433,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(!hr0.hit_enemy && !hr0.hit_prop && ctrl.pending_melee_strike &&
                               !ctrl.pending_strike_had_target,
                           "3.32b: Out-of-reach swing must unconditionally arm pending_melee_strike without a target");
+                CHECK_MSG(!hr0.hit_rock && hr0.report.starts_with("[SWING] Nothing within reach"),
+                          "3.32b: a swing without a target must tell the player so");
                 // Walk inside melee reach during Windup.
                 px = lkx - 2.20f;
                 st_wi.sync_authoritative_body_from_local(px, py, pz, ctrl);

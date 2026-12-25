@@ -24,30 +24,45 @@ struct UserSettings {
     bool fullscreen{false};
     bool vsync{true};
     bool controls_hint_seen{false};
+    std::uint8_t first_session_guide_step{0u}; // GuideStep; 3 = finished or switched off
+    bool show_frame_times{false};
     config::QualityTier quality_tier{config::QualityTier::High};
     bool quality_tier_explicit{false};
+    std::uint8_t render_scale_pct{0u}; // 0 = tier default (Auto), else 50..100 explicit percent
+    std::string preferred_gpu;         // Empty = Auto (best available Vulkan 1.2+ device)
     std::uint16_t ui_scale_q8{256u};
     std::string locale{"en"};
     std::uint16_t flicker_cap_u16{5243u}; // <= 8%
     config::InputBindings bindings{};
 };
 
+// One row of the start screen's list of expeditions.
+struct ExpeditionChoice {
+    std::filesystem::path dir;
+    std::string label;
+    std::string age;
+};
+
 struct PauseMenuState {
+    static constexpr std::size_t kMaxExpeditionRows = 10u;
     bool open{false};
     bool startup_prompt{false};
-    bool has_continue_save{false};
-    int page{0};         // 0=Main, 1=Settings, 2=Controls
-    int cursor{0};       // Keyboard highlight index on active page
-    int rebind_slot{-1}; // >= 0 while awaiting a new key press for that action
+    std::vector<ExpeditionChoice> expeditions; // Last played first
+    std::filesystem::path continue_dir;        // The chosen expedition; empty for the last played
+    int page{0};                               // 0=Main, 1=Settings, 2=Controls, 3=Expeditions
+    int cursor{0};                             // Keyboard highlight index on active page
+    int rebind_slot{-1};                       // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
     bool trigger_continue{false};
     bool trigger_quicksave{false};
     bool trigger_quickload{false};
     bool renderer_dirty{false};
     bool bindings_dirty{false};
+    bool gpu_restart_required{false};
     bool mouse_pos_initialized{false};
     float last_mouse_x{0.0f};
     float last_mouse_y{0.0f};
+    std::vector<std::string> available_gpus;
     std::string status_banner;
 };
 
@@ -213,6 +228,13 @@ summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vec
                       const std::vector<std::uint64_t>& gpu_main_us, const std::vector<std::uint64_t>& gpu_hud_us);
 [[nodiscard]] FrameTimeSummary summarize_frame_times(const FrameTimeSamples& samples);
 
+[[nodiscard]] std::uint8_t clamp_render_scale_pct(std::int64_t raw_pct) noexcept;
+[[nodiscard]] std::uint16_t render_scale_pct_to_q8(std::uint8_t pct, config::QualityTier fallback_tier) noexcept;
+[[nodiscard]] std::uint8_t step_render_scale_pct(std::uint8_t current_pct, int delta) noexcept;
+[[nodiscard]] std::string format_gpu_choice_label(std::string_view preferred_gpu,
+                                                  const std::vector<std::string>& available_gpus);
+[[nodiscard]] std::string cycle_preferred_gpu(std::string_view current, const std::vector<std::string>& available_gpus,
+                                              int delta);
 [[nodiscard]] bool load_user_settings(const std::filesystem::path& path, UserSettings& out);
 [[nodiscard]] bool save_user_settings(const std::filesystem::path& path, const UserSettings& settings);
 void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStack& rules);

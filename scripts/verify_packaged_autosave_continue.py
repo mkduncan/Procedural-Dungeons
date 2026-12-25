@@ -658,7 +658,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
         )
         saves_dir = la_dir / "ProceduralDungeons" / "saves"
         autosaves = sorted(
-            [p for p in saves_dir.glob("autosave_*.islwe") if p.is_file()],
+            [p for p in saves_dir.rglob("autosave_*.islwe") if p.is_file()],
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )

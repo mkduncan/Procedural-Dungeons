@@ -114,18 +114,24 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         hud.add_text(20.0f, loc_y + 3.0f * ui_sc, 1.05f * ui_sc, text::localize_string(pres.locale, "ui.new_world"),
                      0.98f, 0.88f, 0.54f, 1.0f);
     }
+    const float hint_y = (pres.locale != "en") ? (row3_y + 2.0f * row2_h + 12.0f) : (row3_y + row2_h + 10.0f);
+    const float hint_h = 52.0f * ui_sc;
     if (st.controls_hint.active && !st.pause_menu.open) {
-        const float hint_y = (pres.locale != "en") ? (row3_y + 2.0f * row2_h + 12.0f) : (row3_y + row2_h + 10.0f);
-        const float hint_h = 52.0f * ui_sc;
         const float hint_w = std::min(max_hud_w, std::min(680.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
         const float hint_x = 12.0f;
         hud.add_rect(hint_x, hint_y, hint_w, hint_h, 0.03f, 0.05f, 0.09f, 0.92f);
         hud.add_rect_outline(hint_x, hint_y, hint_w, hint_h, 2.0f, 0.04f, 0.90f, 0.85f, 1.0f);
         hud.add_text(hint_x + 12.0f, hint_y + 8.0f * ui_sc, 1.00f * ui_sc,
                      "CONTROLS: CLICK TO CAPTURE MOUSE | ESC RELEASE CURSOR", 0.72f, 0.98f, 0.94f, 1.0f);
-        hud.add_text(hint_x + 12.0f, hint_y + 29.0f * ui_sc, 0.94f * ui_sc,
+        hud.add_text(hint_x + 12.0f, hint_y + 29.0f * ui_sc, 1.00f * ui_sc,
                      "WASD Move | Click/H Hammer | E Interact | L Lamp | ESC (uncaptured) Menu", 0.92f, 0.95f, 0.98f,
                      1.0f);
+    }
+    if (st.first_session_guide.visible() && !st.pause_menu.open) {
+        const float guide_y = st.controls_hint.active ? (hint_y + hint_h + 8.0f) : hint_y;
+        const float guide_max_w = std::min(max_hud_w, std::max(320.0f, rad_left - 24.0f));
+        draw_first_session_guide(hud, width, height, ui_sc, guide_y, guide_max_w, st.first_session_guide, pres.bindings,
+                                 GuideHintContext{st.fps_ctrl.lantern_lit, streamer.has_checkpoint_breadcrumb()});
     }
 
     // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7,
@@ -144,7 +150,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         char rhead[96];
         std::snprintf(rhead, sizeof(rhead), "dY=%+lld | GYRO %.0f | MAG %.0f",
                       static_cast<long long>(st.radar_slice_dy), gyro_deg, mag_deg);
-        hud.add_text(mx0 + 6.0f * rad_sc, my0 + 6.0f * rad_sc, 0.82f * rad_sc, rhead, 0.76f, 0.94f, 1.0f, 1.0f);
+        hud.add_text(mx0 + 6.0f * rad_sc, my0 + 6.0f * rad_sc, rad_sc, rhead, 0.76f, 0.94f, 1.0f, 1.0f);
 
         const auto snap = streamer.map_snapshot(rad_r, st.radar_slice_dy);
         for (std::size_t idx_m = 0; idx_m < snap.size(); ++idx_m) {
@@ -226,8 +232,12 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                              0.95f, 0.32f, 1.0f);
             }
         }
-        hud.add_text(mx0 + 6.0f * rad_sc, my0 + rad_h - 17.0f * rad_sc, 0.74f * rad_sc,
-                     "[ / ] SLICE | +UP -DN !GAS | TAB", 0.68f, 0.82f, 0.90f, 0.95f);
+        hud.add_text(mx0 + 6.0f * rad_sc, my0 + rad_h - 17.0f * rad_sc, rad_sc, "[/] SLICE +UP -DN !GAS TAB", 0.68f,
+                     0.82f, 0.90f, 0.95f);
+    }
+
+    if (st.user_settings.show_frame_times) {
+        draw_frame_time_overlay(hud, width, height, ui_sc, 12.0f + rad_h + 10.0f * rad_sc, st.frametime_overlay);
     }
 
     if (st.fps_ctrl.damage_flash_s > 0.01f || st.fps_ctrl.is_dead) {

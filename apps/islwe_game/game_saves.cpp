@@ -1,7 +1,9 @@
 #include "game_saves.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -64,24 +66,41 @@ std::string join_skipped_filenames(const std::vector<SkippedCorruptSave>& skippe
     return out;
 }
 
+// path::string() throws on Windows when a name does not fit the system's code page.
+std::string utf8_filename(const std::filesystem::path& path) {
+    const auto name = path.filename().u8string();
+    return {name.begin(), name.end()};
+}
+
+constexpr std::string_view kExpeditionPrefix = "expedition_";
+
+std::optional<std::uint32_t> parse_expedition_number(std::string_view dirname) noexcept {
+    if (!dirname.starts_with(kExpeditionPrefix)) return std::nullopt;
+    std::string_view digits = dirname;
+    digits.remove_prefix(kExpeditionPrefix.size());
+    std::uint32_t number = 0u;
+    const auto [end, err] = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+    if (err != std::errc{} || end != digits.data() + digits.size() || number == 0u) return std::nullopt;
+    return number;
+}
+
 struct CandidateEntry {
     std::filesystem::path path;
     std::string filename;
     std::filesystem::file_time_type mtime;
 };
 
-std::vector<CandidateEntry> scan_candidate_entries(const std::filesystem::path& saves_dir) {
+std::vector<CandidateEntry> scan_candidate_entries(const std::filesystem::path& expedition_dir) {
     std::vector<CandidateEntry> entries;
     std::error_code ec;
-    if (saves_dir.empty() || !std::filesystem::exists(saves_dir, ec) || ec) return entries;
-    if (!std::filesystem::is_directory(saves_dir, ec) || ec) return entries;
+    if (expedition_dir.empty() || !std::filesystem::is_directory(expedition_dir, ec) || ec) return entries;
 
-    for (const auto& de : std::filesystem::directory_iterator(saves_dir, ec)) {
+    for (const auto& de : std::filesystem::directory_iterator(expedition_dir, ec)) {
         if (ec) break;
         std::error_code entry_ec;
         const auto st = de.symlink_status(entry_ec);
         if (entry_ec || std::filesystem::is_symlink(st) || !std::filesystem::is_regular_file(st)) continue;
-        const std::string fname = de.path().filename().string();
+        const std::string fname = utf8_filename(de.path());
         if (!is_continue_save_candidate_filename(fname)) continue;
         const auto mtime = std::filesystem::last_write_time(de.path(), entry_ec);
         if (entry_ec) continue;
@@ -93,6 +112,34 @@ std::vector<CandidateEntry> scan_candidate_entries(const std::filesystem::path& 
         return a.filename > b.filename;
     });
     return entries;
+}
+
+void ensure_strictly_newer_mtime(const std::filesystem::path& dst_path) noexcept {
+    try {
+        const auto dst_name = dst_path.filename();
+        bool found_other = false;
+        std::filesystem::file_time_type max_other{};
+        for (const auto& entry : scan_candidate_entries(dst_path.parent_path())) {
+            if (entry.path.filename() == dst_name) continue;
+            if (!found_other || entry.mtime > max_other) {
+                found_other = true;
+                max_other = entry.mtime;
+            }
+        }
+        if (!found_other) return;
+        std::error_code ec;
+        auto dst_mtime = std::filesystem::last_write_time(dst_path, ec);
+        if (ec || dst_mtime > max_other) return;
+        std::filesystem::last_write_time(dst_path, max_other + std::chrono::milliseconds(50), ec);
+        if (ec) return;
+        dst_mtime = std::filesystem::last_write_time(dst_path, ec);
+        if (!ec && dst_mtime <= max_other) {
+            std::filesystem::last_write_time(dst_path, max_other + std::chrono::seconds(1), ec);
+        }
+    } catch (...) {
+        // The save itself is complete; only its place in the order may be wrong.
+        std::fprintf(stderr, "[SAVE] could not compare the time of the new save with the others\n");
+    }
 }
 
 } // namespace
@@ -109,35 +156,8 @@ bool is_continue_save_candidate_filename(std::string_view filename) noexcept {
     return filename == "quicksave.islwe" || parse_autosave_slot_index(filename).has_value();
 }
 
-bool has_any_save_candidate(const std::filesystem::path& saves_dir) {
-    std::error_code ec;
-    if (saves_dir.empty() || !std::filesystem::exists(saves_dir, ec) || ec) return false;
-    if (!std::filesystem::is_directory(saves_dir, ec) || ec) return false;
-
-    for (const auto& de : std::filesystem::directory_iterator(saves_dir, ec)) {
-        if (ec) break;
-        std::error_code entry_ec;
-        const auto st = de.symlink_status(entry_ec);
-        if (entry_ec || std::filesystem::is_symlink(st) || !std::filesystem::is_regular_file(st)) continue;
-        if (is_continue_save_candidate_filename(de.path().filename().string())) {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::vector<std::filesystem::path> list_continue_save_candidates(const std::filesystem::path& saves_dir) {
-    const auto entries = scan_candidate_entries(saves_dir);
-    std::vector<std::filesystem::path> out;
-    out.reserve(entries.size());
-    for (const auto& e : entries) {
-        out.push_back(e.path);
-    }
-    return out;
-}
-
-std::uint32_t choose_next_autosave_slot(const std::filesystem::path& saves_dir) {
-    const auto entries = scan_candidate_entries(saves_dir);
+std::uint32_t choose_next_autosave_slot(const std::filesystem::path& expedition_dir) {
+    const auto entries = scan_candidate_entries(expedition_dir);
     for (const auto& e : entries) {
         if (const auto slot = parse_autosave_slot_index(e.filename)) {
             return (*slot + 1u) % kAutosaveSlotCount;
@@ -146,10 +166,78 @@ std::uint32_t choose_next_autosave_slot(const std::filesystem::path& saves_dir) 
     return 0u;
 }
 
+std::filesystem::path expedition_dir_of_save(const std::filesystem::path& save_file) {
+    auto dir = save_file.parent_path();
+    return parse_expedition_number(utf8_filename(dir)) ? dir : std::filesystem::path{};
+}
+
+std::string expedition_label(const std::filesystem::path& expedition_dir) {
+    const auto number = parse_expedition_number(utf8_filename(expedition_dir));
+    return number ? "Expedition " + std::to_string(*number) : "Earlier saves";
+}
+
+std::string format_save_age(std::int64_t seconds) {
+    const auto ago = [](std::int64_t count, const char* unit) {
+        return std::to_string(count) + " " + unit + (count == 1 ? "" : "s") + " ago";
+    };
+    if (seconds < 60) return "just now";
+    if (seconds < 3600) return ago(seconds / 60, "minute");
+    if (seconds < 86400) return ago(seconds / 3600, "hour");
+    return ago(seconds / 86400, "day");
+}
+
+std::vector<ExpeditionEntry> list_expeditions(const std::filesystem::path& saves_dir) {
+    std::vector<ExpeditionEntry> out;
+    const auto add_if_saved = [&out](const std::filesystem::path& dir) {
+        const auto saves = scan_candidate_entries(dir);
+        if (!saves.empty()) out.push_back(ExpeditionEntry{dir, expedition_label(dir), saves.front().mtime});
+    };
+    std::error_code ec;
+    if (saves_dir.empty() || !std::filesystem::is_directory(saves_dir, ec) || ec) return out;
+    add_if_saved(saves_dir);
+    for (const auto& de : std::filesystem::directory_iterator(saves_dir, ec)) {
+        std::error_code entry_ec;
+        const auto st = de.symlink_status(entry_ec);
+        if (entry_ec || !std::filesystem::is_directory(st)) continue;
+        if (parse_expedition_number(utf8_filename(de.path()))) add_if_saved(de.path());
+    }
+    std::sort(out.begin(), out.end(), [](const ExpeditionEntry& a, const ExpeditionEntry& b) {
+        if (a.last_saved != b.last_saved) return a.last_saved > b.last_saved;
+        return a.dir > b.dir;
+    });
+    return out;
+}
+
+Result<std::filesystem::path> create_expedition_dir(const std::filesystem::path& saves_dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(saves_dir, ec);
+    std::uint32_t last = 0u;
+    if (!ec) {
+        for (const auto& de : std::filesystem::directory_iterator(saves_dir, ec)) {
+            last = std::max(last, parse_expedition_number(utf8_filename(de.path())).value_or(0u));
+        }
+    }
+    // create_directory() reports false when the folder exists: another running game was faster.
+    while (!ec && last < std::numeric_limits<std::uint32_t>::max()) {
+        const std::string digits = std::to_string(++last);
+        auto dir = saves_dir / (std::string(kExpeditionPrefix) +
+                                std::string(digits.size() < 4u ? 4u - digits.size() : 0u, '0') + digits);
+        if (std::filesystem::create_directory(dir, ec)) return dir;
+    }
+    return std::unexpected(Error{FailureKind::InternalInvariant, "game_saves",
+                                 "failed to create a folder for the expedition: " + ec.message()});
+}
+
 bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noexcept {
     return !in.offscreen && !in.no_gpu && !in.has_world_arg && !in.has_new_arg && !in.has_continue_arg &&
            !in.has_seed_arg && !in.has_frames_arg && !in.has_screenshot_arg && !in.has_record_replay_arg &&
            in.has_save_candidate;
+}
+
+bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept {
+    return !in.offscreen && !in.recording_replay && in.operating_profile != OperatingProfile::ULab &&
+           in.autosave_interval_s > 0.0 && !in.has_frames_arg && !in.has_screenshot_arg &&
+           !in.startup_continue_prompt_active && in.frames_rendered > 0u;
 }
 
 world::World clone_world_for_async_save(const world::World& src) {
@@ -252,10 +340,11 @@ write_world_snapshot_atomic(const std::filesystem::path& target_path, const worl
     return sb;
 }
 
-ContinueSaveResolution resolve_continue_save(const std::filesystem::path& saves_dir) {
-    ContinueSaveResolution res{};
-    const auto candidates = scan_candidate_entries(saves_dir);
-    for (const auto& entry : candidates) {
+namespace {
+
+// Loads the newest intact save of the folder into res. Damaged ones are added to res.skipped_corrupt.
+void load_newest_intact_save(const std::filesystem::path& expedition_dir, ContinueSaveResolution& res) {
+    for (const auto& entry : scan_candidate_entries(expedition_dir)) {
         std::filesystem::path migrated_path;
         auto sc = persistence::open_or_migrate_world_container(entry.path, ParserLimits{}, nullptr, &migrated_path);
         if (!sc) {
@@ -289,23 +378,46 @@ ContinueSaveResolution resolve_continue_save(const std::filesystem::path& saves_
         }
         break;
     }
+}
 
+void describe_continue_result(ContinueSaveResolution& res) {
+    const std::string source = res.found_valid ? res.chosen_path.filename().string() + " (" +
+                                                     expedition_label(res.chosen_path.parent_path()) + ")"
+                                               : std::string{};
     if (!res.skipped_corrupt.empty() && res.found_valid) {
         res.user_message = "[CONTINUE] Skipped corrupt save " + join_skipped_filenames(res.skipped_corrupt) +
-                           "; continued from " + res.chosen_path.filename().string();
+                           "; continued from " + source;
     } else if (res.found_valid) {
-        res.user_message = "[CONTINUE] Continued from " + res.chosen_path.filename().string();
+        res.user_message = "[CONTINUE] Continued from " + source;
     } else if (!res.skipped_corrupt.empty()) {
         res.user_message = "[CONTINUE] Skipped corrupt save(s) " + join_skipped_filenames(res.skipped_corrupt) +
                            "; no valid save found, starting new expedition";
     } else {
         res.user_message = "[CONTINUE] No saved expedition found.";
     }
+}
+
+} // namespace
+
+ContinueSaveResolution resolve_continue_save(const std::filesystem::path& expedition_dir) {
+    ContinueSaveResolution res{};
+    load_newest_intact_save(expedition_dir, res);
+    describe_continue_result(res);
     return res;
 }
 
-AsyncAutosaver::AsyncAutosaver(std::filesystem::path saves_dir, std::uint32_t initial_slot)
-    : saves_dir_(std::move(saves_dir)), next_slot_(initial_slot % kAutosaveSlotCount) {}
+ContinueSaveResolution resolve_continue_latest(const std::filesystem::path& saves_dir) {
+    ContinueSaveResolution res{};
+    for (const auto& expedition : list_expeditions(saves_dir)) {
+        load_newest_intact_save(expedition.dir, res);
+        if (res.found_valid) break;
+    }
+    describe_continue_result(res);
+    return res;
+}
+
+AsyncAutosaver::AsyncAutosaver(std::filesystem::path expedition_dir, std::uint32_t initial_slot)
+    : expedition_dir_(std::move(expedition_dir)), next_slot_(initial_slot % kAutosaveSlotCount) {}
 
 AsyncAutosaver::~AsyncAutosaver() {
     jobs_.wait_idle();
@@ -321,8 +433,9 @@ std::uint64_t AsyncAutosaver::completed_count() const {
     return completed_count_;
 }
 
-void AsyncAutosaver::set_next_slot(std::uint32_t slot) {
+void AsyncAutosaver::set_target(std::filesystem::path expedition_dir, std::uint32_t slot) {
     std::lock_guard<std::mutex> lk(mtx_);
+    expedition_dir_ = std::move(expedition_dir);
     next_slot_ = slot % kAutosaveSlotCount;
 }
 
@@ -337,7 +450,7 @@ bool AsyncAutosaver::submit(world::World world_snap, persistence::PlayerStateSna
     {
         std::lock_guard<std::mutex> lk(mtx_);
         if (in_flight_) return false;
-        dst_path = autosave_slot_path(saves_dir_, next_slot_);
+        dst_path = autosave_slot_path(expedition_dir_, next_slot_);
         next_slot_ = (next_slot_ + 1u) % kAutosaveSlotCount;
         in_flight_ = true;
     }
@@ -347,6 +460,9 @@ bool AsyncAutosaver::submit(world::World world_snap, persistence::PlayerStateSna
         const auto t0 = std::chrono::steady_clock::now();
         update_player_entity_for_save(snap, ps);
         const auto wr = write_world_snapshot_atomic(dst_path, snap, ps, profile);
+        if (wr.has_value()) {
+            ensure_strictly_newer_mtime(dst_path);
+        }
         const auto t1 = std::chrono::steady_clock::now();
         const auto us = static_cast<std::uint64_t>(
             std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
@@ -363,6 +479,40 @@ bool AsyncAutosaver::submit(world::World world_snap, persistence::PlayerStateSna
         in_flight_ = false;
     });
     return true;
+}
+
+AutosaveCompletion AsyncAutosaver::save_sync(world::World world_snap,
+                                             const persistence::PlayerStateSnapshot& player_state,
+                                             OperatingProfile profile, std::uint64_t snap_us) {
+    jobs_.wait_idle();
+    if (profile == OperatingProfile::ULab) {
+        return AutosaveCompletion{false,   {}, "U-LAB operating profile cannot write U-LIVE saves (§1.3)",
+                                  snap_us, 0u, completed_count()};
+    }
+
+    std::filesystem::path dst_path;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        dst_path = autosave_slot_path(expedition_dir_, next_slot_);
+        next_slot_ = (next_slot_ + 1u) % kAutosaveSlotCount;
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    update_player_entity_for_save(world_snap, player_state);
+    const auto wr = write_world_snapshot_atomic(dst_path, world_snap, player_state, profile);
+    if (wr.has_value()) {
+        ensure_strictly_newer_mtime(dst_path);
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const auto us = static_cast<std::uint64_t>(
+        std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
+
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (wr.has_value()) {
+        ++completed_count_;
+        return AutosaveCompletion{true, std::move(dst_path), {}, snap_us, us, completed_count_};
+    }
+    return AutosaveCompletion{false, std::move(dst_path), wr.error().message, snap_us, us, completed_count_};
 }
 
 bool AsyncAutosaver::take_completion(AutosaveCompletion& out) {

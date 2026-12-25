@@ -29,9 +29,12 @@ REQUIRED_FULL_CI_JOBS = (
 
 ZERO_SHA = "0" * 40
 
+# Below docs/, but read by a check in the full set: the recorded budgets that CI compares its benchmarks with.
+NOT_DOCS = {"docs/benchmarks/ci_benchmarks.json"}
+
 
 def is_docs_only_paths(paths: list[str]) -> bool:
-    """Return True iff paths is non-empty and every entry is a Markdown file or under docs/."""
+    """Return True iff paths is non-empty and every entry is a Markdown file or under docs/, except NOT_DOCS."""
     cleaned = [p.strip().replace("\\", "/") for p in paths if p.strip()]
     if not cleaned:
         return False
@@ -40,7 +43,7 @@ def is_docs_only_paths(paths: list[str]) -> bool:
             rel = rel[2:]
         if rel.startswith("/") or ".." in rel.split("/"):
             return False
-        if not (rel.endswith(".md") or rel.startswith("docs/")):
+        if rel in NOT_DOCS or not (rel.endswith(".md") or rel.startswith("docs/")):
             return False
     return True
 
@@ -221,7 +224,9 @@ def run_self_test() -> int:
     # 1. is_docs_only_paths positive and negative checks
     assert is_docs_only_paths(["README.md", "docs/VERIFICATION.md", "docs/conformance/part-01.md"]) is True
     assert is_docs_only_paths(["CHANGELOG.md"]) is True
-    assert is_docs_only_paths(["docs/benchmarks/ci_benchmarks.json"]) is True
+    assert is_docs_only_paths(["docs/verification_logs/live_play.json"]) is True
+    assert is_docs_only_paths(["docs/benchmarks/ci_benchmarks.json"]) is False
+    assert is_docs_only_paths(["README.md", "./docs/benchmarks/ci_benchmarks.json"]) is False
     assert is_docs_only_paths([]) is False
     assert is_docs_only_paths(["README.md", "CMakeLists.txt"]) is False
     assert is_docs_only_paths([".github/workflows/ci.yml"]) is False

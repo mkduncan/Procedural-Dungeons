@@ -3,6 +3,8 @@
 #include "game_saves.hpp"
 #include "infinite_world.hpp"
 #ifndef ISLWE_HEADLESS_ONLY
+#include "first_session_guide.hpp"
+#include "frame_time_overlay.hpp"
 #include "game_settings.hpp"
 #endif
 
@@ -31,6 +33,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -38,6 +41,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace islwe::tests {
@@ -2653,7 +2658,6 @@ void gate_7_media_audio_klatt_bidi() {
                         game::PauseMenuState pm{};
                         pm.open = true;
                         pm.startup_prompt = true;
-                        pm.has_continue_save = true;
                         pm.page = 0;
                         pm.cursor = 0;
                         render::HudCanvas menu_hud(1280u, 720u, nullptr);
@@ -2667,6 +2671,197 @@ void gate_7_media_audio_klatt_bidi() {
                         min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
                         CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                        CHECK(pm.continue_dir.empty());
+                    }
+                    // Every row of the menu can be reached with the mouse, also in a low window with large text
+                    for (const auto& [mw, mh, m_sc] :
+                         {std::tuple{1280u, 720u, 1.0f}, std::tuple{1280u, 720u, 1.5f}, std::tuple{800u, 600u, 1.0f},
+                          std::tuple{800u, 600u, 1.25f}, std::tuple{1024u, 600u, 1.5f}}) {
+                        for (const auto& [m_page, m_rows] : {std::pair{0, 7}, std::pair{1, 17}, std::pair{2, 17}}) {
+                            render::HudCanvas menu_hud(mw, mh, nullptr);
+                            game::UserSettings ms{};
+                            game::PauseMenuState pm{};
+                            pm.open = true;
+                            pm.page = m_page;
+                            std::set<int> pointed_at;
+                            float last_row_y = 0.0f;
+                            for (float my = 1.0f; my < static_cast<float>(mh); my += 2.0f) {
+                                platform::InputState point{};
+                                point.mouse_x = static_cast<float>(mw) * 0.5f;
+                                point.mouse_y = my;
+                                pm.cursor = 0;
+                                game::step_and_draw_pause_menu(menu_hud, mw, mh, m_sc, point, ms, pm, s_path);
+                                pointed_at.insert(pm.cursor);
+                                if (pm.cursor == m_rows - 1) last_row_y = my;
+                            }
+                            CHECK(pointed_at.size() == static_cast<std::size_t>(m_rows));
+                            if (m_page == 0) continue; // Its last row quits
+                            platform::InputState click{};
+                            click.mouse_x = static_cast<float>(mw) * 0.5f;
+                            click.mouse_y = last_row_y;
+                            click.lmb_pressed = true;
+                            game::step_and_draw_pause_menu(menu_hud, mw, mh, m_sc, click, ms, pm, s_path);
+                            CHECK(pm.page == 0 && pm.open);
+                        }
+                    }
+                    // Start screen: another expedition can be chosen when there are several
+                    {
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::UserSettings ms{};
+                        const auto press = [&](game::PauseMenuState& pm, std::initializer_list<int> keys) {
+                            for (const int key : keys) {
+                                platform::InputState in{};
+                                in.keys_pressed[static_cast<std::size_t>(key)] = true;
+                                game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
+                            }
+                        };
+                        constexpr int kDown = 0x28;
+                        constexpr int kEnter = platform::Platform::kKeyEnter;
+                        game::PauseMenuState two{};
+                        two.open = two.startup_prompt = true;
+                        two.expeditions = {{"saves/expedition_0002", "Expedition 2", "just now"},
+                                           {"saves/expedition_0001", "Expedition 1", "2 days ago"}};
+                        press(two, {kDown, kDown, kEnter});
+                        CHECK(two.open && two.page == 3 && two.cursor == 0 && !two.trigger_continue);
+                        press(two, {kDown, kEnter});
+                        CHECK(two.trigger_continue && !two.open && !two.startup_prompt && two.page == 0);
+                        CHECK(two.continue_dir == std::filesystem::path("saves/expedition_0001"));
+
+                        game::PauseMenuState one = {};
+                        one.open = one.startup_prompt = true;
+                        one.expeditions = {{"saves/expedition_0001", "Expedition 1", "just now"}};
+                        press(one, {kDown, kDown, kEnter});
+                        CHECK(one.page == 1); // Settings follows directly
+
+                        // "Back" is the last row of the list, and leads back to the row it came from
+                        game::PauseMenuState back{};
+                        back.open = back.startup_prompt = true;
+                        back.expeditions = two.expeditions;
+                        press(back, {kDown, kDown, kEnter, kDown, kDown, kEnter});
+                        CHECK(back.open && back.page == 0 && back.cursor == 2 && !back.trigger_continue);
+                    }
+                    // Frame time display: the figures, the 600-frame window and the drawing
+                    {
+                        game::FrameTimeOverlayTracker ftd{};
+                        CHECK(ftd.snapshot().window_frames == 0u && ftd.snapshot().fps == 0.0);
+                        ftd.record_frame_us(0u);
+                        CHECK(ftd.displayed().window_frames == 1u && ftd.displayed().max_us == 1u);
+                        ftd.reset();
+                        CHECK(ftd.total_frames() == 0u && ftd.window_count() == 0u &&
+                              ftd.displayed().window_frames == 0u);
+
+                        game::FrameTimeSamples fts{};
+                        for (std::size_t i = 0u; i < 600u; ++i) {
+                            const std::uint64_t sample_us = 18000u + static_cast<std::uint64_t>((i * 37u) % 6000u);
+                            fts.frame_us.push_back(sample_us);
+                            ftd.record_frame_us(sample_us);
+                        }
+                        const game::FrameTimeSummary sum_ref = game::summarize_frame_times(fts);
+                        const auto snap600 = ftd.snapshot();
+                        CHECK(snap600.window_frames == 600u && std::fabs(snap600.p50_ms - sum_ref.p50_ms) <= 0.001 &&
+                              std::fabs(snap600.p99_ms - sum_ref.p99_ms) <= 0.001 &&
+                              std::fabs(snap600.max_ms - sum_ref.max_ms) <= 0.001);
+                        for (std::size_t i = 600u; i < 750u; ++i) {
+                            ftd.record_frame_us(20000u + static_cast<std::uint64_t>(i));
+                        }
+                        CHECK(ftd.total_frames() == 750u && ftd.window_count() == 600u);
+                        std::array<std::uint64_t, game::FrameTimeOverlayTracker::kSparklineSamples> recent{};
+                        CHECK(ftd.copy_recent_us(recent.data(), recent.size()) == recent.size() &&
+                              recent.back() == 20749u && recent.front() == 20630u);
+                        render::HudCanvas ftd_hud(1440u, 900u, nullptr);
+                        game::draw_frame_time_overlay(ftd_hud, 1440u, 900u, 1.0f, 186.0f, ftd);
+                        CHECK(ftd_hud.vertices().size() > 500u);
+
+                        // Nine frames of 10 ms and one of 110 ms are 10 frames in 0.2 s: 50, not the median's 100.
+                        ftd.reset();
+                        for (int i = 0; i < 10; ++i) {
+                            ftd.record_frame_us(i == 4 ? 110000u : 10000u);
+                        }
+                        CHECK(std::fabs(ftd.snapshot().fps - 50.0) < 0.01);
+                        // The figures on the screen stay for half a second: 0.2 s of frames have not changed them yet.
+                        CHECK(ftd.displayed().window_frames == 1u);
+                        for (int i = 0; i < 31; ++i) {
+                            ftd.record_frame_us(10000u);
+                        }
+                        CHECK(ftd.displayed().window_frames == 41u);
+                    }
+                    // First steps guide: what ends a step, the player's own keys, and the saved progress
+                    {
+                        CHECK(game::parse_vk_label("l") == 'L' && game::parse_vk_label("5") == '5' &&
+                              game::parse_vk_label("SPACE") == 0x20u && game::parse_vk_label("F7") == 0x76u &&
+                              game::parse_vk_label("INVALID") == 0u && game::parse_vk_label("") == 0u);
+
+                        game::FirstSessionGuideState gs{.step = game::GuideStep::Lamp};
+                        config::InputBindings keys{};
+                        keys.key_lantern = 'U';
+                        keys.key_hammer = 'J';
+                        keys.key_breadcrumb = 'B';
+                        keys.key_beacon = 'N';
+                        const auto hint_names = [&](const char* key, bool lamp_lit, bool has_breadcrumb) {
+                            return game::format_first_session_guide_hint(gs, keys, {lamp_lit, has_breadcrumb})
+                                       .find(key) != std::string::npos;
+                        };
+                        const auto step_ends = [&](const game::GuideEvents& ev, bool paused = false) {
+                            return game::advance_first_session_guide(gs, ev, 0.05f, paused);
+                        };
+                        using Ev = game::GuideEvents;
+                        CHECK(gs.visible() && hint_names("[U]", true, false) && hint_names("[U]", false, false));
+                        CHECK(!step_ends(Ev{.lamp_lit = true}));                              // Lit from the start
+                        CHECK(!step_ends(Ev{.lamp_switched = true, .lamp_lit = true}, true)); // Paused
+                        CHECK(!step_ends(Ev{.lamp_switched = true, .lamp_lit = false}));      // Put out: go on
+                        CHECK(step_ends(Ev{.lamp_switched = true, .lamp_lit = true}));        // Lit again
+                        CHECK(gs.step == game::GuideStep::Hammer && hint_names("[J]", true, false));
+                        CHECK(!step_ends(Ev{.lamp_lit = true, .beacon_active = true})); // No rock was hit
+                        CHECK(step_ends(Ev{.lamp_lit = true, .hammer_hit_rock = true}));
+                        CHECK(gs.step == game::GuideStep::Beacon && hint_names("[B]", true, false) &&
+                              hint_names("[N]", true, true));
+                        CHECK(!step_ends(Ev{.lamp_lit = true, .hammer_hit_rock = true}));
+                        CHECK(step_ends(Ev{.lamp_lit = true, .beacon_active = true}));
+                        CHECK(gs.step == game::GuideStep::Done && gs.visible());
+                        render::HudCanvas guide_hud(1440u, 900u, nullptr);
+                        game::draw_first_session_guide(guide_hud, 1440u, 900u, 1.0f, 120.0f, 680.0f, gs, keys, {});
+                        CHECK(!guide_hud.vertices().empty());
+                        CHECK(!game::advance_first_session_guide(gs, Ev{}, 6.0f, false) && !gs.visible());
+
+                        game::UserSettings kept{};
+                        kept.first_session_guide_step = 2u;
+                        kept.show_frame_times = true;
+                        CHECK(game::save_user_settings(s_path, kept));
+                        game::UserSettings reread{};
+                        CHECK(game::load_user_settings(s_path, reread) && reread.first_session_guide_step == 2u &&
+                              reread.show_frame_times);
+                        // Settings of 3.3.1 have no step: who has played before does not get the guide.
+                        for (const bool played : {false, true}) {
+                            std::ofstream(s_path, std::ios::binary | std::ios::trunc)
+                                << "{\"schema_version\":2,\"controls_hint_seen\":" << (played ? "true" : "false")
+                                << "}\n";
+                            game::UserSettings old{};
+                            CHECK(game::load_user_settings(s_path, old) &&
+                                  old.first_session_guide_step == (played ? 3u : 0u) && !old.show_frame_times);
+                        }
+
+                        // Both can be switched on the Settings page, and each switch is saved at once
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::UserSettings ms{};
+                        game::PauseMenuState pm{};
+                        pm.open = true;
+                        pm.page = 1;
+                        const auto press_enter_on = [&](int row) {
+                            pm.cursor = row;
+                            platform::InputState in{};
+                            in.keys_pressed[platform::Platform::kKeyEnter] = true;
+                            game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
+                            game::UserSettings on_disk{};
+                            CHECK(game::load_user_settings(s_path, on_disk) &&
+                                  on_disk.show_frame_times == ms.show_frame_times &&
+                                  on_disk.first_session_guide_step == ms.first_session_guide_step);
+                        };
+                        press_enter_on(13);
+                        CHECK(ms.show_frame_times);
+                        press_enter_on(14);
+                        CHECK(ms.first_session_guide_step == 3u);
+                        press_enter_on(14);
+                        CHECK(ms.first_session_guide_step == 0u);
                     }
                 }
                 std::filesystem::remove(s_path, sec);
@@ -2696,7 +2891,7 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(!game::is_continue_save_candidate_filename("autosave_3.islwe"));
             CHECK(!game::is_continue_save_candidate_filename("autosave_2.islwe.tmp"));
             CHECK(!game::is_continue_save_candidate_filename("unrelated.islwe"));
-            CHECK(!game::has_any_save_candidate(saves_dir));
+            CHECK(game::list_expeditions(saves_dir).empty());
             CHECK(game::choose_next_autosave_slot(saves_dir) == 0u);
 
             // Startup Continue-menu policy predicate truth table
@@ -2779,7 +2974,7 @@ void gate_7_media_audio_klatt_bidi() {
                 const auto base_t = std::filesystem::file_time_type::clock::now();
                 std::filesystem::last_write_time(p0, base_t - std::chrono::seconds(40), ec);
                 std::filesystem::last_write_time(p1, base_t - std::chrono::seconds(20), ec);
-                CHECK(game::has_any_save_candidate(saves_dir));
+                CHECK(game::list_expeditions(saves_dir).size() == 1u);
                 CHECK(game::choose_next_autosave_slot(saves_dir) == 2u);
 
                 // Orphan .tmp file with newest mtime must be ignored
@@ -2918,6 +3113,157 @@ void gate_7_media_audio_klatt_bidi() {
                 CHECK(res_async.world.compute_authoritative_hash() == expected_hash);
                 CHECK(res_async.player_state.auth_body_pos.x_mm == 20000);
                 CHECK(res_async.player_state.health_hp == 88);
+
+                // v3.3.2 Item 5: Quit-save policy guards, synchronous flush, and wrap-around mtime ordering
+                {
+                    game::QuitSavePolicyInput qbase{};
+                    qbase.frames_rendered = 120u;
+                    CHECK(game::should_save_on_normal_exit(qbase));
+                    {
+                        auto t = qbase;
+                        t.offscreen = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.recording_replay = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.operating_profile = OperatingProfile::ULab;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.autosave_interval_s = 0.0;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.has_frames_arg = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.has_screenshot_arg = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.startup_continue_prompt_active = true;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+                    {
+                        auto t = qbase;
+                        t.frames_rendered = 0u;
+                        CHECK(!game::should_save_on_normal_exit(t));
+                    }
+
+                    const auto ps_ulab = make_ps(21000, 12000, 20000, 90, 90000);
+                    const auto q_ulab =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_ulab, OperatingProfile::ULab);
+                    CHECK(!q_ulab.ok);
+                    CHECK(q_ulab.completed_count == 1u);
+                    CHECK(saver.completed_count() == 1u);
+
+                    // Slot 1 quit-save after async slot 0
+                    live_w.Omega.now.ticks = 60000;
+                    const auto ps_sync1 = make_ps(24500, 12000, 20000, 84, 88000);
+                    const auto q1 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync1, OperatingProfile::ULive);
+                    CHECK(q1.ok && q1.completed_count == 2u && q1.path.filename() == "autosave_1.islwe");
+                    const auto r1 = game::resolve_continue_save(saves_dir);
+                    CHECK(r1.found_valid);
+                    CHECK(r1.chosen_path.filename() == "autosave_1.islwe");
+                    CHECK(r1.world.Omega.now.ticks == 60000);
+                    CHECK(r1.player_state.auth_body_pos.x_mm == 24500);
+
+                    // Rapid wrap-around: slot 2 then slot 0 immediately (must pick autosave_0.islwe, not slot 2)
+                    live_w.Omega.now.ticks = 72000;
+                    const auto ps_sync2 = make_ps(25000, 12000, 20000, 82, 87000);
+                    const auto q2 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync2, OperatingProfile::ULive);
+                    CHECK(q2.ok && q2.completed_count == 3u && q2.path.filename() == "autosave_2.islwe");
+
+                    live_w.Omega.now.ticks = 84000;
+                    const auto ps_sync3 = make_ps(26000, 12000, 20000, 80, 86000);
+                    const auto q3 =
+                        saver.save_sync(game::clone_world_for_async_save(live_w), ps_sync3, OperatingProfile::ULive);
+                    CHECK(q3.ok && q3.completed_count == 4u && q3.path.filename() == "autosave_0.islwe");
+                    const auto r3 = game::resolve_continue_save(saves_dir);
+                    CHECK(r3.found_valid);
+                    CHECK(r3.chosen_path.filename() == "autosave_0.islwe");
+                    CHECK(r3.world.Omega.now.ticks == 84000);
+                    CHECK(r3.player_state.auth_body_pos.x_mm == 26000);
+                }
+
+                // v3.3.2: every expedition has its own folder, and a new one leaves the others' files alone
+                {
+                    const auto read_file = [](const std::filesystem::path& path) {
+                        std::ifstream ifs(path, std::ios::binary);
+                        return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    };
+                    // 3.3.1 wrote into the saves folder itself; the files are there from the block above.
+                    std::map<std::string, std::string> earlier;
+                    for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {
+                        const auto path = game::autosave_slot_path(saves_dir, slot);
+                        earlier[path.filename().string()] = read_file(path);
+                    }
+                    CHECK(earlier.size() == 3u && !earlier.at("autosave_0.islwe").empty());
+
+                    const auto dir1 = game::create_expedition_dir(saves_dir);
+                    CHECK(dir1.has_value() && dir1->filename() == "expedition_0001");
+                    std::filesystem::create_directories(saves_dir / "expedition_12x", ec);
+                    std::filesystem::create_directories(saves_dir / "expedition_0", ec);
+                    if (dir1.has_value()) {
+                        CHECK(game::list_expeditions(saves_dir).size() == 1u); // A folder without saves is not offered
+                        saver.set_target(*dir1, 0u);
+                        for (std::int32_t i = 0; i < 4; ++i) { // Once around the three slots, and one more
+                            live_w.Omega.now.ticks = 90000 + i * 1200;
+                            const auto ps_new = make_ps(30000 + i * 1000, 12000, 20000, 70, 0);
+                            CHECK(saver
+                                      .save_sync(game::clone_world_for_async_save(live_w), ps_new,
+                                                 OperatingProfile::ULive)
+                                      .ok);
+                        }
+                        for (const auto& [name, bytes] : earlier) {
+                            CHECK(read_file(saves_dir / name) == bytes);
+                        }
+                        const auto played = game::list_expeditions(saves_dir);
+                        CHECK(played.size() == 2u);
+                        if (played.size() == 2u) {
+                            CHECK(played[0].dir == *dir1 && played[0].label == "Expedition 1");
+                            CHECK(played[1].dir == saves_dir && played[1].label == "Earlier saves");
+                        }
+                        const auto latest = game::resolve_continue_latest(saves_dir);
+                        CHECK(latest.found_valid && latest.player_state.auth_body_pos.x_mm == 33000);
+                        CHECK(latest.user_message.find("(Expedition 1)") != std::string::npos);
+                        const auto older = game::resolve_continue_save(saves_dir);
+                        CHECK(older.found_valid && older.player_state.auth_body_pos.x_mm == 26000);
+                        // An expedition continued from an earlier save never writes among those files again
+                        CHECK(game::expedition_dir_of_save(older.chosen_path).empty());
+                        CHECK(game::expedition_dir_of_save(latest.chosen_path) == *dir1);
+
+                        // Only when nothing of the last expedition can be loaded does another one take its place
+                        for (std::uint32_t slot = 0u; slot < game::kAutosaveSlotCount; ++slot) {
+                            std::ofstream ofs(game::autosave_slot_path(*dir1, slot),
+                                              std::ios::binary | std::ios::trunc);
+                            ofs << "BAD";
+                        }
+                        const auto fallback = game::resolve_continue_latest(saves_dir);
+                        CHECK(fallback.found_valid && fallback.skipped_corrupt.size() == 3u);
+                        CHECK(fallback.player_state.auth_body_pos.x_mm == 26000);
+                        CHECK(fallback.user_message.find("(Earlier saves)") != std::string::npos);
+                    }
+                    const auto dir2 = game::create_expedition_dir(saves_dir);
+                    CHECK(dir2.has_value() && dir2->filename() == "expedition_0002");
+                    CHECK(!game::create_expedition_dir(saves_dir / "autosave_0.islwe").has_value());
+
+                    CHECK(game::format_save_age(-5) == "just now" && game::format_save_age(59) == "just now");
+                    CHECK(game::format_save_age(60) == "1 minute ago" && game::format_save_age(7199) == "1 hour ago");
+                    CHECK(game::format_save_age(86400 * 3) == "3 days ago");
+                }
             }
             std::filesystem::remove_all(saves_dir, ec);
         }

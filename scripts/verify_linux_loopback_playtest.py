@@ -78,6 +78,23 @@ def _compute_approach_point(
     return (int(round(tx + rx * standoff_mm)), int(round(tz + rz * standoff_mm)))
 
 
+# A swing opens 180 ms after the tap and can hit for 120 ms (CombatSwingState, 120 kHz ticks).
+SWING_WINDUP_TICKS = 21_600
+SWING_ACTIVE_TICKS = 14_400
+
+
+def _lead_position(
+    older: Dict[str, object], older_tick: int, newer: Dict[str, object], newer_tick: int, at_tick: int
+) -> Dict[str, object]:
+    """Where a creature seen at two ticks will be at a later tick, if it keeps its course."""
+    lead = dict(newer)
+    if newer_tick > older_tick:
+        for axis in ("lx_mm", "ly_mm", "lz_mm"):
+            moved = int(newer[axis]) - int(older[axis])
+            lead[axis] = int(newer[axis]) + int(round(moved * (at_tick - newer_tick) / (newer_tick - older_tick)))
+    return lead
+
+
 def evaluate_playtest_report(
     report: Dict[str, object], min_frames: int = 600, require_fast_start: bool = False
 ) -> List[str]:
@@ -237,6 +254,12 @@ def run_self_test() -> int:
     assert _compute_approach_point(1000, 2000, 1000, 4000, 1050.0, -90.0) == (2050, 2000)
     # Coincident fallback uses (0, 1)
     assert _compute_approach_point(1000, 2000, 1020, 2020, 1050.0, 0.0) == (1000, 3050)
+
+    # A creature that swims 100 mm per 6000 ticks is 300 mm further after 18000 more ticks
+    seen_a = {"id_lo": 7, "lx_mm": 1000, "ly_mm": 50, "lz_mm": -200}
+    seen_b = {"id_lo": 7, "lx_mm": 1100, "ly_mm": 50, "lz_mm": -260}
+    assert _lead_position(seen_a, 6000, seen_b, 12000, 30000) == {"id_lo": 7, "lx_mm": 1400, "ly_mm": 50, "lz_mm": -440}
+    assert _lead_position(seen_a, 6000, seen_b, 6000, 30000) == seen_b
 
     print("OK: verify_linux_loopback_playtest.py self-test passed.")
     return 0
@@ -455,59 +478,66 @@ def _run_live_playtest(
                         combat["active_after"] = bool(target["active"])
                         combat["target_pos_mm"] = [int(target["lx_mm"]), int(target["ly_mm"]), int(target["lz_mm"])]
 
+                        last_tick = 0
+
                         def query_tracked(tracked_id: int = t_id_lo) -> Optional[Dict[str, object]]:
+                            nonlocal last_tick
                             tr = send_qa({"op": "creatures", "track_id_lo": tracked_id})
+                            last_tick = int(tr["tick"])
                             for item in tr.get("creatures", []):
                                 if int(item["id_lo"]) == tracked_id:
+                                    combat["hp_after_milli"] = int(item["hp_milli"])
+                                    combat["active_after"] = bool(item["active"])
+                                    combat["target_pos_mm"] = [int(item["lx_mm"]), int(item["ly_mm"]), int(item["lz_mm"])]
                                     return item
                             return None
 
-                        cur_ent: Optional[Dict[str, object]] = target
+                        def was_hit(ent: Dict[str, object]) -> bool:
+                            return not bool(ent["active"]) or int(ent["hp_milli"]) < hp_before
+
                         az_idx = 0
                         cand_windups = 0
-                        for step_idx in range(48):
-                            if cur_ent is None:
+                        cur_ent: Optional[Dict[str, object]] = target
+                        while cur_ent is not None and not landed_hit:
+                            if int(send_qa({"op": "status"})["frame"]) - start_frame > 240:
                                 break
-                            if not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before:
-                                landed_hit = True
+                            # Step up to the creature and wait until the player stands
+                            aim_at(cur_ent, allow_move=True, azimuth_deg=azimuths[az_idx % len(azimuths)])
+                            st_prev = wait_frames(1)
+                            for _ in range(8):
+                                st_now = wait_frames(1)
+                                settled = abs(int(st_now["ly_mm"]) - int(st_prev["ly_mm"])) <= 5
+                                st_prev = st_now
+                                if settled:
+                                    break
+                            combat["player_pos_mm"] = [int(st_prev["lx_mm"]), int(st_prev["ly_mm"]), int(st_prev["lz_mm"])]
+
+                            # Creatures swim about 2.4 m/s, so a blow at the place where one was seen can miss. Watch the
+                            # creature, aim at where it is for the tap, then at where it will be when the swing lands.
+                            seen_a = query_tracked()
+                            tick_a = last_tick
+                            seen_b = query_tracked()
+                            tick_b = last_tick
+                            if seen_a is None or seen_b is None:
                                 break
-                            if step_idx == 0 or (step_idx % 5 == 0):
-                                st_aim = aim_at(
-                                    cur_ent,
-                                    allow_move=True,
-                                    azimuth_deg=azimuths[az_idx % len(azimuths)],
-                                )
-                                combat["player_pos_mm"] = [
-                                    int(st_aim["lx_mm"]),
-                                    int(st_aim["ly_mm"]),
-                                    int(st_aim["lz_mm"]),
-                                ]
-                                ham_rep = send_qa({"op": "hammer_tap"})
-                                total_swings += 1
-                                if ham_rep.get("pending_windup"):
-                                    total_pending_windups += 1
-                                    cand_windups += 1
-                                elif not ham_rep.get("hit_enemy"):
-                                    az_idx += 1
-                                    total_az_switches += 1
-                                    if az_idx >= len(azimuths) and cand_windups == 0:
-                                        break
-                            else:
-                                aim_at(cur_ent, allow_move=False)
-                            st_after = wait_frames(1)
+                            aim_at(_lead_position(seen_a, tick_a, seen_b, tick_b, 2 * tick_b - tick_a), allow_move=False)
+                            ham_rep = send_qa({"op": "hammer_tap"})
+                            tap_tick = int(ham_rep["tick"])
+                            total_swings += 1
+                            if ham_rep.get("pending_windup"):
+                                total_pending_windups += 1
+                                cand_windups += 1
+                                strike_tick = tap_tick + SWING_WINDUP_TICKS + SWING_ACTIVE_TICKS // 2
+                                aim_at(_lead_position(seen_a, tick_a, seen_b, tick_b, strike_tick), allow_move=False)
+                                swing_end_tick = tap_tick + SWING_WINDUP_TICKS + SWING_ACTIVE_TICKS
+                                while int(wait_frames(1)["tick"]) <= swing_end_tick:
+                                    pass
+                            elif not ham_rep.get("hit_enemy"):
+                                az_idx += 1
+                                total_az_switches += 1
                             cur_ent = query_tracked()
-                            if cur_ent is not None:
-                                combat["hp_after_milli"] = int(cur_ent["hp_milli"])
-                                combat["active_after"] = bool(cur_ent["active"])
-                                combat["target_pos_mm"] = [
-                                    int(cur_ent["lx_mm"]),
-                                    int(cur_ent["ly_mm"]),
-                                    int(cur_ent["lz_mm"]),
-                                ]
-                            if cur_ent is not None and (not bool(cur_ent["active"]) or int(cur_ent["hp_milli"]) < hp_before):
-                                landed_hit = True
-                                break
-                            if int(st_after["frame"]) - start_frame > 240:
+                            landed_hit = cur_ent is not None and was_hit(cur_ent)
+                            if az_idx >= len(azimuths) and cand_windups == 0:
                                 break
                         if landed_hit:
                             break

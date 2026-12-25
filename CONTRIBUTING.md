@@ -70,7 +70,8 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 
 ## Formatting and Static Analysis
 
-- **Formatting:** Run `python scripts/check_format.py` (enforces `.clang-format` and `.editorconfig` using `clang-format-18`).
+- **Before every push:** Run `python scripts/prepush.py`. It runs every check that needs no build, in about 20 seconds: formatting, documents and their counts, the changelog, the CI rules, and the syntax of all scripts. CI's first job runs the same script. After a change to `tests/islwe_tests`, pass the output of `islwe_tests` with `--test-log`, so that the README's counts are compared too.
+- **Formatting:** `python scripts/check_format.py --fix` applies `.clang-format`. CI uses `clang-format-18`.
 - **Static analysis:** Run `python scripts/run_clang_tidy.py` against a `compile_commands.json` build (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; `.clang-tidy` documents every check suppression).
 - **Warnings:** Zero warnings are required under `/W4 /permissive- /WX` (MSVC) and `-Wall -Wextra -Wpedantic -Wconversion -Werror` (GCC and Clang) in `Determinism` builds.
 
@@ -87,4 +88,4 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 - Branch from `main` with focused, logical commits.
 - Confirm all **11** CI workflow checks (`format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-arm64`, `linux-sanitizers` including libFuzzer smoke runs with `-fsanitize=fuzzer-no-link`, `linux-tsan`, `cross-config-determinism` across `debug`/`dev`/`release`/`determinism`/`headless`, `linux-coverage`, `verify-233-regressions`, and `cross-compiler-determinism`) pass cleanly. **Windows x64**, **Linux x64**, and **Linux ARM64** are first-class `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` determinism targets (`§2.1`), using pinned `KhronosGroup/glslang 16.7.0` (`scripts/install_pinned_glslang.sh`) on Linux and weekly `.github/workflows/fuzz.yml` (`600 s` × 7 targets).
 - Keep `docs/CONFORMANCE.md`, `docs/STATUS.md`, `docs/ARCHITECTURE.md`, `SPECIFICATION.md`, and `README.md` accurate when changing behavior, CLI flags, or conformance status.
-- Run `check_format.py`, `check_hygiene_and_determinism.py`, `sync_spec.py --check`, `verify_doc_counts.py`, `verify_golden_hashes.py`, and the full verification suite before requesting review.
+- Run `prepush.py`, `verify_golden_hashes.py`, and the full verification suite before requesting review.

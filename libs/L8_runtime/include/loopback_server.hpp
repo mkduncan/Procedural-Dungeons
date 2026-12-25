@@ -36,8 +36,16 @@ struct QaDispatchContext {
     std::uint64_t autosave_count{0};
     bool mouse_captured{false};
     bool controls_hint_visible{false};
+    bool frame_times_visible{false};
+    std::string frame_times_text{};
+    bool guide_visible{false};
+    std::string guide_step{};
+    std::string guide_hint_text{};
+    bool lamp_lit{false};
     std::string last_caption{};
     std::string continue_message{};
+    std::string gpu_message{};
+    std::uint32_t scene_width{0}; // Width that the 3D scene is drawn at before it is scaled to the window
     bool* qa_stance_override{nullptr};
     bool* qa_crouch{nullptr};
     bool* qa_crawl{nullptr};
@@ -45,6 +53,7 @@ struct QaDispatchContext {
     std::function<void(bool hollow_behind, float wall_thickness_m, float echo_distance_m)> on_hammer_tap;
     std::function<void()> on_sluice_toggle;
     std::function<bool(const std::string&)> on_request_screenshot;
+    std::function<bool(const std::string&)> on_press_key;
 };
 
 [[nodiscard]] JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx);

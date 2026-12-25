@@ -1,5 +1,8 @@
 #include "test_harness.hpp"
 
+#ifndef ISLWE_HEADLESS_ONLY
+#include "game_settings.hpp"
+#endif
 #include "infinite_world.hpp"
 #include "loopback_server.hpp"
 
@@ -10,6 +13,7 @@
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/persistence/lz_block.hpp"
 #include "islwe/persistence/zstd_codec.hpp"
+#include "islwe/render/render_types.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/tools/tools_common.hpp"
@@ -838,7 +842,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     srv.poll(handler);
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
-                char rbuf[512]{};
+                char rbuf[4096]{};
 #ifdef _WIN32
                 const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
 #else
@@ -2965,6 +2969,143 @@ void gate_6_persistence_crash_recovery_sandbox() {
                           count_dcal_kind(w_shift, geometry::SdfEditKind::DepositTalus) == 1u,
                       "6.Z: shift_macro(preserve_state=true) must bake falling shards into DepositTalus");
         }
+    }
+
+    // 6.AA: v3.3.1 Graphics settings persistence (50%-100% scale + GPU device choice with missing-device fallback)
+    {
+#ifndef ISLWE_HEADLESS_ONLY
+        CHECK(game::clamp_render_scale_pct(-5) == 0u);
+        CHECK(game::clamp_render_scale_pct(0) == 0u);
+        CHECK(game::clamp_render_scale_pct(25) == 50u);
+        CHECK(game::clamp_render_scale_pct(75) == 75u);
+        CHECK(game::clamp_render_scale_pct(140) == 100u);
+        CHECK(game::render_scale_pct_to_q8(50u, config::QualityTier::High) == 128u);
+        CHECK(game::render_scale_pct_to_q8(75u, config::QualityTier::High) == 192u);
+        CHECK(game::render_scale_pct_to_q8(100u, config::QualityTier::Low) == 256u);
+        CHECK(game::render_scale_pct_to_q8(0u, config::QualityTier::Low) == 172u);
+        CHECK(game::render_scale_pct_to_q8(0u, config::QualityTier::High) == 256u);
+        CHECK(game::step_render_scale_pct(0u, 1) == 50u && game::step_render_scale_pct(0u, -1) == 100u);
+        CHECK(game::step_render_scale_pct(98u, 1) == 100u && game::step_render_scale_pct(100u, 1) == 0u);
+        CHECK(game::step_render_scale_pct(52u, -1) == 50u && game::step_render_scale_pct(50u, -1) == 0u);
+        CHECK(game::step_render_scale_pct(75u, 1) == 80u && game::step_render_scale_pct(75u, -1) == 70u);
+
+        const std::filesystem::path gs_path = tmp_dir / "graphics_settings_test.json";
+        for (std::uint8_t pct : {std::uint8_t{0u}, std::uint8_t{50u}, std::uint8_t{75u}, std::uint8_t{100u}}) {
+            game::UserSettings saved{};
+            saved.quality_tier = config::QualityTier::Low;
+            saved.quality_tier_explicit = true;
+            saved.render_scale_pct = pct;
+            saved.preferred_gpu =
+                (pct == 50u) ? "" : ((pct == 75u) ? "Intel(R) Iris(R) Xe Graphics" : "Missing-eGPU-9999");
+            CHECK(game::save_user_settings(gs_path, saved));
+            game::UserSettings loaded{};
+            CHECK(game::load_user_settings(gs_path, loaded));
+            CHECK(loaded.render_scale_pct == pct);
+            CHECK(loaded.preferred_gpu == saved.preferred_gpu);
+
+            config::RuleStack gs_rules{};
+            game::apply_user_settings_to_rules(loaded, gs_rules);
+            CHECK(gs_rules.presentation.render_scale_q8 == game::render_scale_pct_to_q8(pct, config::QualityTier::Low));
+        }
+        {
+            std::ofstream ofs(gs_path, std::ios::binary | std::ios::trunc);
+            ofs << R"({"render_scale_pct":25,"preferred_gpu":"  Demo GPU  "})";
+            ofs.flush();
+            game::UserSettings clamped_low{};
+            CHECK(game::load_user_settings(gs_path, clamped_low));
+            CHECK(clamped_low.render_scale_pct == 50u);
+            CHECK(clamped_low.preferred_gpu == "Demo GPU");
+        }
+        {
+            std::ofstream ofs(gs_path, std::ios::binary | std::ios::trunc);
+            ofs << R"({"render_scale_pct":140})";
+            ofs.flush();
+            game::UserSettings clamped_high{};
+            CHECK(game::load_user_settings(gs_path, clamped_high));
+            CHECK(clamped_high.render_scale_pct == 100u);
+        }
+        {
+            std::ofstream ofs(gs_path, std::ios::binary | std::ios::trunc);
+            ofs << R"({"render_scale_pct":-5})";
+            ofs.flush();
+            game::UserSettings clamped_zero{};
+            CHECK(game::load_user_settings(gs_path, clamped_zero));
+            CHECK(clamped_zero.render_scale_pct == 0u);
+        }
+
+        const std::vector<std::string> gpus{"Intel(R) Iris(R) Xe Graphics", "NVIDIA GeForce RTX 4070"};
+        CHECK(game::cycle_preferred_gpu("", gpus, 1) == "Intel(R) Iris(R) Xe Graphics");
+        CHECK(game::cycle_preferred_gpu("Intel(R) Iris(R) Xe Graphics", gpus, 1) == "NVIDIA GeForce RTX 4070");
+        CHECK(game::cycle_preferred_gpu("NVIDIA GeForce RTX 4070", gpus, 1).empty());
+        CHECK(game::cycle_preferred_gpu("", gpus, -1) == "NVIDIA GeForce RTX 4070");
+        CHECK(game::format_gpu_choice_label("", gpus) == "AUTO (BEST)");
+        CHECK(game::format_gpu_choice_label("Missing-eGPU-9999", gpus).find("MISSING") != std::string::npos);
+
+        // Pause Menu page 1 row 1 (Resolution Scale) & row 2 (Graphics Device)
+        {
+            text::GlyphAtlas512 p_atlas;
+            render::HudCanvas p_hud(1280u, 720u, &p_atlas);
+            game::UserSettings pm_us{};
+            pm_us.render_scale_pct = 0u;
+            game::PauseMenuState pm{};
+            pm.open = true;
+            pm.page = 1;
+            pm.cursor = 1;
+            pm.available_gpus = gpus;
+            platform::InputState pin{};
+            pin.keys_pressed[platform::Platform::kKeyEnter] = true;
+            game::step_and_draw_pause_menu(p_hud, 1280u, 720u, 1.0f, pin, pm_us, pm, gs_path);
+            CHECK(pm_us.render_scale_pct == 50u && pm.renderer_dirty);
+            pm.cursor = 2;
+            game::step_and_draw_pause_menu(p_hud, 1280u, 720u, 1.0f, pin, pm_us, pm, gs_path);
+            CHECK(pm_us.preferred_gpu == "Intel(R) Iris(R) Xe Graphics" && pm.gpu_restart_required);
+            game::UserSettings pm_reloaded{};
+            CHECK(game::load_user_settings(gs_path, pm_reloaded));
+            CHECK(pm_reloaded.preferred_gpu == "Intel(R) Iris(R) Xe Graphics");
+        }
+#endif
+
+        // Device selection with allow_fallback=true vs strict CLI allow_fallback=false
+        const std::uint32_t v11 = render::make_vulkan_api_version(1u, 1u, 0u);
+        const std::uint32_t v13 = render::make_vulkan_api_version(1u, 3u, 0u);
+        const std::vector<render::VulkanPhysicalDeviceCandidate> dev_list = {
+            {0u, "Old-VK11-Card", v11, render::VulkanDeviceType::DiscreteGpu, false, true, 0u, 64u, true, false},
+            {1u, "Intel(R) Iris(R) Xe Graphics", v13, render::VulkanDeviceType::IntegratedGpu, false, true, 0u, 64u,
+             true, true},
+            {2u, "NVIDIA GeForce RTX 4070", v13, render::VulkanDeviceType::DiscreteGpu, false, true, 0u, 64u, true,
+             true},
+            {3u, "Headless-Compute-GPU", v13, render::VulkanDeviceType::DiscreteGpu, false, true, 0u, 64u, false, true},
+        };
+        const auto s_exact =
+            render::select_vulkan_physical_device(dev_list, false, "Intel(R) Iris(R) Xe Graphics", true);
+        CHECK(s_exact.ok && s_exact.chosen_index == 1u && !s_exact.used_fallback && s_exact.reason == "saved_name");
+
+        const auto s_miss_fb = render::select_vulkan_physical_device(dev_list, false, "Missing-eGPU-9999", true);
+        CHECK(s_miss_fb.ok && s_miss_fb.chosen_index == 2u && s_miss_fb.used_fallback &&
+              s_miss_fb.reason == "fallback_best_available");
+
+        const auto s_old_fb = render::select_vulkan_physical_device(dev_list, false, "Old-VK11-Card", true);
+        CHECK(s_old_fb.ok && s_old_fb.chosen_index == 2u && s_old_fb.used_fallback &&
+              s_old_fb.reason == "fallback_best_available");
+
+        const auto s_noswap_fb = render::select_vulkan_physical_device(dev_list, false, "Headless-Compute-GPU", true);
+        CHECK(s_noswap_fb.ok && s_noswap_fb.chosen_index == 2u && s_noswap_fb.used_fallback &&
+              s_noswap_fb.reason == "fallback_best_available");
+
+        const auto s_strict_miss = render::select_vulkan_physical_device(dev_list, false, "Missing-eGPU-9999", false);
+        CHECK(!s_strict_miss.ok && !s_strict_miss.used_fallback);
+
+        // The device that did not start is not chosen again, unless there is no other
+        const auto s_not_again = render::select_vulkan_physical_device(dev_list, false, {}, true, 2u);
+        CHECK(s_not_again.ok && s_not_again.chosen_index == 1u);
+        const auto s_only_one = render::select_vulkan_physical_device({dev_list[2]}, false, {}, true, 2u);
+        CHECK(s_only_one.ok && s_only_one.chosen_index == 2u);
+
+        const std::vector<render::VulkanPhysicalDeviceCandidate> no_elig = {
+            {0u, "Old-VK11-Card", v11, render::VulkanDeviceType::DiscreteGpu, false, true, 0u, 64u, true, false},
+        };
+        const auto s_none_fb = render::select_vulkan_physical_device(no_elig, false, "Missing-eGPU-9999", true);
+        CHECK(!s_none_fb.ok && s_none_fb.failure_kind == render::VulkanInitFailureKind::VulkanVersionTooOld);
     }
 
     std::filesystem::remove_all(tmp_dir, ec);

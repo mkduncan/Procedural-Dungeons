@@ -108,6 +108,9 @@ struct RendererInitOptions {
     RenderUpscaleFilter upscale_filter{RenderUpscaleFilter::SharpenedBicubic};
     std::uint32_t display_refresh_hz{0u};
     std::string preferred_gpu;
+    bool preferred_gpu_allow_fallback{false};
+    std::uint32_t failed_gpu_index{0xFFFFFFFFu}; // A device that did not start; taken only when there is no other
+    bool fail_after_device{false};               // Tests: the chosen device does not start
     platform::NativeWindowHandle window{};
     void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
     void* on_startup_phase_user{nullptr};
@@ -117,6 +120,8 @@ struct RendererTelemetry {
     std::string gpu_name;
     std::uint32_t gpu_index{0};
     std::string gpu_selection_reason;
+    bool gpu_fallback_used{false};
+    std::vector<std::string> available_gpu_names;
     std::string driver_name;
     std::string driver_info;
     std::uint32_t driver_version{0};

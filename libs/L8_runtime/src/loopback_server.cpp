@@ -356,6 +356,17 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
             rep["ok"] = false;
             rep["error"] = "screenshot_rejected";
         }
+    } else if (op == "press_key") {
+        if (!obj.count("key") || !obj.at("key").is_string() || obj.at("key").as_string().empty()) {
+            rep["ok"] = false;
+            rep["error"] = "invalid_key";
+        } else if (!ctx.on_press_key) {
+            rep["ok"] = false;
+            rep["error"] = "press_key_unsupported";
+        } else if (!ctx.on_press_key(obj.at("key").as_string())) {
+            rep["ok"] = false;
+            rep["error"] = "invalid_key";
+        }
     } else if (op == "creatures") {
         const ChunkCoord3D oc = ctx.streamer->origin_chunk();
         const bool has_track = obj.count("track_id_lo") && obj.at("track_id_lo").is_int();
@@ -411,6 +422,12 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["frame"] = static_cast<std::int64_t>(ctx.frame_num);
     rep["mouse_captured"] = ctx.mouse_captured;
     rep["controls_hint_visible"] = ctx.controls_hint_visible;
+    rep["frame_times_visible"] = ctx.frame_times_visible;
+    rep["frame_times_text"] = ctx.frame_times_text;
+    rep["guide_visible"] = ctx.guide_visible;
+    rep["guide_step"] = ctx.guide_step;
+    rep["guide_hint_text"] = ctx.guide_hint_text;
+    rep["lamp_lit"] = ctx.lamp_lit;
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
     rep["menu_open"] = ctx.menu_open;
@@ -418,6 +435,9 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["autosave_count"] = static_cast<std::int64_t>(ctx.autosave_count);
     rep["last_caption"] = ctx.last_caption;
     rep["continue_message"] = ctx.continue_message;
+    rep["gpu_message"] = ctx.gpu_message;
+    rep["scene_width"] = static_cast<std::int64_t>(ctx.scene_width);
+    rep["in_water"] = ctx.fps_ctrl->submergence > 0.0f;
     rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");
     rep["hp"] = static_cast<std::int64_t>(ctx.fps_ctrl->health_hp);
     rep["entities"] = static_cast<std::int64_t>(ctx.streamer->active_entity_count());

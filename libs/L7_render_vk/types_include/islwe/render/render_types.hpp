@@ -131,6 +131,7 @@ struct VulkanDeviceSelectionResult {
     VulkanInitFailureKind failure_kind{VulkanInitFailureKind::None};
     std::uint32_t highest_rejected_api_version{0};
     std::string reason;
+    bool used_fallback{false};
 };
 
 [[nodiscard]] inline int vulkan_device_type_rank(VulkanDeviceType type, bool is_software_rasterizer) noexcept {
@@ -152,7 +153,8 @@ struct VulkanDeviceSelectionResult {
 
 [[nodiscard]] inline VulkanDeviceSelectionResult
 select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& candidates, bool offscreen,
-                              std::string_view gpu_override = {}) {
+                              std::string_view gpu_override = {}, bool allow_fallback = false,
+                              std::uint32_t failed_index = 0xFFFFFFFFu) {
     auto ascii_lower = [](std::string_view sv) {
         std::string out;
         out.reserve(sv.size());
@@ -171,7 +173,10 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
         }
         return sv;
     };
-    auto is_better_rank = [](const VulkanPhysicalDeviceCandidate& cand, const VulkanPhysicalDeviceCandidate& best) {
+    auto is_better_rank = [failed_index](const VulkanPhysicalDeviceCandidate& cand,
+                                         const VulkanPhysicalDeviceCandidate& best) {
+        // A device that did not start is tried again only when there is no other.
+        if ((cand.index == failed_index) != (best.index == failed_index)) return best.index == failed_index;
         const int cr = vulkan_device_type_rank(cand.device_type, cand.is_software_rasterizer);
         const int br = vulkan_device_type_rank(best.device_type, best.is_software_rasterizer);
         if (cr != br) return cr > br;
@@ -187,10 +192,11 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
     };
 
     if (candidates.empty()) {
-        return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u, "no Vulkan GPU available"};
+        return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u, "no Vulkan GPU available", false};
     }
 
     const std::string_view ov = trim_ws(gpu_override);
+    bool fallback_from_override = false;
     if (!ov.empty()) {
         bool is_numeric = true;
         std::uint64_t parsed = 0u;
@@ -217,8 +223,15 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
                 matched = &candidates[static_cast<std::size_t>(parsed)];
             }
             if (!matched) {
-                return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
-                        "requested --gpu index out of range"};
+                if (!allow_fallback) {
+                    return {false,
+                            0xFFFFFFFFu,
+                            VulkanInitFailureKind::NoSuitableDevice,
+                            0u,
+                            "requested --gpu index out of range",
+                            false};
+                }
+                fallback_from_override = true;
             }
         } else {
             const std::string ov_low = ascii_lower(ov);
@@ -241,23 +254,54 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
                 matched = best_elig_sub ? best_elig_sub : first_sub;
             }
             if (!matched) {
-                return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
-                        "requested --gpu name matched no Vulkan device"};
+                if (!allow_fallback) {
+                    return {false,
+                            0xFFFFFFFFu,
+                            VulkanInitFailureKind::NoSuitableDevice,
+                            0u,
+                            "requested --gpu name matched no Vulkan device",
+                            false};
+                }
+                fallback_from_override = true;
             }
         }
-        if (!matched->has_graphics_present_queue) {
-            return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
-                    "selected --gpu device has no graphics/present queue"};
+        if (matched && !fallback_from_override) {
+            if (!matched->has_graphics_present_queue) {
+                if (!allow_fallback) {
+                    return {false,
+                            0xFFFFFFFFu,
+                            VulkanInitFailureKind::NoSuitableDevice,
+                            0u,
+                            "selected --gpu device has no graphics/present queue",
+                            false};
+                }
+                fallback_from_override = true;
+            } else if (!offscreen && !matched->has_swapchain_extension) {
+                if (!allow_fallback) {
+                    return {false,
+                            0xFFFFFFFFu,
+                            VulkanInitFailureKind::NoSuitableDevice,
+                            0u,
+                            "selected --gpu device lacks VK_KHR_swapchain",
+                            false};
+                }
+                fallback_from_override = true;
+            } else if (matched->api_version < kMinRequiredVulkanApiVersion) {
+                if (!allow_fallback) {
+                    return {false,
+                            0xFFFFFFFFu,
+                            VulkanInitFailureKind::VulkanVersionTooOld,
+                            matched->api_version,
+                            "Vulkan device version is older than 1.2",
+                            false};
+                }
+                fallback_from_override = true;
+            } else {
+                const char* ok_reason = allow_fallback ? (is_numeric ? "saved_index" : "saved_name")
+                                                       : (is_numeric ? "override_index" : "override_name");
+                return {true, matched->index, VulkanInitFailureKind::None, 0u, ok_reason, false};
+            }
         }
-        if (!offscreen && !matched->has_swapchain_extension) {
-            return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
-                    "selected --gpu device lacks VK_KHR_swapchain"};
-        }
-        if (matched->api_version < kMinRequiredVulkanApiVersion) {
-            return {false, 0xFFFFFFFFu, VulkanInitFailureKind::VulkanVersionTooOld, matched->api_version,
-                    "Vulkan device version is older than 1.2"};
-        }
-        return {true, matched->index, VulkanInitFailureKind::None, 0u, is_numeric ? "override_index" : "override_name"};
     }
 
     const VulkanPhysicalDeviceCandidate* best = nullptr;
@@ -274,14 +318,27 @@ select_vulkan_physical_device(const std::vector<VulkanPhysicalDeviceCandidate>& 
         }
     }
     if (best) {
-        return {true, best->index, VulkanInitFailureKind::None, 0u, "auto_ranked"};
+        return {true,
+                best->index,
+                VulkanInitFailureKind::None,
+                0u,
+                fallback_from_override ? "fallback_best_available" : "auto_ranked",
+                fallback_from_override};
     }
     if (highest_old_api > 0u) {
-        return {false, 0xFFFFFFFFu, VulkanInitFailureKind::VulkanVersionTooOld, highest_old_api,
-                "all compatible Vulkan devices are older than 1.2"};
+        return {false,
+                0xFFFFFFFFu,
+                VulkanInitFailureKind::VulkanVersionTooOld,
+                highest_old_api,
+                "all compatible Vulkan devices are older than 1.2",
+                fallback_from_override};
     }
-    return {false, 0xFFFFFFFFu, VulkanInitFailureKind::NoSuitableDevice, 0u,
-            "no suitable Vulkan graphics/present device found"};
+    return {false,
+            0xFFFFFFFFu,
+            VulkanInitFailureKind::NoSuitableDevice,
+            0u,
+            "no suitable Vulkan graphics/present device found",
+            fallback_from_override};
 }
 
 // Pure-CPU testable Vulkan helper functions (memory type selection, resize & screenshot guards)

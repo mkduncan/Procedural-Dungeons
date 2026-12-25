@@ -142,8 +142,85 @@ platform::GamepadButtonMap make_gamepad_button_map(const config::InputBindings& 
     return m;
 }
 
+std::uint8_t clamp_render_scale_pct(std::int64_t raw_pct) noexcept {
+    if (raw_pct <= 0LL) return 0u;
+    return static_cast<std::uint8_t>(std::clamp<std::int64_t>(raw_pct, 50LL, 100LL));
+}
+
+std::uint16_t render_scale_pct_to_q8(std::uint8_t pct, config::QualityTier fallback_tier) noexcept {
+    if (pct == 0u) {
+        return (fallback_tier == config::QualityTier::Low) ? 172u : 256u;
+    }
+    const std::uint8_t clamped = clamp_render_scale_pct(static_cast<std::int64_t>(pct));
+    return static_cast<std::uint16_t>(
+        std::clamp<std::uint32_t>((static_cast<std::uint32_t>(clamped) * 256u + 50u) / 100u, 128u, 256u));
+}
+
+std::uint8_t step_render_scale_pct(std::uint8_t current_pct, int delta) noexcept {
+    const int cur = static_cast<int>(clamp_render_scale_pct(current_pct));
+    int nxt = 0;
+    if (delta < 0) {
+        nxt = (cur == 0) ? 100 : ((cur <= 50) ? 0 : std::max(50, cur - 5));
+    } else {
+        nxt = (cur == 0) ? 50 : ((cur >= 100) ? 0 : std::min(100, cur + 5));
+    }
+    return static_cast<std::uint8_t>(nxt);
+}
+
+static std::string trim_gpu_pref(std::string_view sv) {
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+        sv.remove_prefix(1u);
+    }
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+        sv.remove_suffix(1u);
+    }
+    if (sv.size() > 256u) sv = sv.substr(0u, 256u);
+    return std::string(sv);
+}
+
+std::string format_gpu_choice_label(std::string_view preferred_gpu, const std::vector<std::string>& available_gpus) {
+    std::string trimmed = trim_gpu_pref(preferred_gpu);
+    if (trimmed.empty()) return "AUTO (BEST)";
+    const bool missing = !available_gpus.empty() &&
+                         std::find(available_gpus.begin(), available_gpus.end(), trimmed) == available_gpus.end();
+    if (missing) {
+        if (trimmed.size() > 18u) return trimmed.substr(0u, 15u) + "... (MISSING)";
+        return trimmed + " (MISSING)";
+    }
+    if (trimmed.size() > 28u) return trimmed.substr(0u, 25u) + "...";
+    return trimmed;
+}
+
+std::string cycle_preferred_gpu(std::string_view current, const std::vector<std::string>& available_gpus, int delta) {
+    std::vector<std::string> opts;
+    opts.emplace_back("");
+    for (const auto& g : available_gpus) {
+        const std::string tg = trim_gpu_pref(g);
+        if (!tg.empty() && std::find(opts.begin(), opts.end(), tg) == opts.end()) {
+            opts.push_back(tg);
+        }
+    }
+    const std::string cur = trim_gpu_pref(current);
+    if (!cur.empty() && std::find(opts.begin(), opts.end(), cur) == opts.end()) {
+        opts.push_back(cur);
+    }
+    std::size_t idx = 0u;
+    for (std::size_t i = 0u; i < opts.size(); ++i) {
+        if (opts[i] == cur) {
+            idx = i;
+            break;
+        }
+    }
+    const std::size_t n = opts.size();
+    const std::size_t next = (delta < 0) ? ((idx + n - 1u) % n) : ((idx + 1u) % n);
+    return opts[next];
+}
+
 void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStack& rules) {
     config::apply_quality_tier(rules, settings.quality_tier);
+    if (settings.render_scale_pct >= 50u && settings.render_scale_pct <= 100u) {
+        rules.presentation.render_scale_q8 = render_scale_pct_to_q8(settings.render_scale_pct, settings.quality_tier);
+    }
     rules.presentation.ui_scale_q8 = std::clamp<std::uint16_t>(settings.ui_scale_q8, 256u, 448u);
     if (config::is_supported_locale(settings.locale)) {
         rules.presentation.locale = settings.locale;
@@ -192,6 +269,15 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("controls_hint_seen"); it != obj.end() && it->second.is_bool()) {
         out.controls_hint_seen = it->second.as_bool();
     }
+    if (auto it = obj.find("first_session_guide_step"); it != obj.end() && it->second.is_int()) {
+        out.first_session_guide_step = static_cast<std::uint8_t>(std::clamp<std::int64_t>(it->second.as_int(), 0, 3));
+    } else {
+        // Settings of 3.3.1 and earlier: who has seen the controls hint has played before.
+        out.first_session_guide_step = out.controls_hint_seen ? 3u : 0u;
+    }
+    if (auto it = obj.find("show_frame_times"); it != obj.end() && it->second.is_bool()) {
+        out.show_frame_times = it->second.as_bool();
+    }
     if (auto it = obj.find("quality_tier"); it != obj.end() && it->second.is_string()) {
         if (auto qt = config::parse_quality_tier(it->second.as_string())) {
             out.quality_tier = *qt;
@@ -199,6 +285,12 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     }
     if (auto it = obj.find("quality_tier_explicit"); it != obj.end() && it->second.is_bool()) {
         out.quality_tier_explicit = it->second.as_bool();
+    }
+    if (auto it = obj.find("render_scale_pct"); it != obj.end() && it->second.is_int()) {
+        out.render_scale_pct = clamp_render_scale_pct(it->second.as_int());
+    }
+    if (auto it = obj.find("preferred_gpu"); it != obj.end() && it->second.is_string()) {
+        out.preferred_gpu = trim_gpu_pref(it->second.as_string());
     }
     if (auto it = obj.find("ui_scale_q8"); it != obj.end() && it->second.is_int()) {
         out.ui_scale_q8 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 256, 448));
@@ -252,8 +344,12 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["fullscreen"] = settings.fullscreen;
     j["vsync"] = settings.vsync;
     j["controls_hint_seen"] = settings.controls_hint_seen;
+    j["first_session_guide_step"] = static_cast<std::int64_t>(settings.first_session_guide_step);
+    j["show_frame_times"] = settings.show_frame_times;
     j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
     j["quality_tier_explicit"] = settings.quality_tier_explicit;
+    j["render_scale_pct"] = static_cast<std::int64_t>(clamp_render_scale_pct(settings.render_scale_pct));
+    j["preferred_gpu"] = trim_gpu_pref(settings.preferred_gpu);
     j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
     j["locale"] = settings.locale;
     j["flicker_cap_u16"] = static_cast<std::int64_t>(settings.flicker_cap_u16);
@@ -278,7 +374,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     hud.add_rect(0.0f, 0.0f, fw, fh, 0.02f, 0.03f, 0.05f, 0.70f);
 
     const float pw = std::min(fw - 36.0f, 620.0f * sc);
-    const float ph = std::min(fh - 36.0f, 540.0f * sc);
+    const float ph = std::min(fh - 36.0f, 560.0f * sc);
     const float px = (fw - pw) * 0.5f;
     const float py = (fh - ph) * 0.5f;
     hud.add_rect(px, py, pw, ph, 0.04f, 0.06f, 0.10f, 0.95f);
@@ -287,7 +383,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     const char* title =
         (menu.page == 0)
             ? (menu.startup_prompt ? "PROCEDURAL DUNGEONS — CONTINUE EXPEDITION" : "PROCEDURAL DUNGEONS — PAUSED")
-            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)" : "CONTROLS & KEY REBINDING");
+            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)"
+                                : ((menu.page == 2) ? "CONTROLS & KEY REBINDING" : "CHOOSE AN EXPEDITION"));
     hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
     hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
 
@@ -319,16 +416,35 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     menu.last_mouse_x = in.mouse_x;
     menu.last_mouse_y = in.mouse_y;
 
-    const int page0_count = menu.startup_prompt ? 5 : 7;
-    const int item_count =
-        (menu.page == 0) ? page0_count : ((menu.page == 1) ? 13 : static_cast<int>(kRebindSlots.size()) + 3);
+    // The start screen has one row more when there are several expeditions to choose from.
+    const int choose_rows = (menu.startup_prompt && menu.expeditions.size() > 1u) ? 1 : 0;
+    const std::size_t expedition_rows = std::min(menu.expeditions.size(), PauseMenuState::kMaxExpeditionRows);
+    int item_count = 0;
+    switch (menu.page) {
+    case 0:
+        item_count = menu.startup_prompt ? 5 + choose_rows : 7;
+        break;
+    case 1:
+        item_count = 17;
+        break;
+    case 2:
+        item_count = static_cast<int>(kRebindSlots.size()) + 3;
+        break;
+    default:
+        item_count = static_cast<int>(expedition_rows) + 1;
+        break;
+    }
     if (menu.rebind_slot < 0) {
         if (in.keys_pressed[0x26]) menu.cursor = (menu.cursor + item_count - 1) % item_count;
         if (in.keys_pressed[0x28]) menu.cursor = (menu.cursor + 1) % item_count;
     }
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
-    const float row_h = (menu.page == 2 ? 23.0f : 31.0f) * sc;
+    // In a low window with large text, the rows shrink until the whole list fits above the lines at the bottom.
+    const float footer_h = ((menu.page == 3 && menu.expeditions.size() > expedition_rows) ? 54.0f : 30.0f) * sc;
+    const float full_row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 26.0f : 31.0f)) * sc;
+    const float row_h = std::min(full_row_h, (ph - 56.0f * sc - footer_h) / static_cast<float>(item_count));
+    const float row_sc = sc * row_h / full_row_h;
     const float list_x = px + 24.0f;
     const float list_w = pw - 48.0f;
     float cur_y = py + 56.0f * sc;
@@ -344,10 +460,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         if (sel) {
             hud.add_rect_outline(list_x, cur_y, list_w, row_h - 3.0f, 1.2f, 0.72f, 0.88f, 0.98f, 0.95f);
         }
-        const float text_sc = (menu.page == 2 ? 0.88f : 1.00f) * sc;
-        hud.add_text(list_x + 10.0f, cur_y + 5.0f * sc, text_sc, label, 0.92f, 0.95f, 0.98f, 1.0f);
+        const float text_sc = (menu.page == 2 ? 0.88f : 1.00f) * row_sc;
+        hud.add_text(list_x + 10.0f, cur_y + 5.0f * row_sc, text_sc, label, 0.92f, 0.95f, 0.98f, 1.0f);
         if (!value.empty()) {
-            hud.add_text(list_x + list_w * 0.58f, cur_y + 5.0f * sc, text_sc, value, 0.98f, 0.86f, 0.48f, 1.0f);
+            hud.add_text(list_x + list_w * 0.58f, cur_y + 5.0f * row_sc, text_sc, value, 0.98f, 0.86f, 0.48f, 1.0f);
         }
         if (menu.rebind_slot < 0) {
             if (hover && in.lmb_pressed) activate_out = true;
@@ -362,9 +478,13 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         bool act = false;
         int d = 0;
         if (menu.startup_prompt) {
-            draw_row(0, "Continue", "[ENTER]", act, d);
+            const std::string last_played = menu.expeditions.empty()
+                                                ? "[ENTER]"
+                                                : menu.expeditions.front().label + ", " + menu.expeditions.front().age;
+            draw_row(0, "Continue", last_played, act, d);
             if (act) {
                 menu.trigger_continue = true;
+                menu.continue_dir.clear();
                 menu.open = false;
                 menu.startup_prompt = false;
             }
@@ -373,18 +493,25 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 menu.open = false;
                 menu.startup_prompt = false;
             }
-            draw_row(2, "Settings (Video, Audio, Accessibility)", ">>", act, d);
+            if (choose_rows > 0) {
+                draw_row(2, "Continue Another Expedition", ">>", act, d);
+                if (act) {
+                    menu.page = 3;
+                    menu.cursor = 0;
+                }
+            }
+            draw_row(2 + choose_rows, "Settings (Video, Audio, Accessibility)", ">>", act, d);
             if (act) {
                 menu.page = 1;
                 menu.cursor = 0;
             }
-            draw_row(3, "Controls & Key Rebinding", ">>", act, d);
+            draw_row(3 + choose_rows, "Controls & Key Rebinding", ">>", act, d);
             if (act) {
                 menu.page = 2;
                 menu.cursor = 0;
                 menu.rebind_slot = -1;
             }
-            draw_row(4, "Quit to Desktop", "[QUIT]", act, d);
+            draw_row(4 + choose_rows, "Quit to Desktop", "[QUIT]", act, d);
             if (act) {
                 (void)save_user_settings(settings_path, settings);
                 menu.quit_requested = true;
@@ -395,6 +522,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             draw_row(1, "Continue Latest Save", "[LOAD]", act, d);
             if (act) {
                 menu.trigger_continue = true;
+                menu.continue_dir.clear();
                 menu.open = false;
             }
             draw_row(2, "Quick-Save World (V3 Snapshot)", "[F5]", act, d);
@@ -437,18 +565,38 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             settings.quality_tier_explicit = true;
             menu.renderer_dirty = true;
         }
-        draw_row(1, "VSync (FIFO Present)", settings.vsync ? "ON" : "OFF", act, d);
+        if (settings.render_scale_pct == 0u) {
+            std::snprintf(vbuf, sizeof(vbuf), "AUTO (%u%%)",
+                          settings.quality_tier == config::QualityTier::Low ? 67u : 100u);
+        } else {
+            std::snprintf(vbuf, sizeof(vbuf), "%u%%", static_cast<unsigned>(settings.render_scale_pct));
+        }
+        draw_row(1, "Resolution Scale", vbuf, act, d);
+        if (act || d != 0) {
+            settings.render_scale_pct = step_render_scale_pct(settings.render_scale_pct, d);
+            menu.renderer_dirty = true;
+        }
+        const std::string gpu_lbl = format_gpu_choice_label(settings.preferred_gpu, menu.available_gpus);
+        draw_row(2, "Graphics Device", gpu_lbl, act, d);
+        if (act || d != 0) {
+            settings.preferred_gpu = cycle_preferred_gpu(settings.preferred_gpu, menu.available_gpus, d < 0 ? -1 : 1);
+            menu.gpu_restart_required = true;
+            menu.status_banner = save_user_settings(settings_path, settings)
+                                     ? "Saved graphics device; restart to apply."
+                                     : "Failed to save settings.json";
+        }
+        draw_row(3, "VSync (FIFO Present)", settings.vsync ? "ON" : "OFF", act, d);
         if (act || d != 0) {
             settings.vsync = !settings.vsync;
             menu.renderer_dirty = true;
         }
-        draw_row(2, "Display Mode", settings.fullscreen ? "FULLSCREEN" : "WINDOWED", act, d);
+        draw_row(4, "Display Mode", settings.fullscreen ? "FULLSCREEN" : "WINDOWED", act, d);
         if (act || d != 0) {
             settings.fullscreen = !settings.fullscreen;
             menu.renderer_dirty = true;
         }
         std::snprintf(vbuf, sizeof(vbuf), "%.0f deg", settings.fov_deg);
-        draw_row(3, "Field of View (FOV)", vbuf, act, d);
+        draw_row(5, "Field of View (FOV)", vbuf, act, d);
         if (act || d != 0) {
             const float step = (d < 0) ? -5.0f : 5.0f;
             settings.fov_deg = settings.fov_deg + step;
@@ -465,13 +613,13 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 v = std::clamp(v, 0.0f, 1.0f);
             }
         };
-        vol_row(4, "Master Volume", settings.master_vol);
-        vol_row(5, "Music Volume", settings.music_vol);
-        vol_row(6, "SFX Volume", settings.sfx_vol);
-        vol_row(7, "Voice Volume", settings.voice_vol);
+        vol_row(6, "Master Volume", settings.master_vol);
+        vol_row(7, "Music Volume", settings.music_vol);
+        vol_row(8, "SFX Volume", settings.sfx_vol);
+        vol_row(9, "Voice Volume", settings.voice_vol);
 
         std::snprintf(vbuf, sizeof(vbuf), "%.2fx", static_cast<float>(settings.bindings.mouse_sensitivity_q8) / 256.0f);
-        draw_row(8, "Mouse Sensitivity", vbuf, act, d);
+        draw_row(10, "Mouse Sensitivity", vbuf, act, d);
         if (act || d != 0) {
             int q = static_cast<int>(settings.bindings.mouse_sensitivity_q8) + ((d < 0) ? -32 : 32);
             if (q > 1024) q = 128;
@@ -479,28 +627,66 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             settings.bindings.mouse_sensitivity_q8 = static_cast<std::uint16_t>(q);
             menu.bindings_dirty = true;
         }
-        draw_row(9, "Invert Look Y", settings.bindings.invert_look_y ? "ON" : "OFF", act, d);
+        draw_row(11, "Invert Look Y", settings.bindings.invert_look_y ? "ON" : "OFF", act, d);
         if (act || d != 0) {
             settings.bindings.invert_look_y = !settings.bindings.invert_look_y;
             menu.bindings_dirty = true;
         }
         std::snprintf(vbuf, sizeof(vbuf), "%.2fx | %s | <=%.0f%%", static_cast<float>(settings.ui_scale_q8) / 256.0f,
                       settings.locale.c_str(), (static_cast<float>(settings.flicker_cap_u16) / 65535.0f) * 100.0f);
-        draw_row(10, "UI Scale / Locale", vbuf, act, d);
+        draw_row(12, "UI Scale / Locale", vbuf, act, d);
         if (act || d != 0) {
             settings.ui_scale_q8 = (settings.ui_scale_q8 < 320u) ? 320u : ((settings.ui_scale_q8 < 384u) ? 384u : 256u);
             menu.renderer_dirty = true;
         }
-        draw_row(11, "Save Settings to Disk", "[SAVE]", act, d);
+        const auto save_now = [&](const char* done) {
+            menu.status_banner = save_user_settings(settings_path, settings) ? done : "Failed to save settings.json";
+        };
+        draw_row(13, "Frame Time Display (F7)", settings.show_frame_times ? "ON" : "OFF", act, d);
+        if (act || d != 0) {
+            settings.show_frame_times = !settings.show_frame_times;
+            save_now(settings.show_frame_times ? "The frame time display is on." : "The frame time display is off.");
+        }
+        draw_row(14, "First Steps Guide", settings.first_session_guide_step < 3u ? "ON" : "OFF", act, d);
+        if (act || d != 0) {
+            settings.first_session_guide_step = (settings.first_session_guide_step < 3u) ? 3u : 0u;
+            save_now(settings.first_session_guide_step < 3u ? "The guide starts from its first step."
+                                                            : "The guide is off.");
+        }
+        draw_row(15, "Save Settings to Disk", "[SAVE]", act, d);
         if (act) {
             menu.status_banner = save_user_settings(settings_path, settings)
                                      ? ("Saved " + settings_path.filename().string())
                                      : "Failed to save settings.json";
         }
-        draw_row(12, "Back to Pause Menu", "<<", act, d);
+        draw_row(16, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = menu.startup_prompt ? 2 : 4;
+            menu.cursor = menu.startup_prompt ? 2 + choose_rows : 4;
+        }
+    } else if (menu.page == 3) {
+        bool act = false;
+        int d = 0;
+        for (std::size_t i = 0; i < expedition_rows; ++i) {
+            draw_row(static_cast<int>(i), menu.expeditions[i].label, menu.expeditions[i].age, act, d);
+            if (act) {
+                menu.trigger_continue = true;
+                menu.continue_dir = menu.expeditions[i].dir;
+                menu.open = false;
+                menu.startup_prompt = false;
+                menu.page = 0;
+            }
+        }
+        draw_row(static_cast<int>(expedition_rows), "Back", "<<", act, d);
+        if (act) {
+            menu.page = 0;
+            menu.cursor = 2;
+        }
+        if (menu.expeditions.size() > expedition_rows) {
+            hud.add_text(px + 24.0f, py + ph - 50.0f * sc, 0.90f * sc,
+                         "The " + std::to_string(expedition_rows) + " played last, of " +
+                             std::to_string(menu.expeditions.size()) + ". The others stay in the saves folder.",
+                         0.92f, 0.95f, 0.98f, 1.0f);
         }
     } else {
         bool act = false;
@@ -531,7 +717,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         draw_row(base + 2, "Back to Pause Menu", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = menu.startup_prompt ? 3 : 5;
+            menu.cursor = menu.startup_prompt ? 3 + choose_rows : 5;
             menu.rebind_slot = -1;
         }
     }
