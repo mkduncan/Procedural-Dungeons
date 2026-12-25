@@ -3838,6 +3838,20 @@ Result<std::vector<world::EventStub>> SaveContainer::read_event_stub_batch(Stabl
     return world::deserialize_event_stub_batch(*seg);
 }
 
+namespace {
+
+std::filesystem::path default_migration_path(const std::filesystem::path& source_v2_path) {
+    std::filesystem::path out = source_v2_path;
+    if (out.extension() == ".islwe") {
+        out.replace_extension(".v3.islwe");
+    } else {
+        out += ".v3.islwe";
+    }
+    return out;
+}
+
+} // namespace
+
 Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_path,
                                          const std::filesystem::path& output_v3_path, const ParserLimits& limits) {
     std::error_code ec;
@@ -3847,15 +3861,7 @@ Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_
             Error{FailureKind::InputValidation, "migrate_v2_to_v3", "source V2 container does not exist"});
     }
     std::filesystem::path dst_path = output_v3_path;
-    if (dst_path.empty()) {
-        std::filesystem::path base = source_v2_path;
-        if (base.extension() == ".islwe") {
-            base.replace_extension(".v3.islwe");
-        } else {
-            base += ".v3.islwe";
-        }
-        dst_path = base;
-    }
+    if (dst_path.empty()) dst_path = default_migration_path(source_v2_path);
     const std::filesystem::path dst_abs = std::filesystem::weakly_canonical(dst_path, ec);
     if (src_abs == dst_abs || std::filesystem::equivalent(source_v2_path, dst_path, ec)) {
         return std::unexpected(Error{FailureKind::InputValidation, "migrate_v2_to_v3",
@@ -4021,6 +4027,18 @@ Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::pat
     auto sc_res = SaveContainer::open_existing(path, limits, report_out);
     if (!sc_res) return std::unexpected(sc_res.error());
     if (sc_res->header().container_version == kContainerVersionV2) {
+        // The migrated file holds everything that was saved since; migrating again would replace it.
+        const std::filesystem::path migrated = default_migration_path(path);
+        std::error_code v2_ec, v3_ec;
+        const auto v2_time = std::filesystem::last_write_time(path, v2_ec);
+        const auto v3_time = std::filesystem::last_write_time(migrated, v3_ec);
+        if (!v2_ec && !v3_ec && v3_time >= v2_time) {
+            auto earlier = SaveContainer::open_existing(migrated, limits, report_out);
+            if (earlier && std::memcmp(earlier->header().world_id, sc_res->header().world_id, 16u) == 0) {
+                if (migrated_out_path) *migrated_out_path = migrated;
+                return earlier;
+            }
+        }
         auto mig_res = migrate_v2_to_v3(path, {}, limits);
         if (!mig_res) return std::unexpected(mig_res.error());
         if (migrated_out_path) *migrated_out_path = mig_res->output_v3_path;

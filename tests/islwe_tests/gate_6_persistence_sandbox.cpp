@@ -2209,6 +2209,34 @@ void gate_6_persistence_crash_recovery_sandbox() {
                         }
                     }
                 }
+
+                // 3c. Opening the V2 file again keeps what was saved in the migrated file, unless V2 is the newer one
+                {
+                    const std::filesystem::path v3_auto = tmp_dir / "auto_mig_test.v3.islwe";
+                    const auto open_v2 = [&]() {
+                        auto sc = persistence::open_or_migrate_world_container(v2_auto, ParserLimits{}, nullptr,
+                                                                               &migrated_out);
+                        CHECK(sc.has_value() && migrated_out == v3_auto);
+                        auto w = sc ? sc->load_world_snapshot() : Result<world::World>(std::unexpected(sc.error()));
+                        CHECK(w.has_value());
+                        return w ? w->Omega.now.ticks : -1LL;
+                    };
+                    auto sc_v3 = persistence::SaveContainer::open_existing(v3_auto);
+                    CHECK(sc_v3.has_value());
+                    if (sc_v3) {
+                        auto played = sc_v3->load_world_snapshot();
+                        CHECK(played.has_value());
+                        if (played) {
+                            const std::int64_t before = played->Omega.now.ticks;
+                            played->Omega.now.ticks = before + 720'000LL;
+                            CHECK(sc_v3->save_world_snapshot(*played, true).has_value());
+                            CHECK(open_v2() == before + 720'000LL);
+                            std::filesystem::last_write_time(v2_auto, std::filesystem::last_write_time(v3_auto) +
+                                                                          std::chrono::minutes(1));
+                            CHECK(open_v2() == before);
+                        }
+                    }
+                }
             }
 
             // 4. Local branch conflict detection & non-merging explicit fork (16.2-R1 baseline)
