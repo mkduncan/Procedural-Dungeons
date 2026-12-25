@@ -196,7 +196,7 @@ def extract_cited_run_ids(text: str) -> list[str]:
     return [rid for rid, _ in extract_cited_run_expectations(text)]
 
 
-def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
+def verify_cited_runs(repo: str, notes_text: str, resolver=None, *, may_cite_none: bool = False) -> list[str]:
     """Verify every cited run URL and bare run ID matches its expected conclusion."""
     if resolver is None:
         def resolver(rid: str) -> dict:
@@ -204,7 +204,7 @@ def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
             return data if isinstance(data, dict) else {}
     errors: list[str] = []
     expectations = extract_cited_run_expectations(notes_text)
-    if not expectations:
+    if not expectations and not may_cite_none:
         errors.append("Release notes cite zero GitHub Actions run IDs/URLs")
         return errors
     for rid, expected in expectations:
@@ -224,6 +224,14 @@ def verify_cited_runs(repo: str, notes_text: str, resolver=None) -> list[str]:
         elif status != "completed" or conclusion != "success":
             errors.append(f"Cited run {rid} did not succeed (status={status!r}, conclusion={conclusion!r})")
     return errors
+
+
+def notes_of_next_release(changelog_text: str) -> str:
+    """The unreleased part of the changelog and the newest version below it, which it becomes on the day of a release."""
+    sections = re.split(r"^(?=## \[)", changelog_text, flags=re.MULTILINE)[1:]
+    if not sections or not sections[0].startswith("## [Unreleased]"):
+        raise RuntimeError("The changelog does not begin with an [Unreleased] section")
+    return "".join(sections[:2])
 
 
 def git_tree_sha(repo: str, sha: str) -> str:
@@ -361,6 +369,18 @@ def run_self_test() -> int:
     )
     assert len(neg_cancel_errs) == 4 and all("did not fail as expected" in e for e in neg_cancel_errs), neg_cancel_errs
 
+    # The changelog check sees the unreleased part and the newest version, not the older ones, and accepts no citation.
+    changelog = (
+        "# Changelog\n\n## [Unreleased]\n- A (run `50000000001`).\n\n"
+        "## [3.3.2] - 2026-12-25\n- B (run `50000000002`).\n\n## [3.3.1] - 2026-12-24\n- C (run `50000000003`).\n"
+    )
+    assert extract_cited_run_ids(notes_of_next_release(changelog)) == ["50000000001", "50000000002"]
+    errs = verify_cited_runs("o/r", notes_of_next_release(changelog), resolver=lambda rid: {
+        "status": "completed", "conclusion": "failure" if rid == "50000000001" else "success"
+    })
+    assert len(errs) == 1 and "50000000001" in errs[0], errs
+    assert verify_cited_runs("o/r", "No runs cited here", resolver=mock_ok, may_cite_none=True) == []
+
     # Same-tree full CI run resolution checks
     from ci_tree_dedup import REQUIRED_FULL_CI_JOBS
     full_job_list = [{"name": n, "conclusion": "success"} for n in REQUIRED_FULL_CI_JOBS]
@@ -391,7 +411,7 @@ def run_self_test() -> int:
     )
     assert none_chosen is None, none_chosen
 
-    print("OK: verify_release_gate.py --self-test passed (URL, bare ID, probe-success, negative-proof, and same-tree checks).")
+    print("OK: verify_release_gate.py --self-test passed (URL, bare ID, probe-success, negative-proof, changelog, and same-tree checks).")
     return 0
 
 
@@ -404,22 +424,28 @@ def main() -> int:
     ap.add_argument("--timing-out", type=Path)
     ap.add_argument("--github-output", type=Path, default=None)
     ap.add_argument("--check-cited-runs", type=Path, default=None, help="Verify every run URL and bare run ID in this file succeeded")
+    ap.add_argument(
+        "--check-changelog-runs", type=Path, default=None, help="The same for what the changelog says about the next release"
+    )
     ap.add_argument("--self-test", action="store_true", help="Run built-in self-test")
     args = ap.parse_args()
 
     if args.self_test:
         return run_self_test()
-    if args.check_cited_runs is not None:
+    cited_in = args.check_cited_runs or args.check_changelog_runs
+    if cited_in is not None:
         if not args.repo:
-            ap.error("--repo is required with --check-cited-runs")
-        txt = args.check_cited_runs.read_text(encoding="utf-8")
-        errs = verify_cited_runs(args.repo, txt)
+            ap.error("--repo is required with --check-cited-runs and --check-changelog-runs")
+        txt = cited_in.read_text(encoding="utf-8")
+        if args.check_changelog_runs:
+            txt = notes_of_next_release(txt)
+        errs = verify_cited_runs(args.repo, txt, may_cite_none=args.check_changelog_runs is not None)
         if errs:
             print("ERROR: Cited-run verification failed:", file=sys.stderr)
             for e in errs:
                 print(f"  - {e}", file=sys.stderr)
             return 1
-        print(f"OK: all {len(extract_cited_run_ids(txt))} cited run(s) in {args.check_cited_runs} matched their expected conclusion.")
+        print(f"OK: all {len(extract_cited_run_ids(txt))} cited run(s) in {cited_in} matched their expected conclusion.")
         return 0
     if not (args.repo and args.sha and args.coverage_out and args.timing_out):
         ap.error("--repo, --sha, --coverage-out, and --timing-out are required")
