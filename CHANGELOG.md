@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.3.3] - 2026-12-26
+
+*(Small faults at the start repaired, the same creatures at every frame rate, and a test of live play with a fight and digging for five seeds. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.2`: `6/121` parent units and `243/452` requirement lines `verified`; this release closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Changed behaviour
 - **`Esc` on the start screen asks:** it now opens "Start a new expedition?", where `Esc` or **Back** returns to the start screen. Before, one press started a new expedition at once. The row **Start New Expedition** still starts one directly. *What you must do:* nothing.
 - **A world file is enough (`--world`):** quitting now saves into the file that `--world` names, so the same command goes on where you stopped. Before, that save went to a new expedition folder that held nothing else, and the world file went on from the last `F5`. A folder now appears only when autosaves are written, from 30 seconds of play on; it then gets the save on quitting too, so **Continue** works as before. If the world file cannot be written, the game saves as an expedition and says so; if only that folder cannot be updated, it says that too. On Linux, a failed save on quitting is now reported on the console; before, nothing told you. *What you must do:* nothing. To keep the state of an earlier `F5`, copy the file before you play on.
@@ -24,6 +28,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Worlds from before 3.0 that are opened with `--world`:** the converted copy (`….v3.islwe`) was made anew at every start and replaced everything saved in it. It is now kept and opened. When the old file was changed after it, or the copy cannot be opened, the old file is converted again, and the copy moves to a free name first (`….v3.old-1.islwe`), which the console and `startup.log` tell. If it cannot be moved, the game does not start and says so. To begin again from the old file, move the copy away.
 - **Creatures and loose props no longer depend on the frame rate and the map:** those in the caves around the player, up to two chunks away in each direction, joined the world when the map in the corner was drawn. A computer that draws fewer than 20 pictures per second got them a few steps later than a fast one; from then on they stood and walked elsewhere, and a fight could end differently. Turning the map to another level (`[` / `]`) also brought in the creatures of that level. They now join with the world step, and looking at the map changes nothing. Drawing the map has done this in every version since 2.1.0, the oldest one in this repository; the wider test found it. After a start, a quickload or a journey, some of the creatures and loose props near the player join up to one step (0.05 s) later than in 3.3.2 when that version had drawn a picture first, and the order can differ. From then on creatures and loose props, and through them the player and the world, can go differently than in 3.3.2 with the same input. In 3.3.3 the same input in the same world steps always gives the same result, whatever the frame rate. Saves of both versions load in each other. A replay plays back to the same hashes with the version that recorded it; replays of 3.3.2 are not tested.
 - **Dripping water is booked:** water that dripped from a cave into the one below was moved without an entry in the water balance. When the lower cave froze completely in the same step, the balance did not close: a determinism build stopped with an error, and the released game went on without the bookings of that step. The wider test found this. The booking is not part of the world hash. A save that is made right after such a drip now also holds it, and saves of 3.3.2 and 3.3.3 load in each other.
+- **The player's movement costs the world step less again:** since 3.3.2 it asked for the distance to the rock about twice as often (91,450 times instead of 43,682 in the 600 steps of the scripted walk), and each question looked up 27 chunks. One movement step now looks them up once per chunk, and the search for the floor skips the heights at which no rock can be. Against the code before PR #155, the median step now takes 2.2% and 0.2% longer on two equal routes, and 3.8% longer on the scripted walk (4.78 ms instead of 4.61 ms), whose way has been slightly different since 3.3.2. The slowest 1% of the steps take 3.2% longer and 0.7% less on the equal routes, and 9.4% longer on the walk (14.0 ms instead of 12.8 ms). All are medians of 10 runs in turn on one machine ([`51831644010`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51831644010) on `1579dfb`); a step has 50 ms. This change alone leaves the way and the world hash of the scripted walk as they were in 3.3.2.
+
+### Regressions and known limitations (compared with 3.3.2)
+- **CI timings per target** ([`51702659566`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51702659566) on `bf32cf2`, the same files as version 3.3.2, against [`51845102989`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51845102989) on `dc34151`, without the change to the player's movement; finest chunk mesh / world tick on one thread / tick in the budget check / audio block):
+  - *Windows MSVC:* `44.24` -> `34.70` ms / `105` -> `69` µs / `322` -> `244` µs / `14` -> `10` µs. The second run had another processor (EPYC 9V45 instead of Xeon 8573C).
+  - *Linux GCC:* `50.18` -> `49.96` ms / `103` -> `101` µs / `365` -> `352` µs / `15` -> `15` µs.
+  - *Linux Clang:* `47.19` -> `31.82` ms / `93` -> `57` µs / `316` -> `199` µs / `11` -> `6` µs.
+  - *Linux ARM64:* `33.23` -> `38.32` ms / `67` -> `85` µs / `158` -> `205` µs / `14` -> `14` µs.
+  - These figures show neither a gain nor a loss: Windows ran on another processor, and the processors of 3.3.2's Linux jobs are not recorded. In one job on one machine, the median step of the scripted walk takes 3.31 ms instead of 3.29 ms with the code of 3.3.2; that too is without the change to the movement.
+- **Coverage** (same two runs): lines `90.14%` -> `90.08%`, functions `92.46%` -> `92.29%`, branches `76.08%` -> `76.07%`, regions `86.95%` -> `86.93%`.
+- **Tests:** `244,348` checks at `3,776` places -> `244,412` at `3,822`; no test was removed.
+- **Not tested:** the game on a hardware graphics card in CI, and quitting while Windows shuts down.
+- **For the owner:** please unzip the Windows package, start `islwe_game.exe` with a double click, walk for two minutes, quit, and start again with **Continue**. Say whether it loads, whether it feels smooth, and whether you are back where you were.
 
 ## [3.3.2] - 2026-12-25
 
@@ -462,7 +479,8 @@ Every row below remains `open` with its exact gap and assigned phase (full line-
 ### Added
 - Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
 
-[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...HEAD
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.3...HEAD
+[3.3.3]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...v3.3.3
 [3.3.2]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.1...v3.3.2
 [3.3.1]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.2.2...v3.3.0
