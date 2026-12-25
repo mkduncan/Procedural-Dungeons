@@ -51,6 +51,11 @@ UNDO = {
         ("libs/L5_simulation/src/living_world.cpp", "    commit_or_append_flux(w, receipts, nullptr);\n}\n\ninline void credit_recipe_completion",
          "    receipts.clear();\n}\n\ninline void credit_recipe_completion", 1),
     ],
+    # Not from PR #151, found by this test: the map brings creatures into the world, once per picture
+    "map-registers": [
+        (RUNTIME + "scene.cpp", "ensure_plan_impl(cx, cy, cz, nullptr, false);", "ensure_plan(cx, cy, cz);", 1),
+        (MAIN, "    streamer.register_spawn_window();\n", "", 1),
+    ],
     "nothing": [],
 }
 

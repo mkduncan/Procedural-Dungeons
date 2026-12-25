@@ -1,6 +1,6 @@
 name: Probe Live Play Repairs
 
-# Never merged: every job undoes one repair, the five of pull request 151 and the one that this test led to. The
+# Never merged: every job undoes one repair, the five of pull request 151 and the two that this test led to. The
 # scripted fight must then fail; "nothing" must pass.
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repair: [nothing, chunk-schedule, once-per-frame, cached-plans, spawn-register, edit-schedule, unbooked-drip]
+        repair: [nothing, chunk-schedule, once-per-frame, cached-plans, spawn-register, edit-schedule, unbooked-drip, map-registers]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
