@@ -942,7 +942,8 @@ std::vector<ChunkMapEntry> InfiniteWorldStreamer::map_snapshot(int radius, std::
         for (std::int64_t dx = -r; dx <= r; ++dx) {
             const std::int64_t cx = origin_chunk_.x + dx;
             const std::int64_t cz = origin_chunk_.z + dz;
-            const auto p = ensure_plan(cx, cy, cz);
+            // Looking at the map must not bring creatures into the world
+            const auto p = ensure_plan_impl(cx, cy, cz, nullptr, false);
             ChunkMapEntry e{};
             e.cx = cx;
             e.cy = cy;
@@ -1011,6 +1012,15 @@ std::size_t InfiniteWorldStreamer::active_entity_count() const {
     for (const auto& e : entities_)
         if (e.active) ++n;
     return n;
+}
+
+void InfiniteWorldStreamer::register_spawn_window() {
+    const ChunkCoord3D oc = origin_chunk();
+    for (std::int64_t dz = -2; dz <= 2; ++dz) {
+        for (std::int64_t dx = -2; dx <= 2; ++dx) {
+            (void)ensure_plan(oc.x + dx, oc.y, oc.z + dz);
+        }
+    }
 }
 
 std::vector<WorldInteractiveEntity> InfiniteWorldStreamer::snapshot_entities() const {

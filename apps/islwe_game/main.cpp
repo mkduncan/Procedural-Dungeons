@@ -1970,6 +1970,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
     }
+    streamer.register_spawn_window();
     return env;
 }
 

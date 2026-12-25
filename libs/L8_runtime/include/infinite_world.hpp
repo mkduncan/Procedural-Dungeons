@@ -912,6 +912,8 @@ public:
 
     // Multi-slice 2D/3D underground radar (§15.5)
     [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);
+    // The creatures and props of the 5x5 chunks around the player join in the next world steps, the nearest first
+    void register_spawn_window();
 
     [[nodiscard]] ChunkCoord3D origin_chunk() const noexcept {
         std::lock_guard<std::mutex> lk(cache_mtx_);
