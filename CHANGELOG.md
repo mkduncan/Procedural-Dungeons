@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed (development)
+- **CI checks the runs that the changelog cites** for the next release (`verify_release_gate.py --check-changelog-runs`), as the release gate does. Before, a wrong citation was first noticed at the release.
+- **The Linux benchmark jobs name their processor** (`PRE_BENCH_HOST … cpu=`), as the one on Windows does. Times of two runs are compared only when it is the same.
+
 ## [3.3.2] - 2026-12-25
 
 *(Nothing lost: quitting saves, every expedition keeps its own saves, and both are tested on the unpacked packages with a killed game and a damaged file. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.1`: `6/121` parent units and `243/452` requirement lines `verified`; this release works on the game around the specification's phases and closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
