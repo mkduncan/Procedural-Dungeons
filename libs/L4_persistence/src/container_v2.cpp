@@ -4057,14 +4057,15 @@ Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::pat
     auto sc_res = SaveContainer::open_existing(path, limits, report_out);
     if (!sc_res) return std::unexpected(sc_res.error());
     if (sc_res->header().container_version == kContainerVersionV2) {
-        // The migrated file holds everything that was saved since
+        // The migrated file holds everything that was saved since. One with a damaged header may open, but not load.
         const std::filesystem::path migrated = default_migration_path(path);
         std::error_code v2_ec, v3_ec;
         const auto v2_time = std::filesystem::last_write_time(path, v2_ec);
         const auto v3_time = std::filesystem::last_write_time(migrated, v3_ec);
         if (!v2_ec && !v3_ec && v3_time >= v2_time) {
             auto earlier = SaveContainer::open_existing(migrated, limits, report_out);
-            if (earlier && std::memcmp(earlier->header().world_id, sc_res->header().world_id, 16u) == 0) {
+            if (earlier && std::memcmp(earlier->header().world_id, sc_res->header().world_id, 16u) == 0 &&
+                earlier->load_world_snapshot().has_value()) {
                 if (migrated_out_path) *migrated_out_path = migrated;
                 return earlier;
             }
