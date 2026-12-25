@@ -2316,6 +2316,12 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                                                               : "steps-per-frame must be in 1..5");
     }
     const std::int64_t steps_per_frame = *steps_per_frame_res;
+    const auto warm_plans_res = args.try_get_i64("warm-plans", 0);
+    if (!warm_plans_res || *warm_plans_res < 0 || *warm_plans_res > 4) {
+        return game::emit_game_cli_error(!warm_plans_res ? warm_plans_res.error().message
+                                                         : "warm-plans must be in 0..4");
+    }
+    const std::int64_t warm_plans = *warm_plans_res;
     const float frame_dt_s = 0.05f * static_cast<float>(steps_per_frame);
 
     auto rules_res = config::resolve_rule_stack(preset, seed);
@@ -2346,6 +2352,23 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     streamer.set_async_worker_delay_us(worker_delay_us);
     streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
     streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, !cold_start);
+    if (warm_plans > 0) {
+        // The workers know more chunks than the world, as after a walk; that must not change what happens
+        std::vector<ChunkCoord3D> warmed;
+        for (std::int64_t dz = -warm_plans; dz <= warm_plans; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -warm_plans; dx <= warm_plans; ++dx) {
+                    warmed.push_back(ChunkCoord3D{dx, dy, dz});
+                }
+            }
+        }
+        for (const auto& c : warmed)
+            streamer.warm_plan_async(c);
+        for (const auto& c : warmed) {
+            while (!streamer.has_cached_plan(c))
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
     if (!cold_start) {
         const ChunkCoord3D oc0 = streamer.origin_chunk();
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -2560,6 +2583,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["frames"] = max_frames;
     out["script"] = script;
     out["steps_per_frame"] = steps_per_frame;
+    out["warm_plans"] = warm_plans;
     out["digs"] = fight.digs;
     out["melee_hits"] = static_cast<std::int64_t>(st.fps_ctrl.melee_hits_total);
     out["chunk_border_crossings"] = static_cast<std::int64_t>(chunk_border_crossings);
