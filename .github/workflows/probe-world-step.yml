@@ -1,0 +1,91 @@
+name: Probe World Step
+
+# Temporary: times the scripted walk's world step before and after PR #155 on one machine, with one change at a time.
+# Removed in the pull request that records its result.
+on:
+  push:
+    branches: [perf/3.3.3-world-step]
+    paths:
+      - .github/workflows/probe-world-step.yml
+      - scripts/measure_world_step.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-world-step-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  probe-world-step:
+    name: Probe World Step (one change at a time, one machine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+        timeout-minutes: 10
+        run: |
+          bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \
+            python3
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Build the variants
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "1G"
+        run: |
+          set -euo pipefail
+          lscpu | grep -E 'Model name|^CPU\(s\)|MHz' || true
+          build() { # name commit [prepare options]
+            local name="$1" commit="$2"; shift 2
+            local src="$RUNNER_TEMP/variant" out="$RUNNER_TEMP/bin/$name"
+            # One path for all variants, so that ccache can reuse what they have in common.
+            rm -rf "$src"; mkdir -p "$src" "$out"
+            git archive "$commit" | tar -x -C "$src"
+            python3 scripts/measure_world_step.py prepare "$src" "$@"
+            cmake -S "$src" -B "$src/build/determinism" -G Ninja -DCMAKE_BUILD_TYPE=Determinism \
+              -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON > /dev/null
+            cmake --build "$src/build/determinism" --target islwe_game | tail -3
+            cp -a "$src/build/determinism/apps/islwe_game/." "$out/"
+            echo "built $name"
+          }
+          build before-155 47f57ee50415abf952eed18d01fbeaaf8a0795d5
+          build 332-push-only 71e9327 --old-floor
+          build 332 71e9327
+
+      - name: Run the variants in turn
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/bin"
+          python3 scripts/measure_world_step.py run \
+            --build before-155="$B/before-155/islwe_game" \
+            --build 332-push-only="$B/332-push-only/islwe_game" \
+            --build 332="$B/332/islwe_game" \
+            --route-of before-155 --route-of 332 --rounds 10 --json-out world-step.json | tee world-step.txt
+          cat world-step.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-world-step
+          path: |
+            world-step.json
+            world-step.txt
+          retention-days: 14
