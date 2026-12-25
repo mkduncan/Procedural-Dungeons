@@ -51,7 +51,6 @@ OLD_WORLD = SCRIPT_DIR.parent / "tests" / "fixtures" / "v233_genesis_seed42.islw
 DAMAGED_COPY = b"not a world any more" * 100
 MIN_WALK_M = 1.0
 MAX_RETURN_DIST_M = 0.5
-MAX_LOST_S = 1.0
 
 
 def _user_dir(data_root: pathlib.Path) -> pathlib.Path:
@@ -128,9 +127,10 @@ def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
          after_new_world=["expedition_0001", "expedition_0002"], after_world_again=["expedition_0001", "expedition_0002"])
     if float(report["world_file"]["dist_m"]) > MAX_RETURN_DIST_M:
         errors.append(f"world_file: {report['world_file']['dist_m']} m from where the player stopped")
-    # The world goes on until the first answer, longer on a slow computer, but not longer than the game has run
+    # In game ticks. The save on quitting is made after the player stopped, so being behind means lost play. The world
+    # goes on until the first answer, longer on a slow computer, but not longer than the game has run.
     ahead_s, ran_s = float(report["world_file"]["ahead_s"]), float(report["world_file"]["ran_s"])
-    if ahead_s < -MAX_LOST_S:
+    if ahead_s < 0.0:
         errors.append(f"world_file: {-ahead_s} s of play are lost")
     if ahead_s > ran_s:
         errors.append(f"world_file: {ahead_s} s after the player stopped, but the game ran for {ran_s} s")
@@ -174,7 +174,7 @@ def run_self_test() -> int:
         ("expeditions", "after_new_world", [*both, "expedition_0003"]),
         ("expeditions", "after_world_again", [*both, "expedition_0003"]),
         ("world_file", "dist_m", 0.6),
-        ("world_file", "ahead_s", -1.05),
+        ("world_file", "ahead_s", -0.05),
         ("world_file", "ahead_s", 9.1),
         ("lost_folder", "told", False),
         ("lost_folder", "world_file_written", False),
