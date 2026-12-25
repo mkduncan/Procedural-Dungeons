@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **A test of all four on both unpacked packages (`scripts/verify_packaged_start_options.py`).**
 
+### Changed (development)
+- **CI checks the runs that the changelog cites** for the next release (`verify_release_gate.py --check-changelog-runs`), as the release gate does. Before, a wrong citation was first noticed at the release.
+- **The Linux benchmark jobs name their processor** (`PRE_BENCH_HOST … cpu=`), as the one on Windows does. Times of two runs are compared only when it is the same.
+
 ### Fixed
 - **Worlds from before 3.0 that are opened with `--world`:** the converted copy (`….v3.islwe`) was made anew at every start and replaced everything saved in it. It is now kept, unless the old file was changed after it. To begin again from the old file, delete the copy.
 
