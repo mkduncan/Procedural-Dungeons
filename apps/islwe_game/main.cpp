@@ -2271,6 +2271,23 @@ std::string live_step_hashes(const world::World& w, const runtime::InfiniteWorld
     return buf;
 }
 
+// Creatures plan routes only through chunks that have joined the world, never through one that is merely prepared.
+// Where they find no route they walk straight to their goal; that is a single waypoint and does not count.
+std::int64_t routes_outside_world(const world::World& w, const runtime::InfiniteWorldStreamer& streamer) {
+    constexpr std::int64_t kSearchHeightMm = 720LL; // Above the feet, which the waypoints name
+    const auto outside = [&w](Vec3Mm p) {
+        return !w.Gcal.chunk_cache.contains(ChunkCoord3D{floor_div(p.x, kChunkExtentMm),
+                                                         floor_div(p.y + kSearchHeightMm, kChunkExtentMm),
+                                                         floor_div(p.z, kChunkExtentMm)});
+    };
+    std::int64_t n = 0;
+    for (const auto& e : streamer.snapshot_entities()) {
+        const auto& route = e.nav_waypoints_mm;
+        if (route.size() >= 2u && std::any_of(route.begin(), route.end(), outside)) ++n;
+    }
+    return n;
+}
+
 int run_play_loop_bench(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     const std::string preset = args.get("preset", "default");
@@ -2316,12 +2333,6 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                                                               : "steps-per-frame must be in 1..5");
     }
     const std::int64_t steps_per_frame = *steps_per_frame_res;
-    const auto warm_plans_res = args.try_get_i64("warm-plans", 0);
-    if (!warm_plans_res || *warm_plans_res < 0 || *warm_plans_res > 4) {
-        return game::emit_game_cli_error(!warm_plans_res ? warm_plans_res.error().message
-                                                         : "warm-plans must be in 0..4");
-    }
-    const std::int64_t warm_plans = *warm_plans_res;
     const float frame_dt_s = 0.05f * static_cast<float>(steps_per_frame);
 
     auto rules_res = config::resolve_rule_stack(preset, seed);
@@ -2352,23 +2363,6 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     streamer.set_async_worker_delay_us(worker_delay_us);
     streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
     streamer.teleport_to_chunk(0, 0, 0, st.lx, st.ly, st.lz, !cold_start);
-    if (warm_plans > 0) {
-        // The workers know more chunks than the world, as after a walk; that must not change what happens
-        std::vector<ChunkCoord3D> warmed;
-        for (std::int64_t dz = -warm_plans; dz <= warm_plans; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -warm_plans; dx <= warm_plans; ++dx) {
-                    warmed.push_back(ChunkCoord3D{dx, dy, dz});
-                }
-            }
-        }
-        for (const auto& c : warmed)
-            streamer.warm_plan_async(c);
-        for (const auto& c : warmed) {
-            while (!streamer.has_cached_plan(c))
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    }
     if (!cold_start) {
         const ChunkCoord3D oc0 = streamer.origin_chunk();
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -2430,6 +2424,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     ScriptedFight fight{};
     platform::InputState fight_input{};
     std::vector<std::string> step_hashes;
+    std::int64_t outside_routes = 0;
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
         const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
@@ -2499,7 +2494,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                 st.last_env =
                     step_play_world_and_audio(w, streamer, mixer, sfx, st, false, false, dummy_replay,
                                               sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, &music_composer);
-                if (script == "fight") step_hashes.push_back(live_step_hashes(w, streamer, st));
+                if (script == "fight") {
+                    step_hashes.push_back(live_step_hashes(w, streamer, st));
+                    outside_routes += routes_outside_world(w, streamer);
+                }
                 f_sim_creatures_us += swt.creatures_us;
                 cb_audio_us += swt.audio_us;
             },
@@ -2583,7 +2581,6 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["frames"] = max_frames;
     out["script"] = script;
     out["steps_per_frame"] = steps_per_frame;
-    out["warm_plans"] = warm_plans;
     out["digs"] = fight.digs;
     out["melee_hits"] = static_cast<std::int64_t>(st.fps_ctrl.melee_hits_total);
     out["chunk_border_crossings"] = static_cast<std::int64_t>(chunk_border_crossings);
@@ -2606,7 +2603,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["final_chunk_z"] = final_oc.z;
     out["world_hash"] = hex_encode(world_hash);
     out["state_digest"] = hex_encode(state_digest);
-    if (!step_hashes.empty()) out["step_hashes"] = JsonValue::Array(step_hashes.begin(), step_hashes.end());
+    if (script == "fight") {
+        out["routes_outside_world"] = outside_routes;
+        out["step_hashes"] = JsonValue::Array(step_hashes.begin(), step_hashes.end());
+    }
     std::cout << out.to_canonical_json() << "\n";
     return ok ? 0 : 1;
 }
