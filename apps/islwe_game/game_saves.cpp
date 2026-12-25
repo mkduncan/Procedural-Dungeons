@@ -240,6 +240,23 @@ bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept {
            !in.startup_continue_prompt_active && in.frames_rendered > 0u;
 }
 
+std::string quit_save_message(const QuitSaveOutcome& outcome) {
+    if (!outcome.world_file_error.empty()) {
+        return "The world file could not be written when you quit.\n\n" + outcome.world_file_error + "\n\n" +
+               (outcome.expedition_error.empty() ? "The game was saved as \"" + outcome.expedition +
+                                                       "\" instead: start without --world and choose Continue."
+                                                 : outcome.expedition_error);
+    }
+    if (outcome.expedition_error.empty()) return {};
+    if (outcome.to_world_file) {
+        return "The game was saved in the world file: start with --world to go on where you stopped.\n\n\"" +
+               outcome.expedition + "\" could not be updated, so Continue goes back to its last autosave.\n\n" +
+               outcome.expedition_error;
+    }
+    return "The expedition could not be saved when you quit, so it continues from the save before that.\n\n" +
+           outcome.expedition_error;
+}
+
 world::World clone_world_for_async_save(const world::World& src) {
     // Copy only channels read by SaveContainer::save_world_snapshot(w, true, &ps, profile);
     // intentionally omit unbounded unserialized flux_gate.ledger_, Phi/Gamma/L/N/Psi/id_registry,

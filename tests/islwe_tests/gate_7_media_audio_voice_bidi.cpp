@@ -3200,6 +3200,26 @@ void gate_7_media_audio_klatt_bidi() {
                 CHECK(res_async.player_state.auth_body_pos.x_mm == 20000);
                 CHECK(res_async.player_state.health_hp == 88);
 
+                // v3.3.3: what the player is told when a save on quitting failed
+                {
+                    const auto says = [](const game::QuitSaveOutcome& o, std::string_view part) {
+                        return game::quit_save_message(o).find(part) != std::string::npos;
+                    };
+                    CHECK(game::quit_save_message({}).empty());
+                    CHECK(game::quit_save_message({true, "", "", "Expedition 2"}).empty());
+                    const game::QuitSaveOutcome own{false, "", "disk full", "Expedition 2"};
+                    CHECK(says(own, "continues from the save before that") && says(own, "disk full"));
+                    const game::QuitSaveOutcome only_world{true, "", "disk full", "Expedition 2"};
+                    CHECK(says(only_world, "saved in the world file") && says(only_world, "disk full"));
+                    CHECK(says(only_world, "\"Expedition 2\" could not be updated"));
+                    const game::QuitSaveOutcome only_expedition{true, "read-only", "", "Expedition 2"};
+                    CHECK(says(only_expedition, "world file could not be written") &&
+                          says(only_expedition, "read-only"));
+                    CHECK(says(only_expedition, "saved as \"Expedition 2\" instead"));
+                    const game::QuitSaveOutcome neither{true, "read-only", "disk full", "Expedition 2"};
+                    CHECK(says(neither, "read-only") && says(neither, "disk full") && !says(neither, "saved as"));
+                }
+
                 // v3.3.2 Item 5: Quit-save policy guards, synchronous flush, and wrap-around mtime ordering
                 {
                     game::QuitSavePolicyInput qbase{};

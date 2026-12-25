@@ -71,6 +71,17 @@ struct QuitSavePolicyInput {
 
 [[nodiscard]] bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept;
 
+// How saving went when the player quit. An error is empty if that save was written or not wanted.
+struct QuitSaveOutcome {
+    bool to_world_file{false}; // --world: the save goes there, and to the expedition only if there is one
+    std::string world_file_error;
+    std::string expedition_error;
+    std::string expedition; // its label
+};
+
+// What the player is told then; empty if all went well.
+[[nodiscard]] std::string quit_save_message(const QuitSaveOutcome& outcome);
+
 // Deep-copies a World and clones every non-null SparseChunkVolume in V.chunks so background
 // serialization shares zero mutable state with the simulation thread (TSan-clean).
 [[nodiscard]] world::World clone_world_for_async_save(const world::World& src);

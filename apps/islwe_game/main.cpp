@@ -3574,43 +3574,33 @@ int run_play(const tools::CliArgs& args) {
         startup_log.log_phase("quit_save", qres.ok ? "ok" : "error", autosave_log_detail(qres));
         return qres.ok ? std::string{} : qres.error;
     };
-    std::string quit_save_message;
+    game::QuitSaveOutcome quit_save{};
     if (game::should_save_on_normal_exit(quit_save_in)) {
-        std::string world_file_error;
-        if (st.save_file_is_world_file) {
+        quit_save.to_world_file = st.save_file_is_world_file;
+        if (quit_save.to_world_file) {
             const std::uint64_t write_t0 = platform::Platform::monotonic_time_us();
             const auto written = write_save_file(w, *streamer_ptr, st);
             std::string detail = "file=\"" + sanitize_log_detail(st.save_file_path.filename().string()) +
                                  "\" world_file=1 write_ms=" + std::to_string(elapsed_since(write_t0) / 1000u);
             if (!written) {
-                world_file_error = written.error().message;
-                detail += " error=\"" + sanitize_log_detail(world_file_error) + "\"";
+                quit_save.world_file_error = written.error().message;
+                detail += " error=\"" + sanitize_log_detail(quit_save.world_file_error) + "\"";
             }
             startup_log.log_phase("quit_save", written ? "ok" : "error", detail);
         }
-        if (!st.save_file_is_world_file) {
-            if (const std::string error = save_to_expedition(); !error.empty()) {
-                quit_save_message =
-                    "The expedition could not be saved when you quit, so it continues from the save before that.\n\n" +
-                    error;
-            }
-        } else if (!world_file_error.empty()) {
-            const std::string error = save_to_expedition();
-            quit_save_message =
-                "The world file could not be written when you quit.\n\n" + world_file_error + "\n\n" +
-                (error.empty() ? "The game was saved as \"" + game::expedition_label(st.expedition_dir) +
-                                     "\" instead: start without --world and choose Continue."
-                               : error);
-        } else if (!st.expedition_dir.empty()) {
-            (void)save_to_expedition(); // Continue shall not go back to this session's last autosave
+        // Beside a world file only if there is an expedition: Continue shall not go back to its last autosave
+        if (!quit_save.to_world_file || !quit_save.world_file_error.empty() || !st.expedition_dir.empty()) {
+            quit_save.expedition_error = save_to_expedition();
+            quit_save.expedition = game::expedition_label(st.expedition_dir);
         }
     }
     audio_dev.stop();
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();
     plat.shutdown();
-    if (!quit_save_message.empty()) {
-        (void)platform::show_fatal_error_dialog("Procedural Dungeons — Not Saved", quit_save_message,
+    if (const std::string message = game::quit_save_message(quit_save); !message.empty()) {
+        std::cerr << "[islwe_game] " << message << "\n";
+        (void)platform::show_fatal_error_dialog("Procedural Dungeons — Not Saved", message,
                                                 suppress_dialog || g_play_quit_signal != 0);
     }
     startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit", &raw_tel,

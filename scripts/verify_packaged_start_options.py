@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check on an unpacked package what the start screen, the start options and a world file do for a player.
 
-Four sessions share one data folder with the settings of a player who has played before. Keys are real OS key events,
+Five sessions share one data folder with the settings of a player who has played before. Keys are real OS key events,
 except F7 and F8, which go to the game's own key handling ("press_key").
   1. Options for one start (--tier, --ui-scale, --locale, --flicker-cap, --toggle-crouch) apply. The frame time display
      is on F8 for this player: F7 does nothing, F8 shows it, and that saves the settings. They still hold the player's
@@ -9,6 +9,8 @@ except F7 and F8, which go to the game's own key handling ("press_key").
   2. Esc on the start screen asks. Enter goes back to the start screen, and only "Start New Expedition" starts one.
   3. A world is created with --world, and the player walks and quits. No expedition folder appears.
   4. The same world file goes on where the player stopped, still without an expedition folder.
+  5. The world file is played until an autosave makes a folder, and that folder is taken away. On quitting, the
+     player is told that the world file holds the game and the expedition does not.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import argparse
 import copy
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import time
@@ -89,6 +92,20 @@ def _walk(game: Game, timeout_s: float = 60.0) -> None:
     raise RuntimeError(f"the player did not get {MIN_WALK_M} m away in {timeout_s:.0f} s")
 
 
+def _replace_by_file(folder: pathlib.Path) -> None:
+    """Put a file in the place of a folder, so that nothing can be saved there. An autosave may just be writing."""
+    deadline = time.monotonic() + 30.0
+    while True:
+        try:
+            shutil.rmtree(folder)
+            folder.write_bytes(b"")
+            return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
+
+
 def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
     errors: List[str] = []
 
@@ -109,7 +126,8 @@ def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
         errors.append(f"world_file: {report['world_file']['dist_m']} m from where the player stopped")
     if abs(float(report["world_file"]["diff_s"])) > MAX_RETURN_DIFF_S:
         errors.append(f"world_file: {report['world_file']['diff_s']} s from when the player stopped")
-    need("exit_codes", options=0, start_screen=0, new_world=0, world_again=0)
+    need("lost_folder", told=True, world_file_written=True)
+    need("exit_codes", options=0, start_screen=0, new_world=0, world_again=0, lost_folder=0)
     return errors
 
 
@@ -124,7 +142,8 @@ def run_self_test() -> int:
         "start_screen_after_back": dict(asked),
         "expeditions": {"after_question": both[:1], "after_start": both, "after_new_world": both, "after_world_again": both},
         "world_file": {"dist_m": 0.1, "diff_s": 0.1},
-        "exit_codes": {"options": 0, "start_screen": 0, "new_world": 0, "world_again": 0},
+        "lost_folder": {"told": True, "world_file_written": True},
+        "exit_codes": {"options": 0, "start_screen": 0, "new_world": 0, "world_again": 0, "lost_folder": 0},
     }
     assert evaluate(good) == [], evaluate(good)
     for part, key, value in (
@@ -144,6 +163,8 @@ def run_self_test() -> int:
         ("expeditions", "after_world_again", [*both, "expedition_0003"]),
         ("world_file", "dist_m", 0.6),
         ("world_file", "diff_s", -1.5),
+        ("lost_folder", "told", False),
+        ("lost_folder", "world_file_written", False),
         ("exit_codes", "new_world", 1),
     ):
         bad = copy.deepcopy(good)
@@ -206,6 +227,19 @@ def run_live_check(args: argparse.Namespace) -> int:
             }
             exits["world_again"] = game.close_normally()
         folders["after_world_again"] = _expeditions(data_root)
+
+        world[-1] = "5"
+        with Game(args, data_root, "5_lost_folder", world) as game:
+            game.wait_for_play()
+            game.walk_until_saved(1, timeout_s=60.0)
+            _replace_by_file(_user_dir(data_root) / "saves" / _expeditions(data_root)[-1])
+            before = (data_root / "world.islwe").stat().st_mtime_ns
+            exits["lost_folder"] = game.close_normally()
+        told = (out_dir / "stderr_5_lost_folder.log").read_text(encoding="utf-8", errors="replace")
+        report["lost_folder"] = {
+            "told": "saved in the world file" in told and "could not be updated" in told,
+            "world_file_written": (data_root / "world.islwe").stat().st_mtime_ns > before,
+        }
 
     errors = evaluate(report)
     text = json.dumps({**report, "errors": errors}, indent=2)
