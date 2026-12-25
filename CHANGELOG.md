@@ -6,19 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-25
+
+*(Nothing lost: quitting saves, every expedition keeps its own saves, and both are tested on the unpacked packages with a killed game and a damaged file. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.1`: `6/121` parent units and `243/452` requirement lines `verified`; this release works on the game around the specification's phases and closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Changed behaviour
+- **Quitting saves:** leaving the game normally now writes a save, so that one "Continue" goes on within 1 second and 0.5 m of where the player stopped. Before, up to 30 seconds were lost. *What you must do:* nothing. The save is not written with `--autosave-interval-s 0`, for scripted runs (`--frames`, `--screenshot`, `--offscreen`, replay recording) and in the `U-LAB` profile. `startup.log` records it as `phase=quit_save`.
 - **Render scale and graphics device in the settings (#155):** Settings has **Resolution Scale** (50% to 100% of the window, in steps of 5%) and **Graphics Device**. The scale applies at once, the device after a restart; both are saved. When the saved device is gone, the game starts on the best one left and says so; a device named on the command line with `--gpu` that does not exist is still an error.
 - **Every expedition keeps its own saves:** autosaves and the quick-save now go to a folder per expedition (`saves/expedition_0001`, …). Until now, a new expedition overwrote the three autosaves of the old one within about 90 seconds. With several expeditions, the start screen lists the ten played last under **Continue Another Expedition**. Saves from 3.3.1 and earlier stay where they are and appear as "Earlier saves"; an expedition continued from one of them goes on in a folder of its own. `F9` now loads the quick-save of the expedition being played, no longer that of another one. *What you must do:* nothing.
 - **Moving next to rock:** a player whose middle is inside or very close to rock is now pushed out by at most 180 mm at a time, and only to a place with more room (PR #158). Before, one push covered the whole missing distance (730 mm was measured) and could throw the player from one side of a narrow place to the other. This changes how the player moves in ordinary play: the scripted live-play walk in CI (seed 42) ends in another state (`56f9000d…` before, `df5dd3c5…` after, the same on all four targets). The 70 golden hashes do not cover this walk and are unchanged. *What you must do:* nothing.
-- **Normal-exit synchronous quit-save (`v3.3.2`):** Interactive sessions now drain any in-flight autosave and write a synchronous atomic save (`should_save_on_normal_exit`, `AsyncAutosaver::save_sync`, `ensure_strictly_newer_mtime`) on normal exit, logging `phase=quit_save` in `startup.log`, so a single `"Continue"` resumes within `<= 1.0 s` and `<= 0.5 m`. *What you must do:* nothing; normal exit saves automatically unless `--autosave-interval-s 0`, `--frames`, `--screenshot`, `--offscreen`, replay recording, or the `U-LAB` profile is active.
-- **New `--force-fast-start` CLI switch & software-GPU default streamer worker count (`v3.3.2`):** Added `--force-fast-start` (`FastStartPolicyInput` / `should_use_fast_live_startup`) in `libs/L8_runtime/include/infinite_world.hpp` and `apps/islwe_game/main.cpp` (with `fast_start`, `forced`, and `stream_threads` logged on `phase=first_chunk`), and changed `choose_streamer_worker_threads` to default software GPUs to `2` background streamer workers (the minimum async `JobSystem` pool size; keeping `1` only when `--threads 1` is explicit) unless `--threads` is explicitly supplied. *What you must do:* nothing on hardware GPUs; pass `--threads <n>` on software GPUs to override the `2`-worker default; CI passes `--force-fast-start` on software renderers.
+- **Computers without a graphics card (`--force-fast-start`):** with a software renderer, the world is now built by 2 background workers instead of 1 (`--threads 1` keeps one). The new switch `--force-fast-start` turns on the faster start of 3.3.1 there too; CI uses it to test that start. *What you must do:* nothing.
 
 ### Added
 - **A guide for the first steps:** a new player is shown, one after another, how to use the lamp, the survey hammer and the beacon that marks the way back, with the keys that are set. A step ends only when it worked: the lamp is lit, the hammer hit rock, the beacon shines. The progress is saved, so the guide goes on after **Continue**. It can be switched off, or started again, in Settings (**First Steps Guide**). Who has seen the controls hint of 3.3.0 or 3.3.1 does not get it.
 - **Frame time display:** `F7`, or **Frame Time Display** in Settings, shows the frame times and frames per second while playing. The choice is saved. Loading a world is not counted as a slow frame.
 - **A test of both on the unpacked packages (`scripts/verify_packaged_first_steps.py`).**
-- **Cross-platform quit-save & single-Continue verifier (`v3.3.2`):** Added `scripts/verify_packaged_quit_save.py` (Win32 `PostMessageW` and pure-Python `ctypes` `libxcb.so.1` key injection with `--self-test`), wired into `format-and-tidy` in `.github/workflows/ci.yml`, `scripts/package_linux_release.sh`, and `scripts/package_windows_release.ps1` step `(h)`.
-
+- **A test of quitting on both unpacked packages (`scripts/verify_packaged_quit_save.py`):** the game is left with the keyboard, started again and continued once.
 - **A crash test for the saves, on both unpacked packages (`scripts/verify_packaged_expeditions.py`):** the game is killed after two autosaves and the newest file is damaged; "Continue" must come back from the other one, at most 60 seconds behind. Then a new expedition writes ten autosaves, the first one's files must be unchanged byte for byte, and it must be possible to return to it from the start screen.
 - **A test of the graphics settings on both unpacked packages (`scripts/verify_packaged_graphics_settings.py`):** render scale and device survive a restart, and a saved device that is gone falls back with a message.
 
@@ -32,7 +35,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Small text that lost strokes:** at 100% interface scale, the texts of the map in the corner and the second line of the controls hint were drawn smaller than the font, so that letters and digits could be misread. They are drawn at full size now.
 - **The menus fit into low windows:** with large text in a low window, for example 600 pixels high at 1.5x, the last rows of Settings and Controls were below the window, where the mouse could not reach them. The rows now shrink until the list fits.
 - **A blow that reaches nothing says so:** the message is now "Nothing within reach", with the distance to the rock that returns the echo. Before, it named only the echo, so it was not clear that the blow had hit neither a creature nor rock.
-- **Missed blows on very slow computers (PR #158):** the push described above moved the player between aiming and striking when several world steps ran in one frame (`51319568639`). A test now requires the 180 mm limit and more room after every push, in a passage narrower than the player and at a diagonal wall (`push_sideways_out_of_rock`, Gate 4). Both unpacked release packages run a loopback playtest with the faster start (`--force-fast-start`).
+- **Missed blows on very slow computers (PR #158):** the push described above moved the player between aiming and striking when several world steps ran in one frame (ledger row `CI-153a-FAIL`). A test now requires the 180 mm limit and more room after every push, in a passage narrower than the player and at a diagonal wall (`push_sideways_out_of_rock`, Gate 4). Both unpacked release packages run a loopback playtest with the faster start (`--force-fast-start`).
+
+### Regressions and known limitations (compared with 3.3.1)
+- **The world step of the scripted walk takes 9% longer:** 5.09 ms instead of 4.66 ms (median), and 14.1 ms instead of 13.1 ms (99th percentile), both measured in one job on one machine against `main` before PR #155 ([`51695718339`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51695718339) on `39f1cf5`). The new search for the floor costs time, and the player walks a slightly different way, so it is not known how much is due to which. A step has 50 ms.
+- **CI timings per target** ([`51522669056`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51522669056) on `5b2193c`, version 3.3.1, against [`51695718339`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51695718339) on `39f1cf5`; finest chunk mesh / world tick on one thread / tick in the budget check / audio block):
+  - *Windows MSVC:* `46.86` -> `52.85` ms / `106` -> `122` µs / `320` -> `399` µs / `14` -> `16` µs. The second run had another processor (Xeon 8573C instead of EPYC 9V74). On the EPYC 9V74, the commit before it gave `44.57` ms / `103` µs / `337` µs / `14` µs ([`51688098496`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51688098496) on `5bec30d`).
+  - *Linux GCC:* `42.02` -> `32.33` ms / `83` -> `56` µs / `294` -> `212` µs / `12` -> `9` µs.
+  - *Linux Clang:* `45.04` -> `39.54` ms / `91` -> `78` µs / `346` -> `259` µs / `11` -> `9` µs.
+  - *Linux ARM64:* `38.28` -> `38.09` ms / `84` -> `82` µs / `203` -> `200` µs / `13` -> `13` µs.
+  - No speed-up is claimed for Linux: the processors of these jobs are not recorded.
+- **Coverage:** lines `89.98%` -> `90.16%`, functions `92.18%` -> `92.46%`, branches `75.98%` -> `76.08%`, regions `87.02%` -> `86.96%` (`-0.06` points).
+- **Tests:** `244,134` checks at `3,615` places -> `244,348` at `3,776`; no test was removed. The play test of both packages now aims ahead of a moving creature; before, it could miss a creature that swims in a circle.
+- **`Esc` on the start screen starts a new expedition,** as in 3.3.1.
+- **A world opened with `--world` gets an expedition folder,** because quitting saves there too.
+- **Resolution scale and graphics device given on the command line are saved** when the settings are saved in that session.
+- **`F7` (frame times) cannot be set to another key.**
+- **Not tested:** the game on a hardware graphics card in CI, and quitting while Windows shuts down.
+- **For the owner:** please unzip the Windows package, start `islwe_game.exe` with a double click, walk for two minutes, quit, and start again with **Continue**. Say whether it loads, whether it feels smooth, and whether you are back where you were.
 
 ## [3.3.1] - 2026-12-24
 
@@ -423,7 +443,8 @@ Every row below remains `open` with its exact gap and assigned phase (full line-
 ### Added
 - Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
 
-[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...HEAD
+[3.3.2]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.1...v3.3.2
 [3.3.1]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.2.1...v3.2.2
