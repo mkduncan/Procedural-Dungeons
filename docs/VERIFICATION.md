@@ -470,7 +470,9 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-158m` | 2026-12-24 | `47f57ee` | `ci.yml` push `main` | CI plan | PASS (1/13 ran, 12 skipped); `TREE_DEDUP_MATCH` == `51575734927` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51584101946 | Second live same-tree skip on `main` (`39b42e29`). |
 | `CI-155a-FAIL` | 2026-12-23 | `61455a1` | `ci.yml` PR #155 | CI 3-OS | FAIL: `clang-tidy-18`, one warning (`const` prevents a move) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51365012364 | Fixed on the branch. |
 | `CI-155b-FAIL` | 2026-12-23 | `6afb671` | `ci.yml` PR #155 | CI 3-OS | FAIL 10/12: headless builds could not include `game_settings.hpp` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51369610124 | Fixed with `#ifndef ISLWE_HEADLESS_ONLY`. |
+| `CI-155c-FAIL` | 2026-12-24 | `a860049` | `ci.yml` PR #155 (draft) | Win + Linux | FAIL: on Windows the play test missed a creature 12 times, on Linux once | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51683856029 | The test aimed once per swing at a creature that swims 2.4 m/s; it now leads the target. No change to the game. |
 | `PROOF-160` | 2026-12-24 | `proof/3.3.2-sideways-push` | `ci.yml` PR #160 | Win + Linux | FAIL as intended: 3.3.1's push moves the body 730 mm at once | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51659562067 | Gate 4 checks of PR #158's fix; closed unmerged. |
+| `PROOF-161` | 2026-12-24 | `proof/3.3.2-resting-player` | `ci.yml` PR #161 | Win + Linux | FAIL as intended (4 checks each): with the old spring, the player still moves 10 s after the last key press | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51681097646 | Gate 3 check `3.7b`; closed unmerged. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -594,6 +596,11 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `release/3.3.1` | `e2e8614` | PR #156 | Merged into `main` as `5b2193c`, tagged `v3.3.1` (`REL-3.3.1` `51532220947` `4/4` PASS); branches deleted. |
 | `ci/ci-budget` | `a17ee14` | PR #157 | Merged into `main` as `950142e` (`CI-157` `51544142797` `13/13`, `CI-157m` `51549182999` dedup); branches deleted. |
 | `fix/3.3.2-ci-fast-start` | `af06560` | PR #158 | Merged into `main` as `47f57ee` (`CI-158` `51575734927` `13/13`, `CI-158m` `51584101946` dedup); branches deleted. |
+| `feat/3.3.1-graphics-settings` | `39f1cf5` | #155 | Merged; deleted. |
+| `feat/3.3.2-quit-saves` | `fac9a69` | #159 | Contained in #155 and merged with it; deleted. |
+| `feat/3.3.1-frametime-display`, `feat/3.3.1-guided-first-session`, `feat/3.3.2-expedition-saves`, `fix/3.3.2-sideways-push-test`, `chore/3.3.2-prepush` | `5298e86`, `add76f6`, `9a770e9`, `6ce35e3`, `ce01f3f` | — | Contained in #155; deleted. |
+| `fix/3.3.0-commit-barrier-lock-hold` | `179537b` | — | Already in `main`; deleted. |
+| `proof/3.3.2-sideways-push`, `proof/3.3.2-resting-player` | `refs/pull/160/head`, `refs/pull/161/head` | #160, #161 | Closed unmerged after failing as intended; deleted. |
 ---
 
 ## Architectural Notes & Deferrals
