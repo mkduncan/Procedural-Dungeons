@@ -145,19 +145,29 @@ std::array<float, 3> InfiniteWorldStreamer::eval_local_sdf_grad(float lx_m, floa
 
 std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out,
                                                           bool* near_climbable_out, StableId ignore_entity) {
+    CollisionSurroundings around;
+    return eval_collision_sdf_mm(g_mm, around, hit_mat_out, near_climbable_out, ignore_entity);
+}
+
+std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, CollisionSurroundings& around,
+                                                          std::uint16_t* hit_mat_out, bool* near_climbable_out,
+                                                          StableId ignore_entity) {
     const std::int64_t cx = floor_div(g_mm.x, kChunkExtentMm);
     const std::int64_t cy = floor_div(g_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(g_mm.z, kChunkExtentMm);
 
-    const AabbMm probe_dom{g_mm, g_mm};
-    const auto nb = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
-    std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
-    {
+    if (!around.serves_whole_chunk || around.chunk != ChunkCoord3D{cx, cy, cz}) {
+        const AabbMm probe_dom{g_mm, g_mm};
+        around.chunk = ChunkCoord3D{cx, cy, cz};
+        around.plans = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
+        around.serves_whole_chunk = std::all_of(around.plans.begin(), around.plans.end(),
+                                                [](const auto& plan) { return plan && plan->speleothems_ready; });
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
-            chunk_edit = it->second;
-        }
+        const auto it = sparse_edits_.find(around.chunk);
+        around.edit = (it != sparse_edits_.end()) ? it->second : nullptr;
     }
+    const auto& nb = around.plans;
+    const auto& chunk_edit = around.edit;
     SdfEditEvalHook edit_hook{};
     struct CollEditCtx {
         const geometry::SparseChunkVolume* vol;

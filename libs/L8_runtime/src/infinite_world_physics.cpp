@@ -505,9 +505,10 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // Step authoritative millimetre 6-mode character controller with exact integer-mm + binary64 collision SDF (§1.2,
     // §12.1, 1.6)
     std::uint16_t last_floor_mat = ctrl.footstep_mat_id;
+    CollisionSurroundings around;
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
-        const std::int64_t d_mm = eval_collision_sdf_mm(p_mm, &m, nullptr);
+        const std::int64_t d_mm = eval_collision_sdf_mm(p_mm, around, &m, nullptr, {});
         if (d_mm <= 0LL) last_floor_mat = m;
         return d_mm;
     };
