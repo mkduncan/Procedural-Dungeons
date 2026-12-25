@@ -5877,6 +5877,38 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(rw.Hcal.chambers[0].water_mL == 50'015LL && rw.Hcal.conserved_vapor_sink_mL == 9'985LL,
                       "6.3-R3: speleothem_sync must conserve 3 * 5 mL drip transfer into Hcal");
 
+            // 6.3-R6: The drip is booked, also a second one in the same tick, as after loading a save. Otherwise a
+            // chamber holds more water than its balance, and the step in which all of it freezes is refused.
+            {
+                world::World dw = world::World::create(seed, rs63);
+                const ChunkCoord3D over{span.chunk.x, span.chunk.y + 1, span.chunk.z};
+                dw.Hcal.conserved_vapor_sink_mL = 0LL;
+                dw.Hcal.chambers.clear();
+                dw.Hcal.chambers.push_back(world::HydroChamberNode{StableId{0x6306ull, 1ull}, over, -8'000, 2'000,
+                                                                   1'000'000LL, 50'000LL, true});
+                dw.Hcal.chambers.push_back(world::HydroChamberNode{StableId{0x6306ull, 2ull}, span.chunk, -20'000,
+                                                                   -10'000, 1'000'000LL, 50'000LL, true});
+                simulation::sync_world_flux_gate(dw);
+                const auto hash_ordinal = dw.next_flux_tx_ordinal;
+                simulation::apply_recorded_command(dw, cmd);
+                simulation::apply_recorded_command(dw, cmd);
+                const auto booked = [&dw](std::size_t ci) {
+                    return dw.flux_gate.balance(dw.Hcal.chambers[ci].id, tx::ConservedQuantity::WaterMilliliters, 0u);
+                };
+                CHECK(dw.Hcal.chambers[0].water_mL == 49'970LL && dw.Hcal.chambers[1].water_mL == 50'030LL);
+                CHECK_MSG(booked(0) == 49'970LL && booked(1) == 50'030LL,
+                          "6.3-R6: a drip must change the balances of both chambers");
+                CHECK_MSG(dw.next_flux_tx_ordinal == hash_ordinal,
+                          "6.3-R6: a drip must not change the hash of a recorded replay");
+                dw.Hcal.chambers[1].temperature_mK = 173'150;
+                std::vector<tx::FluxReceipt> frozen;
+                simulation::step_freeze_thaw_phase_coupling(dw, static_cast<std::int32_t>(kWorldTicksPerSecond),
+                                                            nullptr, &frozen);
+                CHECK(dw.Hcal.chambers[1].water_mL == 0LL);
+                CHECK_MSG(dw.flux_gate.commit_batch(frozen, dw.flux_gate.revision(), 0u).has_value(),
+                          "6.3-R6: a chamber with dripped water must be able to freeze completely");
+            }
+
             // 6.3-R3: Minnaert bubble drip consumer (Psi.last_drip_rate_hz, tip selection, dry silence, fallback)
             {
                 runtime::ChunkPlan drip_plan{};
