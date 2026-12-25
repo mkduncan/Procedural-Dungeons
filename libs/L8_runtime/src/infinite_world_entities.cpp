@@ -13,6 +13,20 @@ using namespace detail;
 // Persistent LRU cache of ChunkEvalAccelerator (never rebuilds unchanged 3x3x3
 // terrain plans per 20 Hz tick; bit-identical invalidation via pointer + speleo count)
 // =============================================================================
+std::shared_ptr<const ChunkEvalAccelerator>
+InfiniteWorldStreamer::find_terrain_accel(ChunkCoord3D cc, MacroCoord macro_snap,
+                                          const std::array<std::shared_ptr<const ChunkPlan>, 27>& nb) {
+    std::lock_guard<std::mutex> tlk(terrain_accel_mtx_);
+    const auto it = terrain_accel_cache_.find(cc);
+    if (it == terrain_accel_cache_.end() || it->second.macro_shift != macro_snap) return nullptr;
+    for (std::size_t i = 0; i < 27u; ++i) {
+        if (it->second.nb_ptrs[i] != nb[i].get()) return nullptr;
+        if (nb[i] && it->second.nb_speleo_counts[i] != nb[i]->solid_speleothems.size()) return nullptr;
+    }
+    it->second.access_seq = ++terrain_accel_seq_;
+    return it->second.accel;
+}
+
 std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                               MacroCoord macro_snap) {
     const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
@@ -28,15 +42,7 @@ std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_
             nb_speleo_counts[i] = nb[i]->solid_speleothems.size();
         }
     }
-    {
-        std::lock_guard<std::mutex> tlk(terrain_accel_mtx_);
-        auto it = terrain_accel_cache_.find(cc);
-        if (it != terrain_accel_cache_.end() && it->second.macro_shift == macro_snap && it->second.nb_ptrs == nb_ptrs &&
-            it->second.nb_speleo_counts == nb_speleo_counts) {
-            it->second.access_seq = ++terrain_accel_seq_;
-            return it->second.accel;
-        }
-    }
+    if (auto found = find_terrain_accel(cc, macro_snap, nb)) return found;
 
     auto built = std::make_shared<ChunkEvalAccelerator>();
     built->build(world_key_, macro_snap, nb, dom_mm);

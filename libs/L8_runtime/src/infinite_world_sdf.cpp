@@ -165,6 +165,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         std::lock_guard<std::mutex> lk(cache_mtx_);
         const auto it = sparse_edits_.find(around.chunk);
         around.edit = (it != sparse_edits_.end()) ? it->second : nullptr;
+        around.prepared =
+            around.serves_whole_chunk ? find_terrain_accel(around.chunk, macro_shift_, around.plans) : nullptr;
     }
     const auto& nb = around.plans;
     const auto& chunk_edit = around.edit;
@@ -190,7 +192,9 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         };
     }
     std::uint16_t best_mat = 0u;
-    double d_mm = ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, g_mm, nb, &best_mat, edit_hook);
+    double d_mm = around.prepared
+                      ? around.prepared->eval_mm_d(g_mm, &best_mat, edit_hook)
+                      : ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, g_mm, nb, &best_mat, edit_hook);
 
     auto eval_box_mm_d = [](double px, double py, double pz, double cx_m, double cy_m, double cz_m, double hx,
                             double hy, double hz) noexcept -> double {

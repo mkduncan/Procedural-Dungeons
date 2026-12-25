@@ -69,7 +69,8 @@ jobs:
           }
           build before-155 47f57ee50415abf952eed18d01fbeaaf8a0795d5
           build 332 71e9327
-          build shared-lookup "$GITHUB_SHA"
+          build shared-lookup ba76c79
+          build prepared "$GITHUB_SHA"
 
       - name: Run the variants in turn
         run: |
@@ -79,6 +80,7 @@ jobs:
             --build before-155="$B/before-155/islwe_game" \
             --build 332="$B/332/islwe_game" \
             --build shared-lookup="$B/shared-lookup/islwe_game" \
+            --build prepared="$B/prepared/islwe_game" \
             --route-of before-155 --route-of 332 --rounds 10 --json-out world-step.json | tee world-step.txt
           cat world-step.txt >> "$GITHUB_STEP_SUMMARY"
 

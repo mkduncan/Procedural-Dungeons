@@ -1063,6 +1063,7 @@ private:
         ChunkCoord3D chunk{};
         std::array<std::shared_ptr<const ChunkPlan>, 27> plans{};
         std::shared_ptr<const geometry::SparseChunkVolume> edit;
+        std::shared_ptr<const detail::ChunkEvalAccelerator> prepared; // Same distances as the plans, but faster
         bool serves_whole_chunk{false}; // Otherwise a plan still lacks speleothems that another point may need
     };
     std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, CollisionSurroundings& around, std::uint16_t* hit_mat_out,
@@ -1080,6 +1081,9 @@ private:
         ChunkCoord3D cc, MacroCoord macro_snap, std::size_t base_count,
         const std::vector<geometry::SdfEditDelta>& pending_edits,
         const std::vector<std::pair<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>>>& base_vols);
+    std::shared_ptr<const detail::ChunkEvalAccelerator>
+    find_terrain_accel(ChunkCoord3D cc, MacroCoord macro_snap,
+                       const std::array<std::shared_ptr<const ChunkPlan>, 27>& nb);
     std::shared_ptr<const detail::ChunkEvalAccelerator> get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                    MacroCoord macro_snap);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
