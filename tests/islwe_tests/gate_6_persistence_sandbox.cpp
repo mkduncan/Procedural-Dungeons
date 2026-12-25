@@ -2275,12 +2275,13 @@ void gate_6_persistence_crash_recovery_sandbox() {
 #ifdef _WIN32
                     const std::filesystem::path v2_stuck = v2_auto;
                     const std::filesystem::path v3_stuck = v3_auto;
+                    const bool converted = std::filesystem::exists(v3_stuck);
 #else
                     // The name of the migrated file fits into 255 characters, the one with ".old-1" does not
                     const std::filesystem::path v2_stuck = tmp_dir / (std::string(242u, 'w') + ".islwe");
                     const std::filesystem::path v3_stuck = tmp_dir / (std::string(242u, 'w') + ".v3.islwe");
                     std::filesystem::copy_file(src_v2, v2_stuck, std::filesystem::copy_options::overwrite_existing);
-                    (void)persistence::open_or_migrate_world_container(v2_stuck);
+                    const bool converted = persistence::open_or_migrate_world_container(v2_stuck).has_value();
 #endif
                     const std::vector<char> stuck_file = bytes_of(v3_stuck);
                     std::filesystem::last_write_time(v2_stuck, std::filesystem::last_write_time(v3_stuck) +
@@ -2291,7 +2292,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     const auto refused = persistence::open_or_migrate_world_container(v2_stuck);
                     CHECK(!refused.has_value() &&
                           refused.error().message.find(v3_stuck.filename().string()) != std::string::npos);
-                    CHECK(!stuck_file.empty() && bytes_of(v3_stuck) == stuck_file);
+                    CHECK(converted && !stuck_file.empty() && bytes_of(v3_stuck) == stuck_file);
                 }
             }
 
