@@ -77,3 +77,16 @@ jobs:
         run: |
           python3 scripts/verify_live_play_determinism.py --game-exe ./build/determinism/apps/islwe_game/islwe_game \
             --script fight --seed 42 777 99999 108 2026
+
+      - name: Plan caches of other sizes
+        if: (success() || failure()) && (matrix.repair == 'cached-plans' || matrix.repair == 'nothing')
+        env:
+          ISLWE_ALSA_DEVICE: "null"
+        run: |
+          for seed in 42 777 99999 108 2026; do
+            for warm in 0 1 2 3 4; do
+              ./build/determinism/apps/islwe_game/islwe_game --play-loop-bench --script fight --frames 600 --seed $seed \
+                --tier low --threads 4 --cold-start --warm-plans $warm > run.txt
+              echo "seed $seed warm $warm $(grep -o '"state_digest":"[0-9a-f]\{16\}' run.txt)"
+            done
+          done
