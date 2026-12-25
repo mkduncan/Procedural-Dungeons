@@ -506,6 +506,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // §12.1, 1.6)
     std::uint16_t last_floor_mat = ctrl.footstep_mat_id;
     CollisionSurroundings around;
+    around.may_use_prepared = true;
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
         const std::int64_t d_mm = eval_collision_sdf_mm(p_mm, around, &m, nullptr, {});

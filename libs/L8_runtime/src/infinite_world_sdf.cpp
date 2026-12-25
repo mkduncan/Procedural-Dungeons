@@ -165,8 +165,10 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         std::lock_guard<std::mutex> lk(cache_mtx_);
         const auto it = sparse_edits_.find(around.chunk);
         around.edit = (it != sparse_edits_.end()) ? it->second : nullptr;
-        around.prepared =
-            around.serves_whole_chunk ? find_terrain_accel(around.chunk, macro_shift_, around.plans) : nullptr;
+        around.prepared = (around.may_use_prepared && around.serves_whole_chunk)
+                              ? find_terrain_accel(around.chunk, macro_shift_, around.plans)
+                              : nullptr;
+        if (around.prepared && !around.prepared->same_as_plans) around.prepared = nullptr;
     }
     const auto& nb = around.plans;
     const auto& chunk_edit = around.edit;

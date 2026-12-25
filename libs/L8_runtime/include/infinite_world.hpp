@@ -1065,6 +1065,7 @@ private:
         std::shared_ptr<const geometry::SparseChunkVolume> edit;
         std::shared_ptr<const detail::ChunkEvalAccelerator> prepared; // Same distances as the plans, but faster
         bool serves_whole_chunk{false}; // Otherwise a plan still lacks speleothems that another point may need
+        bool may_use_prepared{false};   // Only on the thread that moves the creatures: it fills itself on use
     };
     std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, CollisionSurroundings& around, std::uint16_t* hit_mat_out,
                                        bool* near_climbable_out, StableId ignore_entity);

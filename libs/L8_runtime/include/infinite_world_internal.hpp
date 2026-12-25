@@ -597,6 +597,9 @@ struct ChunkEvalAccelerator {
     std::vector<TaggedMegaVault> mega_vaults;
     std::vector<TaggedCapsule> speleothems;
     std::vector<std::shared_ptr<const ChunkPlan>> held_plans;
+    // eval_mm_d and eval_plans_mm_d give the same bits in the whole domain. Not so where a solid model reaches into it:
+    // only the plans count the depth in the rock outside the box of each part of the model.
+    bool same_as_plans{true};
     bool uniform_mat{true};
     std::uint16_t single_mat_id{0};
     math::CachedGradNoise3 relief_grad_{};
@@ -1644,6 +1647,7 @@ struct ChunkEvalAccelerator {
         speleothems.clear();
         held_plans.clear();
         use_grid_masks_ = false;
+        same_as_plans = true;
         chambers.reserve(8);
         horiz.reserve(16);
         sloped_ramps.reserve(24);
@@ -1662,7 +1666,10 @@ struct ChunkEvalAccelerator {
                                      orig_mm.z + nb->expanded_bounds_mm.min.z},
                               Vec3Mm{orig_mm.x + nb->expanded_bounds_mm.max.x, orig_mm.y + nb->expanded_bounds_mm.max.y,
                                      orig_mm.z + nb->expanded_bounds_mm.max.z}};
-            if (!nb_g.intersects(domain_mm)) continue;
+            if (!nb_g.intersects(domain_mm)) {
+                if (nb->mega_vault.active) same_as_plans = false; // A vault has no bounds in the plans
+                continue;
+            }
             held_plans.push_back(nb);
             if (first_m) {
                 single_mat_id = nb->primary_mat_id;
@@ -1699,6 +1706,7 @@ struct ChunkEvalAccelerator {
                                    Vec3Mm{orig_mm.x + nb->csg_bounds_mm.max.x, orig_mm.y + nb->csg_bounds_mm.max.y,
                                           orig_mm.z + nb->csg_bounds_mm.max.z}};
                 if (csg_g.intersects(domain_mm)) {
+                    same_as_plans = false;
                     // Expand top-level SdfNodeKind::Union BVH nodes into tight per-subtree TaggedCsg entries
                     // (capped at <= 32 total csgs across the neighborhood) so 16^3 cell_masks_ and brick pruning
                     // skip disjoint dungeon rooms in O(1) without changing the bit-identical CSG union value.
