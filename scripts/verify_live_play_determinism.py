@@ -3,8 +3,10 @@
 
 Runs islwe_game --play-loop-bench (which now exercises the real live path: async streaming,
 deterministic simulation-tick ChunkWorldSyncQueue, and AsyncMusicComposer) across four
-(threads, worker_delay_ms) configurations and asserts bit-identical world_hash and state_digest
-with at least one chunk-border crossing.
+(threads, worker_delay_ms, steps_per_frame) configurations and asserts bit-identical world_hash and
+state_digest with at least one chunk-border crossing. With `--script fight`, the scripted player hunts
+the nearest creature, digs through what is in the way and strikes, and one configuration runs three world
+steps per frame, as a slow computer does; at least one dig and one hit are required for every seed.
 """
 
 from __future__ import annotations
@@ -19,22 +21,28 @@ from pathlib import Path
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
-DEFAULT_CONFIGS: tuple[tuple[int, int], ...] = (
-    (1, 0),
-    (2, 12),
-    (4, 0),
-    (4, 25),
-)
+# (threads, worker delay in ms, world steps per frame)
+Config = tuple[int, int, int]
+CONFIGS: dict[str, tuple[Config, ...]] = {
+    "walk": ((1, 0, 1), (2, 12, 1), (4, 0, 1), (4, 25, 1)),
+    "fight": ((1, 0, 1), (2, 12, 1), (4, 0, 3), (4, 25, 1)),
+}
 
 
 def _is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def config_label(config: Config) -> str:
+    threads, delay_ms, steps_per_frame = config
+    return f"T{threads}/d{delay_ms}ms/s{steps_per_frame}"
+
+
 def validate_runs(
-    results: list[tuple[tuple[int, int], dict]],
-    expected_frames: int | None = None,
+    results: list[tuple[Config, dict]],
+    expected_steps: int | None = None,
     min_crossings: int = 1,
+    script: str = "walk",
 ) -> tuple[bool, list[str]]:
     errors: list[str] = []
     if len(results) < 2:
@@ -43,8 +51,8 @@ def validate_runs(
     ref_label = None
     ref_world = None
     ref_digest = None
-    for (threads, delay_ms), data in results:
-        label = f"T{threads}/d{delay_ms}ms"
+    for config, data in results:
+        label = config_label(config)
         if not isinstance(data, dict):
             errors.append(f"{label}: output is not a JSON object")
             continue
@@ -52,9 +60,15 @@ def validate_runs(
             errors.append(f"{label}: ok must be boolean true (got {data.get('ok')!r})")
         if data.get("mode") != "play-loop-bench":
             errors.append(f"{label}: mode must be 'play-loop-bench' (got {data.get('mode')!r})")
-        frames = data.get("frames")
-        if expected_frames is not None and frames != expected_frames:
-            errors.append(f"{label}: frames={frames!r} != expected {expected_frames}")
+        steps = data.get("sim_steps_20hz")
+        if expected_steps is not None and steps != expected_steps:
+            errors.append(f"{label}: sim_steps_20hz={steps!r} != expected {expected_steps}")
+        if data.get("script") != script or data.get("steps_per_frame") != config[2]:
+            errors.append(f"{label}: ran script {data.get('script')!r} at {data.get('steps_per_frame')!r} steps per frame")
+        if script == "fight":
+            for key in ("digs", "melee_hits"):
+                if not _is_int(data.get(key)) or data[key] < 1:
+                    errors.append(f"{label}: {key}={data.get(key)!r}, but the player must dig and hit a creature")
         crossings = data.get("chunk_border_crossings")
         if not _is_int(crossings) or crossings < min_crossings:
             errors.append(
@@ -81,20 +95,31 @@ def validate_runs(
     return (len(errors) == 0), errors
 
 
-def format_hash_line(seed: str, results: list[tuple[tuple[int, int], dict]]) -> str:
+def format_hash_line(seed: str, results: list[tuple[Config, dict]], script: str = "walk") -> str:
     ref = results[0][1]
+    if script == "fight":
+        return (
+            f"LIVE_FIGHT_SEED_{seed}: world_hash={ref['world_hash']} state_digest={ref['state_digest']} "
+            f"crossings={ref['chunk_border_crossings']} digs={ref['digs']} hits={ref['melee_hits']}"
+        )
     return (
         f"LIVE_PLAY_SEED_{seed}: world_hash={ref['world_hash']} "
         f"state_digest={ref['state_digest']} crossings={ref['chunk_border_crossings']}"
     )
 
 
-def _run_one(game_exe: Path, frames: int, seed: str, tier: str, threads: int, delay_ms: int) -> dict:
+def _run_one(game_exe: Path, script: str, steps: int, seed: str, tier: str, config: Config) -> dict:
+    threads, delay_ms, steps_per_frame = config
+    label = config_label(config)
     cmd = [
         str(game_exe),
         "--play-loop-bench",
+        "--script",
+        script,
+        "--steps-per-frame",
+        str(steps_per_frame),
         "--frames",
-        str(frames),
+        str(steps // steps_per_frame),
         "--seed",
         str(seed),
         "--tier",
@@ -108,53 +133,67 @@ def _run_one(game_exe: Path, frames: int, seed: str, tier: str, threads: int, de
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         raise RuntimeError(
-            f"T{threads}/d{delay_ms}ms exited with {res.returncode}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+            f"seed {seed}, {label} exited with {res.returncode}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}"
         )
     lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
     for ln in reversed(lines):
         if ln.startswith("{") and ln.endswith("}"):
             return json.loads(ln)
-    raise RuntimeError(f"T{threads}/d{delay_ms}ms emitted no JSON object:\n{res.stdout}")
+    raise RuntimeError(f"seed {seed}, {label} emitted no JSON object:\n{res.stdout}")
 
 
 def run_self_test() -> int:
     good = {
         "ok": True,
         "mode": "play-loop-bench",
-        "frames": 600,
+        "script": "walk",
+        "steps_per_frame": 1,
+        "sim_steps_20hz": 600,
         "chunk_border_crossings": 2,
         "world_hash": "a" * 64,
         "state_digest": "b" * 64,
     }
-    ok, errs = validate_runs([((1, 0), good), ((2, 12), dict(good)), ((4, 25), dict(good))], 600, 1)
+    ok, errs = validate_runs([((1, 0, 1), good), ((2, 12, 1), dict(good)), ((4, 25, 1), dict(good))], 600, 1)
     assert ok and not errs, f"expected pass, got {errs}"
 
     # Mismatched world_hash must fail
     bad_wh = dict(good, world_hash="c" * 64)
-    ok, errs = validate_runs([((1, 0), good), ((4, 25), bad_wh)], 600, 1)
+    ok, errs = validate_runs([((1, 0, 1), good), ((4, 25, 1), bad_wh)], 600, 1)
     assert not ok and any("world_hash" in e for e in errs)
 
     # Mismatched state_digest must fail
     bad_sd = dict(good, state_digest="d" * 64)
-    ok, errs = validate_runs([((1, 0), good), ((2, 12), bad_sd)], 600, 1)
+    ok, errs = validate_runs([((1, 0, 1), good), ((2, 12, 1), bad_sd)], 600, 1)
     assert not ok and any("state_digest" in e for e in errs)
 
     # Zero chunk crossings must fail
     no_cross = dict(good, chunk_border_crossings=0)
-    ok, errs = validate_runs([((1, 0), no_cross), ((4, 0), no_cross)], 600, 1)
+    ok, errs = validate_runs([((1, 0, 1), no_cross), ((4, 0, 1), no_cross)], 600, 1)
     assert not ok and any("chunk_border_crossings" in e for e in errs)
 
     # ok=false must fail
     bad_ok = dict(good, ok=False)
-    ok, errs = validate_runs([((1, 0), bad_ok), ((4, 0), good)], 600, 1)
+    ok, errs = validate_runs([((1, 0, 1), bad_ok), ((4, 0, 1), good)], 600, 1)
     assert not ok and any("ok must be" in e for e in errs)
 
+    # A fight needs a dig and a hit, and the configuration that it was started with
+    fight = dict(good, script="fight", digs=3, melee_hits=1)
+    slow = dict(fight, steps_per_frame=3)
+    ok, errs = validate_runs([((1, 0, 1), fight), ((4, 0, 3), slow)], 600, 1, "fight")
+    assert ok and not errs, f"expected pass, got {errs}"
+    for bad in (dict(slow, digs=0), dict(slow, melee_hits=0), dict(slow, steps_per_frame=1), dict(slow, script="walk")):
+        ok, errs = validate_runs([((1, 0, 1), fight), ((4, 0, 3), bad)], 600, 1, "fight")
+        assert not ok and len(errs) == 1, errs
+    assert format_hash_line("7", [((1, 0, 1), fight)], "fight") == (
+        f"LIVE_FIGHT_SEED_7: world_hash={'a' * 64} state_digest={'b' * 64} crossings=2 digs=3 hits=1"
+    )
+
     # Fewer than 2 configs must fail
-    ok, errs = validate_runs([((1, 0), good)], 600, 1)
+    ok, errs = validate_runs([((1, 0, 1), good)], 600, 1)
     assert not ok
 
     # format_hash_line and --append-hash-file output contract
-    line = format_hash_line("42", [((1, 0), good), ((4, 25), dict(good))])
+    line = format_hash_line("42", [((1, 0, 1), good), ((4, 25, 1), dict(good))])
     assert line == (
         f"LIVE_PLAY_SEED_42: world_hash={'a' * 64} state_digest={'b' * 64} crossings=2"
     ), f"unexpected hash line: {line!r}"
@@ -166,16 +205,41 @@ def run_self_test() -> int:
         raw = hp.read_bytes()
         assert raw == f"HEADER\n{line}\n".encode("utf-8") and b"\r" not in raw
 
-    print("OK: verify_live_play_determinism.py --self-test passed (1 positive, 5 negative, hash-line checks).")
+    print("OK: verify_live_play_determinism.py --self-test passed (2 positive, 9 negative, hash-line checks).")
     return 0
+
+
+def check_seed(args: argparse.Namespace, seed: str) -> dict:
+    results: list[tuple[Config, dict]] = []
+    for config in CONFIGS[args.script]:
+        data = _run_one(args.game_exe, args.script, args.steps, seed, args.tier, config)
+        results.append((config, data))
+        print(
+            f"  seed {seed} [{config_label(config)}] ok={data.get('ok')} crossings={data.get('chunk_border_crossings')} "
+            f"digs={data.get('digs')} hits={data.get('melee_hits')} step_p50={data.get('step_p50_us')}us "
+            f"world_hash={str(data.get('world_hash'))[:16]}... state_digest={str(data.get('state_digest'))[:16]}...",
+            flush=True,
+        )
+    passed, errs = validate_runs(results, args.steps, args.min_crossings, args.script)
+    if passed and args.append_hash_file is not None:
+        args.append_hash_file.parent.mkdir(parents=True, exist_ok=True)
+        with args.append_hash_file.open("ab") as fh:
+            fh.write((format_hash_line(seed, results, args.script) + "\n").encode("utf-8"))
+    return {
+        "ok": passed,
+        "seed": seed,
+        "errors": errs,
+        "runs": [{"threads": t, "worker_delay_ms": d, "steps_per_frame": s, "result": data} for (t, d, s), data in results],
+    }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--game-exe", type=Path, default=None)
-    ap.add_argument("--frames", type=int, default=600)
-    ap.add_argument("--seed", default="42")
+    ap.add_argument("--script", choices=sorted(CONFIGS), default="walk")
+    ap.add_argument("--steps", type=int, default=600, help="world steps of each run (20 per second)")
+    ap.add_argument("--seed", nargs="+", default=["42"])
     ap.add_argument("--tier", default="low")
     ap.add_argument("--min-crossings", type=int, default=1)
     ap.add_argument("--json-out", type=Path, default=None)
@@ -188,49 +252,30 @@ def main() -> int:
     if args.game_exe is None:
         ap.error("--game-exe is required (or pass --self-test)")
 
-    results: list[tuple[tuple[int, int], dict]] = []
-    for threads, delay_ms in DEFAULT_CONFIGS:
-        data = _run_one(args.game_exe, args.frames, args.seed, args.tier, threads, delay_ms)
-        results.append(((threads, delay_ms), data))
-        print(
-            f"  [T{threads}/d{delay_ms}ms] ok={data.get('ok')} crossings={data.get('chunk_border_crossings')} "
-            f"step_p50={data.get('step_p50_us')}us world_hash={str(data.get('world_hash'))[:16]}... "
-            f"state_digest={str(data.get('state_digest'))[:16]}..."
-        )
-
-    passed, errs = validate_runs(results, expected_frames=args.frames, min_crossings=args.min_crossings)
-    payload = {
-        "ok": passed,
-        "frames": args.frames,
-        "seed": args.seed,
-        "tier": args.tier,
-        "min_crossings": args.min_crossings,
-        "errors": errs,
-        "runs": [
-            {"threads": t, "worker_delay_ms": d, "result": data}
-            for (t, d), data in results
-        ],
-    }
+    seeds = [check_seed(args, seed) for seed in args.seed]
+    failed = [s for s in seeds if not s["ok"]]
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "ok": not failed,
+            "script": args.script,
+            "steps": args.steps,
+            "tier": args.tier,
+            "min_crossings": args.min_crossings,
+            "seeds": seeds,
+        }
         args.json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
-    if not passed:
-        print("FAIL: live-play determinism check failed:", file=sys.stderr)
-        for e in errs:
-            print(f"  - {e}", file=sys.stderr)
+    if failed:
+        print(f"FAIL: live-play determinism check failed for {len(failed)} of {len(seeds)} seeds:", file=sys.stderr)
+        for s in failed:
+            for e in s["errors"]:
+                print(f"  - seed {s['seed']}: {e}", file=sys.stderr)
         return 1
 
-    if args.append_hash_file is not None:
-        args.append_hash_file.parent.mkdir(parents=True, exist_ok=True)
-        line = format_hash_line(str(args.seed), results)
-        with args.append_hash_file.open("ab") as fh:
-            fh.write((line + "\n").encode("utf-8"))
-
     print(
-        f"OK: live-play determinism passed across {len(results)} configs "
-        f"(world_hash={results[0][1]['world_hash']}, state_digest={results[0][1]['state_digest']}, "
-        f"crossings={results[0][1]['chunk_border_crossings']})."
+        f"OK: live-play determinism passed: script {args.script}, {len(seeds)} seed(s) across "
+        f"{len(CONFIGS[args.script])} configs."
     )
     return 0
 
