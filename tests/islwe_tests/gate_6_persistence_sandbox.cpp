@@ -2209,6 +2209,91 @@ void gate_6_persistence_crash_recovery_sandbox() {
                         }
                     }
                 }
+
+                // 3c. Opening the V2 file again keeps what was saved in the migrated file, unless V2 is the newer one.
+                // The migrated file is never replaced: it moves to a free name before V2 is migrated again.
+                {
+                    const std::filesystem::path v3_auto = tmp_dir / "auto_mig_test.v3.islwe";
+                    const std::filesystem::path old_1 = tmp_dir / "auto_mig_test.v3.old-1.islwe";
+                    const std::filesystem::path old_2 = tmp_dir / "auto_mig_test.v3.old-2.islwe";
+                    std::filesystem::path kept;
+                    const auto open_v2 = [&]() {
+                        auto sc = persistence::open_or_migrate_world_container(v2_auto, ParserLimits{}, nullptr,
+                                                                               &migrated_out, &kept);
+                        CHECK(sc.has_value() && migrated_out == v3_auto);
+                        auto w = sc ? sc->load_world_snapshot() : Result<world::World>(std::unexpected(sc.error()));
+                        CHECK(w.has_value());
+                        return w ? w->Omega.now.ticks : -1LL;
+                    };
+                    const auto ticks_in = [](const std::filesystem::path& file) {
+                        auto sc = persistence::SaveContainer::open_existing(file);
+                        auto w = sc ? sc->load_world_snapshot() : Result<world::World>(std::unexpected(sc.error()));
+                        return w ? w->Omega.now.ticks : -1LL;
+                    };
+                    const auto play_and_save = [&](std::int64_t ticks) {
+                        auto sc = persistence::SaveContainer::open_existing(v3_auto);
+                        auto w = sc ? sc->load_world_snapshot() : Result<world::World>(std::unexpected(sc.error()));
+                        if (!w) return false;
+                        w->Omega.now.ticks = ticks;
+                        return sc->save_world_snapshot(*w, true).has_value();
+                    };
+                    const auto bytes_of = [](const std::filesystem::path& file) {
+                        std::ifstream in(file, std::ios::binary);
+                        return std::vector<char>((std::istreambuf_iterator<char>(in)),
+                                                 std::istreambuf_iterator<char>());
+                    };
+                    const std::int64_t before = ticks_in(v3_auto);
+                    CHECK(before >= 0LL && play_and_save(before + 720'000LL));
+                    CHECK(open_v2() == before + 720'000LL && kept.empty());
+
+                    // V2 is one minute newer: it is migrated again, and what was played stays in the file set aside
+                    std::filesystem::last_write_time(v2_auto, std::filesystem::last_write_time(v3_auto) +
+                                                                  std::chrono::minutes(1));
+                    CHECK(open_v2() == before);
+                    CHECK(kept == old_1 && ticks_in(old_1) == before + 720'000LL);
+
+                    // The header of the migrated file is damaged: the file is kept as it is, and repairing the header
+                    // brings back what was played
+                    CHECK(play_and_save(before + 720'000LL));
+                    const std::vector<char> played_file = bytes_of(v3_auto);
+                    std::vector<char> damaged_file = played_file;
+                    for (std::size_t i = 0u; i < 16u && i < damaged_file.size(); ++i)
+                        damaged_file[i] = static_cast<char>(~damaged_file[i]);
+                    const auto write_file = [](const std::filesystem::path& file, const std::vector<char>& bytes) {
+                        std::ofstream(file, std::ios::binary | std::ios::trunc)
+                            .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                    };
+                    write_file(v3_auto, damaged_file);
+                    std::filesystem::last_write_time(v3_auto, std::filesystem::last_write_time(v2_auto) +
+                                                                  std::chrono::minutes(1));
+                    CHECK(open_v2() == before);
+                    CHECK(kept == old_2 && bytes_of(old_2) == damaged_file);
+                    write_file(old_2, played_file);
+                    CHECK(ticks_in(old_2) == before + 720'000LL && ticks_in(old_1) == before + 720'000LL);
+
+                    // A migrated file that cannot be moved is not replaced: opening V2 is refused
+#ifdef _WIN32
+                    const std::filesystem::path v2_stuck = v2_auto;
+                    const std::filesystem::path v3_stuck = v3_auto;
+                    const bool converted = std::filesystem::exists(v3_stuck);
+#else
+                    // The name of the migrated file fits into 255 characters, the one with ".old-1" does not
+                    const std::filesystem::path v2_stuck = tmp_dir / (std::string(242u, 'w') + ".islwe");
+                    const std::filesystem::path v3_stuck = tmp_dir / (std::string(242u, 'w') + ".v3.islwe");
+                    std::filesystem::copy_file(src_v2, v2_stuck, std::filesystem::copy_options::overwrite_existing);
+                    const bool converted = persistence::open_or_migrate_world_container(v2_stuck).has_value();
+#endif
+                    const std::vector<char> stuck_file = bytes_of(v3_stuck);
+                    std::filesystem::last_write_time(v2_stuck, std::filesystem::last_write_time(v3_stuck) +
+                                                                   std::chrono::minutes(1));
+#ifdef _WIN32
+                    const std::ifstream in_use(v3_stuck, std::ios::binary); // Windows does not rename an open file
+#endif
+                    const auto refused = persistence::open_or_migrate_world_container(v2_stuck);
+                    CHECK(!refused.has_value() &&
+                          refused.error().message.find(v3_stuck.filename().string()) != std::string::npos);
+                    CHECK(converted && !stuck_file.empty() && bytes_of(v3_stuck) == stuck_file);
+                }
             }
 
             // 4. Local branch conflict detection & non-merging explicit fork (16.2-R1 baseline)

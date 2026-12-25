@@ -46,7 +46,8 @@ struct PlayState {
     float surge_sfx_cd{0.0f};
     std::filesystem::path saves_dir;
     std::filesystem::path expedition_dir; // Empty until a new expedition is saved for the first time
-    std::filesystem::path save_file_path;
+    std::filesystem::path save_file_path; // F5 and F9
+    bool save_file_is_world_file{false};  // Started with --world: quitting saves to that file as well
     std::filesystem::path settings_file_path;
     std::string continue_message;
     std::string gpu_message;

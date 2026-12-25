@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -743,10 +744,20 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     streamer.restore_visited_chunks(ps.visited_chunks);
 }
 
+// A world from before 3.0 was converted again: names the file that keeps what was saved in the earlier copy.
+void report_kept_copy(StartupLogger& startup_log, const std::filesystem::path& kept_copy) {
+    const std::string name = kept_copy.filename().string();
+    startup_log.log_phase("world_convert", "ok", "earlier_copy_kept_as=\"" + sanitize_log_detail(name) + "\"");
+    std::cerr << "[islwe_game] This world from before 3.0 was converted again. Its earlier converted copy, with "
+                 "everything saved in it, was kept as \""
+              << name << "\".\n";
+}
+
 bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleStack& rules, const Seed128& seed,
                                OperatingProfile profile, world::World& w,
                                std::filesystem::path& resolved_world_path_out, bool& loaded_existing_out,
-                               bool& has_player_state_out, persistence::PlayerStateSnapshot& player_state_out) {
+                               bool& has_player_state_out, persistence::PlayerStateSnapshot& player_state_out,
+                               std::filesystem::path& kept_copy_out, std::string& open_error_out) {
     const std::string world_path = args.get("world", "");
     const bool create_new = args.has("new");
     resolved_world_path_out = world_path.empty() ? std::filesystem::path{} : std::filesystem::path(world_path);
@@ -761,8 +772,10 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
         }
         if (std::filesystem::exists(world_path)) {
             std::filesystem::path migrated_path;
-            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path);
+            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path,
+                                                                   &kept_copy_out);
             if (!sc) {
+                open_error_out = "failed to open world: " + sc.error().message;
                 (void)game::emit_game_cli_error("failed to open world: " + sc.error().message);
                 return false;
             }
@@ -815,6 +828,7 @@ void save_settings_or_say_so(PlayState& st) {
 
 void enter_expedition_dir(PlayState& st, game::AsyncAutosaver& autosaver, const std::filesystem::path& dir) {
     st.expedition_dir = dir;
+    st.save_file_is_world_file = false;
     if (dir.empty()) {
         st.save_file_path.clear();
         return;
@@ -830,7 +844,10 @@ Result<void> claim_expedition_dir(PlayState& st, game::AsyncAutosaver& autosaver
     if (!dir) return std::unexpected(dir.error());
     const std::filesystem::path world_file = st.save_file_path;
     enter_expedition_dir(st, autosaver, *dir);
-    if (!world_file.empty()) st.save_file_path = world_file; // --world: F5 keeps writing to that file
+    if (!world_file.empty()) { // --world: F5 and quitting keep writing to that file
+        st.save_file_path = world_file;
+        st.save_file_is_world_file = true;
+    }
     return {};
 }
 
@@ -844,18 +861,13 @@ std::string autosave_log_detail(const game::AutosaveCompletion& res) {
     return res.ok ? std::string(buf) : std::string(buf) + " error=\"" + sanitize_log_detail(res.error) + "\"";
 }
 
-void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer, game::AsyncAutosaver& autosaver,
-                       audio::Mixer& mixer, const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
-    if (st.operating_profile == OperatingProfile::ULab) {
-        st.push_caption("[QUICKSAVE DENIED] U-LAB operating profile cannot write U-LIVE saves (§1.3)");
-        return;
-    }
-    if (st.save_file_path.empty()) {
-        if (const auto claimed = claim_expedition_dir(st, autosaver); !claimed) {
-            st.push_caption("[QUICKSAVE FAILED] " + claimed.error().message);
-            return;
-        }
-    }
+struct SaveFileWrite {
+    std::uint64_t generation{0};
+    std::string compaction_error; // The save is written, but the file was not made smaller
+};
+
+// Adds a save to st.save_file_path.
+Result<SaveFileWrite> write_save_file(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
     const ChunkCoord3D oc = streamer.origin_chunk();
     world::EntityRecord* p_ent = nullptr;
     for (auto& ent : w.E.entities) {
@@ -886,40 +898,55 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
     auto sc = file_exists
                   ? persistence::SaveContainer::open_existing(st.save_file_path)
                   : persistence::SaveContainer::create_new(st.save_file_path, w.Omega.world_id, w.Omega.master_seed);
-    if (!sc) {
-        st.push_caption("[QUICKSAVE FAILED] " + sc.error().message);
-        return;
-    }
+    if (!sc) return std::unexpected(sc.error());
     if (file_exists) {
         StableId file_world_id{};
         file_world_id.hi = decode_u64_le(sc->header().world_id);
         file_world_id.lo = decode_u64_le(sc->header().world_id + 8);
         if (file_world_id != w.Omega.world_id) {
-            st.push_caption("[QUICKSAVE FAILED] Refused to overwrite " + st.save_file_path.filename().string() +
-                            " (belongs to a different world_id)!");
-            return;
+            return std::unexpected(Error{FailureKind::InputValidation, "write_save_file",
+                                         "Refused to overwrite " + st.save_file_path.filename().string() +
+                                             " (belongs to a different world_id)!"});
         }
     }
     (void)streamer.compact_overflowing_dcal_chunks(w);
     const auto ps = build_player_state_snapshot(w, streamer, st);
     auto sb = sc->save_world_snapshot(w, true, &ps, st.operating_profile);
-    if (!sb) {
-        st.push_caption("[QUICKSAVE FAILED] " + sb.error().message);
-        return;
-    }
+    if (!sb) return std::unexpected(sb.error());
+    SaveFileWrite out{sb->generation, {}};
     std::error_code sz_ec;
     const auto file_sz = std::filesystem::file_size(st.save_file_path, sz_ec);
     if ((!sz_ec && file_sz > 4u * 1024u * 1024u) || (sb->generation > 0u && (sb->generation % 8u) == 0u)) {
-        if (auto comp = sc->compact(); !comp) {
-            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
-            st.push_caption("[QUICKSAVE WARNING] Saved (gen " + std::to_string(sb->generation) +
-                            "), but compaction failed: " + comp.error().message);
+        if (auto comp = sc->compact(); !comp) out.compaction_error = comp.error().message;
+    }
+    return out;
+}
+
+void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer, game::AsyncAutosaver& autosaver,
+                       audio::Mixer& mixer, const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
+    if (st.operating_profile == OperatingProfile::ULab) {
+        st.push_caption("[QUICKSAVE DENIED] U-LAB operating profile cannot write U-LIVE saves (§1.3)");
+        return;
+    }
+    if (st.save_file_path.empty()) {
+        if (const auto claimed = claim_expedition_dir(st, autosaver); !claimed) {
+            st.push_caption("[QUICKSAVE FAILED] " + claimed.error().message);
             return;
         }
     }
+    const auto written = write_save_file(w, streamer, st);
+    if (!written) {
+        st.push_caption("[QUICKSAVE FAILED] " + written.error().message);
+        return;
+    }
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
+    if (!written->compaction_error.empty()) {
+        st.push_caption("[QUICKSAVE WARNING] Saved (gen " + std::to_string(written->generation) +
+                        "), but compaction failed: " + written->compaction_error);
+        return;
+    }
     st.push_caption("[QUICKSAVE F5] Transactional V3 snapshot + PlayerState saved to " +
-                    st.save_file_path.filename().string() + " (gen " + std::to_string(sb->generation) + ")!");
+                    st.save_file_path.filename().string() + " (gen " + std::to_string(written->generation) + ")!");
 }
 
 void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_state,
@@ -1016,6 +1043,8 @@ void log_continue_resolution(StartupLogger& startup_log, const game::ContinueSav
     }
     detail += " message=\"" + sanitize_log_detail(cres.user_message) + "\"";
     startup_log.log_phase("continue_save", cres.found_valid ? "ok" : "warn", detail);
+    for (const auto& kept_copy : cres.kept_copies)
+        report_kept_copy(startup_log, kept_copy);
 }
 
 void execute_continue(StartupLogger& startup_log, world::World& w,
@@ -1043,20 +1072,23 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
 }
 
-void execute_quickload(world::World& w, std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr,
-                       std::uint32_t sim_threads, bool recording_replay, simulation::ReplaySession& replay_rec,
-                       render::VulkanRenderer& vk, bool no_gpu, std::uint32_t last_pbr_size, audio::Mixer& mixer,
-                       const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
+void execute_quickload(StartupLogger& startup_log, world::World& w,
+                       std::unique_ptr<runtime::InfiniteWorldStreamer>& streamer_ptr, std::uint32_t sim_threads,
+                       bool recording_replay, simulation::ReplaySession& replay_rec, render::VulkanRenderer& vk,
+                       bool no_gpu, std::uint32_t last_pbr_size, audio::Mixer& mixer, const PlaySfxBank& sfx,
+                       PlayState& st, float lp_cut) {
     if (st.save_file_path.empty() || !std::filesystem::exists(st.save_file_path)) {
         st.push_caption("[QUICKLOAD FAILED] This expedition has no quick-save yet.");
         return;
     }
-    std::filesystem::path migrated_path;
-    auto sc = persistence::open_or_migrate_world_container(st.save_file_path, ParserLimits{}, nullptr, &migrated_path);
+    std::filesystem::path migrated_path, kept_copy;
+    auto sc = persistence::open_or_migrate_world_container(st.save_file_path, ParserLimits{}, nullptr, &migrated_path,
+                                                           &kept_copy);
     if (!sc) {
         st.push_caption("[QUICKLOAD FAILED] " + sc.error().message);
         return;
     }
+    if (!kept_copy.empty()) report_kept_copy(startup_log, kept_copy);
     if (!migrated_path.empty()) {
         st.save_file_path = migrated_path;
     }
@@ -1969,6 +2001,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
     }
+    streamer.register_spawn_window();
     return env;
 }
 
@@ -2101,6 +2134,191 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
     return rf_st;
 }
 
+// The scripted player of `--play-loop-bench --script fight`: hunts the nearest creature, digs, and then leaves the
+// chunk through its middle and an open passage. On the way it digs where it is stuck and strikes what comes close. It
+// steers by the state of the world, so a world that came out differently also leads it elsewhere. It decides on every
+// third step, so that one and three steps per frame get the same input.
+constexpr std::int64_t kFightDecisionSteps = 3;
+constexpr std::int64_t kFightHuntSteps = 240;
+constexpr std::int64_t kFightDigSteps = 60;        // Digs for at most this long before it leaves
+constexpr std::int64_t kFightGiveUpDecisions = 40; // Without progress; then the next open portal
+constexpr std::int64_t kFightDigs = 2;
+
+struct ScriptedFight {
+    Vec3Mm last_eye_mm{};
+    ChunkCoord3D route_chunk{};
+    std::int64_t digs{0};
+    int exit_side{-1}; // East, south, west, north
+    bool on_route{false};
+    bool passed_middle{false};
+    std::int64_t nearest_mm{std::numeric_limits<std::int64_t>::max()}; // To the next waypoint
+    std::int64_t without_progress{0};                                  // Decisions
+
+    Vec3Mm next_waypoint(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye) {
+        constexpr std::array<ChunkCoord3D, 4> kSides{{{1, 0, 0}, {0, 0, 1}, {-1, 0, 0}, {0, 0, -1}}};
+        const ChunkCoord3D c{floor_div(eye.x, kChunkExtentMm), floor_div(eye.y, kChunkExtentMm),
+                             floor_div(eye.z, kChunkExtentMm)};
+        const auto plan = streamer.ensure_plan(c.x, c.y, c.z);
+        const std::array<bool, 4> open{plan->portal_e, plan->portal_s, plan->portal_w, plan->portal_n};
+        const bool new_chunk = !on_route || c != route_chunk;
+        if (new_chunk || without_progress >= kFightGiveUpDecisions) {
+            const ChunkCoord3D back{route_chunk.x - c.x, 0, route_chunk.z - c.z};
+            const int before = new_chunk ? -1 : exit_side;
+            exit_side = -1;
+            for (int n = 1; n <= 4 && exit_side < 0; ++n) {
+                const int s = (before + n) % 4;
+                const auto i = static_cast<std::size_t>(s);
+                if (open[i] && !(new_chunk && on_route && kSides[i] == back)) exit_side = s;
+            }
+            route_chunk = c;
+            on_route = true;
+            passed_middle = false;
+            nearest_mm = std::numeric_limits<std::int64_t>::max();
+            without_progress = 0;
+        }
+        const auto at = [&c](float lx, float lz, std::int64_t y) {
+            return Vec3Mm{c.x * kChunkExtentMm + std::llround(static_cast<double>(lx) * 1000.0), y,
+                          c.z * kChunkExtentMm + std::llround(static_cast<double>(lz) * 1000.0)};
+        };
+        const Vec3Mm middle = at(plan->hub_lx, plan->hub_lz, eye.y);
+        if (!passed_middle && std::llabs(middle.x - eye.x) + std::llabs(middle.z - eye.z) < 3'000LL) {
+            passed_middle = true;
+            nearest_mm = std::numeric_limits<std::int64_t>::max();
+        }
+        if (!passed_middle) return middle;
+        constexpr float kOutside = 34.0f; // The next chunk begins at 32.768 m
+        switch (exit_side) {
+        case 0:
+            return at(kOutside, plan->portal_e_u, eye.y);
+        case 1:
+            return at(plan->portal_s_u, kOutside, eye.y);
+        case 2:
+            return at(32.768f - kOutside, plan->portal_w_u, eye.y);
+        case 3:
+            return at(plan->portal_n_u, 32.768f - kOutside, eye.y);
+        default:
+            return Vec3Mm{eye.x + 10'000LL, eye.y, eye.z};
+        }
+    }
+
+    void decide(std::int64_t step, const world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
+                platform::InputState& in) {
+        const auto& bind = w.Omega.rules.presentation.bindings;
+        const ChunkCoord3D oc = streamer.origin_chunk();
+        const Vec3Mm eye{oc.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
+                         oc.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
+                         oc.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+        auto dist2 = [](Vec3Mm a, Vec3Mm b) noexcept -> std::int64_t {
+            const Vec3Mm d{a.x - b.x, a.y - b.y, a.z - b.z};
+            return d.x * d.x + d.y * d.y + d.z * d.z;
+        };
+        const std::int64_t decision = step / kFightDecisionSteps;
+        const bool hunting = step < kFightHuntSteps;
+        const bool stuck = dist2(eye, last_eye_mm) < 150LL * 150LL;
+        last_eye_mm = eye;
+
+        if (!hunting && digs < kFightDigs && step < kFightHuntSteps + kFightDigSteps) {
+            st.pitch = -0.9f;
+            in.keys_pressed[bind.key_excavate] = true;
+            return;
+        }
+
+        // The nearest creature; on the way out only one within reach, and only at every other decision
+        const std::int64_t max_d2 = hunting ? std::numeric_limits<std::int64_t>::max() : 3'000LL * 3'000LL;
+        Vec3Mm target{};
+        std::int64_t target_d2 = -1;
+        StableId target_id{};
+        if (hunting || decision % 2 == 0) {
+            for (const auto& e : streamer.snapshot_entities()) {
+                const bool is_creature = e.kind == runtime::InteractiveKind::FaunaCreature ||
+                                         e.kind == runtime::InteractiveKind::HostilePredator;
+                if (!e.active || !is_creature) continue;
+                const Vec3Mm middle{e.pos_mm.x, e.pos_mm.y + e.half_h_mm, e.pos_mm.z};
+                const std::int64_t d2 = dist2(middle, eye);
+                if (d2 > max_d2) continue;
+                if (target_d2 < 0 || d2 < target_d2 || (d2 == target_d2 && e.id < target_id)) {
+                    target = middle;
+                    target_d2 = d2;
+                    target_id = e.id;
+                }
+            }
+        }
+        const bool in_reach = target_d2 >= 0 && target_d2 <= 3'200LL * 3'200LL;
+        const bool on_the_way = target_d2 < 0;
+        if (on_the_way) target = next_waypoint(streamer, eye);
+
+        const std::int64_t dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+        const std::int64_t horiz = isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz));
+        st.yaw = static_cast<float>(math::atan2_q16(dx, -dz)) * (1.0f / 65536.0f);
+        st.pitch = std::clamp(static_cast<float>(math::atan2_q16(dy, horiz)) * (1.0f / 65536.0f), -1.2f, 1.2f);
+        if (on_the_way) {
+            if (horiz + 300LL < nearest_mm) {
+                nearest_mm = horiz;
+                without_progress = 0;
+            } else {
+                ++without_progress;
+            }
+            // Around the obstacle, or a wider hole through it
+            constexpr std::array<float, 5> kAside{0.0f, 0.7f, -0.7f, 1.4f, -1.4f};
+            st.yaw += kAside[static_cast<std::size_t>(without_progress / 4 % 5)];
+        }
+        if (horiz > 1'200LL) in.keys[bind.key_forward] = true;
+        if (!hunting) in.keys[bind.key_sprint] = true;
+        if (in_reach) {
+            in.keys_pressed[bind.key_hammer] = true;
+        } else if (stuck) {
+            // Head, middle and feet in turn, so that the hole fits a walking player
+            constexpr std::array<float, 3> kDigPitch{0.15f, -0.35f, -0.8f};
+            st.pitch = kDigPitch[static_cast<std::size_t>(decision % 3)];
+            in.keys_pressed[bind.key_excavate] = true;
+        }
+    }
+};
+
+std::size_t count_sdf_edits(const world::World& w) {
+    std::size_t n = 0u;
+    for (const auto& [c, edits] : w.Dcal.sdf_edits)
+        n += edits.size();
+    return n;
+}
+
+// The state after one world step of the scripted fight: world, player, creatures, props and rock edits
+std::string live_step_hashes(const world::World& w, const runtime::InfiniteWorldStreamer& streamer,
+                             const PlayState& st) {
+    const ChunkCoord3D oc = streamer.origin_chunk();
+    std::vector<std::uint8_t> player;
+    for (const std::int64_t v : {oc.x, oc.y, oc.z, static_cast<std::int64_t>(std::llround(st.lx * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.ly * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.lz * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.yaw * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.pitch * 1000.0f)),
+                                 static_cast<std::int64_t>(std::llround(st.fps_ctrl.health_hp * 1000.0f))}) {
+        append_i64_le(player, v);
+    }
+    const runtime::LiveStateHashes live = streamer.live_state_hashes();
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.8s-%.8s-%08x-%08x-%08x", hex_encode(w.compute_authoritative_hash()).c_str(),
+                  hex_encode(blake3_hash(player)).c_str(), live.creatures, live.props, live.edits);
+    return buf;
+}
+
+// Creatures plan routes only through chunks that have joined the world, never through one that is merely prepared.
+// Where they find no route they walk straight to their goal; that is a single waypoint and does not count.
+std::int64_t routes_outside_world(const world::World& w, const runtime::InfiniteWorldStreamer& streamer) {
+    constexpr std::int64_t kSearchHeightMm = 720LL; // Above the feet, which the waypoints name
+    const auto outside = [&w](Vec3Mm p) {
+        return !w.Gcal.chunk_cache.contains(ChunkCoord3D{floor_div(p.x, kChunkExtentMm),
+                                                         floor_div(p.y + kSearchHeightMm, kChunkExtentMm),
+                                                         floor_div(p.z, kChunkExtentMm)});
+    };
+    std::int64_t n = 0;
+    for (const auto& e : streamer.snapshot_entities()) {
+        const auto& route = e.nav_waypoints_mm;
+        if (route.size() >= 2u && std::any_of(route.begin(), route.end(), outside)) ++n;
+    }
+    return n;
+}
+
 int run_play_loop_bench(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     const std::string preset = args.get("preset", "default");
@@ -2136,6 +2354,17 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     }
     const std::uint32_t worker_delay_us = static_cast<std::uint32_t>(*worker_delay_ms_res * 1000LL);
     const bool cold_start = args.has("cold-start");
+    const std::string script = args.get("script", "walk");
+    if (script != "walk" && script != "fight") {
+        return game::emit_game_cli_error("invalid script: " + script + " (walk or fight)");
+    }
+    const auto steps_per_frame_res = args.try_get_i64("steps-per-frame", 1);
+    if (!steps_per_frame_res || *steps_per_frame_res < 1 || *steps_per_frame_res > 5) {
+        return game::emit_game_cli_error(!steps_per_frame_res ? steps_per_frame_res.error().message
+                                                              : "steps-per-frame must be in 1..5");
+    }
+    const std::int64_t steps_per_frame = *steps_per_frame_res;
+    const float frame_dt_s = 0.05f * static_cast<float>(steps_per_frame);
 
     auto rules_res = config::resolve_rule_stack(preset, seed);
     if (!rules_res) return game::emit_game_cli_error("failed to resolve rule stack");
@@ -2223,25 +2452,39 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     std::uint64_t total_world_indices = 0u;
     std::uint64_t total_hud_vertices = 0u;
     std::uint64_t chunk_border_crossings = 0u;
+    ScriptedFight fight{};
+    platform::InputState fight_input{};
+    std::vector<std::string> step_hashes;
+    std::int64_t outside_routes = 0;
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
         const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
         const auto& bind = w.Omega.rules.presentation.bindings;
         platform::InputState in{};
-        in.mouse_captured = true;
-        in.raw_mouse_dx = ((f % 120) < 60) ? 3.0f : -3.0f;
-        in.raw_mouse_dy = ((f % 80) < 40) ? 0.5f : -0.5f;
-        const std::int64_t seg = f % 100;
-        if (seg < 55) {
-            in.keys[bind.key_forward] = true;
-        } else if (seg < 75) {
-            in.keys[bind.key_right] = true;
-        } else if (seg < 95) {
-            in.keys[bind.key_back] = true;
+        if (script == "fight") {
+            fight_input.keys_pressed = {};
+            if ((f * steps_per_frame) % kFightDecisionSteps == 0) {
+                fight_input = {};
+                fight.decide(f * steps_per_frame, w, streamer, st, fight_input);
+            }
+            in = fight_input;
+            in.mouse_captured = true;
+        } else {
+            in.mouse_captured = true;
+            in.raw_mouse_dx = ((f % 120) < 60) ? 3.0f : -3.0f;
+            in.raw_mouse_dy = ((f % 80) < 40) ? 0.5f : -0.5f;
+            const std::int64_t seg = f % 100;
+            if (seg < 55) {
+                in.keys[bind.key_forward] = true;
+            } else if (seg < 75) {
+                in.keys[bind.key_right] = true;
+            } else if (seg < 95) {
+                in.keys[bind.key_back] = true;
+            }
+            if (f >= 200 && f < 260) in.keys[bind.key_crouch] = true;
+            if (f >= 360 && f < 420) in.keys[bind.key_sprint] = true;
+            if (f == 120 || f == 280 || f == 440) in.keys_pressed[bind.key_hammer] = true;
         }
-        if (f >= 200 && f < 260) in.keys[bind.key_crouch] = true;
-        if (f >= 360 && f < 420) in.keys[bind.key_sprint] = true;
-        if (f == 120 || f == 280 || f == 440) in.keys_pressed[bind.key_hammer] = true;
 
         float look_dx = game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch);
         float look_dy = game_det_sin_f(st.pitch);
@@ -2249,9 +2492,11 @@ int run_play_loop_bench(const tools::CliArgs& args) {
         const float lp_cut = st.fps_ctrl.diving ? 650.0f : 16500.0f;
 
         const std::uint64_t frame_t0 = platform::Platform::monotonic_time_us();
-        st.tick_captions(0.05f);
-        const MovementWish mv = process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, 0.05f, look_dx,
-                                                                     look_dy, look_dz, lp_cut, false);
+        st.tick_captions(frame_dt_s);
+        const std::size_t edits_before = count_sdf_edits(w);
+        const MovementWish mv = process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, frame_dt_s,
+                                                                     look_dx, look_dy, look_dz, lp_cut, false);
+        if (count_sdf_edits(w) > edits_before) ++fight.digs;
         const std::uint64_t f_sim_input_us = elapsed_since(frame_t0);
 
         std::uint64_t f_sim_movement_us = 0u;
@@ -2259,7 +2504,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
         std::uint64_t cb_audio_us = 0u;
         const std::uint64_t clk_t0 = platform::Platform::monotonic_time_us();
         (void)sim_clock.advance_real_time_with_callback(
-            w, kEnvStepTicks20Hz,
+            w, kEnvStepTicks20Hz * steps_per_frame,
             [&](std::int64_t step_ticks) {
                 static_assert(kEnvStepTicks20Hz == 3LL * kPhysicsStepTicks60Hz);
                 const float fixed_dt_s = static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
@@ -2280,6 +2525,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                 st.last_env =
                     step_play_world_and_audio(w, streamer, mixer, sfx, st, false, false, dummy_replay,
                                               sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, &music_composer);
+                if (script == "fight") {
+                    step_hashes.push_back(live_step_hashes(w, streamer, st));
+                    outside_routes += routes_outside_world(w, streamer);
+                }
                 f_sim_creatures_us += swt.creatures_us;
                 cb_audio_us += swt.audio_us;
             },
@@ -2291,7 +2540,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
 
         const std::uint64_t aud_t0 = platform::Platform::monotonic_time_us();
         game::apply_user_settings_to_mixer(st.user_settings, mixer);
-        audio_dev.pump(50000u);
+        audio_dev.pump(static_cast<std::uint32_t>(50000 * steps_per_frame));
         const std::uint64_t f_sim_audio_us = cb_audio_us + elapsed_since(aud_t0);
         const std::uint64_t sim_end_us = platform::Platform::monotonic_time_us();
 
@@ -2299,7 +2548,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
             streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
         render::RenderFrameDesc frame{};
         prepare_play_render_frame(req_w, req_h, w, streamer, *cur_plan, st.last_env, st, in, atlas,
-                                  static_cast<float>(st.frame_num) * 0.05f, 1.0f, look_dx, look_dy, look_dz, {},
+                                  static_cast<float>(st.frame_num) * frame_dt_s, 1.0f, look_dx, look_dy, look_dz, {},
                                   &noop_gpu, frame);
         const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
 
@@ -2327,12 +2576,14 @@ int run_play_loop_bench(const tools::CliArgs& args) {
 
     const ChunkCoord3D final_oc = streamer.origin_chunk();
     const Blake3Hash world_hash = w.compute_authoritative_hash();
-    const std::string digest_input =
+    std::string digest_input =
         hex_encode(world_hash) + "|" + std::to_string(final_oc.x) + "," + std::to_string(final_oc.y) + "," +
         std::to_string(final_oc.z) + "|" + std::to_string(sim_clock.total_steps()) + "|" +
-        std::to_string(st.frame_num) + "|" + std::to_string(std::llround(st.lx * 1000.0f)) + "," +
+        std::to_string(sim_clock.total_steps()) + "|" + std::to_string(std::llround(st.lx * 1000.0f)) + "," +
         std::to_string(std::llround(st.ly * 1000.0f)) + "," + std::to_string(std::llround(st.lz * 1000.0f)) + "|" +
         std::to_string(std::llround(st.yaw * 1000.0f)) + "," + std::to_string(std::llround(st.pitch * 1000.0f));
+    for (const auto& h : step_hashes)
+        digest_input += "|" + h;
     const Blake3Hash state_digest = blake3_hash(digest_input);
 
     const std::uint64_t step_p50_us = game::nearest_rank_percentile_u64(step_us_samples, 50.0);
@@ -2346,8 +2597,8 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     const std::uint64_t render_record_p50_us = game::nearest_rank_percentile_u64(render_record_us_samples, 50.0);
 
     const bool ok = (static_cast<std::int64_t>(st.frame_num) == max_frames &&
-                     static_cast<std::int64_t>(sim_clock.total_steps()) == max_frames && total_world_vertices > 0u &&
-                     total_hud_vertices > 0u);
+                     static_cast<std::int64_t>(sim_clock.total_steps()) == max_frames * steps_per_frame &&
+                     total_world_vertices > 0u && total_hud_vertices > 0u);
 
     JsonValue out = JsonValue::object();
     out["ok"] = ok;
@@ -2359,6 +2610,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["threads"] = static_cast<std::int64_t>(sim_threads);
     out["worker_delay_ms"] = *worker_delay_ms_res;
     out["frames"] = max_frames;
+    out["script"] = script;
+    out["steps_per_frame"] = steps_per_frame;
+    out["digs"] = fight.digs;
+    out["melee_hits"] = static_cast<std::int64_t>(st.fps_ctrl.melee_hits_total);
     out["chunk_border_crossings"] = static_cast<std::int64_t>(chunk_border_crossings);
     out["sim_steps_20hz"] = static_cast<std::int64_t>(sim_clock.total_steps());
     out["step_p50_us"] = static_cast<std::int64_t>(step_p50_us);
@@ -2379,6 +2634,10 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["final_chunk_z"] = final_oc.z;
     out["world_hash"] = hex_encode(world_hash);
     out["state_digest"] = hex_encode(state_digest);
+    if (script == "fight") {
+        out["routes_outside_world"] = outside_routes;
+        out["step_hashes"] = JsonValue::Array(step_hashes.begin(), step_hashes.end());
+    }
     std::cout << out.to_canonical_json() << "\n";
     return ok ? 0 : 1;
 }
@@ -2505,10 +2764,12 @@ int run_play(const tools::CliArgs& args) {
     const bool explicit_tier_cli =
         args.has("tier") || args.has("quality") || args.has("hardware-tier") || args.has("rules-toml");
     const bool has_explicit_tier = explicit_tier_cli || (!offscreen && st.user_settings.quality_tier_explicit);
+    const game::UserSettings settings_without_options = st.user_settings;
     if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) {
         startup_log.finalize(2, 0u, "invalid CLI presentation override");
         return 2;
     }
+    game::keep_own_settings(settings_without_options, st.user_settings);
 
     // Discover, verify & mount sandboxed .islwepak mod packages (§16.2, §16.2.2, AP8-A2, AP8-D1)
     {
@@ -2751,13 +3012,19 @@ int run_play(const tools::CliArgs& args) {
             }
         }
     }
-    if (!loaded_existing_world &&
-        !load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
-                                   loaded_existing_world, loaded_player_state, init_player_state)) {
+    std::filesystem::path kept_copy;
+    std::string open_error;
+    const bool have_world =
+        loaded_existing_world ||
+        load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
+                                  loaded_existing_world, loaded_player_state, init_player_state, kept_copy, open_error);
+    if (!kept_copy.empty()) report_kept_copy(startup_log, kept_copy);
+    if (!have_world) {
         if (!no_gpu) vk.shutdown();
         plat.shutdown();
-        return report_fatal_startup_error(startup_log, "world_load", "failed to load or create world", suppress_dialog,
-                                          0u, 2);
+        return report_fatal_startup_error(startup_log, "world_load",
+                                          open_error.empty() ? "failed to load or create world" : open_error,
+                                          suppress_dialog, 0u, 2);
     }
     // Always preserve session presentation preferences (quality/locale/bindings/UI scale) over loaded snapshots
     w.Omega.rules.presentation = rules_res->presentation;
@@ -2783,6 +3050,7 @@ int run_play(const tools::CliArgs& args) {
     st.prefer_natural_voice = args.has("natural-voice");
     if (args.has("world")) {
         st.save_file_path = resolved_world_path;
+        st.save_file_is_world_file = true;
     } else if (!st.expedition_dir.empty()) {
         st.save_file_path = game::quicksave_path(st.expedition_dir);
     }
@@ -3049,16 +3317,18 @@ int run_play(const tools::CliArgs& args) {
         auto& bind = pres.bindings;
 
         // Click-to-capture, Esc release/pause, and M capture toggle (Work Item 11, Part A §10)
-        const game::MouseCapturePauseAction input_act =
-            game::evaluate_mouse_capture_and_pause(game::MouseCapturePauseInput{
-                in.keys_pressed[bind.key_pause], in.keys_pressed[bind.key_mouse_capture], in.lmb_pressed, offscreen,
-                in.mouse_captured, st.pause_menu.open, st.pause_menu.page, st.pause_menu.rebind_slot});
+        const game::MouseCapturePauseAction input_act = game::evaluate_mouse_capture_and_pause(
+            game::MouseCapturePauseInput{in.keys_pressed[bind.key_pause], in.keys_pressed[bind.key_mouse_capture],
+                                         in.lmb_pressed, offscreen, in.mouse_captured, st.pause_menu.open,
+                                         st.pause_menu.page, st.pause_menu.rebind_slot, st.pause_menu.startup_prompt});
         if (input_act.return_to_pause_main_page) {
             st.pause_menu.page = 0;
             st.pause_menu.cursor = 0;
+        } else if (input_act.ask_new_expedition) {
+            st.pause_menu.page = game::PauseMenuState::kNewExpeditionPage;
+            st.pause_menu.cursor = 1; // Back
         } else if (input_act.close_pause_menu) {
             st.pause_menu.open = false;
-            st.pause_menu.startup_prompt = false;
         } else if (input_act.open_pause_menu) {
             st.pause_menu.open = true;
             st.pause_menu.page = 0;
@@ -3093,6 +3363,7 @@ int run_play(const tools::CliArgs& args) {
                         : ((pres.ui_scale_q8 < 384u) ? 384u : ((pres.ui_scale_q8 < 448u) ? 448u : 256u));
                 pres.ui_scale_q8 = next_q8;
                 st.user_settings.ui_scale_q8 = next_q8;
+                st.user_settings.own.ui_scale_q8.reset();
                 w.Omega.rules.presentation_hash = config::compute_presentation_hash(w.Omega.rules);
                 char ubuf[96];
                 std::snprintf(ubuf, sizeof(ubuf), "[UI] Accessibility HUD scale set to %.2fx (F2)",
@@ -3102,6 +3373,7 @@ int run_play(const tools::CliArgs& args) {
             if (in.keys_pressed[platform::Platform::kKeyF3]) {
                 pres.locale = (pres.locale == "en") ? "ar" : ((pres.locale == "ar") ? "en-XA" : "en");
                 st.user_settings.locale = pres.locale;
+                st.user_settings.own.locale.reset();
                 w.Omega.rules.presentation_hash = config::compute_presentation_hash(w.Omega.rules);
                 st.push_caption("[VOICE] Locale switched to " + pres.locale + " — " +
                                 std::string(text::localize_string(pres.locale, "ui.new_world")));
@@ -3110,7 +3382,11 @@ int run_play(const tools::CliArgs& args) {
                 bind.toggle_crouch = !bind.toggle_crouch;
                 bind.toggle_sprint = bind.toggle_crouch;
                 bind.toggle_climb = bind.toggle_crouch;
-                st.user_settings.bindings = bind;
+                st.user_settings.edit_bindings([&bind](auto& b) {
+                    b.toggle_crouch = bind.toggle_crouch;
+                    b.toggle_sprint = bind.toggle_sprint;
+                    b.toggle_climb = bind.toggle_climb;
+                });
                 st.crouch_latched = st.sprint_latched = st.climb_latched = false;
                 w.Omega.rules.presentation_hash = config::compute_presentation_hash(w.Omega.rules);
                 st.push_caption(bind.toggle_crouch
@@ -3123,10 +3399,11 @@ int run_play(const tools::CliArgs& args) {
                                                                "LOD Tiers"};
                 st.push_caption(std::string("[SHADE F6] Diagnostic mode: ") + kShadeNames[st.shade_mode]);
             }
-            if (in.keys_pressed[0x76]) { // F7: On-screen frame-time display toggle
+            if (in.keys_pressed[bind.key_frame_times]) {
                 st.user_settings.show_frame_times = !st.user_settings.show_frame_times;
-                st.push_caption(st.user_settings.show_frame_times ? "[F7] Frame time display on"
-                                                                  : "[F7] Frame time display off");
+                st.push_caption(
+                    "[" + game::format_vk_label(bind.key_frame_times) +
+                    (st.user_settings.show_frame_times ? "] Frame time display on" : "] Frame time display off"));
                 if (!offscreen) save_settings_or_say_so(st);
             }
         }
@@ -3167,8 +3444,8 @@ int run_play(const tools::CliArgs& args) {
         }
         if (st.pause_menu.trigger_quickload) {
             st.pause_menu.trigger_quickload = false;
-            execute_quickload(w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size,
-                              mixer, sfx, st, lp_cut);
+            execute_quickload(startup_log, w, streamer_ptr, stream_threads, recording_replay, replay_rec, vk, no_gpu,
+                              last_pbr_size, mixer, sfx, st, lp_cut);
             prev_us = platform::Platform::monotonic_time_us();
             time_us_rem = 0u;
         }
@@ -3206,7 +3483,8 @@ int run_play(const tools::CliArgs& args) {
             qctx.mouse_captured = in.mouse_captured;
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
             qctx.frame_times_visible = st.user_settings.show_frame_times;
-            qctx.frame_times_text = game::format_frame_time_overlay_text(st.frametime_overlay.displayed()).line1;
+            qctx.frame_times_text =
+                game::format_frame_time_overlay_text(st.frametime_overlay.displayed(), bind.key_frame_times).line1;
             const game::GuideHintContext guide_ctx{st.fps_ctrl.lantern_lit, streamer_ptr->has_checkpoint_breadcrumb()};
             qctx.guide_visible = st.first_session_guide.visible() && !st.pause_menu.open;
             qctx.guide_step = game::guide_step_name(st.first_session_guide.step);
@@ -3531,34 +3809,50 @@ int run_play(const tools::CliArgs& args) {
         offscreen,          recording_replay,       st.operating_profile,         st.autosave_interval_s,
         args.has("frames"), args.has("screenshot"), st.pause_menu.startup_prompt, st.frame_num,
     };
-    std::string quit_save_error;
-    if (game::should_save_on_normal_exit(quit_save_in)) {
+    const auto save_to_expedition = [&]() -> std::string {
         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
         world::World world_snap = game::clone_world_for_async_save(w);
         const persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
         const std::uint64_t snap_us = elapsed_since(snap_t0);
-        if (const auto claimed = claim_expedition_dir(st, autosaver); claimed) {
-            const game::AutosaveCompletion qres =
-                autosaver.save_sync(std::move(world_snap), ps_snap, st.operating_profile, snap_us);
-            st.autosave_count = qres.completed_count;
-            startup_log.log_phase("quit_save", qres.ok ? "ok" : "error", autosave_log_detail(qres));
-            if (!qres.ok) quit_save_error = qres.error;
-        } else {
-            quit_save_error = claimed.error().message;
+        if (const auto claimed = claim_expedition_dir(st, autosaver); !claimed) {
             startup_log.log_phase("quit_save", "error",
                                   "error=\"" + sanitize_log_detail(claimed.error().message) + "\"");
+            return claimed.error().message;
+        }
+        const game::AutosaveCompletion qres =
+            autosaver.save_sync(std::move(world_snap), ps_snap, st.operating_profile, snap_us);
+        st.autosave_count = qres.completed_count;
+        startup_log.log_phase("quit_save", qres.ok ? "ok" : "error", autosave_log_detail(qres));
+        return qres.ok ? std::string{} : qres.error;
+    };
+    game::QuitSaveOutcome quit_save{};
+    if (game::should_save_on_normal_exit(quit_save_in)) {
+        quit_save.to_world_file = st.save_file_is_world_file;
+        if (quit_save.to_world_file) {
+            const std::uint64_t write_t0 = platform::Platform::monotonic_time_us();
+            const auto written = write_save_file(w, *streamer_ptr, st);
+            std::string detail = "file=\"" + sanitize_log_detail(st.save_file_path.filename().string()) +
+                                 "\" world_file=1 write_ms=" + std::to_string(elapsed_since(write_t0) / 1000u);
+            if (!written) {
+                quit_save.world_file_error = written.error().message;
+                detail += " error=\"" + sanitize_log_detail(quit_save.world_file_error) + "\"";
+            }
+            startup_log.log_phase("quit_save", written ? "ok" : "error", detail);
+        }
+        // Beside a world file only if there is an expedition: Continue shall not go back to its last autosave
+        if (!quit_save.to_world_file || !quit_save.world_file_error.empty() || !st.expedition_dir.empty()) {
+            quit_save.expedition_error = save_to_expedition();
+            quit_save.expedition = game::expedition_label(st.expedition_dir);
         }
     }
     audio_dev.stop();
     qa_srv.stop();
     if (!no_gpu) vk.shutdown();
     plat.shutdown();
-    if (!quit_save_error.empty()) {
-        (void)platform::show_fatal_error_dialog(
-            "Procedural Dungeons — Not Saved",
-            "The expedition could not be saved when you quit, so it continues from the save before that.\n\n" +
-                quit_save_error,
-            suppress_dialog || g_play_quit_signal != 0);
+    if (const std::string message = game::quit_save_message(quit_save); !message.empty()) {
+        std::cerr << "[islwe_game] " << message << "\n";
+        (void)platform::show_fatal_error_dialog("Procedural Dungeons — Not Saved", message,
+                                                suppress_dialog || g_play_quit_signal != 0);
     }
     startup_log.finalize(0, st.frame_num, g_play_quit_signal != 0 ? "signal_exit" : "normal_exit", &raw_tel,
                          st.max_look_delta_rad, &frame_summary);
