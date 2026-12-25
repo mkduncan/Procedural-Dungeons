@@ -1028,6 +1028,32 @@ std::vector<WorldInteractiveEntity> InfiniteWorldStreamer::snapshot_entities() c
     return entities_;
 }
 
+LiveStateHashes InfiniteWorldStreamer::live_state_hashes() const {
+    const auto put = [](std::vector<std::uint8_t>& buf, auto... values) {
+        (append_i64_le(buf, static_cast<std::int64_t>(values)), ...);
+    };
+    const auto first_word = [](const std::vector<std::uint8_t>& buf) {
+        const Blake3Hash h = blake3_hash(buf);
+        return static_cast<std::uint32_t>(h[0]) | (static_cast<std::uint32_t>(h[1]) << 8u) |
+               (static_cast<std::uint32_t>(h[2]) << 16u) | (static_cast<std::uint32_t>(h[3]) << 24u);
+    };
+    std::vector<std::uint8_t> creatures;
+    std::vector<std::uint8_t> props;
+    std::vector<std::uint8_t> edits;
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (const auto& e : entities_) {
+        put(creatures, e.id.hi, e.id.lo, e.pos_mm.x, e.pos_mm.y, e.pos_mm.z, std::llround(e.hp * 1000.0f), e.active,
+            e.toggled, e.alerted_sight, e.alerted_sound, e.nav_waypoints_mm.size());
+    }
+    for (const auto& p : physics_props_) {
+        put(props, p.body.id, p.body.pos_mm.x, p.body.pos_mm.y, p.body.pos_mm.z, p.active, p.lit);
+    }
+    for (const auto& [c, count] : applied_dcal_counts_) {
+        if (count > 0u) put(edits, c.x, c.y, c.z, count);
+    }
+    return LiveStateHashes{first_word(creatures), first_word(props), first_word(edits)};
+}
+
 bool InfiniteWorldStreamer::has_checkpoint_breadcrumb() const noexcept {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     return has_breadcrumb_;

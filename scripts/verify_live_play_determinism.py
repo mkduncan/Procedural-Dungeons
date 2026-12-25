@@ -6,7 +6,9 @@ deterministic simulation-tick ChunkWorldSyncQueue, and AsyncMusicComposer) acros
 (threads, worker_delay_ms, steps_per_frame) configurations and asserts bit-identical world_hash and
 state_digest with at least one chunk-border crossing. With `--script fight`, the scripted player hunts
 the nearest creature, digs through what is in the way and strikes, and one configuration runs three world
-steps per frame, as a slow computer does; at least one dig and one hit are required for every seed.
+steps per frame, as a slow computer does; at least one dig and one hit are required for every seed. The
+digest of a fight covers the world, the player, the creatures, the loose props and the rock edits after
+every step, and a failure names the first step that differs.
 """
 
 from __future__ import annotations
@@ -29,6 +31,9 @@ CONFIGS: dict[str, tuple[Config, ...]] = {
 }
 
 
+STEP_PARTS = ("world", "player", "creatures", "props", "rock edits")
+
+
 def _is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -36,6 +41,17 @@ def _is_int(v: object) -> bool:
 def config_label(config: Config) -> str:
     threads, delay_ms, steps_per_frame = config
     return f"T{threads}/d{delay_ms}ms/s{steps_per_frame}"
+
+
+def first_difference(ref: dict, data: dict) -> str:
+    a, b = ref.get("step_hashes"), data.get("step_hashes")
+    if not isinstance(a, list) or not isinstance(b, list):
+        return ""
+    for step, (x, y) in enumerate(zip(a, b), 1):
+        if x != y:
+            parts = [n for n, p, q in zip(STEP_PARTS, x.split("-"), y.split("-")) if p != q]
+            return f" (first after step {step}: {', '.join(parts)})"
+    return ""
 
 
 def validate_runs(
@@ -51,6 +67,7 @@ def validate_runs(
     ref_label = None
     ref_world = None
     ref_digest = None
+    ref_data: dict = {}
     for config, data in results:
         label = config_label(config)
         if not isinstance(data, dict):
@@ -82,7 +99,10 @@ def validate_runs(
         if not isinstance(sd, str) or not HEX64_RE.match(sd):
             errors.append(f"{label}: invalid state_digest={sd!r}")
             continue
+        if script == "fight" and len(data.get("step_hashes") or []) != steps:
+            errors.append(f"{label}: no hashes for each of the {steps} steps")
         if ref_world is None:
+            ref_data = data
             ref_label = label
             ref_world = wh
             ref_digest = sd
@@ -90,7 +110,7 @@ def validate_runs(
             if wh != ref_world:
                 errors.append(f"{label}: world_hash {wh} != {ref_label} {ref_world}")
             if sd != ref_digest:
-                errors.append(f"{label}: state_digest {sd} != {ref_label} {ref_digest}")
+                errors.append(f"{label}: state_digest {sd} != {ref_label} {ref_digest}{first_difference(ref_data, data)}")
 
     return (len(errors) == 0), errors
 
@@ -177,13 +197,19 @@ def run_self_test() -> int:
     assert not ok and any("ok must be" in e for e in errs)
 
     # A fight needs a dig and a hit, and the configuration that it was started with
-    fight = dict(good, script="fight", digs=3, melee_hits=1)
+    same = ["a-b-c-d-e"] * 600
+    fight = dict(good, script="fight", digs=3, melee_hits=1, step_hashes=same)
     slow = dict(fight, steps_per_frame=3)
     ok, errs = validate_runs([((1, 0, 1), fight), ((4, 0, 3), slow)], 600, 1, "fight")
     assert ok and not errs, f"expected pass, got {errs}"
     for bad in (dict(slow, digs=0), dict(slow, melee_hits=0), dict(slow, steps_per_frame=1), dict(slow, script="walk")):
         ok, errs = validate_runs([((1, 0, 1), fight), ((4, 0, 3), bad)], 600, 1, "fight")
         assert not ok and len(errs) == 1, errs
+    late = dict(slow, state_digest="d" * 64, step_hashes=[*same[:599], "a-b-x-d-y"])
+    ok, errs = validate_runs([((1, 0, 1), fight), ((4, 0, 3), late)], 600, 1, "fight")
+    assert not ok and errs[0].endswith("(first after step 600: creatures, rock edits)"), errs
+    ok, errs = validate_runs([((1, 0, 1), fight), ((4, 0, 3), dict(slow, step_hashes=same[:599]))], 600, 1, "fight")
+    assert not ok and len(errs) == 1, errs
     assert format_hash_line("7", [((1, 0, 1), fight)], "fight") == (
         f"LIVE_FIGHT_SEED_7: world_hash={'a' * 64} state_digest={'b' * 64} crossings=2 digs=3 hits=1"
     )
@@ -205,7 +231,7 @@ def run_self_test() -> int:
         raw = hp.read_bytes()
         assert raw == f"HEADER\n{line}\n".encode("utf-8") and b"\r" not in raw
 
-    print("OK: verify_live_play_determinism.py --self-test passed (2 positive, 9 negative, hash-line checks).")
+    print("OK: verify_live_play_determinism.py --self-test passed (2 positive, 11 negative, hash-line checks).")
     return 0
 
 

@@ -307,6 +307,13 @@ struct LivingWorldAudioEvents {
     std::int32_t talus_baked_radius_mm{0};
 };
 
+// Hashes of the state that live play keeps outside the World, to compare two runs step by step
+struct LiveStateHashes {
+    std::uint32_t creatures{0};
+    std::uint32_t props{0};
+    std::uint32_t edits{0}; // Rock edits of the World that the terrain already shows
+};
+
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
     float vx{}, vy{}, vz{};
@@ -945,6 +952,7 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
     [[nodiscard]] std::size_t active_beacon_waypoint_count() const;
