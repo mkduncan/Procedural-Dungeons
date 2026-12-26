@@ -4368,7 +4368,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             using physics::PhysicsWorld;
             const PhysicsWorld::SdfMmFn level = [](Vec3Mm p_mm) -> std::int64_t { return p_mm.y; };
             const PhysicsWorld::SdfMmFn wall_at_500 = [](Vec3Mm p_mm) -> std::int64_t {
-                return std::min(p_mm.y, 500LL - p_mm.x);
+                return std::min<std::int64_t>(p_mm.y, 500LL - p_mm.x);
             };
             physics::EnvironmentProbe rock{};
             physics::EnvironmentProbe ice{};
