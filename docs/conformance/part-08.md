@@ -1,6 +1,6 @@
-# Part 08 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
+# Part 08 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`)
 
-> Audited line-by-line against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`) in [`phase5_exit_audit_v330.md`](../verification_logs/phase5_exit_audit_v330.md) (`AUD-EXIT-P5`, `2026-12-22 UTC`). One row per normative `MUST`, constant, formula, table, or tie-break key.
+> Audited line-by-line against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`) in [`phase5_exit_audit_v330.md`](../verification_logs/phase5_exit_audit_v330.md) (`AUD-EXIT-P5`, `2026-12-22 UTC`). One row per normative `MUST`, constant, formula, table, or tie-break key.
 
 ## §8.1 Four-Tier Hydrology Architecture (`F0`–`F2` Conserved Authoritative `Hcal`, `F3` Presentation Only)
 

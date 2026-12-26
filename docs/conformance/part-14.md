@@ -1,6 +1,6 @@
-# Part 14 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
+# Part 14 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`). Note: Optional vendor upscaler/denoiser plugins beyond the required C11/C++23 `UPG_BACKEND_V1_H` ABI header and compile test are deferred under owner Decision 5.
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`). Note: Optional vendor upscaler/denoiser plugins beyond the required C11/C++23 `UPG_BACKEND_V1_H` ABI header and compile test are deferred under owner Decision 5.
 
 ## §14.1 Explicit-Hazard Render Graph & Descriptor ABI (`L7_render_vk`)
 

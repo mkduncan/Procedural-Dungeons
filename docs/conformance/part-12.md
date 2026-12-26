@@ -1,12 +1,15 @@
-# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
+# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`).
 
 ## §12.1 Six-Mode Millimetre Character Controller, Siphon Diving & Thermoregulation (`L4_physics`)
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
 | `12.1-R1` | `§12.1` | 6-mode mm controller (`Stand`, `Crouch`, `Crawl` `680 mm` breathing `Zone 0`, `Climb`/`Mantle` `250 ms`, `Swim`, `SubmergedDive` air-bell `O2` & `< 0.6 m` silt-out), `IceCave` `mu = 0.08` sliding, `mK` thermoregulation | `libs/L4_physics/src/physics.cpp`, `libs/L8_runtime/src/infinite_world_physics.cpp` | Baseline 6-mode controller, `body_temp_mK`, & Coulomb `surface_friction_mu_q16` (`5,243 = 0.08`) ice sliding exist (`gate_4` `4.24F`), while Jolt character controller integration, full siphon air-bell/silt-out coupling, and remaining Phase 5/7 mechanics remain open (`Phase 5` / `Phase 7`) | `open` |
+| `12.1-R2a` | `§12.1` | Item 8: a bite that the player survives adds `4,800 mm/s`, horizontally away from the predator, to the player's own movement | `libs/L8_runtime/src/infinite_world_entities.cpp`, `libs/L4_physics/src/physics.cpp` (`push_character`) | `gate_3` `3.32g` (a spider's bite moves the player at least `0.3 m` on level ground), `gate_4` `4.25 H` (adds up with walking) | `verified` |
+| `12.1-R2b` | `§12.1` | Item 8: friction brakes the push by `mu * g` (`mu = 0.70` dry rock, `mu = 0.08` ice) | `libs/L4_physics/src/physics.cpp` (`move_character`) | `gate_4` `4.25 H` (exactly `1,626 mm` on rock; on ice exactly as far as a body that ran at the same speed) | `verified` |
+| `12.1-R2c` | `§12.1` | Item 8: a wall ends the push on the axis it blocks and is never passed; `Mantle`, free flight, respawn, placement and loading end it | `libs/L4_physics/src/physics.cpp`, `libs/L8_runtime/src/infinite_world_{physics,meshing}.cpp` | `gate_3` `3.32g` (`0.2 m` wall `0.6 m` behind the player; loading, travel, respawn), `gate_4` `4.25 H` (wall, `Mantle`, free flight) | `verified` |
 
 ## §12.2 Living `R4` Character & Creature Animation (Skeletal Skinning, Terrain IK, Motion Blending & Jolt Ragdoll)
 

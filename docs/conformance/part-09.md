@@ -1,6 +1,6 @@
-# Part 09 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`)
+# Part 09 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`)
 
-> Audited line-by-line against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.9`) in [`phase5_exit_audit_v330.md`](../verification_logs/phase5_exit_audit_v330.md) (`AUD-EXIT-P5`, `2026-12-22 UTC`). One row per normative `MUST`, constant, formula, table, or tie-break key.
+> Audited line-by-line against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`) in [`phase5_exit_audit_v330.md`](../verification_logs/phase5_exit_audit_v330.md) (`AUD-EXIT-P5`, `2026-12-22 UTC`). One row per normative `MUST`, constant, formula, table, or tie-break key.
 
 ## §9.1 Three-Zone Molar Gas Buoyancy, `16×3×16` Spatial Gas Grid & Cave Winds (`Hcal`)
 
