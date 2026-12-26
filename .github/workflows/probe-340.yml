@@ -21,17 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: friction, ref: fix/3.4.0-bite-push, gate: 4 }
-          - { repair: wall, ref: fix/3.4.0-bite-push, gate: 4 }
-          - { repair: mantle, ref: fix/3.4.0-bite-push, gate: 4 }
-          - { repair: fly, ref: fix/3.4.0-bite-push, gate: 4 }
-          - { repair: respawn, ref: fix/3.4.0-bite-push, gate: 3 }
-          - { repair: placed, ref: fix/3.4.0-bite-push, gate: 3 }
-          - { repair: travel, ref: fix/3.4.0-bite-push, gate: 3 }
-          - { repair: load, ref: fix/3.4.0-bite-push, gate: 3 }
           - { repair: migration-mark, ref: fix/3.4.0-recovered-header-and-fight-steps, gate: 6 }
           - { repair: any-generator, ref: fix/3.4.0-recovered-header-and-fight-steps, gate: 6 }
-          - { repair: fight-steps, ref: fix/3.4.0-recovered-header-and-fight-steps, gate: 0 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

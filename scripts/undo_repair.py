@@ -20,8 +20,8 @@ UNDO = {
     "placed": (PLACED, CLEAR, "", 1),
     "travel": (MESHING, CLEAR, "", 0),
     "load": (MESHING, CLEAR, "", 1),
-    "migration-mark": (CONTAINER, "migrated ? kFileFlagMigratedFromV2 : 0u", "0u", 0),
-    "any-generator": (CONTAINER, "std::memcmp(id.generator_bundle_hash, v2_gbh.data(), 32u) == 0;", "true;", 0),
+    "migration-mark": (CONTAINER, "migrated ? kFileFlagMigratedFromV2 : 0u", "(migrated && rec_ver == 0u) ? kFileFlagMigratedFromV2 : 0u", 0),
+    "any-generator": (CONTAINER, "std::memcmp(id.generator_bundle_hash, v2_gbh.data(), 32u) == 0;", "(std::memcmp(id.generator_bundle_hash, v2_gbh.data(), 32u) == 0 || rec_ver != 0u);", 0),
     "fight-steps": ("apps/islwe_game/main.cpp", 'script == "fight" && kFightDecisionSteps', "false && kFightDecisionSteps", 0),
 }
 
