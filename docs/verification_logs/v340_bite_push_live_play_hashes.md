@@ -4,7 +4,7 @@
 - **Before:** CI run `51856556410` (`v3.3.3`), equal on Windows x64 MSVC, Linux x64 GCC 14, Linux x64 Clang 18 and Linux ARM64 GCC 14.
 - **After:** CI run `51998031745` at `7649dbd`, equal on Windows x64 MSVC and Linux x64 GCC 14. The full CI run before the merge compares all four targets.
 - **Scope:** the lines come from `verify_live_play_determinism.py`: a scripted walk, and a scripted fight for five seeds, 600 world steps each. CI compares them between the targets; they are not pinned. `golden_hashes.json` does not change.
-- **Only the walk moves.** Its player is bitten in step 425. No creature bites the player in the five fights.
+- **Only the walk moves.** Its player is bitten in step 425. The five fights stay as they are, so they hold no bite that the player survives.
 
 ## `LIVE_PLAY_SEED_42`: moved
 
