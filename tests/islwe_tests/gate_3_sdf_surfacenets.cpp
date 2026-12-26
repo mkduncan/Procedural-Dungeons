@@ -5913,19 +5913,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             auto rules_h = config::resolve_rule_stack("default", seed);
             CHECK(rules_h.has_value());
-            ChunkCoord3D gate_c{};
-            bool have_gate = false;
+            constexpr ChunkCoord3D gate_c{0, 0, 2};
             runtime::InfiniteWorldStreamer st_h(seed, 1u, 16u, 320u);
-            for (std::int64_t r = 0; r <= 12 && !have_gate; ++r) {
-                for (std::int64_t x = -r; x <= r && !have_gate; ++x) {
-                    for (std::int64_t z = -r; z <= r && !have_gate; ++z) {
-                        if (std::max(std::llabs(x), std::llabs(z)) != r) continue;
-                        have_gate = st_h.ensure_plan(x, 0, z)->has_portcullis_gate;
-                        if (have_gate) gate_c = ChunkCoord3D{x, 0, z};
-                    }
-                }
-            }
-            CHECK_MSG(have_gate, "3.32h: expected a portcullis within 12 chunks");
+            CHECK_MSG(st_h.ensure_plan(gate_c.x, gate_c.y, gate_c.z)->has_portcullis_gate,
+                      "3.32h: expected a portcullis in chunk (0, 0, 2)");
             const ChunkCoord3D north_c{gate_c.x, gate_c.y, gate_c.z - 1};
             auto gate_edge = [&](const world::World& w) -> const world::TopologyEdge* {
                 for (const auto& e : w.Gamma.edges) {
@@ -6075,20 +6066,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             std::array<std::size_t, 5> animals{}, travelled{};
             std::size_t in_rock = 0, out_of_element = 0, placed = 0, bends = 0;
             std::size_t wheels = 0, rock_after = 0, hanging = 0;
-            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+            constexpr std::array<std::pair<std::uint64_t, ChunkCoord3D>, 5> kWetChunks = {{
+                {42ull, {-2, 0, 1}},
+                {108ull, {-1, 0, -1}},
+                {777ull, {0, 0, 0}},
+                {2026ull, {0, 0, 0}},
+                {99999ull, {0, 0, 1}},
+            }};
+            for (const auto& [world_seed, wet] : kWetChunks) {
                 runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
-                ChunkCoord3D wet{};
-                bool have_wet = false;
-                for (std::int64_t r = 0; r <= 8 && !have_wet; ++r) {
-                    for (std::int64_t x = -r; x <= r && !have_wet; ++x) {
-                        for (std::int64_t z = -r; z <= r && !have_wet; ++z) {
-                            if (std::max(std::llabs(x), std::llabs(z)) != r) continue;
-                            have_wet = st_j.ensure_plan(x, 0, z)->has_water;
-                            if (have_wet) wet = ChunkCoord3D{x, 0, z};
-                        }
-                    }
-                }
-                CHECK_MSG(have_wet, "3.32j: no water near the start of seed " + std::to_string(world_seed));
+                CHECK_MSG(st_j.ensure_plan(wet.x, wet.y, wet.z)->has_water,
+                          "3.32j: no water in the named chunk of seed " + std::to_string(world_seed));
                 float jx = 16.384f, jy = 12.4f, jz = 16.384f;
                 st_j.teleport_to_chunk(wet.x, wet.y, wet.z, jx, jy, jz, false);
                 st_j.flush_streaming();
