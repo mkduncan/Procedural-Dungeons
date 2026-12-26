@@ -23,7 +23,7 @@ struct MacroPathResult {
 
 struct LocalPathResult {
     bool found{false};
-    std::vector<Vec3Mm> waypoints_mm;
+    std::vector<Vec3Mm> waypoints_mm; // Not found: the way to the reached place that is nearest to the goal
     std::int64_t total_cost{0};
     std::size_t expansions{0};
     std::size_t distance_samples{0};

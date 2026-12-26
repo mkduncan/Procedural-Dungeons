@@ -477,14 +477,17 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                                                   cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
         }
 
-        if (astar.found && astar.waypoints_mm.size() >= 2u) {
+        // A search that ends early gives the way to the nearest place it reached, so that the next one starts there.
+        if (astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;
             raw.reserve(astar.waypoints_mm.size() + 1u);
             for (const auto& w : astar.waypoints_mm) {
                 raw.push_back(Vec3Mm{w.x, w.y - 720LL, w.z});
             }
-            raw.back().x = goal_mm.x;
-            raw.back().z = goal_mm.z;
+            if (astar.found) {
+                raw.back().x = goal_mm.x;
+                raw.back().z = goal_mm.z;
+            }
 
             std::size_t cur_i = 0;
             while (cur_i + 1 < raw.size()) {
