@@ -762,6 +762,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(up.found == (rise == 450LL), "4.25 VOLUME: step of " + std::to_string(rise) + " mm");
         }
 
+        // Dropping: off a ledge of 2,048 mm, not of 2,560 mm
+        for (const std::int64_t cells : {4LL, 5LL}) {
+            const auto ledge = open_boxes({AabbMm{Vec3Mm{0, cells * kCell, 0}, Vec3Mm{3'072, 6'144, 1'536}},
+                                           AabbMm{Vec3Mm{2'048, 0, 0}, Vec3Mm{8'192, 6'144, 1'536}}});
+            const auto down = Nav::find_local_path_3d(middle(1, cells, 1), middle(12, 0, 1), cap_walk, ledge);
+            CHECK_MSG(down.found == (cells == 4), "4.25 VOLUME: drop of " + std::to_string(cells * kCell) + " mm");
+        }
+
         // Flying uses all 26 neighbours: 10 along one axis, 14 along two, 17 along three
         const auto hall = open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{16'384, 16'384, 16'384}}});
         CHECK(Nav::find_local_path_3d(middle(5, 5, 5), middle(8, 8, 8), cap_fly, hall).total_cost == 51);
