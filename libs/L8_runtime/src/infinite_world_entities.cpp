@@ -985,6 +985,21 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             return simulation::perceive_by_web(q, found_net.field, nearby, rock_mm, last_perception_.work);
         return std::nullopt;
     };
+    // The room from which the wind brings the smell of the player (§11.4), in the middle of its floor
+    auto smell_player = [&](const WorldInteractiveEntity& e) -> std::optional<simulation::ObservationEvidence> {
+        if (attached_world_ == nullptr) return std::nullopt;
+        const auto trace = simulation::trace_scent(*attached_world_, room_of(head_of(e)));
+        if (!trace || !std::binary_search(resident_chunks_snap.begin(), resident_chunks_snap.end(), trace->upwind))
+            return std::nullopt;
+        const auto room = ensure_plan(trace->upwind.x, trace->upwind.y, trace->upwind.z);
+        return simulation::ObservationEvidence{
+            combat_now,
+            trace->plume_id,
+            simulation::Sense::Smell,
+            chunk_local_f_to_mm(trace->upwind, room->hub_lx, room->floor_ly, room->hub_lz),
+            false,
+            trace->strength_q16};
+    };
     // What a creature believes from now on is kept in the world (Kappa); only a change is recorded
     std::vector<simulation::RecordedCommand> beliefs;
     auto believe = [&](const WorldInteractiveEntity& e, const simulation::ObservationEvidence& seen) {
@@ -1238,6 +1253,21 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             } else {
                 e.windup_s = std::max(0.0f, e.windup_s - dt * 2.0f);
+                // Once a second a blind stalker smells the air, and goes to where the smell comes from
+                e.scent_hold_s = std::max(0.0f, e.scent_hold_s - dt);
+                if (is_blind_stalker && !ctrl.free_fly && !ctrl.is_dead && (senses_step_ + e.id.lo) % 20u == 0u) {
+                    constexpr std::int64_t kScentRangeMm = 32'768; // From where it lives
+                    const auto smelled = smell_player(e);
+                    if (smelled && std::llabs(smelled->place_mm.x - e.base_mm.x) <= kScentRangeMm &&
+                        std::llabs(smelled->place_mm.y - e.base_mm.y) <= kScentRangeMm &&
+                        std::llabs(smelled->place_mm.z - e.base_mm.z) <= kScentRangeMm) {
+                        if (e.scent_hold_s <= 0.0f || !(e.scent_goal_mm == smelled->place_mm))
+                            e.nav_repath_timer_s = 0.0f;
+                        e.scent_hold_s = 3.0f;
+                        e.scent_goal_mm = smelled->place_mm;
+                        believe(e, *smelled);
+                    }
+                }
                 if (e.nav_waypoints_mm.empty() || e.nav_wp_idx >= e.nav_waypoints_mm.size() ||
                     e.nav_repath_timer_s <= 0.0f) {
                     const bool can_repath = (r_home == 0) || (outer_patrol_paths_used < kMaxOuterPatrolPathsPerTick);
@@ -1249,7 +1279,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                             home_p->coord.y * kChunkExtentMm +
                                 static_cast<std::int64_t>(std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
                             e.base_mm.z + static_cast<std::int64_t>(std::llround(det_sin_f(ang) * 2100.0))};
-                        plan_smooth_entity_path(e, patrol_mm, *home_p);
+                        plan_smooth_entity_path(e, (e.scent_hold_s > 0.0f) ? e.scent_goal_mm : patrol_mm, *home_p);
                         e.nav_repath_timer_s = 2.6f + static_cast<float>(e.id.lo & 7u) * 0.25f;
                     }
                 }
@@ -1443,6 +1473,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 dst.nav_waypoints_mm = src.nav_waypoints_mm;
                 dst.alerted_sight = src.alerted_sight;
                 dst.alerted_sound = src.alerted_sound;
+                dst.scent_hold_s = src.scent_hold_s;
+                dst.scent_goal_mm = src.scent_goal_mm;
                 dst.combat_swing = src.combat_swing;
                 dst.hit_delivered_this_arc = src.hit_delivered_this_arc;
             }
@@ -1460,6 +1492,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         lcmd.arg2 = ctrl.safety_lamp_intact ? 1LL : 0LL;
         lcmd.arg3 = (ctrl.lantern_lit && !ctrl.diving && ctrl.lamp_oil > 0.0f) ? 1LL : 0LL;
         dispatch_world_command(*attached_world_, std::move(lcmd));
+
+        // Once a second the player leaves its smell in the air of the room; water takes it
+        if (senses_step_ % 20u == 0u && !ctrl.diving && !ctrl.is_dead && !ctrl.free_fly) {
+            simulation::RecordedCommand smell{};
+            smell.command_type = "player_scent";
+            smell.chunk = cur_origin;
+            smell.arg0 = 50'000;
+            dispatch_world_command(*attached_world_, std::move(smell));
+        }
     }
 
     // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§9.2)

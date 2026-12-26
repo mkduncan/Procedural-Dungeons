@@ -244,4 +244,41 @@ std::optional<ObservationEvidence> perceive_by_web(const HearingQuery& q, const 
     return std::nullopt;
 }
 
+std::optional<ScentTrace> trace_scent(const world::World& w, ChunkCoord3D room) {
+    const auto& chambers = w.Hcal.chambers;
+    const auto own = std::find_if(chambers.begin(), chambers.end(), [&](const auto& ch) { return ch.chunk == room; });
+    if (own == chambers.end() || own->scent_intensity_q16 < kScentThresholdQ16) return std::nullopt;
+    const ChunkCoord3D src = own->scent_source_chunk;
+    ScentTrace trace{};
+    std::array<std::uint8_t, 24> scope{};
+    for (std::size_t i = 0; i < scope.size(); ++i) {
+        const auto axis = static_cast<std::uint64_t>((i < 8) ? src.x : ((i < 16) ? src.y : src.z));
+        scope[i] = static_cast<std::uint8_t>(axis >> (8 * (i % 8)));
+    }
+    trace.plume_id = derive_stable_id(w.Omega.world_key, "ISLWE/PLUME", scope);
+    trace.upwind = room;
+    trace.from_here = src == room;
+    trace.strength_q16 = own->scent_intensity_q16;
+    if (trace.from_here) return trace;
+
+    const auto index = static_cast<std::uint32_t>(own - chambers.begin());
+    std::int32_t strongest = 0;
+    for (const auto& c : w.Hcal.conduits) {
+        const bool into_b = c.last_air_flux_mL > 0;
+        if (c.last_air_flux_mL == 0 || (into_b ? c.node_b : c.node_a) != index) continue;
+        const std::uint32_t other = into_b ? c.node_a : c.node_b;
+        if (other >= chambers.size()) continue;
+        const auto& up = chambers[other];
+        const std::int64_t steps =
+            std::llabs(up.chunk.x - room.x) + std::llabs(up.chunk.y - room.y) + std::llabs(up.chunk.z - room.z);
+        if (steps != 1) continue; // A creature can follow only what comes through a passage of its room
+        if (up.scent_intensity_q16 > strongest ||
+            (up.scent_intensity_q16 == strongest && strongest > 0 && up.chunk < trace.upwind)) {
+            strongest = up.scent_intensity_q16;
+            trace.upwind = up.chunk;
+        }
+    }
+    return trace;
+}
+
 } // namespace islwe::simulation
