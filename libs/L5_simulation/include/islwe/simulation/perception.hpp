@@ -31,6 +31,7 @@ void rank_evidence(std::vector<ObservationEvidence>& evidence);
 struct PerceptionWork {
     std::size_t lines{0};
     std::size_t distance_samples{0};
+    std::size_t path_steps{0};
 };
 
 using DistanceMmFn = std::function<std::int64_t(Vec3Mm)>;
@@ -72,5 +73,79 @@ struct VisionQuery {
 [[nodiscard]] std::int64_t sight_range_mm(std::int64_t target_mlx, std::int32_t acuity_mm) noexcept;
 [[nodiscard]] std::optional<ObservationEvidence>
 perceive_by_sight(const VisionQuery& q, const DistanceMmFn& distance_mm, PerceptionWork& work);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ALG-PERCEPTION-HEARING-v3
+
+inline constexpr std::array<std::int32_t, 4> kSoundBandHz = {125, 500, 2'000, 8'000};
+using SoundBandsDb = std::array<std::int32_t, 4>;
+
+[[nodiscard]] SoundBandsDb footstep_bands(std::int32_t db) noexcept; // Loudest at 500 Hz
+[[nodiscard]] SoundBandsDb hammer_bands(std::int32_t db) noexcept;   // Loudest at 2 kHz
+
+struct SoundWay {
+    std::int64_t length_mm{0};
+    std::int32_t bends{0};
+    std::int32_t closed_doors{0};
+};
+
+// Level of the loudest band at the end of the way, in tenths of a decibel: 6 dB less for every doubling of a length of
+// 1 m, 4.5 dB less for every bend and 18 dB for every closed door; a band above the cut-off
+// 18,000 Hz * 2^(-0.65 (bends + 2 doors)) loses another 12 dB per octave.
+[[nodiscard]] std::int32_t sound_level_ddb(const SoundBandsDb& source, const SoundWay& way) noexcept;
+
+// The ways of sound through a cave. Points are places in rooms and passages; a leg joins two of them that have a clear
+// line. A way bends at every point that it passes. Spreading starts at the source, once for all listeners.
+class SoundField {
+public:
+    static constexpr int kDoorUnits = 4; // 18 dB in bends of 4.5 dB
+    static constexpr int kMaxUnits = 9;  // 40.5 dB
+    static constexpr std::int64_t kMaxWayMm = 128'000;
+
+    int add_point(Vec3Mm at_mm, bool closed_door);
+    void add_leg(int a, int b);
+    [[nodiscard]] Vec3Mm point(int i) const { return points_[static_cast<std::size_t>(i)].at_mm; }
+
+    void spread(Vec3Mm source_mm, const std::vector<int>& seen_from_source, PerceptionWork& work);
+
+    // The loudest way that ends with the straight line from the point to the listener; empty if no sound reaches it
+    [[nodiscard]] std::optional<SoundWay> way_through(int point, Vec3Mm listener_mm, const SoundBandsDb& source) const;
+    [[nodiscard]] std::int64_t shortest_mm(int point) const; // Of all ways to the point; -1 if there is none
+
+private:
+    struct Point {
+        Vec3Mm at_mm{};
+        bool closed_door{false};
+        std::vector<std::pair<int, std::int64_t>> legs;
+        std::array<std::array<std::int64_t, 2>, kMaxUnits + 1> length_mm{}; // By units, and by closed doors passed
+    };
+    std::vector<Point> points_;
+};
+
+struct HearingQuery {
+    WorldTime now{};
+    StableId source_id{};
+    Vec3Mm source_mm{};
+    SoundBandsDb source_db{};
+    Vec3Mm ear_mm{};
+    std::int32_t threshold_db{22};
+    std::int32_t noise_db{0};      // What the listener's own room drowns
+    std::int32_t doors_between{0}; // Closed doors on the straight line
+};
+
+// `mycelial_cord` (§11.2): a step on the web is felt up to 20 m along the ways through the cave, however quiet it is
+// and however loud the room. Only for a listener whose room the web reaches; levels and noise of the query do not
+// count.
+inline constexpr std::int64_t kWebReachMm = 20'000;
+[[nodiscard]] std::optional<ObservationEvidence> perceive_by_web(const HearingQuery& q, const SoundField& field,
+                                                                 const std::vector<int>& nearby,
+                                                                 const DistanceMmFn& distance_mm, PerceptionWork& work);
+
+// By the straight line if it is clear, otherwise by the loudest way whose last point the listener has a clear line to.
+// `nearby` are the points of the listener's room.
+[[nodiscard]] std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, const SoundField& field,
+                                                                     const std::vector<int>& nearby,
+                                                                     const DistanceMmFn& distance_mm,
+                                                                     PerceptionWork& work);
 
 } // namespace islwe::simulation

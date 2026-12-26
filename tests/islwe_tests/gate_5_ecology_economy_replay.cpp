@@ -218,6 +218,148 @@ void gate_5_ecology_economy_epistemic_realization() {
               known.beliefs[0].confidence_q16 == 40'000 && known.beliefs[0].last_updated.ticks == wb.Omega.now.ticks);
     }
 
+    // 5.5c ALG-PERCEPTION-HEARING-v3 (§11.4, §15.2)
+    {
+        using simulation::SoundField;
+        using simulation::SoundWay;
+        simulation::PerceptionWork work{};
+        // Straight on, a footstep is as loud as it was before: 6 dB less for each doubling of 1 m
+        for (const auto& [away_mm, db] :
+             {std::pair{900LL, 44}, {1'999LL, 44}, {2'000LL, 38}, {7'999LL, 32}, {8'000LL, 26}, {17'500LL, 20}}) {
+            CHECK(simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{away_mm, 0, 0}) == db * 10);
+        }
+        // 4.5 dB for a bend, 18 dB for a closed door; after five bends (cut-off 1,892 Hz) the clang at 2 kHz has lost
+        // 0.9 dB
+        CHECK(simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{1'000, 3, 0}) == 440 - 135);
+        CHECK(simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{1'000, 0, 1}) == 440 - 180);
+        CHECK(simulation::sound_level_ddb(simulation::hammer_bands(72), SoundWay{1'000, 4, 0}) == 720 - 180);
+        CHECK(simulation::sound_level_ddb(simulation::hammer_bands(72), SoundWay{1'000, 5, 0}) == 720 - 225 - 9);
+
+        // A passage with a right angle: source at one end, listener at the other, rock between them
+        const simulation::DistanceMmFn corner = [](Vec3Mm p) -> std::int64_t {
+            const std::int64_t first = std::min({1'000 - std::llabs(p.z), p.x + 1'000, 11'000 - p.x});
+            const std::int64_t second = std::min({1'000 - std::llabs(p.x - 10'000), p.z + 1'000, 9'000 - p.z});
+            return std::max(first, second);
+        };
+        simulation::HearingQuery q{};
+        q.now = WorldTime{42};
+        q.source_id = StableId{7ull, 7ull};
+        q.source_mm = Vec3Mm{0, 0, 0};
+        q.source_db = simulation::footstep_bands(44);
+        q.ear_mm = Vec3Mm{10'000, 0, 8'000};
+        q.threshold_db = 14;
+        SoundField way;
+        const int bend = way.add_point(Vec3Mm{10'000, 0, 0}, false);
+        CHECK(!simulation::clear_line(q.source_mm, q.ear_mm, corner, work));
+        CHECK(!simulation::perceive_by_hearing(q, way, {bend}, corner, work)); // Nothing has reached the bend yet
+        way.spread(q.source_mm, {bend}, work);
+        const auto round = simulation::perceive_by_hearing(q, way, {bend}, corner, work);
+        CHECK(round && !round->exact && round->place_mm == Vec3Mm{10'000, 0, 0} &&
+              round->sense == simulation::Sense::Hearing && round->source_id == q.source_id &&
+              round->detection_tick.ticks == 42);
+        // 18 m and one bend leave 44 - 24 - 4.5 = 15.5 dB: enough for 14 and 15, not for 16
+        q.threshold_db = 15;
+        CHECK(simulation::perceive_by_hearing(q, way, {bend}, corner, work).has_value());
+        q.threshold_db = 16;
+        CHECK(!simulation::perceive_by_hearing(q, way, {bend}, corner, work));
+        q.threshold_db = 14;
+        q.noise_db = 16; // Water in the listener's room drowns it
+        CHECK(!simulation::perceive_by_hearing(q, way, {bend}, corner, work));
+        q.noise_db = 0;
+        // The same place behind closed rock, and without anything in the way
+        const simulation::DistanceMmFn rock = [&](Vec3Mm p) -> std::int64_t {
+            return std::min(corner(p), std::llabs(p.z - 4'000) - 150);
+        };
+        CHECK(!simulation::perceive_by_hearing(q, way, {bend}, rock, work));
+        const auto open = simulation::perceive_by_hearing(q, way, {bend}, [](Vec3Mm) { return 5'000LL; }, work);
+        CHECK(open && open->exact && open->place_mm == q.source_mm);
+        // A step on the web of cords: felt 20 m along the way, not through the rock
+        q.source_db = simulation::footstep_bands(0);
+        const auto felt = simulation::perceive_by_web(q, way, {bend}, corner, work);
+        CHECK(felt && felt->place_mm == Vec3Mm{10'000, 0, 0});
+        CHECK(!simulation::perceive_by_web(q, way, {bend}, rock, work));
+        CHECK(!simulation::perceive_by_hearing(q, way, {bend}, corner, work));
+
+        // Closed door on the short way, open detour: the louder one counts
+        SoundField two;
+        const int door = two.add_point(Vec3Mm{4'000, 0, 0}, true);
+        const int by1 = two.add_point(Vec3Mm{0, 0, 6'000}, false);
+        const int by2 = two.add_point(Vec3Mm{8'000, 0, 6'000}, false);
+        two.add_leg(by1, by2);
+        two.spread(Vec3Mm{0, 0, 0}, {door, by1}, work);
+        const auto shut = two.way_through(door, Vec3Mm{8'000, 0, 0}, simulation::footstep_bands(44));
+        const auto detour = two.way_through(by2, Vec3Mm{8'000, 0, 0}, simulation::footstep_bands(44));
+        CHECK(shut && shut->closed_doors == 1 && shut->bends == 1 && shut->length_mm == 8'000);
+        CHECK(detour && detour->closed_doors == 0 && detour->bends == 2 && detour->length_mm == 20'000);
+
+        // Against every way without a repeated point, in 40 random caves of nine points
+        std::uint64_t state = 0x1234'5678'9ABC'DEF1ull;
+        auto next = [&state](std::uint64_t below) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            return static_cast<std::int64_t>(state % below);
+        };
+        std::size_t compared = 0, wrong = 0;
+        for (int cave = 0; cave < 40; ++cave) {
+            constexpr int kPoints = 9;
+            SoundField field;
+            std::array<Vec3Mm, kPoints> at{};
+            std::array<bool, kPoints> closed{};
+            std::array<std::array<bool, kPoints>, kPoints> leg{};
+            for (int i = 0; i < kPoints; ++i) {
+                at[static_cast<std::size_t>(i)] = Vec3Mm{next(24'000), next(6'000), next(24'000)};
+                closed[static_cast<std::size_t>(i)] = next(5) == 0;
+                field.add_point(at[static_cast<std::size_t>(i)], closed[static_cast<std::size_t>(i)]);
+            }
+            for (int i = 0; i < kPoints; ++i) {
+                for (int j = i + 1; j < kPoints; ++j) {
+                    if (next(3) != 0) continue;
+                    leg[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = true;
+                    leg[static_cast<std::size_t>(j)][static_cast<std::size_t>(i)] = true;
+                    field.add_leg(i, j);
+                }
+            }
+            const Vec3Mm source{next(24'000), 0, next(24'000)}, ear{next(24'000), 0, next(24'000)};
+            const auto sound = simulation::hammer_bands(72);
+            field.spread(source, {0, 1}, work);
+            auto length = [](Vec3Mm a, Vec3Mm b) {
+                const std::int64_t x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+                return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
+            };
+            std::array<std::int32_t, kPoints> best{};
+            best.fill(-100'000);
+            std::array<bool, kPoints> used{};
+            auto walk = [&](auto& self, int i, std::int64_t len, int bends, int doors) -> void {
+                const auto k = static_cast<std::size_t>(i);
+                doors += closed[k] ? 1 : 0;
+                ++bends;
+                if (bends + 4 * doors <= SoundField::kMaxUnits + 1 + (closed[k] ? 4 : 0)) {
+                    best[k] = std::max(
+                        best[k], simulation::sound_level_ddb(sound, SoundWay{len + length(at[k], ear), bends, doors}));
+                }
+                used[k] = true;
+                for (int j = 0; j < kPoints; ++j) {
+                    const auto m = static_cast<std::size_t>(j);
+                    if (!leg[k][m] || used[m] || bends + 4 * doors > SoundField::kMaxUnits) continue;
+                    if (len + length(at[k], at[m]) <= SoundField::kMaxWayMm)
+                        self(self, j, len + length(at[k], at[m]), bends, doors);
+                }
+                used[k] = false;
+            };
+            for (const int i : {0, 1})
+                walk(walk, i, length(source, at[static_cast<std::size_t>(i)]), 0, 0);
+            for (int i = 0; i < kPoints; ++i) {
+                const auto found = field.way_through(i, ear, sound);
+                const std::int32_t level = found ? simulation::sound_level_ddb(sound, *found) : -100'000;
+                ++compared;
+                if (level != best[static_cast<std::size_t>(i)]) ++wrong;
+            }
+        }
+        CHECK_MSG(wrong == 0u && compared == 360u,
+                  "5.5c: " + std::to_string(wrong) + " of " + std::to_string(compared) + " ways are not the loudest");
+    }
+
     // 5.6 Strict Epistemic Separation (Kappa != Theta)
     const ObjectId npc_id{777, 1};
     auto& ak = w.Kappa.agent_knowledge[npc_id];

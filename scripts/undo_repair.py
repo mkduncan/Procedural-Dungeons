@@ -9,6 +9,7 @@ PLANNING = "libs/L8_runtime/src/infinite_world_planning.cpp"
 ENTITIES = "libs/L8_runtime/src/infinite_world_entities.cpp"
 VOLUME = "libs/L4_navigation/src/navigation.cpp"
 TREE_H = "libs/L4_navigation/include/islwe/navigation/navigation.hpp"
+SOUND = "libs/L8_runtime/src/infinite_world_sound.cpp"
 PERC = "libs/L5_simulation/src/perception.cpp"
 TREE = "libs/L4_navigation/src/sparse_volume_tree.cpp"
 
@@ -36,6 +37,10 @@ UNDO = {
     "see-in-dark": (ENTITIES, "q.target_mlx = blind ? 0 : player_lit_mlx();", "q.target_mlx = simulation::kOwnLampMlx + 0 * player_lit_mlx();"),
     "bite-through-wall": (ENTITIES, "jaw_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); },", "jaw_mm, player_body_mm, [&](Vec3Mm) -> std::int64_t { return 5'000; },"),
     "knows-place": (ENTITIES, "const float tdx = static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f;", "e.last_target_mm = player_mm;\n                    const float tdx = static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f;"),
+    "hear-through-rock": (ENTITIES, "return std::llround(static_cast<double>(fast_terrain_sdf_m(p)) * 1000.0);", "return std::max<std::int64_t>(5'000, p.x - p.x);"),
+    "rooms-apart": (SOUND, "if (twin >= 0 &&", "if (twin >= 9'999 &&"),
+    "gate-silent": (SOUND, "shut = rooms.count(south) != 0u && gate_shut(south);", "shut = rooms.count(south) > 99u && gate_shut(south);"),
+    "no-bend-loss": (PERC, "45 * way.bends", "0 * way.bends"),
     "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 

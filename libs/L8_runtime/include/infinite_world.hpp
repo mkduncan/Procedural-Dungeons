@@ -322,6 +322,15 @@ struct PerceptionStats {
     std::int64_t player_mlx{-1};
 };
 
+// A room as sound sees it: places from which its parts are heard, and which of them have a clear line to each other
+struct SoundRoom {
+    static constexpr std::size_t kMaxPoints = 12;
+    std::uint64_t edit_epoch{0};
+    std::vector<Vec3Mm> points_mm;                    // In the chunk
+    std::array<int, 6> mouth{-1, -1, -1, -1, -1, -1}; // Point on the border: west, east, down, up, north, south
+    std::vector<std::array<std::uint8_t, 2>> legs;
+};
+
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
     float vx{}, vy{}, vz{};
@@ -1202,6 +1211,9 @@ private:
     std::map<ChunkCoord3D, bool> gates_in_gamma_;
     navigation::HierNavGraph route_graph_;
     PerceptionStats last_perception_{};
+    std::map<ChunkCoord3D, SoundRoom> sound_rooms_;
+    std::array<simulation::SoundBandsDb, 4> recent_sounds_{}; // Of the player, in the last four steps
+    std::uint64_t senses_step_{0};
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
