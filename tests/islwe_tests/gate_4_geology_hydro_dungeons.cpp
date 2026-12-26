@@ -736,9 +736,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         };
         // Distance to the walls of open boxes: at least the true one inside their union
         auto open_boxes = [](const std::vector<AabbMm>& boxes) {
-            return [boxes](Vec3Mm p) -> std::int64_t {
+            return [open = boxes](Vec3Mm p) -> std::int64_t {
                 std::int64_t d = -20'000;
-                for (const auto& b : boxes) {
+                for (const auto& b : open) {
                     d = std::max(d, std::min({p.x - b.min.x, b.max.x - p.x, p.y - b.min.y, b.max.y - p.y, p.z - b.min.z,
                                               b.max.z - p.z}));
                 }
