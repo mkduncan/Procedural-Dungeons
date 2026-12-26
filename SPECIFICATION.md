@@ -1405,7 +1405,7 @@ Player and `R4` character locomotion integrates at `60 Hz` (`2,000` ticks) in re
 8. **Throw by a Bite:** A predator's bite that the player survives `MUST` add a push of `4,800 mm/s`, horizontally away from the predator, to the player's own movement:
    - Kinetic friction of the ground brakes the push by $\mu g$ ($g = 9{,}810\text{ mm/s}^2$; `mu = 0.70` on dry rock, which stops it after about `1.6 m` and `0.7 s`; `mu = 0.08` on `IceCave` floors). It is braked alike in the air and in water, so every throw ends.
    - A wall ends the push along the horizontal axis on which it blocks the player; a push `MUST NOT` move the player into or through a wall.
-   - `Mantle`, free flight, respawning, being placed elsewhere, and loading a save end it at once.
+   - `Mantle`, free flight, respawning, being placed elsewhere, and loading a save end it at once. A save keeps the total velocity only, which after loading counts as the player's own movement: on ice the player slides on.
 
 ## 12.2 Living `R4` Character & Creature Animation (Skeletal Skinning, Terrain IK, Motion Blending & Jolt Ragdoll)
 
