@@ -466,9 +466,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                   {{0, 0, 1}, {1, 0, 1}},
                                   {{1, 0, 1}, {1, 1, 1}}};
         for (int order = 0; order < 2; ++order) {
-            const world::World w = world_of(ring);
+            const world::World ring_world = world_of(ring);
             navigation::HierNavGraph g{};
-            g.refresh(w);
+            g.refresh(ring_world);
             const auto up = g.find_path(query({0, 0, 0}, {1, 1, 1}, both, 4));
             CHECK(up.found && up.total_cost == 34 &&
                   up.chunks == (std::vector<ChunkCoord3D>{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}}));
@@ -480,40 +480,40 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // A closed gate means a detour, or no way. An intended route is no passage. Nobody knows unjoined chunks.
         {
-            world::World w = world_of(ring);
+            world::World ring_world = world_of(ring);
             navigation::HierNavGraph g{};
             auto edge_between = [&](ChunkCoord3D a, ChunkCoord3D b) -> world::TopologyEdge& {
-                return *std::find_if(w.Gamma.edges.begin(), w.Gamma.edges.end(), [&](const auto& e) {
-                    const ChunkCoord3D ea = w.Gamma.nodes[e.from].chunk;
-                    const ChunkCoord3D eb = w.Gamma.nodes[e.to].chunk;
+                return *std::find_if(ring_world.Gamma.edges.begin(), ring_world.Gamma.edges.end(), [&](const auto& e) {
+                    const ChunkCoord3D ea = ring_world.Gamma.nodes[e.from].chunk;
+                    const ChunkCoord3D eb = ring_world.Gamma.nodes[e.to].chunk;
                     return (ea == a && eb == b) || (ea == b && eb == a);
                 });
             };
             const auto q = query({0, 0, 0}, {0, 0, 1}, both, 4);
-            g.refresh(w);
+            g.refresh(ring_world);
             CHECK(g.find_path(q).total_cost == 10);
             auto& gate = edge_between({0, 0, 0}, {0, 0, 1});
             gate.has_door = true;
             gate.door_open = false;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(g.find_path(q).total_cost == 30 && g.find_path(q).chunks.size() == 4u);
             edge_between({0, 0, 0}, {1, 0, 0}).blocked = true;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(!g.find_path(q).found);
             gate.door_open = true;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(g.find_path(q).total_cost == 10);
             gate.realized = false;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(!g.find_path(q).found && g.portal_mask({0, 0, 0}, 2, 1) == std::uint16_t{0});
-            w.Gamma.nodes[gate.from].joined = false;
-            w.Gamma.nodes[gate.to].joined = false;
+            ring_world.Gamma.nodes[gate.from].joined = false;
+            ring_world.Gamma.nodes[gate.to].joined = false;
             navigation::HierNavGraph fresh{};
-            fresh.refresh(w);
+            fresh.refresh(ring_world);
             CHECK(!fresh.portal_mask({0, 0, 0}, 2, 1).has_value() && !fresh.portal_mask({9, 9, 9}, 0, 1).has_value());
         }
 
