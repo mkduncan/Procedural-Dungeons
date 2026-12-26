@@ -417,6 +417,251 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const auto mpath_oob = navigation::NavigationRuntime::find_macro_path_3d(
         ChunkCoord3D{0, 0, 0}, ChunkCoord3D{4, 0, 0}, cap_walk | cap_climb, portal_pred, 2);
     CHECK(!mpath_oob.found);
+    CHECK(!navigation::NavigationRuntime::find_macro_path_3d(ChunkCoord3D{1, -1, 0}, ChunkCoord3D{1, -1, 0}, 0u,
+                                                             portal_pred, 4)
+               .found);
+
+    // ALG-NAV-HIER-ASTAR-v3 (§12.3): three levels over the passages of Gamma, against a plain flood fill
+    {
+        using Edge = std::pair<ChunkCoord3D, ChunkCoord3D>;
+        auto world_of = [&](const std::vector<Edge>& passages) {
+            world::World w{};
+            std::map<ChunkCoord3D, std::uint32_t> index;
+            auto node = [&](ChunkCoord3D c) {
+                const auto [it, added] = index.try_emplace(c, static_cast<std::uint32_t>(w.Gamma.nodes.size()));
+                if (added) {
+                    world::TopologyNode n{};
+                    n.chunk = c;
+                    n.joined = true;
+                    w.Gamma.nodes.push_back(n);
+                }
+                return it->second;
+            };
+            for (const auto& [a, b] : passages) {
+                world::TopologyEdge e{};
+                e.from = node(a);
+                e.to = node(b);
+                e.capabilities = (a.y != b.y) ? cap_climb : cap_walk;
+                e.realized = true;
+                w.Gamma.edges.push_back(e);
+            }
+            w.N.version = 1u;
+            return w;
+        };
+        auto query = [&](ChunkCoord3D from, ChunkCoord3D to, std::uint16_t caps, std::int64_t radius) {
+            navigation::HierNavQuery q{};
+            q.start = from;
+            q.goal = to;
+            q.capability_mask = caps;
+            q.search_radius_chunks = radius;
+            return q;
+        };
+        const std::uint16_t both = static_cast<std::uint16_t>(cap_walk | cap_climb);
+
+        // Costs: 10 on the level, 14 in a shaft. Two equal ways: the one through the smaller chunk, whatever the order
+        // in which the passages are stored.
+        std::vector<Edge> ring = {{{0, 0, 0}, {1, 0, 0}},
+                                  {{1, 0, 0}, {1, 0, 1}},
+                                  {{0, 0, 0}, {0, 0, 1}},
+                                  {{0, 0, 1}, {1, 0, 1}},
+                                  {{1, 0, 1}, {1, 1, 1}}};
+        for (int order = 0; order < 2; ++order) {
+            const world::World ring_world = world_of(ring);
+            navigation::HierNavGraph g{};
+            g.refresh(ring_world);
+            const auto up = g.find_path(query({0, 0, 0}, {1, 1, 1}, both, 4));
+            CHECK(up.found && up.total_cost == 34 &&
+                  up.chunks == (std::vector<ChunkCoord3D>{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}}));
+            CHECK(!g.find_path(query({0, 0, 0}, {1, 1, 1}, cap_walk, 4)).found);
+            CHECK(!g.find_path(query({0, 0, 0}, {0, 0, 0}, 0u, 4)).found);
+            CHECK(g.find_path(query({0, 0, 0}, {0, 0, 0}, cap_walk, 4)).found);
+            std::reverse(ring.begin(), ring.end());
+        }
+
+        // A closed gate means a detour, or no way. An intended route is no passage. Nobody knows unjoined chunks.
+        {
+            world::World ring_world = world_of(ring);
+            navigation::HierNavGraph g{};
+            auto edge_between = [&](ChunkCoord3D a, ChunkCoord3D b) -> world::TopologyEdge& {
+                return *std::find_if(ring_world.Gamma.edges.begin(), ring_world.Gamma.edges.end(), [&](const auto& e) {
+                    const ChunkCoord3D ea = ring_world.Gamma.nodes[e.from].chunk;
+                    const ChunkCoord3D eb = ring_world.Gamma.nodes[e.to].chunk;
+                    return (ea == a && eb == b) || (ea == b && eb == a);
+                });
+            };
+            const auto q = query({0, 0, 0}, {0, 0, 1}, both, 4);
+            g.refresh(ring_world);
+            CHECK(g.find_path(q).total_cost == 10);
+            auto& gate = edge_between({0, 0, 0}, {0, 0, 1});
+            gate.has_door = true;
+            gate.door_open = false;
+            ++ring_world.N.version;
+            g.refresh(ring_world);
+            CHECK(g.find_path(q).total_cost == 30 && g.find_path(q).chunks.size() == 4u);
+            edge_between({0, 0, 0}, {1, 0, 0}).blocked = true;
+            ++ring_world.N.version;
+            g.refresh(ring_world);
+            CHECK(!g.find_path(q).found);
+            gate.door_open = true;
+            ++ring_world.N.version;
+            g.refresh(ring_world);
+            CHECK(g.find_path(q).total_cost == 10);
+            gate.realized = false;
+            ++ring_world.N.version;
+            g.refresh(ring_world);
+            CHECK(!g.find_path(q).found && g.portal_mask({0, 0, 0}, 2, 1) == std::uint16_t{0});
+            ring_world.Gamma.nodes[gate.from].joined = false;
+            ring_world.Gamma.nodes[gate.to].joined = false;
+            navigation::HierNavGraph fresh{};
+            fresh.refresh(ring_world);
+            CHECK(!fresh.portal_mask({0, 0, 0}, 2, 1).has_value() && !fresh.portal_mask({9, 9, 9}, 0, 1).has_value());
+        }
+
+        // A maze of 45 x 6 x 45 chunks around the corner of eight regions: about half of the passages are open
+        std::vector<Edge> maze;
+        auto maze_open = [](ChunkCoord3D c, int axis) {
+            std::uint64_t h = static_cast<std::uint64_t>(c.x + 1'000) * 0x9E3779B97F4A7C15ull +
+                              static_cast<std::uint64_t>(c.y + 1'000) * 0xBF58476D1CE4E5B9ull +
+                              static_cast<std::uint64_t>(c.z + 1'000) * 0x94D049BB133111EBull +
+                              static_cast<std::uint64_t>(axis);
+            h ^= h >> 31;
+            h *= 0xD6E8FEB86659FD93ull;
+            h ^= h >> 32;
+            return (h % 100u) < ((axis == 1) ? 16u : 50u);
+        };
+        auto in_maze = [](ChunkCoord3D c) {
+            return c.x >= -22 && c.x <= 22 && c.y >= -3 && c.y <= 2 && c.z >= -22 && c.z <= 22;
+        };
+        for (std::int64_t x = -22; x <= 22; ++x) {
+            for (std::int64_t y = -3; y <= 2; ++y) {
+                for (std::int64_t z = -22; z <= 22; ++z) {
+                    const ChunkCoord3D c{x, y, z};
+                    const ChunkCoord3D nbs[3] = {{x + 1, y, z}, {x, y + 1, z}, {x, y, z + 1}};
+                    for (int axis = 0; axis < 3; ++axis) {
+                        if (in_maze(nbs[axis]) && maze_open(c, axis)) maze.emplace_back(c, nbs[axis]);
+                    }
+                }
+            }
+        }
+        // Two halls of 5 x 1 x 5 chunks, 400 chunks apart, joined by one long road with dead ends
+        for (std::int64_t x = 0; x < 400; ++x) {
+            maze.push_back({{x, 40, 0}, {x + 1, 40, 0}});
+            if (x % 7 == 0) maze.push_back({{x, 40, 0}, {x, 40, 1}});
+        }
+        const world::World mw = world_of(maze);
+        navigation::HierNavGraph mg{};
+        mg.refresh(mw);
+        std::map<ChunkCoord3D, std::vector<std::pair<ChunkCoord3D, std::int64_t>>> links;
+        for (const auto& [a, b] : maze) {
+            const std::int64_t cost = (a.y != b.y) ? 14 : 10;
+            links[a].emplace_back(b, cost);
+            links[b].emplace_back(a, cost);
+        }
+        auto cheapest = [&](ChunkCoord3D from) { // Plain Dijkstra, without levels, heuristic or radius
+            std::map<ChunkCoord3D, std::int64_t> cost{{from, 0}};
+            std::set<std::pair<std::int64_t, ChunkCoord3D>> open{{0, from}};
+            while (!open.empty()) {
+                const auto [g, c] = *open.begin();
+                open.erase(open.begin());
+                for (const auto& [nb, step] : links[c]) {
+                    const auto it = cost.find(nb);
+                    if (it != cost.end() && it->second <= g + step) continue;
+                    if (it != cost.end()) open.erase({it->second, nb});
+                    cost[nb] = g + step;
+                    open.insert({g + step, nb});
+                }
+            }
+            return cost;
+        };
+        auto pick = [](std::uint64_t n) {
+            const std::uint64_t h = (n + 1u) * 0x9E3779B97F4A7C15ull;
+            return ChunkCoord3D{static_cast<std::int64_t>((h >> 8) % 45u) - 22,
+                                static_cast<std::int64_t>((h >> 24) % 6u) - 3,
+                                static_cast<std::int64_t>((h >> 40) % 45u) - 22};
+        };
+        auto cost_of_way = [&](const std::vector<ChunkCoord3D>& way) -> std::int64_t {
+            std::int64_t sum = 0;
+            for (std::size_t i = 1; i < way.size(); ++i) {
+                const auto& out = links[way[i - 1]];
+                const auto it = std::find_if(out.begin(), out.end(), [&](const auto& l) { return l.first == way[i]; });
+                if (it == out.end()) return -1;
+                sum += it->second;
+            }
+            return sum;
+        };
+        std::size_t near_pairs = 0, near_wrong = 0, far_pairs = 0, far_wrong = 0, far_found = 0;
+        std::int64_t far_cost = 0, far_cheapest = 0;
+        navigation::HierNavStats far_stats{};
+        for (std::uint64_t s = 0; s < 24u; ++s) {
+            const ChunkCoord3D from = pick(s);
+            const auto best = cheapest(from);
+            for (std::uint64_t k = 0; k < 24u; ++k) {
+                const ChunkCoord3D to = pick(1'000u + s * 24u + k);
+                const auto it = best.find(to);
+                const std::int64_t dd = std::max({std::llabs(floor_div(from.x, 16LL) - floor_div(to.x, 16LL)),
+                                                  std::llabs(floor_div(from.y, 16LL) - floor_div(to.y, 16LL)),
+                                                  std::llabs(floor_div(from.z, 16LL) - floor_div(to.z, 16LL))});
+                navigation::HierNavStats one{};
+                const auto way = mg.find_path(query(from, to, both, 64), &one);
+                const bool right = way.found == (it != best.end()) &&
+                                   (!way.found || (way.chunks.front() == from && way.chunks.back() == to &&
+                                                   cost_of_way(way.chunks) == way.total_cost));
+                if (dd <= 1) {
+                    ++near_pairs;
+                    if (!right || (way.found && way.total_cost != it->second)) ++near_wrong;
+                } else {
+                    ++far_pairs;
+                    far_stats.region_expansions += one.region_expansions;
+                    if (!right || (way.found && way.total_cost < it->second)) ++far_wrong;
+                    if (way.found) {
+                        ++far_found;
+                        far_cost += way.total_cost;
+                        far_cheapest += it->second;
+                    }
+                }
+            }
+        }
+        const std::string counts = "near " + std::to_string(near_wrong) + "/" + std::to_string(near_pairs) + " far " +
+                                   std::to_string(far_wrong) + "/" + std::to_string(far_pairs) + " found " +
+                                   std::to_string(far_found) + " cost " + std::to_string(far_cost) + " cheapest " +
+                                   std::to_string(far_cheapest) + " region expansions " +
+                                   std::to_string(far_stats.region_expansions);
+        CHECK_MSG(near_pairs >= 200u && near_wrong == 0u, "4.25 HIER: a near way must be the cheapest: " + counts);
+        CHECK_MSG(far_pairs >= 100u && far_wrong == 0u && far_found >= 50u && far_stats.region_expansions > 0u,
+                  "4.25 HIER: a far way must exist exactly when the flood fill finds one: " + counts);
+        CHECK_MSG(far_cost * 100 <= far_cheapest * 125, "4.25 HIER: far ways at most 25% dearer: " + counts);
+        std::cout << "[INFO] 4.25 HIER " << counts << "\n";
+
+        // 400 chunks along the road: the macro level is used, and the way is right
+        navigation::HierNavStats road{};
+        const auto long_way = mg.find_path(query({0, 40, 0}, {400, 40, 0}, both, 512), &road);
+        CHECK(long_way.found && long_way.total_cost == 4'000 && long_way.chunks.size() == 401u);
+        CHECK(road.macro_expansions >= 3u && road.region_expansions >= 25u && road.district_expansions >= 401u);
+        CHECK(!mg.find_path(query({0, 40, 0}, {400, 40, 0}, both, 399)).found);
+        CHECK(!mg.find_path(query({0, 40, 0}, {22, 2, 22}, both, 512)).found); // Not connected
+        navigation::HierNavStats again{};
+        (void)mg.find_path(query({0, 40, 0}, {400, 40, 0}, both, 512), &again);
+        CHECK(road.area_chunks > 0u && again.area_chunks == 0u); // Connected areas are kept until a passage changes
+
+        // Work in a crowded place: every passage open, the radius of a creature. No more than the 9 x 9 x 9 chunks.
+        std::vector<Edge> open_block;
+        for (std::int64_t x = -8; x <= 8; ++x) {
+            for (std::int64_t y = -8; y <= 8; ++y) {
+                for (std::int64_t z = -8; z <= 8; ++z) {
+                    if (x < 8) open_block.push_back({{x, y, z}, {x + 1, y, z}});
+                    if (y < 8) open_block.push_back({{x, y, z}, {x, y + 1, z}});
+                    if (z < 8) open_block.push_back({{x, y, z}, {x, y, z + 1}});
+                }
+            }
+        }
+        const world::World bw = world_of(open_block);
+        navigation::HierNavGraph bg{};
+        bg.refresh(bw);
+        navigation::HierNavStats crowded{};
+        CHECK(bg.find_path(query({0, 0, 0}, {4, 4, 4}, both, 4), &crowded).total_cost == 136);
+        CHECK_MSG(crowded.district_expansions <= 729u && crowded.area_chunks == 0u && crowded.region_expansions == 0u,
+                  "4.25 HIER: " + std::to_string(crowded.district_expansions) + " expansions");
+    }
 
     // Tier 2 local 3D voxel A* (512 mm cells): wall-with-doorway detour, blocked room, underwater dive, vertical climb
     auto room_with_wall_sdf = [](Vec3Mm p) -> std::int64_t {
@@ -478,6 +723,222 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const auto lpath_fly_local = navigation::NavigationRuntime::find_local_path_3d(
         Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_fly, open_chimney_sdf, -1'000'000LL, 1024u);
     CHECK(lpath_fly_local.found && lpath_fly_local.waypoints_mm.size() >= 6u);
+
+    // ALG-NAV-VOLUME-SPARSE3D-v3 (§12.3, §12.3.1)
+    {
+        using Nav = navigation::NavigationRuntime;
+        using Tree = navigation::SparseVolumeTree;
+        constexpr std::int64_t kCell = Tree::kCellMm;
+        const std::uint16_t cap_crawl = static_cast<std::uint16_t>(world::TraversalCapability::Crawl);
+        const std::uint16_t cap_fish = static_cast<std::uint16_t>(cap_swim | cap_dive);
+        auto middle = [](std::int64_t x, std::int64_t y, std::int64_t z) {
+            return Vec3Mm{x * kCell + 256, y * kCell + 256, z * kCell + 256};
+        };
+        // Distance to the walls of open boxes: at least the true one inside their union
+        auto open_boxes = [](const std::vector<AabbMm>& boxes) {
+            return [open = boxes](Vec3Mm p) -> std::int64_t {
+                std::int64_t d = -20'000;
+                for (const auto& b : open) {
+                    d = std::max(d, std::min({p.x - b.min.x, b.max.x - p.x, p.y - b.min.y, b.max.y - p.y, p.z - b.min.z,
+                                              b.max.z - p.z}));
+                }
+                return d;
+            };
+        };
+        constexpr std::int64_t kDry = -1'000'000LL;
+
+        // Crawling: 680 mm of height is enough, 679 mm is not
+        for (const std::int64_t height : {679LL, 680LL}) {
+            const auto tube = open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{8'192, height, 1'536}}});
+            const auto crawl = Nav::find_local_path_3d(middle(1, 0, 1), middle(12, 0, 1), cap_walk | cap_crawl, tube);
+            CHECK_MSG(crawl.found == (height == 680LL), "4.25 VOLUME: crawl at " + std::to_string(height) + " mm");
+            CHECK(!Nav::find_local_path_3d(middle(1, 0, 1), middle(12, 0, 1), cap_walk, tube).found);
+        }
+        // Walking: a step of 450 mm, not of 451 mm
+        for (const std::int64_t rise : {450LL, 451LL}) {
+            const auto step = open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{3'072, 4'096, 1'536}},
+                                          AabbMm{Vec3Mm{2'048, rise, 0}, Vec3Mm{8'192, 4'096, 1'536}}});
+            const auto up = Nav::find_local_path_3d(middle(1, 0, 1), middle(12, 1, 1), cap_walk, step);
+            CHECK_MSG(up.found == (rise == 450LL), "4.25 VOLUME: step of " + std::to_string(rise) + " mm");
+        }
+
+        // Dropping: off a ledge of 2,048 mm, not of 2,560 mm
+        for (const std::int64_t cells : {4LL, 5LL}) {
+            const auto ledge = open_boxes({AabbMm{Vec3Mm{0, cells * kCell, 0}, Vec3Mm{3'072, 6'144, 1'536}},
+                                           AabbMm{Vec3Mm{2'048, 0, 0}, Vec3Mm{8'192, 6'144, 1'536}}});
+            const auto down = Nav::find_local_path_3d(middle(1, cells, 1), middle(12, 0, 1), cap_walk, ledge);
+            CHECK_MSG(down.found == (cells == 4), "4.25 VOLUME: drop of " + std::to_string(cells * kCell) + " mm");
+        }
+
+        // Flying uses all 26 neighbours: 10 along one axis, 14 along two, 17 along three
+        const auto hall = open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{16'384, 16'384, 16'384}}});
+        CHECK(Nav::find_local_path_3d(middle(5, 5, 5), middle(8, 8, 8), cap_fly, hall).total_cost == 51);
+        CHECK(Nav::find_local_path_3d(middle(5, 5, 5), middle(10, 7, 5), cap_fly, hall).total_cost == 58);
+        CHECK(Nav::find_local_path_3d(middle(5, 5, 5), middle(5, 9, 5), cap_fly, hall).total_cost == 40);
+        // Not through the edge where two blocks touch: round one of them
+        const auto touching = open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{4'096, 4'096, 4'096}},
+                                          AabbMm{Vec3Mm{4'096, 0, 4'096}, Vec3Mm{8'192, 4'096, 8'192}},
+                                          AabbMm{Vec3Mm{3'072, 0, 3'072}, Vec3Mm{4'096, 4'096, 5'120}}});
+        const auto through = Nav::find_local_path_3d(middle(7, 3, 7), middle(8, 3, 8), cap_fly, touching);
+        CHECK_MSG(!through.found, "4.25 VOLUME: flew through the edge of two blocks");
+        // Nor diagonally between two slim pillars, although the middle between them is open: 60 round them, not 14
+        auto two_pillars = [&hall](Vec3Mm p) -> std::int64_t {
+            const Vec3Mm q{p.x - 256, p.y, p.z - 256};
+            const std::int64_t first = std::max(std::llabs(q.x - 8 * kCell), std::llabs(q.z - 7 * kCell)) - 106;
+            const std::int64_t second = std::max(std::llabs(q.x - 7 * kCell), std::llabs(q.z - 8 * kCell)) - 106;
+            return std::min({hall(p), first, second});
+        };
+        CHECK(two_pillars(Vec3Mm{8 * kCell, 1'792, 8 * kCell}) > Tree::kSolidMm);
+        const auto between = Nav::find_local_path_3d(middle(7, 3, 7), middle(8, 3, 8), cap_fly, two_pillars);
+        CHECK_MSG(between.found && between.total_cost == 60,
+                  "4.25 VOLUME: between two pillars at a cost of " + std::to_string(between.total_cost));
+        // Equal ways round a pillar in the middle: the one through the smaller cells
+        auto pillar = [&hall](Vec3Mm p) -> std::int64_t {
+            const std::int64_t out = std::max(std::llabs(p.x - 4'352), std::llabs(p.z - 4'352)) - 700;
+            return std::min(hall(p), out);
+        };
+        const auto round_it = Nav::find_local_path_3d(middle(4, 8, 8), middle(12, 8, 8), cap_fly, pillar);
+        bool on_small_side = round_it.found;
+        for (const auto& wp : round_it.waypoints_mm)
+            on_small_side = on_small_side && wp.z <= middle(0, 0, 8).z;
+        CHECK_MSG(on_small_side, "4.25 VOLUME: equal ways must take the smaller cells");
+
+        // Two halls joined by a flooded siphon and, higher up, by a dry gallery
+        const std::vector<AabbMm> halls = {AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{6'144, 10'240, 4'096}},
+                                           AabbMm{Vec3Mm{12'288, 0, 0}, Vec3Mm{18'432, 10'240, 4'096}}};
+        const AabbMm siphon{Vec3Mm{5'120, 0, 1'024}, Vec3Mm{13'312, 1'536, 3'072}};
+        const AabbMm gallery{Vec3Mm{5'120, 7'168, 1'024}, Vec3Mm{13'312, 9'216, 3'072}};
+        constexpr std::int64_t kSurface = 4'096;
+        auto with = [&](std::initializer_list<AabbMm> more) {
+            std::vector<AabbMm> all = halls;
+            all.insert(all.end(), more);
+            return open_boxes(all);
+        };
+        const Vec3Mm air_a = middle(4, 15, 4), air_b = middle(30, 15, 4);
+        const Vec3Mm pool_a = middle(4, 3, 4), pool_b = middle(30, 3, 4);
+        CHECK(Nav::find_local_path_3d(air_a, air_b, cap_fly, with({siphon, gallery}), kSurface, 16'384u).found);
+        CHECK_MSG(!Nav::find_local_path_3d(air_a, air_b, cap_fly, with({siphon}), kSurface, 16'384u).found,
+                  "4.25 VOLUME: a bat must not fly through a flooded passage");
+        CHECK(Nav::find_local_path_3d(pool_a, pool_b, cap_fish, with({siphon, gallery}), kSurface, 16'384u).found);
+        CHECK_MSG(!Nav::find_local_path_3d(pool_a, pool_b, cap_fish, with({gallery}), kSurface, 16'384u).found,
+                  "4.25 VOLUME: a fish must not leave the water");
+        CHECK(!Nav::find_local_path_3d(pool_a, air_a, cap_fish, with({siphon}), kSurface, 16'384u).found);
+        // The last cell below the surface, not the first one above it
+        CHECK(Nav::find_local_path_3d(pool_a, middle(4, 7, 4), cap_fish, with({siphon}), kSurface, 16'384u).found);
+        CHECK_MSG(!Nav::find_local_path_3d(pool_a, middle(4, 8, 4), cap_fish, with({siphon}), kSurface, 16'384u).found,
+                  "4.25 VOLUME: a fish must not go into the air above the water");
+        const auto dive =
+            Nav::find_local_path_3d(pool_a, pool_b, cap_walk | cap_fish, with({siphon}), kSurface, 16'384u);
+        CHECK_MSG(dive.found, "4.25 VOLUME: a diver must pass the siphon");
+        CHECK(!Nav::find_local_path_3d(pool_a, pool_b, cap_walk | cap_swim, with({siphon}), kSurface, 16'384u).found);
+
+        // Against a plain flood over the same 26 moves, in a building of rooms and doors
+        std::vector<AabbMm> rooms;
+        for (std::int64_t rx = 0; rx < 3; ++rx) {
+            for (std::int64_t ry = 0; ry < 2; ++ry) {
+                for (std::int64_t rz = 0; rz < 3; ++rz) {
+                    const Vec3Mm at{rx * 5'120, ry * 5'120, rz * 5'120};
+                    rooms.push_back(AabbMm{at, Vec3Mm{at.x + 4'608, at.y + 4'608, at.z + 4'608}});
+                    const std::int64_t door = 1'024 * ((rx + 2 * ry + 3 * rz) % 3);
+                    if (rx < 2 && (rx + ry + rz) % 3 != 1) {
+                        rooms.push_back(AabbMm{Vec3Mm{at.x + 3'584, at.y, at.z + door},
+                                               Vec3Mm{at.x + 6'144, at.y + 1'536, at.z + door + 1'536}});
+                    }
+                    if (rz < 2 && (rx + ry) % 2 == 0) {
+                        rooms.push_back(AabbMm{Vec3Mm{at.x + door, at.y + 1'024, at.z + 3'584},
+                                               Vec3Mm{at.x + door + 1'536, at.y + 2'560, at.z + 6'144}});
+                    }
+                    if (ry == 0 && (rx + rz) % 2 == 1) {
+                        rooms.push_back(AabbMm{Vec3Mm{at.x + door, at.y + 3'584, at.z + 1'024},
+                                               Vec3Mm{at.x + door + 1'536, at.y + 6'144, at.z + 2'560}});
+                    }
+                }
+            }
+        }
+        const auto building = open_boxes(rooms);
+        using navigation::GridCell;
+        auto cell_open = [&](GridCell c) { return building(middle(c.x, c.y, c.z)) > 200; };
+        auto flood_costs = [&](GridCell from) {
+            std::map<GridCell, std::int64_t> cost{{from, 0}};
+            std::set<std::pair<std::int64_t, GridCell>> todo{{0, from}};
+            while (!todo.empty()) {
+                const auto [g, c] = *todo.begin();
+                todo.erase(todo.begin());
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                            const std::int64_t axes = dx * dx + dy * dy + dz * dz;
+                            bool box_open = axes != 0;
+                            for (int part = 1; part < 8 && box_open; ++part) {
+                                box_open =
+                                    cell_open({c.x + ((part & 1) != 0 ? dx : 0), c.y + ((part & 2) != 0 ? dy : 0),
+                                               c.z + ((part & 4) != 0 ? dz : 0)});
+                            }
+                            const GridCell nb{c.x + dx, c.y + dy, c.z + dz};
+                            const Vec3Mm a = middle(c.x, c.y, c.z), b = middle(nb.x, nb.y, nb.z);
+                            if (!box_open || building(Vec3Mm{(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2}) <= 100)
+                                continue;
+                            const std::int64_t ng = g + ((axes == 1) ? 10 : ((axes == 2) ? 14 : 17));
+                            const auto it = cost.find(nb);
+                            if (it != cost.end() && it->second <= ng) continue;
+                            if (it != cost.end()) todo.erase({it->second, nb});
+                            cost[nb] = ng;
+                            todo.insert({ng, nb});
+                        }
+                    }
+                }
+            }
+            return cost;
+        };
+        std::size_t pairs = 0, reached = 0, wrong = 0, most_samples = 0, most_single = 0;
+        for (std::int64_t a = 0; a < 6; ++a) {
+            const GridCell from{4 + 10 * (a % 3), 4 + 10 * (a % 2), 4 + 10 * (a / 2)};
+            const auto truth = flood_costs(from);
+            for (std::int64_t b = 0; b < 18; ++b) {
+                const GridCell to{4 + 10 * (b % 3), 4 + 10 * ((b / 3) % 2), 4 + 10 * (b / 6)};
+                const auto fast = Nav::find_local_path_3d(middle(from.x, from.y, from.z), middle(to.x, to.y, to.z),
+                                                          cap_fly, building, kDry, 60'000u, {}, nullptr, 1);
+                const auto each = Nav::find_local_path_3d(middle(from.x, from.y, from.z), middle(to.x, to.y, to.z),
+                                                          cap_fly, building, kDry, 60'000u);
+                const auto it = truth.find(to);
+                ++pairs;
+                reached += fast.found ? 1u : 0u;
+                if (fast.found != (it != truth.end()) || (fast.found && fast.total_cost != it->second) ||
+                    fast.waypoints_mm != each.waypoints_mm) {
+                    ++wrong;
+                }
+                most_samples = std::max(most_samples, fast.distance_samples);
+                most_single = std::max(most_single, each.distance_samples);
+            }
+        }
+        CHECK_MSG(wrong == 0u && reached >= 40u && reached < pairs + 1u,
+                  "4.25 VOLUME: " + std::to_string(wrong) + " of " + std::to_string(pairs) +
+                      " ways differ from the flood, " + std::to_string(reached) + " found");
+
+        // Work: the search stops at its limit, and a large open space costs fewer questions than cells
+        const auto sealed = Nav::find_local_path_3d(middle(5, 5, 5), middle(40, 5, 5), cap_fly, hall, kDry, 512u);
+        CHECK(!sealed.found && sealed.expansions == 512u && sealed.distance_samples <= 512u * 27u);
+        // Its way ends at the wall in front of the goal, not at the start and not in the rock
+        CHECK(sealed.waypoints_mm.front() == middle(5, 5, 5) && sealed.waypoints_mm.back() == middle(31, 5, 5));
+        const std::function<std::int64_t(Vec3Mm)> hall_fn =
+            open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}}});
+        Tree blocks(hall_fn, 1), leaves(hall_fn, 0);
+        bool same_side = true;
+        for (std::int64_t x = -4; x < 68; ++x) {
+            for (std::int64_t y = -4; y < 68; ++y) {
+                for (std::int64_t z = -4; z < 68; ++z) {
+                    const std::int64_t d = leaves.sample({x, y, z}), b = blocks.sample({x, y, z});
+                    same_side = same_side && (d > Tree::kOpenMm) == (b > Tree::kOpenMm) &&
+                                (d <= Tree::kSolidMm) == (b <= Tree::kSolidMm);
+                }
+            }
+        }
+        CHECK(same_side && leaves.distance_samples() == 373'248u);
+        CHECK_MSG(blocks.distance_samples() * 2u < leaves.distance_samples(),
+                  "4.25 VOLUME: " + std::to_string(blocks.distance_samples()) + " questions");
+        std::cout << "[INFO] 4.25 VOLUME " << reached << "/" << pairs << " found, " << most_samples << " and "
+                  << most_single << " questions, blocks " << blocks.distance_samples() << "\n";
+    }
 
     // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§12.2,
     // §12.1)
@@ -2324,11 +2785,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "2 m chasm check failed: walk=" + std::to_string(chasm_walk.found) +
                           " fly=" + std::to_string(chasm_fly.found));
 
-            // 3. 600 mm tall crawl tube (floor y=0, ceiling y=600): Walk-only FAILS, Crawl SUCCEEDS!
+            // 3. 680 mm tall crawl tube (floor y=0, ceiling y=680, §12.3.1): Walk-only FAILS, Crawl SUCCEEDS!
             auto tube_sdf = [](Vec3Mm p) -> std::int64_t {
                 if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 4096) return -1000LL;
                 if (p.y <= 0LL) return p.y - 400LL;
-                if (p.x >= 1024 && p.x <= 3072 && p.y >= 600LL) return -(p.y - 600LL + 400LL);
+                if (p.x >= 1024 && p.x <= 3072 && p.y >= 680LL) return -(p.y - 680LL + 400LL);
                 if (p.y >= 3000LL) return -(p.y - 3000LL + 400LL);
                 return 500LL;
             };
@@ -2337,7 +2798,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const auto tube_crawl = navigation::NavigationRuntime::find_local_path_3d(
                 Vec3Mm{512, 256, 1024}, Vec3Mm{3584, 256, 1024}, c_crawl, tube_sdf, -1'000'000LL, 2048u);
             CHECK_MSG(!tube_walk.found && tube_crawl.found,
-                      "600 mm crawl tube check failed: walk=" + std::to_string(tube_walk.found) +
+                      "680 mm crawl tube check failed: walk=" + std::to_string(tube_walk.found) +
                           " crawl=" + std::to_string(tube_crawl.found));
 
             // 4. Resident-chunk predicate & Tier 1 macro corridor restriction (AP5-B10, AP5-D4)

@@ -1,5 +1,7 @@
 add_library(islwe_navigation STATIC
+    src/hier_graph.cpp
     src/navigation.cpp
+    src/sparse_volume_tree.cpp
 )
 add_library(ISLWE::navigation ALIAS islwe_navigation)
 target_include_directories(islwe_navigation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

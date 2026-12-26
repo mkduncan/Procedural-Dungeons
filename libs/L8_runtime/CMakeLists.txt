@@ -21,6 +21,7 @@ target_link_libraries(islwe_runtime PUBLIC
     ISLWE::world
     ISLWE::generation
     ISLWE::physics
+    ISLWE::navigation
     ISLWE::simulation
     ISLWE::media
     ISLWE::text

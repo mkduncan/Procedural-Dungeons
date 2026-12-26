@@ -2054,6 +2054,13 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
         const std::size_t n_ch = w.Hcal.chambers.size();
         const std::size_t n_gn = w.Gamma.nodes.size();
 
+        // Every change of a passage gives Gamma_N a new version, so that routes see it (§12.3).
+        bool passages_changed = false;
+        auto set_passage = [&](world::TopologyEdge& ge, bool blocked, std::uint16_t capabilities) noexcept {
+            passages_changed = passages_changed || ge.blocked != blocked || ge.capabilities != capabilities;
+            ge.blocked = blocked;
+            ge.capabilities = capabilities;
+        };
         auto edge_touches_chunk = [&](const world::TopologyEdge& ge, ChunkCoord3D cc) noexcept -> bool {
             return (ge.from < n_gn && w.Gamma.nodes[ge.from].chunk == cc) ||
                    (ge.to < n_gn && w.Gamma.nodes[ge.to].chunk == cc);
@@ -2083,9 +2090,9 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
                 for (auto& ge : w.Gamma.edges) {
                     if (!conduit_matches_gamma(edge, ge)) continue;
                     if (edge.aperture_u16 > 0u) {
-                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
+                        set_passage(ge, ge.blocked, static_cast<std::uint16_t>(ge.capabilities | kCapFluid));
                     } else {
-                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid);
+                        set_passage(ge, ge.blocked, static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid));
                     }
                 }
             }
@@ -2129,13 +2136,13 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
                     }
                 }
                 if (!matched) continue;
+                passages_changed = passages_changed || !ge.has_door || ge.door_open != open_val;
                 ge.has_door = true;
                 ge.door_open = open_val;
-                ge.blocked = !open_val;
                 if (open_val) {
-                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid);
+                    set_passage(ge, false, static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid));
                 } else {
-                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid));
+                    set_passage(ge, true, static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid)));
                 }
                 for (auto& cd : w.Hcal.conduits) {
                     if (cd.model == world::HydraulicEdgeModelId::SluiceGate ||
@@ -2154,8 +2161,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
             if (!sp.collapsed) continue;
             for (auto& ge : w.Gamma.edges) {
                 if (!edge_touches_chunk(ge, sp.chunk)) continue;
-                ge.blocked = true;
-                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart));
+                set_passage(ge, true, static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart)));
             }
             for (auto& cd : w.Hcal.conduits) {
                 if (cd.model == world::HydraulicEdgeModelId::DarcySeepage) continue;
@@ -2195,10 +2201,10 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
                     }
                 }
                 if (chunk_collapsed) continue;
-                ge.blocked = false;
-                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
+                set_passage(ge, false, static_cast<std::uint16_t>(ge.capabilities | kCapFluid));
             }
         }
+        if (passages_changed) ++w.N.version;
     }
     st_t0 = st_t1;
     st_t1 = stamp();

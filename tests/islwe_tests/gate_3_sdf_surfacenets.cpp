@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -5906,6 +5907,297 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             st_bw.respawn_player(blx, bly, blz, fresh, true);
             st_bw.step_fps_controller(blx, bly, blz, fresh, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
             CHECK(push() == Vec3Mm{} && st_bw.authoritative_character_body().vel_mm_s.x == 0LL);
+        }
+
+        // (h) Passages of the live world (§12.3): the same whichever chunk joins first, with their portcullis
+        {
+            auto rules_h = config::resolve_rule_stack("default", seed);
+            CHECK(rules_h.has_value());
+            constexpr ChunkCoord3D gate_c{0, 0, 2};
+            runtime::InfiniteWorldStreamer st_h(seed, 1u, 16u, 320u);
+            CHECK_MSG(st_h.ensure_plan(gate_c.x, gate_c.y, gate_c.z)->has_portcullis_gate,
+                      "3.32h: expected a portcullis in chunk (0, 0, 2)");
+            const ChunkCoord3D north_c{gate_c.x, gate_c.y, gate_c.z - 1};
+            auto gate_edge = [&](const world::World& w) -> const world::TopologyEdge* {
+                for (const auto& e : w.Gamma.edges) {
+                    const ChunkCoord3D a = w.Gamma.nodes[e.from].chunk;
+                    const ChunkCoord3D b = w.Gamma.nodes[e.to].chunk;
+                    if (e.realized && ((a == gate_c && b == north_c) || (a == north_c && b == gate_c))) return &e;
+                }
+                return nullptr;
+            };
+            for (int order = 0; order < 2; ++order) {
+                world::World wh = world::World::create(seed, *rules_h);
+                st_h.set_attached_world(&wh);
+                st_h.set_portcullis_open_state(gate_c, false);
+                st_h.sync_chunk_to_world(wh, (order == 0) ? gate_c : north_c);
+                st_h.sync_chunk_to_world(wh, (order == 0) ? north_c : gate_c);
+                const auto* shut = gate_edge(wh);
+                CHECK_MSG(shut != nullptr && shut->has_door && !shut->door_open,
+                          "3.32h: the gate is missing in Gamma, order " + std::to_string(order));
+                st_h.set_portcullis_open_state(gate_c, true);
+                const std::uint64_t version = wh.N.version;
+                runtime::FpsControllerState ctrl_h{};
+                st_h.step_living_entities(16.0f, 10.0f, 16.0f, ctrl_h, 0.05f);
+                const auto* raised = gate_edge(wh);
+                CHECK_MSG(raised != nullptr && raised->door_open && wh.N.version > version,
+                          "3.32h: raising the gate must reach Gamma");
+                st_h.sync_chunk_to_world(wh, gate_c);
+                CHECK(gate_edge(wh) == raised && raised->door_open);
+            }
+            st_h.set_attached_world(nullptr);
+        }
+
+        // (i) A predator whose prey is behind solid rock takes the way round, not the straight line into the wall
+        {
+            auto rules_i = config::resolve_rule_stack("default", seed);
+            CHECK(rules_i.has_value());
+            world::World wi = world::World::create(seed, *rules_i);
+            runtime::InfiniteWorldStreamer st_i(seed, 1u, 16u, 320u);
+            st_i.set_attached_world(&wi);
+            float ilx = 16.384f, ily = 12.4f, ilz = 16.384f;
+            st_i.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, ilx, ily, ilz, false);
+            st_i.flush_streaming();
+            for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dz = -2; dz <= 2; ++dz)
+                        st_i.sync_chunk_to_world(wi, ChunkCoord3D{c_pred.x + dx, c_pred.y + dy, c_pred.z + dz});
+                }
+            }
+            navigation::HierNavGraph graph{};
+            graph.refresh(wi);
+            std::size_t tried = 0, went_round = 0, through_passage = 0;
+            std::string seen;
+            for (const auto& pred : st_i.snapshot_entities()) {
+                const ChunkCoord3D s_c = pred.home_chunk;
+                if (!pred.active || pred.kind != runtime::InteractiveKind::HostilePredator) continue;
+                if (std::max({std::llabs(s_c.x - c_pred.x), std::llabs(s_c.y - c_pred.y),
+                              std::llabs(s_c.z - c_pred.z)}) > 1) {
+                    continue;
+                }
+                const std::int64_t in_x = pred.pos_mm.x - s_c.x * kChunkExtentMm;
+                const std::int64_t in_z = pred.pos_mm.z - s_c.z * kChunkExtentMm;
+                const std::array<std::pair<Vec3Mm, ChunkCoord3D>, 4> beyond = {{
+                    {{-in_x - 800LL, 0, 0}, {s_c.x - 1, s_c.y, s_c.z}},
+                    {{kChunkExtentMm - in_x + 800LL, 0, 0}, {s_c.x + 1, s_c.y, s_c.z}},
+                    {{0, 0, -in_z - 800LL}, {s_c.x, s_c.y, s_c.z - 1}},
+                    {{0, 0, kChunkExtentMm - in_z + 800LL}, {s_c.x, s_c.y, s_c.z + 1}},
+                }};
+                for (const auto& [off, g_c] : beyond) {
+                    navigation::HierNavQuery q{};
+                    q.start = s_c;
+                    q.goal = g_c;
+                    q.search_radius_chunks = 4;
+                    q.capability_mask = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                        static_cast<std::uint16_t>(world::TraversalCapability::Crawl) |
+                                        static_cast<std::uint16_t>(world::TraversalCapability::Climb);
+                    q.allowed = [&](ChunkCoord3D c) { return wi.Gcal.chunk_cache.count(c) != 0u; };
+                    const auto way = graph.find_path(q);
+                    if (!way.found || way.chunks.size() < 3u || way.chunks[1].y != s_c.y) continue;
+                    if (std::llabs(off.x) + std::llabs(off.z) > 17'000LL) continue;
+                    ++tried;
+                    runtime::InfiniteWorldStreamer st_one(seed, 1u, 16u, 320u);
+                    st_one.set_attached_world(&wi);
+                    float olx = 16.384f, oly = 12.4f, olz = 16.384f;
+                    st_one.teleport_to_chunk(s_c.x, s_c.y, s_c.z, olx, oly, olz, false);
+                    st_one.flush_streaming();
+                    runtime::FpsControllerState prey{};
+                    prey.lantern_lit = true;
+                    prey.footstep_this_frame = true;
+                    prey.footstep_db = 90;
+                    st_one.step_living_entities(static_cast<float>(in_x + off.x) * 0.001f,
+                                                static_cast<float>(pred.pos_mm.y - s_c.y * kChunkExtentMm) * 0.001f +
+                                                    1.6f,
+                                                static_cast<float>(in_z + off.z) * 0.001f, prey, 0.05f);
+                    for (const auto& after : st_one.snapshot_entities()) {
+                        if (after.id != pred.id || after.nav_waypoints_mm.empty()) continue;
+                        const Vec3Mm last = after.nav_waypoints_mm.back();
+                        const ChunkCoord3D last_c{floor_div(last.x, kChunkExtentMm), floor_div(last.y, kChunkExtentMm),
+                                                  floor_div(last.z, kChunkExtentMm)};
+                        // It never leads into rock, and it leads to the prey (rock can have a hole that is no
+                        // passage), into the next chunk of the route, or at least nearer to the passage there.
+                        const auto plan_i = st_i.ensure_plan(s_c.x, s_c.y, s_c.z);
+                        const ChunkCoord3D by{way.chunks[1].x - s_c.x, 0, way.chunks[1].z - s_c.z};
+                        const auto mm = [](float m) { return std::llround(static_cast<double>(m) * 1000.0); };
+                        const Vec3Mm door{s_c.x * kChunkExtentMm +
+                                              (by.x != 0 ? (by.x > 0 ? kChunkExtentMm : 0LL)
+                                                         : mm(by.z > 0 ? plan_i->portal_s_u : plan_i->portal_n_u)),
+                                          0,
+                                          s_c.z * kChunkExtentMm +
+                                              (by.z != 0 ? (by.z > 0 ? kChunkExtentMm : 0LL)
+                                                         : mm(by.x > 0 ? plan_i->portal_e_u : plan_i->portal_w_u))};
+                        auto to_door = [&](Vec3Mm p) { return std::llabs(p.x - door.x) + std::llabs(p.z - door.z); };
+                        const Vec3Mm prey_mm{pred.pos_mm.x + off.x, 0, pred.pos_mm.z + off.z};
+                        const bool at_prey = std::llabs(last.x - prey_mm.x) + std::llabs(last.z - prey_mm.z) <= 100;
+                        std::int64_t rock_mm = 0;
+                        Vec3Mm at = pred.pos_mm;
+                        for (const Vec3Mm& wp : after.nav_waypoints_mm) {
+                            const std::int64_t len =
+                                std::max({std::llabs(wp.x - at.x), std::llabs(wp.y - at.y), std::llabs(wp.z - at.z)});
+                            for (std::int64_t d = 0; d < len; d += 100) {
+                                const Vec3Mm on{at.x + (wp.x - at.x) * d / len, at.y + (wp.y - at.y) * d / len + 720LL,
+                                                at.z + (wp.z - at.z) * d / len};
+                                // Without the creature's own body, which counts as solid too
+                                if (st_i.eval_collision_sdf_mm(on, nullptr, nullptr, pred.id) <= 0) rock_mm += 100;
+                            }
+                            at = wp;
+                        }
+                        if (last_c == way.chunks[1]) ++through_passage;
+                        if (rock_mm == 0 &&
+                            (at_prey || last_c == way.chunks[1] || to_door(last) < to_door(pred.pos_mm))) {
+                            ++went_round;
+                        }
+                        seen += " [" + std::to_string(after.nav_waypoints_mm.size()) + " points, " +
+                                std::to_string(rock_mm) + " mm in rock, " + (at_prey ? "to the prey, " : "") +
+                                std::to_string(to_door(pred.pos_mm)) + " to " + std::to_string(to_door(last)) +
+                                " mm from the passage]";
+                    }
+                }
+                if (tried >= 3u) break;
+            }
+            CHECK_MSG(tried >= 1u && went_round == tried && through_passage >= 1u,
+                      "3.32i: " + std::to_string(went_round) + " of " + std::to_string(tried) + " went round, " +
+                          std::to_string(through_passage) + " through the passage:" + seen);
+            std::cout << "[INFO] 3.32i " << went_round << "/" << tried << seen << "\n";
+        }
+
+        // (j) Fish, salamanders and bats of five worlds: they travel, and never enter rock or leave their element
+        {
+            std::array<std::size_t, 5> animals{}, travelled{};
+            std::size_t in_rock = 0, out_of_element = 0, placed = 0, bends = 0;
+            std::size_t wheels = 0, rock_after = 0, hanging = 0;
+            constexpr std::array<std::pair<std::uint64_t, ChunkCoord3D>, 5> kWetChunks = {{
+                {42ull, {-2, 0, 1}},
+                {108ull, {-1, 0, -1}},
+                {777ull, {0, 0, 0}},
+                {2026ull, {0, 0, 0}},
+                {99999ull, {0, 0, 1}},
+            }};
+            for (const auto& [world_seed, wet] : kWetChunks) {
+                runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+                CHECK_MSG(st_j.ensure_plan(wet.x, wet.y, wet.z)->has_water,
+                          "3.32j: no water in the named chunk of seed " + std::to_string(world_seed));
+                float jx = 16.384f, jy = 12.4f, jz = 16.384f;
+                st_j.teleport_to_chunk(wet.x, wet.y, wet.z, jx, jy, jz, false);
+                st_j.flush_streaming();
+                for (const auto& e : st_j.snapshot_entities()) {
+                    const bool near_wet =
+                        std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
+                                  std::llabs(e.home_chunk.z - wet.z)}) <= 1;
+                    if (e.active && near_wet && e.kind == runtime::InteractiveKind::FaunaCreature &&
+                        (e.subtype == 0u || e.subtype == 1u || e.subtype == 4u)) {
+                        ++placed;
+                    }
+                }
+                std::map<StableId, Vec3Mm> first;
+                std::map<StableId, std::int64_t> farthest;
+                runtime::FpsControllerState still{};
+                for (int step = 0; step < 1'200; ++step) {
+                    st_j.step_living_entities(jx, jy, jz, still, 0.05f);
+                    if (step % 10 != 0) continue;
+                    for (const auto& e : st_j.snapshot_entities()) {
+                        if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature) continue;
+                        if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                        if (std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
+                                      std::llabs(e.home_chunk.z - wet.z)}) > 1) {
+                            continue;
+                        }
+                        const Vec3Mm at = first.try_emplace(e.id, e.pos_mm).first->second;
+                        const std::int64_t gone =
+                            std::max({std::llabs(e.pos_mm.x - at.x), std::llabs(e.pos_mm.y - at.y),
+                                      std::llabs(e.pos_mm.z - at.z)});
+                        farthest[e.id] = std::max(farthest[e.id], gone);
+                        if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++in_rock;
+                        if (e.nav_waypoints_mm.size() >= 2u) ++bends;
+                        const auto home = st_j.ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
+                        const std::int64_t surface_mm = e.home_chunk.y * kChunkExtentMm +
+                                                        std::llround(static_cast<double>(home->water_ly) * 1000.0);
+                        if (home->has_water && (e.subtype == 4u) != (e.pos_mm.y > surface_mm)) ++out_of_element;
+                        if (step == 1'190) {
+                            ++animals[e.subtype];
+                            if (farthest[e.id] >= 1'500) ++travelled[e.subtype];
+                        }
+                    }
+                }
+                // The wheels nearby raise the water by 460 mm, then lower it to 340 mm below its first level, while
+                // the animals are on their way: they follow the water down as far as the bed lets them
+                for (int turn = 0; turn < 2; ++turn) {
+                    for (const auto& e : st_j.snapshot_entities()) {
+                        if (!e.active || e.kind != runtime::InteractiveKind::SluiceWheel || e.home_chunk != wet)
+                            continue;
+                        const float wx = static_cast<float>(e.pos_mm.x - wet.x * kChunkExtentMm) * 0.001f;
+                        const float wy = static_cast<float>(e.pos_mm.y - wet.y * kChunkExtentMm) * 0.001f;
+                        const float wz = static_cast<float>(e.pos_mm.z - wet.z * kChunkExtentMm) * 0.001f;
+                        const auto pulled = st_j.try_interact(wx, wy + 0.65f, wz - 1.2f, 0.0f, -0.3f, 0.95f, &still);
+                        if (pulled.triggered && pulled.water_changed) ++wheels;
+                        break;
+                    }
+                    for (int step = 0; step < 240; ++step) {
+                        st_j.step_living_entities(jx, jy, jz, still, 0.05f);
+                        for (const auto& e : st_j.snapshot_entities()) {
+                            if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature || e.home_chunk != wet)
+                                continue;
+                            if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                            if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++rock_after;
+                            if (step != 239 || e.subtype == 4u) continue;
+                            const auto home = st_j.ensure_plan(wet.x, wet.y, wet.z);
+                            const bool dry = e.pos_mm.y > st_j.effective_chunk_water_mm(*home);
+                            const Vec3Mm under{e.pos_mm.x, e.pos_mm.y - 100, e.pos_mm.z};
+                            if (dry && st_j.eval_collision_sdf_mm(under) > 200) ++hanging;
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(wheels >= 2u && rock_after == 0u && hanging == 0u,
+                      "3.32j: " + std::to_string(wheels) + " turns of a wheel, in rock " + std::to_string(rock_after) +
+                          ", above the water " + std::to_string(hanging));
+            std::cout << "[INFO] 3.32j " << wheels << " turns of a wheel, in rock " << rock_after
+                      << ", above the water " << hanging << "\n";
+            const std::string seen_j =
+                "fish " + std::to_string(travelled[0]) + "/" + std::to_string(animals[0]) + ", salamanders " +
+                std::to_string(travelled[1]) + "/" + std::to_string(animals[1]) + ", bats " +
+                std::to_string(travelled[4]) + "/" + std::to_string(animals[4]) + " travelled 1.5 m; in rock " +
+                std::to_string(in_rock) + ", out of element " + std::to_string(out_of_element) + "; " +
+                std::to_string(animals[0] + animals[1] + animals[4]) + " of " + std::to_string(placed) +
+                " have room, on a route in " + std::to_string(bends) + " looks";
+            CHECK_MSG(in_rock == 0u && out_of_element == 0u, "3.32j: " + seen_j);
+            CHECK_MSG(bends > 0u && (animals[0] + animals[1] + animals[4]) * 10u >= placed * 9u, "3.32j: " + seen_j);
+            for (const std::size_t kind : {std::size_t{0}, std::size_t{1}, std::size_t{4}})
+                CHECK_MSG(animals[kind] >= 5u && travelled[kind] * 2u >= animals[kind], "3.32j: " + seen_j);
+            std::cout << "[INFO] 3.32j " << seen_j << "\n";
+        }
+
+        // (k) The octree puts every cell of real chunks on the same side of both limits as the world's distance does
+        {
+            runtime::InfiniteWorldStreamer st_k(seed, 1u, 16u, 320u);
+            const std::function<std::int64_t(Vec3Mm)> world_mm = [&](Vec3Mm p) {
+                return st_k.eval_collision_sdf_mm(p);
+            };
+            using Tree = navigation::SparseVolumeTree;
+            std::size_t cells = 0, wrong = 0, questions = 0;
+            for (const ChunkCoord3D kc : {ChunkCoord3D{0, 0, 0}, c_pred}) {
+                Tree tree(world_mm, 2);
+                for (std::int64_t x = 0; x < 64; x += 2) {
+                    for (std::int64_t y = 0; y < 64; y += 2) {
+                        for (std::int64_t z = 0; z < 64; z += 2) {
+                            const navigation::GridCell cell{kc.x * 64 + x + (y / 2) % 2, kc.y * 64 + y + (z / 2) % 2,
+                                                            kc.z * 64 + z + (x / 2) % 2};
+                            const std::int64_t d =
+                                world_mm(Vec3Mm{cell.x * 512 + 256, cell.y * 512 + 256, cell.z * 512 + 256});
+                            const std::int64_t t = tree.sample(cell);
+                            ++cells;
+                            if ((d > Tree::kOpenMm) != (t > Tree::kOpenMm) ||
+                                (d <= Tree::kSolidMm) != (t <= Tree::kSolidMm)) {
+                                ++wrong;
+                            }
+                        }
+                    }
+                }
+                questions += tree.distance_samples();
+            }
+            CHECK_MSG(wrong == 0u, "3.32k: " + std::to_string(wrong) + " of " + std::to_string(cells) +
+                                       " cells differ from the world, " + std::to_string(questions) + " questions");
+            std::cout << "[INFO] 3.32k " << cells << " cells, " << questions << " questions\n";
         }
     }
 

@@ -1,6 +1,6 @@
-# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`)
+# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.11`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.11`).
 
 ## §11.1 Finite Genesis Envelope & Lazy `HistoricalFrontier` Civilizations (`Theta`, `Sigma`)
 
@@ -27,5 +27,10 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `11.4-R1` | `§11.4` | Tri-modal perception (`ALG-PERCEPTION-VISION-v3`, `HEARING`, `CHEMICAL`), epistemic `parchment_map` staleness, overdue guild rescue expeditions | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | Photonic/acoustic/olfactory AI contracts & `Kappa` `ObservationEvidence[]` unimplemented (`echo_stalker` never receives wind flux); baseline maps & rescues exist (Phase 6) | `open` |
-| `11.4-R2` | `§11.4` | `§11.4`, `§11.4.1`: Single-owner `R0`–`R4` realization in `World::E` with `FluxReceipt` conservation & hysteresis (`ALG-REALIZATION-ASSIGN-v3`), unified `ClockSession` (`1.2M`-tick ceiling, `SlowWorld`) | `libs/L3_world/include/islwe/world/channels.hpp`, `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/` | `ClockSession` `1,200,000`-tick ceiling verified in `gate_5` (PR #28); streamer-owned creatures/props/talus live outside `World::E` until single-owner `R0`–`R4` migration completes (Phase 6) | `open` |
+| `11.4-R1a` | `§11.4` | Vision (`ALG-PERCEPTION-VISION-v3`): the reach follows the light on the target and the line of sight; without light a sighted creature sees nothing, a blind one hunts on | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | The reach depends on the lamp alone; no line of sight, no evidence records (Phase 6) | `open` |
+| `11.4-R1b` | `§11.4` | Hearing (`ALG-PERCEPTION-HEARING-v3`): sound power per band through the openings of the rock, weakened by bends, doors and walls, carried by `mycelial_cord` | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | Straight distance only, also through rock (Phase 6) | `open` |
+| `11.4-R1c` | `§11.4` | Smell (`ALG-PERCEPTION-CHEMICAL-v3`): scent carried downwind by the airflow of `Hcal` | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | No scent; `echo_stalker` receives no wind (Phase 6) | `open` |
+| `11.4-R1d` | `§11.4` | Parchment maps hold what their author believes, also where a collapse or flood has changed the way since | `libs/L5_simulation/src/living_world.cpp` | `gate_5` shows a map outdated by a moved artifact, not by a collapse or flood (Phase 6) | `open` |
+| `11.4-R1e` | `§11.4` | An overdue guild party is followed by a rescue expedition with lamp, piton, rope and medicine along the filed route | `libs/L5_simulation/src/living_world.cpp` | `gate_5`: sent from the stock of the hold and moved from chunk to chunk of the filed list, whether or not a way leads there (Phase 6) | `open` |
+| `11.4-R2a` | `§11.4` | Single-owner `R0`–`R4` realization in `World::E` with `FluxReceipt` conservation and hysteresis (`ALG-REALIZATION-ASSIGN-v3`) | `libs/L3_world/include/islwe/world/channels.hpp`, `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/` | Creatures, props and talus of the streamer live outside `World::E` (Phase 6) | `open` |
+| `11.4-R2b` | `§11.4` | `§11.4.1`: every clock driver advances the one `120 kHz` simulation, with a bounded catch-up and without dropped steps (`SlowWorld`) | `libs/L5_simulation/src/living_world.cpp` | Ceiling of `1,200,000` ticks verified in `gate_5` (PR #28); the drivers are not checked one by one (Phase 6) | `open` |

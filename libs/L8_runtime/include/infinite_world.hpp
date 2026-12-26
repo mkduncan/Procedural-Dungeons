@@ -12,6 +12,7 @@
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/media/geometry_assets.hpp"
+#include "islwe/navigation/navigation.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -695,8 +696,10 @@ public:
     // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
                                     bool deterministic_defer = false);
-    void set_attached_world(world::World* w) noexcept {
+    void set_attached_world(world::World* w) {
         attached_world_ = w;
+        route_graph_ = navigation::HierNavGraph{};
+        gates_seen_version_ = 0u;
         if (w) {
             geo_ctx_.geothermal_bias_mK_per_m = w->Omega.rules.identity.geothermal_bias_mK_per_m;
             geo_ctx_.karst_solubility_scale_u16 = w->Omega.rules.identity.karst_solubility_scale_u16;
@@ -1099,6 +1102,10 @@ private:
                                                                                    MacroCoord macro_snap);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
+    // Brings the portcullis states into Gamma and the route graph up to date with it (§12.3).
+    void refresh_route_graph(world::World& w);
+    // The passage as planned, with its portcullis: for chunks that have not joined Gamma yet.
+    [[nodiscard]] std::uint16_t planned_portal_mask(ChunkCoord3D from, int axis, int dir);
     void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
                                            std::span<const physics::JoltShardState> shards);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
@@ -1184,6 +1191,9 @@ private:
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
     std::map<ChunkCoord3D, bool> gate_open_states_;
+    std::map<ChunkCoord3D, bool> gates_in_gamma_;
+    navigation::HierNavGraph route_graph_;
+    std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
     std::map<ChunkCoord3D, float> sluice_target_deltas_;

@@ -113,6 +113,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::int64_t half_h_mm{0};
     };
 
+    if (attached_world_ != nullptr) refresh_route_graph(*attached_world_);
+
     MacroCoord macro_snap{};
     bool stalker_nearby = false;
     std::vector<WorldInteractiveEntity> ents_work;
@@ -440,37 +442,52 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         };
         std::vector<ChunkCoord3D> corridor{s_chunk};
         if (!(s_chunk == g_chunk)) {
-            auto portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
-                if (!resident_fn(from)) return 0u;
-                const auto fp = ensure_plan(from.x, from.y, from.z);
-                bool open = false;
-                if (axis == 0)
-                    open = (dir > 0) ? fp->portal_e : fp->portal_w;
-                else if (axis == 1)
-                    open = (dir > 0) ? fp->portal_up : fp->portal_down;
-                else
-                    open = (dir > 0) ? fp->portal_s : fp->portal_n;
-                if (!open) return 0u;
-                return (axis == 1) ? static_cast<std::uint16_t>(world::TraversalCapability::Climb)
-                                   : static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+            navigation::HierNavQuery q{};
+            q.start = s_chunk;
+            q.goal = g_chunk;
+            q.capability_mask = cap;
+            q.search_radius_chunks = 4;
+            q.allowed = resident_fn;
+            q.unknown_portal = [&](ChunkCoord3D from, int axis, int dir) {
+                return planned_portal_mask(from, axis, dir);
             };
-            const auto macro = navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
+            const auto macro = route_graph_.find_path(q);
             if (macro.found)
                 corridor = macro.chunks;
             else
                 corridor.push_back(g_chunk);
         }
-        const auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
-                                                                             resident_fn, &corridor);
+        auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
+                                                                       resident_fn, &corridor);
+        if (!astar.found && corridor.size() >= 3u && corridor[1].y == s_chunk.y) {
+            // The goal is too far for one local search: go to the passage into the next chunk of the route first.
+            const auto sp = ensure_plan(s_chunk.x, s_chunk.y, s_chunk.z);
+            const std::int64_t step_x = corridor[1].x - s_chunk.x;
+            const std::int64_t step_z = corridor[1].z - s_chunk.z;
+            constexpr float kBeyondM = 0.5f;
+            float px = (step_x > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
+            float pz = (step_x > 0) ? sp->portal_e_u : sp->portal_w_u;
+            if (step_z != 0) {
+                px = (step_z > 0) ? sp->portal_s_u : sp->portal_n_u;
+                pz = (step_z > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
+            }
+            goal_mm = chunk_local_f_to_mm(s_chunk, px, sp->floor_ly, pz);
+            astar =
+                navigation::NavigationRuntime::find_local_path_3d(s_mm, Vec3Mm{goal_mm.x, goal_mm.y + 720LL, goal_mm.z},
+                                                                  cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
+        }
 
-        if (astar.found && astar.waypoints_mm.size() >= 2u) {
+        // A search that ends early gives the way to the nearest place it reached, so that the next one starts there.
+        if (astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;
             raw.reserve(astar.waypoints_mm.size() + 1u);
             for (const auto& w : astar.waypoints_mm) {
                 raw.push_back(Vec3Mm{w.x, w.y - 720LL, w.z});
             }
-            raw.back().x = goal_mm.x;
-            raw.back().z = goal_mm.z;
+            if (astar.found) {
+                raw.back().x = goal_mm.x;
+                raw.back().z = goal_mm.z;
+            }
 
             std::size_t cur_i = 0;
             while (cur_i + 1 < raw.size()) {
@@ -627,6 +644,140 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     // A* solves deterministically so step 0 never causes a thundering-herd stall on High/Ultra tiers.
     constexpr std::uint32_t kMaxOuterPatrolPathsPerTick = 4u;
     std::uint32_t outer_patrol_paths_used = 0u;
+    bool volume_route_used = false; // At most one route through water or air per step
+
+    // Fish, salamanders and bats: to a place near home, straight where the way is clear, otherwise by a route through
+    // water or air (ALG-NAV-VOLUME-SPARSE3D-v3)
+    auto step_swimmer_or_flyer = [&](WorldInteractiveEntity& e, const ChunkPlan& home_p, float speed) {
+        using TC = world::TraversalCapability;
+        constexpr std::int64_t kBodyMm = 180;         // Distance to the rock that the body keeps
+        constexpr std::int64_t kPlaceMm = 220;        // The same for a place to stay at
+        constexpr std::int64_t kBelowSurfaceMm = 200; // So much water a fish keeps above itself
+        constexpr std::int64_t kRouteDepthMm = 260;   // The same for the middle of a route's cells
+        constexpr std::size_t kMaxRouteCells = 512;   // Nodes one route may take from its open list
+        constexpr std::int64_t kSdfSteepness = 2;     // The world's distances are approximate
+        const bool swims = e.subtype != 4u;
+        const std::int64_t water_mm = home_p.has_water ? effective_chunk_water_mm(home_p) : -1'000'000'000LL;
+        const std::function<std::int64_t(Vec3Mm)> distance = [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); };
+        auto in_medium = [&](Vec3Mm p) {
+            const ChunkCoord3D cc{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
+                                  floor_div(p.z, kChunkExtentMm)};
+            return cc == e.home_chunk && (swims ? (p.y <= water_mm - kBelowSurfaceMm) : (p.y > water_mm + kBodyMm));
+        };
+        // The plan places animals without looking at the rock. Before its first move, one that has no room there goes
+        // to the nearest place that has; without such a place within 4 m it is left out.
+        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm && (!in_medium(e.base_mm) || distance(e.base_mm) < kPlaceMm)) {
+            static constexpr std::array<std::array<std::int64_t, 2>, 8> kSides = {
+                {{500, 0}, {354, 354}, {0, 500}, {-354, 354}, {-500, 0}, {-354, -354}, {0, -500}, {354, -354}}};
+            bool placed = false;
+            for (std::int64_t ring = 0; ring <= 8 && !placed; ++ring) {
+                for (std::size_t side = 0; side < kSides.size() && !placed; ++side) {
+                    for (const std::int64_t rise : {0LL, -150LL, -400LL, 400LL}) {
+                        const Vec3Mm at{e.base_mm.x + ring * kSides[side][0], e.base_mm.y + rise,
+                                        e.base_mm.z + ring * kSides[side][1]};
+                        if (!in_medium(at) || distance(at) < kPlaceMm) continue;
+                        e.pos_mm = e.base_mm = at;
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+            if (!placed) {
+                e.active = false;
+                return;
+            }
+        }
+        auto way_is_clear = [&](Vec3Mm to) {
+            const Vec3Mm by{to.x - e.pos_mm.x, to.y - e.pos_mm.y, to.z - e.pos_mm.z};
+            const std::int64_t parts = std::max({std::llabs(by.x), std::llabs(by.y), std::llabs(by.z)}) / 200LL + 1LL;
+            for (std::int64_t k = 1; k <= parts; ++k) {
+                const Vec3Mm on{e.pos_mm.x + by.x * k / parts, e.pos_mm.y + by.y * k / parts,
+                                e.pos_mm.z + by.z * k / parts};
+                if (!in_medium(on) || distance(on) < kBodyMm) return false;
+            }
+            return true;
+        };
+        e.nav_repath_timer_s = std::max(0.0f, e.nav_repath_timer_s - dt);
+        if (e.nav_repath_timer_s <= 0.0f && !volume_route_used) {
+            e.nav_waypoints_mm.clear();
+            e.nav_wp_idx = 0;
+            e.nav_repath_timer_s = 1.0f;
+            // Places around home, a golden angle apart, so that following ones lie on different sides
+            for (int tries = 0; tries < 4 && e.nav_waypoints_mm.empty(); ++tries) {
+                ++e.patrol_idx;
+                const float turn = 2.399963f * static_cast<float>(e.patrol_idx) + static_cast<float>(e.id.lo & 7u);
+                const float reach = (swims ? 1.8f : 3.0f) + 0.8f * static_cast<float>(e.patrol_idx % 5u);
+                const std::int64_t rise = swims ? -100LL * static_cast<std::int64_t>(e.patrol_idx % 3u)
+                                                : 350LL * (static_cast<std::int64_t>(e.patrol_idx % 5u) - 2LL);
+                const Vec3Mm goal{e.base_mm.x + std::llround(static_cast<double>(det_cos_f(turn) * reach) * 1000.0),
+                                  swims ? std::min(e.base_mm.y + rise, water_mm - kRouteDepthMm) : (e.base_mm.y + rise),
+                                  e.base_mm.z + std::llround(static_cast<double>(det_sin_f(turn) * reach) * 1000.0)};
+                if (!in_medium(goal) || distance(goal) < kPlaceMm) continue;
+                if (way_is_clear(goal)) {
+                    e.nav_waypoints_mm.push_back(goal);
+                    e.nav_repath_timer_s = 9.0f;
+                    break;
+                }
+                volume_route_used = true;
+                const auto caps = static_cast<std::uint16_t>(
+                    swims ? (static_cast<unsigned>(TC::Swim) | static_cast<unsigned>(TC::Dive))
+                          : static_cast<unsigned>(TC::Fly));
+                // The cell that holds the start must lie in the water, not only the start itself
+                const Vec3Mm from{e.pos_mm.x, swims ? std::min(e.pos_mm.y, water_mm - kRouteDepthMm) : e.pos_mm.y,
+                                  e.pos_mm.z};
+                auto route = navigation::NavigationRuntime::find_local_path_3d(
+                    from, goal, caps, distance, water_mm, kMaxRouteCells,
+                    [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr, kSdfSteepness);
+                if (route.found) {
+                    e.nav_waypoints_mm = std::move(route.waypoints_mm);
+                    e.nav_repath_timer_s = 9.0f;
+                }
+                break; // One search, whatever it finds
+            }
+        }
+
+        std::array<float, 3> wish{};
+        if (e.nav_wp_idx < e.nav_waypoints_mm.size()) {
+            Vec3Mm wp = e.nav_waypoints_mm[e.nav_wp_idx];
+            if (swims) wp.y = std::min(wp.y, water_mm - kBelowSurfaceMm);
+            const float wx = static_cast<float>(wp.x - e.pos_mm.x) * 0.001f;
+            const float wy = static_cast<float>(wp.y - e.pos_mm.y) * 0.001f;
+            const float wz = static_cast<float>(wp.z - e.pos_mm.z) * 0.001f;
+            const float wd = std::sqrt(wx * wx + wy * wy + wz * wz);
+            if (wd < 0.25f) {
+                if (++e.nav_wp_idx == e.nav_waypoints_mm.size()) { // Arrived: rest for one to three seconds
+                    e.nav_waypoints_mm.clear();
+                    e.nav_wp_idx = 0;
+                    e.nav_repath_timer_s = 1.0f + 0.25f * static_cast<float>(e.id.lo & 7u);
+                }
+            } else {
+                wish = {wx / wd * speed, wy / wd * speed, wz / wd * speed};
+            }
+        }
+        if (!in_medium(e.pos_mm)) wish = {0.0f, swims ? -speed : speed, 0.0f}; // The water has fallen or risen
+        const float gain = std::min(1.0f, dt * 6.0f);
+        e.vx += (wish[0] - e.vx) * gain;
+        e.vy += (wish[1] - e.vy) * gain;
+        e.vz += (wish[2] - e.vz) * gain;
+        const Vec3Mm next{e.pos_mm.x + std::llround(static_cast<double>(e.vx * dt) * 1000.0),
+                          e.pos_mm.y + std::llround(static_cast<double>(e.vy * dt) * 1000.0),
+                          e.pos_mm.z + std::llround(static_cast<double>(e.vz * dt) * 1000.0)};
+        // Never into rock or out of water. A body that starts too close to either may move away from it.
+        const std::int64_t room = distance(next);
+        const bool fits = room >= kBodyMm || (room > 0 && room >= distance(e.pos_mm));
+        const bool stays = in_medium(next) || (!in_medium(e.pos_mm) && (swims == (next.y < e.pos_mm.y)));
+        if (fits && stays) {
+            e.pos_mm = next;
+        } else {
+            e.vx = e.vy = e.vz = 0.0f;
+            e.nav_waypoints_mm.clear();
+            e.nav_wp_idx = 0;
+        }
+        if (det_hypot_f(e.vx, e.vz) > 0.05f) {
+            const float diff = wrap_angle_pi(det_atan2_f(e.vx, -e.vz) - e.yaw);
+            e.yaw = wrap_angle_pi(e.yaw + std::clamp(diff, -5.2f * dt, 5.2f * dt));
+        }
+    };
 
     for (auto& e : ents_work) {
         if (!e.active) continue;
@@ -915,24 +1066,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const auto cur_hp = mm_to_chunk_local_f(e.pos_mm, home_p->coord);
 
             if (e.subtype == 0u || e.subtype == 1u) {
-                float tx_f = base_hp[0] + det_cos_f(ph) * 1.6f;
-                float tz_f = base_hp[2] + det_sin_f(ph) * 1.3f;
-                if (home_p->portal_down) {
-                    const float sdx = tx_f - home_p->down_shaft_lx, sdz = tz_f - home_p->down_shaft_lz;
-                    const float sd = det_hypot_f(sdx, sdz);
-                    if (sd < home_p->down_shaft_r + 1.5f && sd > 1e-3f) {
-                        tx_f = home_p->down_shaft_lx + (sdx / sd) * (home_p->down_shaft_r + 1.6f);
-                        tz_f = home_p->down_shaft_lz + (sdz / sd) * (home_p->down_shaft_r + 1.6f);
-                    }
-                }
-                e.vx += ((tx_f - cur_hp[0]) * 2.2f - e.vx) * std::min(1.0f, dt * 4.5f);
-                e.vz += ((tz_f - cur_hp[2]) * 2.2f - e.vz) * std::min(1.0f, dt * 4.5f);
-                e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vx * dt) * 1000.0));
-                e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vz * dt) * 1000.0));
-                if (det_hypot_f(e.vx, e.vz) > 0.03f) {
-                    const float diff = wrap_angle_pi(det_atan2_f(e.vx, -e.vz) - e.yaw);
-                    e.yaw = wrap_angle_pi(e.yaw + std::clamp(diff, -4.0f * dt, 4.0f * dt));
-                }
+                step_swimmer_or_flyer(e, *home_p, spd);
             } else if (e.subtype == 2u || e.subtype == 3u) {
                 const float tx_f = base_hp[0] + det_cos_f(ph * 0.8f) * 1.1f;
                 const float tz_f = base_hp[2] + det_sin_f(ph) * 0.9f;
@@ -947,20 +1081,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     e.vocal_cooldown_s = 5.4f + static_cast<float>(e.id.lo & 3u);
                 }
             } else if (e.subtype == 4u) {
-                const float tx_b = base_hp[0] + det_cos_f(ph * 1.3f) * 3.6f;
-                const float tz_b = base_hp[2] + det_sin_f(ph * 1.3f) * 3.1f;
-                const float ty_b = base_hp[1] + det_sin_f(ph * 2.6f) * 0.32f;
-                e.vx += ((tx_b - cur_hp[0]) * 3.2f - e.vx) * std::min(1.0f, dt * 5.0f);
-                e.vy += ((ty_b - cur_hp[1]) * 3.2f - e.vy) * std::min(1.0f, dt * 5.0f);
-                e.vz += ((tz_b - cur_hp[2]) * 3.2f - e.vz) * std::min(1.0f, dt * 5.0f);
-                e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vx * dt) * 1000.0));
-                e.pos_mm.y += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vy * dt) * 1000.0));
-                e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vz * dt) * 1000.0));
-                if (det_hypot_f(e.vx, e.vz) > 0.05f) {
-                    const float diff = wrap_angle_pi(det_atan2_f(e.vx, -e.vz) - e.yaw);
-                    e.yaw = wrap_angle_pi(e.yaw + std::clamp(diff, -5.2f * dt, 5.2f * dt));
-                }
-                if (dist_m < 20.0f && e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
+                step_swimmer_or_flyer(e, *home_p, e.alerted_sound ? 5.0f : 3.0f);
+                if (e.active && dist_m < 20.0f && e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
                     out_events->fauna_call = true;
                     out_events->fauna_species_idx = 10u;
                     out_events->fauna_az_rad = az_from_cam_mm(e.pos_mm);
@@ -1067,6 +1189,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             auto& dst = entities_[scan];
             if (dst.active) {
                 dst.pos_mm = src.pos_mm;
+                dst.base_mm = src.base_mm;
+                dst.active = src.active;
                 dst.vx = src.vx;
                 dst.vy = src.vy;
                 dst.vz = src.vz;

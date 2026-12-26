@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.10` (Part 12 Throw by a Bite Amendment)  
+**Version:** `3.0.11` (Part 12 Routes over Passages and through Water and Air Amendment)  
 **Date:** `2026-12-26`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -72,6 +72,10 @@
   1. **§9.3.2 item 4 Derived Radius-Dependent Bound:** Replaces the fixed `8.0%` `SparseChunkVolume` `DepositTalus` voxelization bound (which was tighter than its own `3h/(4R) = 9.6%` basal-offset term at `R = 1,000 mm`) with the derived bound `|V_vox - V_src| / V_src <= 5h/(4R) = 3h/(4R) + h/(2R)` (exact integer check `|V_vox - V_src| * 4R <= V_src * 5h`) for `h = 128 mm` and `R >= 1,000 mm` (`16.00%` at `1,000 mm`, `13.33%` at `1,200 mm`, `8.00%` at `2,000 mm`, `5.33%` at `3,000 mm`), deriving the `h/(2R)` non-basal budget explicitly from exact quadratic Euler–Maclaurin vertical-slice quadrature (`<= 0.0341 h/R` apex/truncation), `radius_mm` rounding + `isqrt128` floor expansion (`<= 0.0352 h/R`), and curved-cap 3D Gauss sphere lattice discrepancy (`<= 1.1 (h/R)^{3/2} <= 0.3935 h/R`; sum `0.4628 h/R < 0.5000 h/R = h/(2R)`). Gate 4 `4.37(c)` retains the strict `8.0%` check on the real collapse while sweeping all `128` sub-voxel floor heights and both horizontal voxel alignments across `R = 1,000..3,000 mm` (covering the `-12.40%` voxel-centered worst case at `R = 1,030 mm`). Appendix B remains empty (`0` open items).
 - **`3.0.10` (Work Item 1 of `3.4.0` — Part 12 Throw by a Bite Amendment under Decisions 1 & 2):**
   1. **§12.1 item 8 Throw by a Bite:** The specification was silent on what a predator's bite does to the player's movement. The engine gives the player `4,800 mm/s` (as `v2.3.3` did), but loses it in the next step, because the controller derives its horizontal velocity from the player's input alone. Item 8 keeps that value and states how the push ends: kinetic friction by the coefficients that items 1 and §5.2 already use (`mu = 0.70` dry rock, `mu = 0.08` glacial ice), walls, `Mantle`, free flight, and placement of the player. Friction as the brake is an engineering choice: it needs no new constant, and it lets ice carry a thrown player as far as a running one. Appendix B remains empty (`0` open items).
+- **`3.0.11` (Work Item 3 of `3.4.0` — Part 12 Routes Amendment under Decisions 1 & 2):**
+  1. **§12.3 Tiers 0–2 (`ALG-NAV-HIER-ASTAR-v3`):** The contract named three graphs without saying what their nodes are, how large a district or region is, what a step costs on the upper levels, or when a level is used. Now stated: `16³` and `128³` chunks, areas named by their smallest chunk, the crossing of a cluster as the cost, and the promise that a way is found exactly when one exists. A far way need not be the cheapest one; that is what the levels save their work on.
+  2. **§12.3 Passages:** Which edges of `Gamma_N` count, and that a passage must not depend on the order in which chunks join the world.
+  3. **§12.3 Tier 3 (`ALG-NAV-VOLUME-SPARSE3D-v3`):** Costs of the `26` neighbours, no cutting of corners, no flight under water, no fish on land, and what the game bounds. Appendix B remains empty (`0` open items).
 
 ---
 
@@ -102,7 +106,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.10`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.11`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -114,7 +118,7 @@ This document is a **flat-authority standalone specification**. All multi-docume
 ### Mandatory `SpecAmbiguity` STOP Protocol & 4-Stage Claim-Honesty Ladder
 
 1. **Algorithmic Closure & `SpecAmbiguity` STOP Gate:**
-   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.10)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
+   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.11)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
 2. **Strict 4-Stage Claim-Honesty Ladder (Zero Self-Certification):**
    Implementations and release manifests `MUST` distinguish four strictly ordered maturity states—no earlier state implies any later state, and no automated agent may self-certify human perceptual quality:
    - `SpecificationClosed`: Zero unresolved normative design choices or missing wire/math definitions.
@@ -1425,8 +1429,17 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
   - **Explored-Only Checkpoint Breadcrumb & Return Beacon:** Routes A\* **strictly over the player's physically traversed and short-LOS (`<= 6.5 m`) observed epistemic graph** with directed reverse-climbability checks—never cheating across unexplored rock or sheer un-roped drops.
 - **Four-Tier 3D Navigation (`L4_navigation` + `Recast/Detour`):**
   - **Tier 0–2 (`ALG-NAV-HIER-ASTAR-v3`):** Macro route graph $\to$ Region gateway graph $\to$ District 3D portal graph.
+    - **District level:** Nodes are chunks. Edges are the real passages of $\Gamma_N$ between chunks that share a face; an edge that is only intended (`Gamma_S`), blocked, or closed by a gate `MUST NOT` be used. A level passage admits `Walk`, `Crawl`, `Fly` and `Fluid`, a shaft `Climb`, `Fly` and `Fluid`; standing water adds `Swim` and `Dive`. A step costs `10`, through a shaft `14`.
+    - **Region and macro level:** A district holds `16³` chunks, a region `128³`. The chunks of a district (districts of a region) that are connected for a capability mask form one area, named by its smallest `ChunkCoord3D`. A step into an area of a neighbouring cluster costs as much as crossing the cluster: `160` or `224` between districts, `1,280` or `1,792` between regions.
+    - **Use of the levels:** To the same or an adjoining district the district level alone finds the cheapest way within `search_radius_chunks`. Farther away the region level first chooses the areas to pass, and between regions that do not adjoin the macro level before it. A way `MUST` be found exactly when one exists within the radius; a far one `MAY` cost more than the cheapest.
+    - **Passages of $\Gamma_N$:** When both chunks have joined the world, their passage and the state of its gate `MUST NOT` depend on which of them joined first. For a chunk that has not joined, a creature's search asks the chunk's plan.
+    - **Use in the game:** A creature whose goal is out of reach of its local search goes to the passage into the next chunk of its route, not straight at the goal. A local search that ends at its limit leads to the reached place that is nearest to its goal. The return beacon prefers a way without closed gates and cave-ins, and otherwise shows the explored way.
   - **Tier 3 Walkable Multi-Layer Tiles (`ALG-NAV-WALK-RECAST-v3`):** Vendored **`Recast/Detour`** builds multi-layer walkable tiles keyed by 3D `(ChunkCoord3D, layer_idx)` under frozen `RecastReferenceProfileV3` parameters (handling overlapping multi-elevation cave floors, narrow arched bridges, and spiral stepwells without 2D heightfield collapse), plus clearance-filtered crawl links and semantic off-mesh links (`Climb`, `Ladder`, `Rope`, `HoistLift`). Whenever multiple locally feasible paths can alter authoritative arrival/encounter outcomes, route commitment canonicalizes candidates by `(quantized_semantic_cost, portal_id, route_id)`.
   - **Tier 3 Volumetric Swim/Fly (`ALG-NAV-VOLUME-SPARSE3D-v3`) & Crowd Avoidance (`ALG-CROWD-ORCA-v3`):** Sparse 3D octree A\* (`512 mm` leaf cells) for `blind_cavefish`, `cave_bat`, and submerged siphon divers, plus deterministic stable-ID ORCA local velocity steering.
+    - **Octree:** One tree per chunk. A block of at most `4,096 mm` whose middle proves it wholly open (more than `200 mm` from rock) or wholly solid is one node. A search through blocks `MUST` give the same way as one through single leaves.
+    - **On the ground (`14` moves):** One step rises `450 mm` at most, a drop is `2,048 mm` deep at most, and a crawler needs `680 mm` of height.
+    - **In the volume (`26` neighbours):** A step costs `10`, `14` or `17` along one, two or three axes, and every cell of the box between two cells must be open. `Fly` `MUST NOT` be used under water, `Swim` and `Dive` `MUST NOT` be used above it, and more than `500 mm` under the surface needs `Dive`.
+    - **Use in the game:** `blind_cavefish`, `cave_salamander` and `cave_bat` travel between places near their home, straight where the way is clear, otherwise by such routes. They `MUST NOT` enter rock or leave their element; one that is placed without room moves to the nearest place with room, and is left out if there is none within `4 m`. At most one such search runs per step of the world, with at most `512` expansions.
 
 ### 12.3.1 Frozen Multi-Layer Navigation Profile (`RecastReferenceProfileV3`)
 
@@ -2789,7 +2802,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.10)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.11)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2799,4 +2812,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.10) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.11) -->

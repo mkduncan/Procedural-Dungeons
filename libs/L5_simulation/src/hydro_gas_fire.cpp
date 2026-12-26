@@ -2428,6 +2428,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
                             (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk) ||
                             (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == sp.chunk);
                         if (in_chunk && edge.has_door) {
+                            if (edge.door_open || !edge.blocked) ++w.N.version;
                             edge.door_open = false;
                             edge.blocked = true;
                         }
