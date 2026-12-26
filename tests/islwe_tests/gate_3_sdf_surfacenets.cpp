@@ -6389,6 +6389,213 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             std::cout << "[INFO] 3.32m bite in step " << open_bite << ", nearer to the last place by" << log_m
                       << " mm\n";
         }
+
+        // (n) Hearing through the live cave (§11.4): rooms join at their passages, a shut gate counts as a door, sound
+        // goes round bends and never through rock
+        {
+            std::size_t rooms = 0, passages = 0, apart = 0, points = 0, in_rock_n = 0, most_points = 0, most_lines = 0;
+            std::size_t mouths = 0, cut_off = 0;
+            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+                runtime::InfiniteWorldStreamer st_n(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+                const simulation::DistanceMmFn rock = [&](Vec3Mm p) -> std::int64_t {
+                    return std::llround(static_cast<double>(st_n.eval_world_sdf_global_mm(p)) * 1000.0);
+                };
+                std::map<ChunkCoord3D, runtime::SoundRoom> near;
+                for (const ChunkCoord3D c : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}, ChunkCoord3D{0, 1, 0},
+                                             ChunkCoord3D{0, 0, 1}, ChunkCoord3D{-1, 0, 0}}) {
+                    simulation::PerceptionWork work{};
+                    const auto room = runtime::detail::measure_sound_room(*st_n.ensure_plan(c.x, c.y, c.z), rock, work);
+                    most_points = std::max(most_points, room.points_mm.size());
+                    most_lines = std::max(most_lines, work.lines);
+                    points += room.points_mm.size();
+                    ++rooms;
+                    for (const Vec3Mm& p : room.points_mm) {
+                        const Vec3Mm at{c.x * kChunkExtentMm + p.x, c.y * kChunkExtentMm + p.y,
+                                        c.z * kChunkExtentMm + p.z};
+                        if (st_n.eval_world_sdf_global_mm(at) <= 0) ++in_rock_n;
+                    }
+                    for (const int m : room.mouth) {
+                        if (m < 0) continue;
+                        ++mouths;
+                        const bool led_on = std::any_of(room.legs.begin(), room.legs.end(), [&](const auto& leg) {
+                            return static_cast<int>(leg[0]) == m || static_cast<int>(leg[1]) == m;
+                        });
+                        if (!led_on) ++cut_off;
+                    }
+                    near[c] = room;
+                }
+                auto net = runtime::detail::join_sound_rooms(near, [](ChunkCoord3D) { return false; });
+                const std::array<std::tuple<ChunkCoord3D, ChunkCoord3D, int>, 4> kPairs = {{
+                    {{0, 0, 0}, {1, 0, 0}, 1},
+                    {{0, 0, 0}, {0, 1, 0}, 3},
+                    {{0, 0, 0}, {0, 0, 1}, 5},
+                    {{-1, 0, 0}, {0, 0, 0}, 1},
+                }};
+                for (const auto& [low, high, side] : kPairs) {
+                    const int a = near[low].mouth[static_cast<std::size_t>(side)];
+                    const int b = near[high].mouth[static_cast<std::size_t>(side - 1)];
+                    if (a < 0 && b < 0) continue;
+                    ++passages;
+                    if (a < 0 || b < 0 ||
+                        net.points[low][static_cast<std::size_t>(a)] != net.points[high][static_cast<std::size_t>(b)]) {
+                        ++apart;
+                    }
+                }
+            }
+            const std::string rooms_n = std::to_string(rooms) + " rooms, " + std::to_string(points) + " points, " +
+                                        std::to_string(in_rock_n) + " in rock, " + std::to_string(mouths) +
+                                        " mouths, " + std::to_string(cut_off) + " of them without a leg, " +
+                                        std::to_string(passages) + " passages, " + std::to_string(apart) +
+                                        " not joined; at most " + std::to_string(most_points) + " points and " +
+                                        std::to_string(most_lines) + " lines in a room";
+            CHECK_MSG(in_rock_n == 0u && apart == 0u && passages >= 5u && most_points <= runtime::SoundRoom::kMaxPoints,
+                      "3.32n: " + rooms_n);
+            std::cout << "[INFO] 3.32n " << rooms_n << "\n";
+
+            // The portcullis between the chunks (0, 0, 1) and (0, 0, 2)
+            {
+                runtime::InfiniteWorldStreamer st_n(seed, 1u, 16u, 320u);
+                const simulation::DistanceMmFn rock = [&](Vec3Mm p) -> std::int64_t {
+                    return std::llround(static_cast<double>(st_n.eval_world_sdf_global_mm(p)) * 1000.0);
+                };
+                constexpr ChunkCoord3D kGate{0, 0, 2}, kNorth{0, 0, 1};
+                simulation::PerceptionWork work{};
+                std::map<ChunkCoord3D, runtime::SoundRoom> both;
+                for (const ChunkCoord3D c : {kNorth, kGate})
+                    both[c] = runtime::detail::measure_sound_room(*st_n.ensure_plan(c.x, c.y, c.z), rock, work);
+                CHECK(both[kGate].mouth[4] >= 0 && both[kNorth].mouth[5] >= 0);
+                std::array<int, 2> doors{-1, -1};
+                for (const bool shut : {false, true}) {
+                    auto net =
+                        runtime::detail::join_sound_rooms(both, [&](ChunkCoord3D c) { return shut && c == kGate; });
+                    const int mouth = net.points[kGate][static_cast<std::size_t>(both[kGate].mouth[4])];
+                    net.field.spread(net.field.point(mouth), {mouth}, work);
+                    const auto way =
+                        net.field.way_through(mouth, net.field.point(mouth), simulation::footstep_bands(60));
+                    if (way) doors[shut ? 1u : 0u] = way->closed_doors;
+                }
+                CHECK_MSG(doors[0] == 0 && doors[1] == 1, "3.32n: doors on the way: open " + std::to_string(doors[0]) +
+                                                              ", shut " + std::to_string(doors[1]));
+            }
+
+            // In the dark, walled in with masonry on all sides, the player is not heard; without the walls he is
+            for (const bool walled : {false, true}) {
+                runtime::InfiniteWorldStreamer st_n(seed, 1u, 16u, 320u);
+                float nlx = 16.384f, nly = 12.4f, nlz = 16.384f;
+                st_n.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, nlx, nly, nlz, false);
+                st_n.flush_streaming();
+                runtime::WorldInteractiveEntity lurker{};
+                CHECK_MSG(find_lurker(st_n, lurker), "3.32n: expected HostilePredator in {-1,0,0}");
+                const Vec3Mm feet{lurker.pos_mm.x - 2'400LL, lurker.pos_mm.y, lurker.pos_mm.z};
+                if (walled) {
+                    const std::array<std::pair<Vec3Mm, Vec3Mm>, 6> kWalls = {{
+                        {{-800, 1'000, 0}, {150, 1'500, 1'000}},
+                        {{800, 1'000, 0}, {150, 1'500, 1'000}},
+                        {{0, 1'000, -800}, {1'000, 1'500, 150}},
+                        {{0, 1'000, 800}, {1'000, 1'500, 150}},
+                        {{0, -300, 0}, {1'000, 150, 1'000}},
+                        {{0, 2'300, 0}, {1'000, 150, 1'000}},
+                    }};
+                    for (const auto& [at, half] : kWalls) {
+                        geometry::SdfEditDelta wall{};
+                        wall.kind = geometry::SdfEditKind::PlaceMasonry;
+                        wall.local_center_mm =
+                            Vec3Mm{feet.x + at.x - c_pred.x * kChunkExtentMm, feet.y + at.y - c_pred.y * kChunkExtentMm,
+                                   feet.z + at.z - c_pred.z * kChunkExtentMm};
+                        wall.half_extents_mm = half;
+                        wall.mat_id = 1u;
+                        wall.tick = 100LL * kTicksPerMillisecond;
+                        st_n.apply_chunk_edit(c_pred, wall);
+                    }
+                }
+                bool heard = false;
+                for (int step = 0; step < 40; ++step) {
+                    runtime::FpsControllerState ctrl{};
+                    ctrl.lantern_lit = false;
+                    ctrl.footstep_this_frame = true;
+                    ctrl.footstep_db = 60;
+                    st_n.step_living_entities(static_cast<float>(feet.x - c_pred.x * kChunkExtentMm) * 0.001f,
+                                              static_cast<float>(feet.y - c_pred.y * kChunkExtentMm) * 0.001f + 1.68f,
+                                              static_cast<float>(feet.z - c_pred.z * kChunkExtentMm) * 0.001f, ctrl,
+                                              0.05f);
+                    for (const auto& e : st_n.snapshot_entities())
+                        if (e.id == lurker.id) heard = heard || e.alerted_sound || e.alert_hold_s > 0.0f;
+                }
+                CHECK_MSG(heard == !walled, walled ? "3.32n: heard through masonry" : "3.32n: not heard in the open");
+            }
+
+            // Predators of five worlds, the player behind rock in the dark, one blow of the hammer at a time
+            std::size_t round_bends = 0, unheard = 0, straight = 0, listeners = 0;
+            std::size_t most_lines_n = 0, most_samples_n = 0, most_steps_n = 0;
+            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+                runtime::InfiniteWorldStreamer st_n(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+                float nlx = 16.384f, nly = 12.4f, nlz = 16.384f;
+                st_n.teleport_to_chunk(0, 0, 0, nlx, nly, nlz, false);
+                st_n.flush_streaming();
+                auto step_at = [&](Vec3Mm eye, bool blow) {
+                    runtime::FpsControllerState ctrl{};
+                    ctrl.lantern_lit = false;
+                    ctrl.hammer_swing_phase = blow ? 0.9f : 0.0f;
+                    st_n.step_living_entities(static_cast<float>(eye.x) * 0.001f, static_cast<float>(eye.y) * 0.001f,
+                                              static_cast<float>(eye.z) * 0.001f, ctrl, 0.05f);
+                    most_lines_n = std::max(most_lines_n, st_n.last_perception().work.lines);
+                    most_samples_n = std::max(most_samples_n, st_n.last_perception().work.distance_samples);
+                    most_steps_n = std::max(most_steps_n, st_n.last_perception().work.path_steps);
+                };
+                for (int step = 0; step < 30; ++step) // Each room is measured once
+                    step_at(Vec3Mm{16'384, 12'400, 16'384}, false);
+                std::vector<StableId> hunters;
+                for (const auto& e : st_n.snapshot_entities()) {
+                    if (e.active && e.kind == runtime::InteractiveKind::HostilePredator &&
+                        std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y),
+                                  std::llabs(e.home_chunk.z)}) <= 1) {
+                        hunters.push_back(e.id);
+                    }
+                }
+                listeners += hunters.size();
+                for (std::size_t k = 0; k < hunters.size() * 32u; ++k) {
+                    const StableId id = hunters[k % hunters.size()];
+                    auto find_one = [&] {
+                        for (const auto& e : st_n.snapshot_entities())
+                            if (e.id == id) return e;
+                        return runtime::WorldInteractiveEntity{};
+                    };
+                    const auto before = find_one();
+                    const double turn = 2.399963 * static_cast<double>(k);
+                    const double away = 5'000.0 + 1'100.0 * static_cast<double>((k * 7u) % 10u);
+                    const Vec3Mm eye{before.pos_mm.x + std::llround(std::cos(turn) * away), before.pos_mm.y + 1'680,
+                                     before.pos_mm.z + std::llround(std::sin(turn) * away)};
+                    const Vec3Mm ear{before.pos_mm.x, before.pos_mm.y + before.half_h_mm * 17 / 10, before.pos_mm.z};
+                    if (st_n.eval_collision_sdf_mm(eye) <= 0) continue;
+                    std::int64_t in_rock_mm = 0;
+                    for (std::int64_t i = 0; i <= 300; ++i) {
+                        const Vec3Mm at{ear.x + (eye.x - ear.x) * i / 300, ear.y + (eye.y - ear.y) * i / 300,
+                                        ear.z + (eye.z - ear.z) * i / 300};
+                        if (st_n.eval_world_sdf_global_mm(at) <= 0) in_rock_mm += std::llround(away) / 300;
+                    }
+                    if (in_rock_mm < 300) continue;
+                    step_at(eye, true);
+                    const auto after = find_one();
+                    if (after.alert_hold_s < 3.19f) {
+                        ++unheard;
+                    } else if (std::llabs(after.last_target_mm.x - eye.x) <= 1 &&
+                               std::llabs(after.last_target_mm.z - eye.z) <= 1) {
+                        ++straight;
+                    } else {
+                        ++round_bends;
+                    }
+                }
+            }
+            const std::string heard_n =
+                std::to_string(round_bends) + " blows heard round a bend, " + std::to_string(unheard) + " not heard, " +
+                std::to_string(straight) + " straight through rock; " + std::to_string(listeners) +
+                " predators, at most " + std::to_string(most_lines_n) + " lines, " + std::to_string(most_samples_n) +
+                " questions and " + std::to_string(most_steps_n) + " steps of the search in a step";
+            CHECK_MSG(straight == 0u && round_bends >= 5u, "3.32n: " + heard_n);
+            CHECK_MSG(most_lines_n <= 400u && most_samples_n <= 20'000u && most_steps_n <= 100'000u,
+                      "3.32n: " + heard_n);
+            std::cout << "[INFO] 3.32n " << heard_n << "\n";
+        }
     }
 
     // 3.33 Phase 5 PR 5A (§1.4 #5, §9.3): Ring-1 Manifold v4.0.0 CSG, watertight verification & Voronoi fracture
