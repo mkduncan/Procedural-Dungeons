@@ -1,0 +1,98 @@
+name: Probe 3.4.0 Algorithms
+
+# Never merged: every job but the control undoes one part of a pull request. Its test must then fail.
+on:
+  push:
+    branches:
+      - proof/3.4.0-algorithms
+
+permissions:
+  contents: read
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  undo:
+    name: Undo ${{ matrix.repair }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { repair: control, gate: "4 3", ref: feat/3.4.0-routes }
+    steps:
+      - name: Checkout this branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Keep the script that undoes a repair
+        run: cp scripts/undo_repair.py "$RUNNER_TEMP/undo_repair.py"
+
+      - name: Checkout the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Undo the repair
+        run: |
+          git log -1 --format=%H
+          [ "${{ matrix.repair }}" = control ] && exit 0
+          python3 "$RUNNER_TEMP/undo_repair.py" "${{ matrix.repair }}"
+          git diff --exit-code && exit 1 || true
+
+      - name: Install the build and test packages
+        timeout-minutes: 10
+        run: |
+          bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+
+      - name: Restore pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Restore ccache (linux-gcc)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Build
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        run: |
+          cmake --preset determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_ENABLE_GPU_TESTS=ON -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_tests
+
+      - name: The test must fail, except in the control
+        env:
+          ISLWE_ALSA_DEVICE: "null"
+        run: |
+          set +e
+          worst=0
+          for gate in ${{ matrix.gate }}; do
+            ./build/determinism/tests/islwe_tests/islwe_tests --gate "$gate" > proof.log 2>&1
+            rc=$?
+            grep -E "FAIL|->|INFO. 4\.25 " proof.log | cut -c1-600
+            echo "PROOF ${{ matrix.repair }} gate $gate: exit $rc"
+            [ "$rc" -gt "$worst" ] && worst=$rc
+          done
+          if [ "${{ matrix.repair }}" = control ]; then exit "$worst"; fi
+          [ "$worst" -eq 1 ]
