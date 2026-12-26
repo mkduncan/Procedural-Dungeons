@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **A converted world with a damaged header goes on:** when the first 192 bytes of the converted copy (`….v3.islwe`) of a world from before 3.0 are damaged, the copy is now opened and played on, as any other world is. The same holds for a branch made from it. Before, it was refused: with `--world`, the old file was converted again without what had been played since, and the copy was moved to a free name. A copy of which nothing can be read is still moved. *What you must do:* nothing. If you have a `….v3.old-1.islwe` from such a case, open it with `--world` to go on from there.
+- **`--play-loop-bench --script fight` refuses 2, 4 and 5 for `--steps-per-frame`** (exit code 2): the scripted player of this self-test decides on every third step, and these values skipped decisions. 1 and 3 are accepted as before, and `--script walk` takes 1 to 5. *What you must do:* nothing, unless a script of yours used these values.
+
 ## [3.3.3] - 2026-12-26
 
 *(Small faults at the start repaired, the same creatures at every frame rate, and a test of live play with a fight and digging for five seeds. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.2`: `6/121` parent units and `243/452` requirement lines `verified`; this release closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
