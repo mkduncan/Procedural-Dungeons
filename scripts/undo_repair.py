@@ -22,14 +22,14 @@ UNDO = {
     "lever": (PLANNING, "            e.door_open = open;\n", ""),
     "way-round": (ENTITIES, "if (!astar.found && corridor.size() >= 3u", "if (false && corridor.size() >= 3u"),
     "crawl": (VOLUME, "kCrawlHeightMm = 680LL", "kCrawlHeightMm = 600LL"),
-    "corner": (VOLUME, "if (axes > 1 && cuts_corner(cur.c, dx, dy, dz)) continue;", ""),
+    "corner": (VOLUME, "if (axes > 1 && cuts_corner(cur.c, dx, dy, dz)) continue;", "if (axes > 9 && cuts_corner(cur.c, dx, dy, dz)) continue;"),
     "fly-in-water": (VOLUME, "    const bool uses_volume =", "    if (can_fly) water_y_mm = -1'000'000'000LL;\n    const bool uses_volume ="),
     "fish-on-land": (VOLUME, "if (!swimming && !can_fly && !can_walk && !can_crawl && !can_climb)", "if (false)"),
     "volume-tie": (VOLUME, "return c > o.c;", "return c < o.c;"),
     "octree-bound": (TREE, "steepness_ * ((extent_mm * 887) / 1024 + 1)", "std::int64_t{0}"),
     "no-octree": (TREE_H, "constexpr int kMaxUniformLevel = 3;", "constexpr int kMaxUniformLevel = 0;"),
     "fish-still": (ENTITIES, "                step_swimmer_or_flyer(e, *home_p, spd);\n", ""),
-    "through-rock": (ENTITIES, "if (fits && stays) {", "if (true) {"),
+    "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 
 path, old, new = UNDO[sys.argv[1]]

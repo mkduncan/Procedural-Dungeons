@@ -895,19 +895,20 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // Work: the search stops at its limit, and a large open space costs fewer questions than cells
         const auto sealed = Nav::find_local_path_3d(middle(5, 5, 5), middle(40, 5, 5), cap_fly, hall, kDry, 512u);
         CHECK(!sealed.found && sealed.expansions == 512u && sealed.distance_samples <= 512u * 27u);
-        const std::function<std::int64_t(Vec3Mm)> hall_fn = hall;
+        const std::function<std::int64_t(Vec3Mm)> hall_fn =
+            open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}}});
         Tree blocks(hall_fn, 1), leaves(hall_fn, 0);
         bool same_side = true;
-        for (std::int64_t x = -4; x < 36; ++x) {
-            for (std::int64_t y = -4; y < 36; ++y) {
-                for (std::int64_t z = -4; z < 36; ++z) {
+        for (std::int64_t x = -4; x < 68; ++x) {
+            for (std::int64_t y = -4; y < 68; ++y) {
+                for (std::int64_t z = -4; z < 68; ++z) {
                     const std::int64_t d = leaves.sample({x, y, z}), b = blocks.sample({x, y, z});
                     same_side = same_side && (d > Tree::kOpenMm) == (b > Tree::kOpenMm) &&
                                 (d <= Tree::kSolidMm) == (b <= Tree::kSolidMm);
                 }
             }
         }
-        CHECK(same_side && leaves.distance_samples() == 64'000u);
+        CHECK(same_side && leaves.distance_samples() == 373'248u);
         CHECK_MSG(blocks.distance_samples() * 2u < leaves.distance_samples(),
                   "4.25 VOLUME: " + std::to_string(blocks.distance_samples()) + " questions");
         std::cout << "[INFO] 4.25 VOLUME " << reached << "/" << pairs << " found, " << most_samples << " and "
@@ -2759,11 +2760,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "2 m chasm check failed: walk=" + std::to_string(chasm_walk.found) +
                           " fly=" + std::to_string(chasm_fly.found));
 
-            // 3. 600 mm tall crawl tube (floor y=0, ceiling y=600): Walk-only FAILS, Crawl SUCCEEDS!
+            // 3. 680 mm tall crawl tube (floor y=0, ceiling y=680, §12.3.1): Walk-only FAILS, Crawl SUCCEEDS!
             auto tube_sdf = [](Vec3Mm p) -> std::int64_t {
                 if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 4096) return -1000LL;
                 if (p.y <= 0LL) return p.y - 400LL;
-                if (p.x >= 1024 && p.x <= 3072 && p.y >= 600LL) return -(p.y - 600LL + 400LL);
+                if (p.x >= 1024 && p.x <= 3072 && p.y >= 680LL) return -(p.y - 680LL + 400LL);
                 if (p.y >= 3000LL) return -(p.y - 3000LL + 400LL);
                 return 500LL;
             };
@@ -2772,7 +2773,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const auto tube_crawl = navigation::NavigationRuntime::find_local_path_3d(
                 Vec3Mm{512, 256, 1024}, Vec3Mm{3584, 256, 1024}, c_crawl, tube_sdf, -1'000'000LL, 2048u);
             CHECK_MSG(!tube_walk.found && tube_crawl.found,
-                      "600 mm crawl tube check failed: walk=" + std::to_string(tube_walk.found) +
+                      "680 mm crawl tube check failed: walk=" + std::to_string(tube_walk.found) +
                           " crawl=" + std::to_string(tube_crawl.found));
 
             // 4. Resident-chunk predicate & Tier 1 macro corridor restriction (AP5-B10, AP5-D4)

@@ -1439,7 +1439,7 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
     - **Octree:** One tree per chunk. A block of at most `4,096 mm` whose middle proves it wholly open (more than `200 mm` from rock) or wholly solid is one node. A search through blocks `MUST` give the same way as one through single leaves.
     - **On the ground (`14` moves):** One step rises `450 mm` at most, a drop is `2,048 mm` deep at most, and a crawler needs `680 mm` of height.
     - **In the volume (`26` neighbours):** A step costs `10`, `14` or `17` along one, two or three axes, and every cell of the box between two cells must be open. `Fly` `MUST NOT` be used under water, `Swim` and `Dive` `MUST NOT` be used above it, and more than `500 mm` under the surface needs `Dive`.
-    - **Use in the game:** `blind_cavefish`, `cave_salamander` and `cave_bat` travel by such routes between places near their home. They `MUST NOT` enter rock or leave their element. At most one such search runs per step of the world, with at most `512` expansions.
+    - **Use in the game:** `blind_cavefish`, `cave_salamander` and `cave_bat` travel between places near their home, straight where the way is clear, otherwise by such routes. They `MUST NOT` enter rock or leave their element; one that is placed without room moves to the nearest place with room, and is left out if there is none within `4 m`. At most one such search runs per step of the world, with at most `512` expansions.
 
 ### 12.3.1 Frozen Multi-Layer Navigation Profile (`RecastReferenceProfileV3`)
 

@@ -6054,7 +6054,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // (j) Fish, salamanders and bats of five worlds: they travel, and never enter rock or leave their element
         {
             std::array<std::size_t, 5> animals{}, travelled{};
-            std::size_t in_rock = 0, out_of_element = 0;
+            std::size_t in_rock = 0, out_of_element = 0, placed = 0, bends = 0;
             for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
                 runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
                 ChunkCoord3D wet{};
@@ -6072,6 +6072,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 float jx = 16.384f, jy = 12.4f, jz = 16.384f;
                 st_j.teleport_to_chunk(wet.x, wet.y, wet.z, jx, jy, jz, false);
                 st_j.flush_streaming();
+                for (const auto& e : st_j.snapshot_entities()) {
+                    const bool near_wet =
+                        std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
+                                  std::llabs(e.home_chunk.z - wet.z)}) <= 1;
+                    if (e.active && near_wet && e.kind == runtime::InteractiveKind::FaunaCreature &&
+                        (e.subtype == 0u || e.subtype == 1u || e.subtype == 4u)) {
+                        ++placed;
+                    }
+                }
                 std::map<StableId, Vec3Mm> first;
                 std::map<StableId, std::int64_t> farthest;
                 runtime::FpsControllerState still{};
@@ -6091,6 +6100,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                       std::llabs(e.pos_mm.z - at.z)});
                         farthest[e.id] = std::max(farthest[e.id], gone);
                         if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++in_rock;
+                        if (e.nav_waypoints_mm.size() >= 2u) ++bends;
                         const auto home = st_j.ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
                         const std::int64_t surface_mm = e.home_chunk.y * kChunkExtentMm +
                                                         std::llround(static_cast<double>(home->water_ly) * 1000.0);
@@ -6102,12 +6112,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     }
                 }
             }
-            const std::string seen_j = "fish " + std::to_string(travelled[0]) + "/" + std::to_string(animals[0]) +
-                                       ", salamanders " + std::to_string(travelled[1]) + "/" +
-                                       std::to_string(animals[1]) + ", bats " + std::to_string(travelled[4]) + "/" +
-                                       std::to_string(animals[4]) + " travelled 1.5 m; in rock " +
-                                       std::to_string(in_rock) + ", out of element " + std::to_string(out_of_element);
+            const std::string seen_j =
+                "fish " + std::to_string(travelled[0]) + "/" + std::to_string(animals[0]) + ", salamanders " +
+                std::to_string(travelled[1]) + "/" + std::to_string(animals[1]) + ", bats " +
+                std::to_string(travelled[4]) + "/" + std::to_string(animals[4]) + " travelled 1.5 m; in rock " +
+                std::to_string(in_rock) + ", out of element " + std::to_string(out_of_element) + "; " +
+                std::to_string(animals[0] + animals[1] + animals[4]) + " of " + std::to_string(placed) +
+                " have room, on a route in " + std::to_string(bends) + " looks";
             CHECK_MSG(in_rock == 0u && out_of_element == 0u, "3.32j: " + seen_j);
+            CHECK_MSG(bends > 0u && (animals[0] + animals[1] + animals[4]) * 10u >= placed * 9u, "3.32j: " + seen_j);
             for (const std::size_t kind : {std::size_t{0}, std::size_t{1}, std::size_t{4}})
                 CHECK_MSG(animals[kind] >= 5u && travelled[kind] * 2u >= animals[kind], "3.32j: " + seen_j);
             std::cout << "[INFO] 3.32j " << seen_j << "\n";

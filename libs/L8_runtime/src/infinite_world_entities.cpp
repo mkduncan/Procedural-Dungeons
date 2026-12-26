@@ -643,10 +643,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::uint32_t outer_patrol_paths_used = 0u;
     bool volume_route_used = false; // At most one route through water or air per step
 
-    // Fish, salamanders and bats: to a place near home by a route through water or air (ALG-NAV-VOLUME-SPARSE3D-v3)
+    // Fish, salamanders and bats: to a place near home, straight where the way is clear, otherwise by a route through
+    // water or air (ALG-NAV-VOLUME-SPARSE3D-v3)
     auto step_swimmer_or_flyer = [&](WorldInteractiveEntity& e, const ChunkPlan& home_p, float speed) {
         using TC = world::TraversalCapability;
         constexpr std::int64_t kBodyMm = 180;         // Distance to the rock that the body keeps
+        constexpr std::int64_t kPlaceMm = 220;        // The same for a place to stay at
         constexpr std::int64_t kBelowSurfaceMm = 200; // So much water a fish keeps above itself
         constexpr std::int64_t kRouteDepthMm = 260;   // The same for the middle of a route's cells
         constexpr std::size_t kMaxRouteCells = 512;   // Nodes one route may take from its open list
@@ -659,9 +661,41 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                   floor_div(p.z, kChunkExtentMm)};
             return cc == e.home_chunk && (swims ? (p.y <= water_mm - kBelowSurfaceMm) : (p.y > water_mm + kBodyMm));
         };
+        // The plan places animals without looking at the rock. Before its first move, one that has no room there goes
+        // to the nearest place that has; without such a place within 4 m it is left out.
+        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm && (!in_medium(e.base_mm) || distance(e.base_mm) < kPlaceMm)) {
+            static constexpr std::array<std::array<std::int64_t, 2>, 8> kSides = {
+                {{500, 0}, {354, 354}, {0, 500}, {-354, 354}, {-500, 0}, {-354, -354}, {0, -500}, {354, -354}}};
+            bool placed = false;
+            for (std::int64_t ring = 0; ring <= 8 && !placed; ++ring) {
+                for (std::size_t side = 0; side < kSides.size() && !placed; ++side) {
+                    for (const std::int64_t rise : {0LL, -150LL, -400LL, 400LL}) {
+                        const Vec3Mm at{e.base_mm.x + ring * kSides[side][0], e.base_mm.y + rise,
+                                        e.base_mm.z + ring * kSides[side][1]};
+                        if (!in_medium(at) || distance(at) < kPlaceMm) continue;
+                        e.pos_mm = e.base_mm = at;
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+            if (!placed) {
+                e.active = false;
+                return;
+            }
+        }
+        auto way_is_clear = [&](Vec3Mm to) {
+            const Vec3Mm by{to.x - e.pos_mm.x, to.y - e.pos_mm.y, to.z - e.pos_mm.z};
+            const std::int64_t parts = std::max({std::llabs(by.x), std::llabs(by.y), std::llabs(by.z)}) / 200LL + 1LL;
+            for (std::int64_t k = 1; k <= parts; ++k) {
+                const Vec3Mm on{e.pos_mm.x + by.x * k / parts, e.pos_mm.y + by.y * k / parts,
+                                e.pos_mm.z + by.z * k / parts};
+                if (!in_medium(on) || distance(on) < kBodyMm) return false;
+            }
+            return true;
+        };
         e.nav_repath_timer_s = std::max(0.0f, e.nav_repath_timer_s - dt);
         if (e.nav_repath_timer_s <= 0.0f && !volume_route_used) {
-            volume_route_used = true;
             e.nav_waypoints_mm.clear();
             e.nav_wp_idx = 0;
             e.nav_repath_timer_s = 1.0f;
@@ -675,7 +709,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const Vec3Mm goal{e.base_mm.x + std::llround(static_cast<double>(det_cos_f(turn) * reach) * 1000.0),
                                   swims ? std::min(e.base_mm.y + rise, water_mm - kRouteDepthMm) : (e.base_mm.y + rise),
                                   e.base_mm.z + std::llround(static_cast<double>(det_sin_f(turn) * reach) * 1000.0)};
-                if (!in_medium(goal) || distance(goal) < 2 * kBodyMm) continue;
+                if (!in_medium(goal) || distance(goal) < kPlaceMm) continue;
+                if (way_is_clear(goal)) {
+                    e.nav_waypoints_mm.push_back(goal);
+                    e.nav_repath_timer_s = 9.0f;
+                    break;
+                }
+                volume_route_used = true;
                 const auto caps = static_cast<std::uint16_t>(
                     swims ? (static_cast<unsigned>(TC::Swim) | static_cast<unsigned>(TC::Dive))
                           : static_cast<unsigned>(TC::Fly));
@@ -1039,7 +1079,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             } else if (e.subtype == 4u) {
                 step_swimmer_or_flyer(e, *home_p, e.alerted_sound ? 5.0f : 3.0f);
-                if (dist_m < 20.0f && e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
+                if (e.active && dist_m < 20.0f && e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
                     out_events->fauna_call = true;
                     out_events->fauna_species_idx = 10u;
                     out_events->fauna_az_rad = az_from_cam_mm(e.pos_mm);
@@ -1146,6 +1186,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             auto& dst = entities_[scan];
             if (dst.active) {
                 dst.pos_mm = src.pos_mm;
+                dst.base_mm = src.base_mm;
+                dst.active = src.active;
                 dst.vx = src.vx;
                 dst.vy = src.vy;
                 dst.vz = src.vz;
