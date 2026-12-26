@@ -19,11 +19,9 @@ std::int64_t length_mm(Vec3Mm a, Vec3Mm b) {
 
 } // namespace
 
-void rank_evidence(std::vector<ObservationEvidence>& evidence) {
-    std::sort(evidence.begin(), evidence.end(), [](const ObservationEvidence& a, const ObservationEvidence& b) {
-        return std::tie(a.detection_tick.ticks, a.source_id, a.sense) <
-               std::tie(b.detection_tick.ticks, b.source_id, b.sense);
-    });
+bool ranks_before(const ObservationEvidence& a, const ObservationEvidence& b) noexcept {
+    return std::tie(a.detection_tick.ticks, a.source_id, a.sense) <
+           std::tie(b.detection_tick.ticks, b.source_id, b.sense);
 }
 
 bool clear_line(Vec3Mm from, Vec3Mm to, const DistanceMmFn& distance_mm, PerceptionWork& work) {

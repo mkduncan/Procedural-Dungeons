@@ -25,7 +25,7 @@ struct ObservationEvidence {
 };
 
 // Order (detection_tick, source_id, sense)
-void rank_evidence(std::vector<ObservationEvidence>& evidence);
+[[nodiscard]] bool ranks_before(const ObservationEvidence& a, const ObservationEvidence& b) noexcept;
 
 // Questions to the distance field, to bound and to test the work of one step
 struct PerceptionWork {

@@ -16,6 +16,7 @@
 #include "islwe/world/channels.hpp"
 #include "islwe/world/flux_ledger.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -196,7 +197,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         ranked[1] = {WorldTime{1}, StableId{2ull, 1ull}, simulation::Sense::Sight, {}, true, 2};
         ranked[2] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Smell, {}, true, 3};
         ranked[3] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Hearing, {}, true, 4};
-        simulation::rank_evidence(ranked);
+        std::sort(ranked.begin(), ranked.end(), simulation::ranks_before);
         CHECK(ranked[0].confidence_q16 == 4 && ranked[1].confidence_q16 == 3 && ranked[2].confidence_q16 == 2 &&
               ranked[3].confidence_q16 == 1);
 

@@ -1001,7 +1001,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             trace->strength_q16};
     };
     // What a creature believes from now on is kept in the world (Kappa); only a change is recorded
-    std::vector<simulation::RecordedCommand> beliefs;
+    std::vector<std::pair<simulation::ObservationEvidence, simulation::RecordedCommand>> beliefs;
     auto believe = [&](const WorldInteractiveEntity& e, const simulation::ObservationEvidence& seen) {
         if (attached_world_ == nullptr) return;
         static constexpr std::array<const char*, 3> kClaims = {"player_seen", "player_heard", "player_smelled"};
@@ -1019,7 +1019,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (b.subject_id == player_id && b.believed_chunk == cmd.chunk && b.claim == cmd.tag) return;
             }
         }
-        beliefs.push_back(std::move(cmd));
+        beliefs.emplace_back(seen, std::move(cmd));
     };
 
     for (auto& e : ents_work) {
@@ -1405,7 +1405,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    for (auto& cmd : beliefs)
+    std::stable_sort(beliefs.begin(), beliefs.end(),
+                     [](const auto& a, const auto& b) { return simulation::ranks_before(a.first, b.first); });
+    for (auto& [seen, cmd] : beliefs)
         dispatch_world_command(*attached_world_, std::move(cmd));
 
     // Advance continuous Flash-Flood Sluice Water-Level Surge Waves via non-blocking async rebuilds (§8.1, AP2-C19)
