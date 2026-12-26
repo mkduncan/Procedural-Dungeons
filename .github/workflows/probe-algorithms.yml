@@ -91,7 +91,7 @@ jobs:
           for gate in ${{ matrix.gate }}; do
             ./build/determinism/tests/islwe_tests/islwe_tests --gate "$gate" > proof.log 2>&1
             rc=$?
-            grep -E "FAIL|->|INFO. 4\.25 " proof.log | cut -c1-600
+            grep -E "FAIL|->|INFO. (4\.25|3\.32)" proof.log | cut -c1-600
             echo "PROOF ${{ matrix.repair }} gate $gate: exit $rc"
             [ "$rc" -gt "$worst" ] && worst=$rc
           done
