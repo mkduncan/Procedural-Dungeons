@@ -5897,6 +5897,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             runtime::FpsControllerState fresh{};
             st_bw.respawn_player(blx, bly, blz, fresh, true);
             CHECK(push() == Vec3Mm{});
+            CHECK_MSG(just_bitten(), "3.32g: push after the fifth bite: " + std::to_string(push().x) + " mm/s");
+            st_bw.sync_authoritative_body_from_local(blx, bly, blz, fresh);
+            CHECK(push() == Vec3Mm{});
         }
     }
 

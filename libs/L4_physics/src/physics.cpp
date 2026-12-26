@@ -387,7 +387,6 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     try_horizontal_axis(body.pos.z_mm, dz, false);
     if (body.mantling) {
         body.vel_mm_s = Vec3Mm{};
-        body.push_mm_s = Vec3Mm{};
         return;
     }
 
