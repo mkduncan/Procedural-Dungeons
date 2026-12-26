@@ -109,7 +109,6 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     auth_char_body_.pulmonary_o2_ticks = 5'400'000;
     auth_char_body_.silt_turbidity_q16 = 0;
     auth_char_body_.vel_mm_s = Vec3Mm{};
-    auth_char_body_.push_mm_s = Vec3Mm{};
     auth_char_body_.mantling = false;
     auth_char_body_.mode = physics::LocomotionMode::Stand;
     auth_body_synced_ = false;

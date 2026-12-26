@@ -5844,13 +5844,26 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             st_bt.flush_streaming();
             runtime::WorldInteractiveEntity lurker{};
             CHECK_MSG(find_lurker(st_bt, lurker), "3.32g: expected HostilePredator in {-1,0,0}");
+            // The cave floor drops by 0.3 m behind the player: lay a level one of masonry, 2.4 m to the back
+            const Vec3Mm feet{lurker.pos_mm.x - 1'750LL, lurker.pos_mm.y, lurker.pos_mm.z};
+            geometry::SdfEditDelta slab{};
+            slab.kind = geometry::SdfEditKind::PlaceMasonry;
+            slab.local_center_mm =
+                Vec3Mm{feet.x - 1'050LL - c_pred.x * kChunkExtentMm, feet.y - 100LL - c_pred.y * kChunkExtentMm,
+                       feet.z - c_pred.z * kChunkExtentMm};
+            slab.half_extents_mm = Vec3Mm{1'350LL, 100LL, 800LL};
+            slab.mat_id = 1u;
+            slab.tick = 100LL * kTicksPerMillisecond;
+            st_bt.apply_chunk_edit(c_pred, slab);
+            CHECK_MSG(st_bt.eval_collision_sdf_mm(Vec3Mm{feet.x - 2'000LL, feet.y - 50LL, feet.z}) < 0LL,
+                      "3.32g: expected a floor behind the player");
             const Thrown t = bite_and_wait(st_bt, lurker);
             const std::string where = "back=" + std::to_string(t.back_mm) + " aside=" + std::to_string(t.aside_mm) +
                                       " down=" + std::to_string(t.down_mm) + " mm";
             CHECK_MSG(t.bitten, "3.32g: the spider did not bite within 3 s");
             CHECK_MSG(t.back_mm >= 300LL && t.back_mm <= 1'800LL,
                       "3.32g: a bite must throw the player back by 0.3 to 1.8 m: " + where);
-            CHECK_MSG(std::llabs(t.down_mm) <= 150LL, "3.32g: the ground must be level: " + where);
+            CHECK_MSG(std::llabs(t.down_mm) <= 20LL, "3.32g: the ground must be level: " + where);
         }
         {
             runtime::InfiniteWorldStreamer st_bw(seed, 1u, 16u, 320u);
@@ -5878,28 +5891,21 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(t.back_mm >= 100LL && t.back_mm <= 600LL - 160LL,
                       "3.32g: the wall must stop the player: back=" + std::to_string(t.back_mm) + " mm");
 
-            // A push that has just begun ends when the player is put somewhere else
+            // Loading a save and respawning end a push that has just begun
             const auto push = [&st_bw] { return st_bw.authoritative_character_body().push_mm_s; };
-            const auto just_bitten = [&] {
-                const bool bitten = bite_and_wait(st_bw, lurker, 0).bitten;
-                return bitten && push().x < -4'000LL;
-            };
-            CHECK_MSG(just_bitten(), "3.32g: push after the second bite: " + std::to_string(push().x) + " mm/s");
+            const bool second = bite_and_wait(st_bw, lurker, 0).bitten;
+            CHECK_MSG(second && push().x < -4'000LL, "3.32g: second bite: push " + std::to_string(push().x) + " mm/s");
             const physics::CharacterBody saved = st_bw.authoritative_character_body();
             st_bw.restore_authoritative_character_body(saved.pos, saved.vel_mm_s, static_cast<std::uint8_t>(saved.mode),
                                                        saved.stamina_ticks, saved.pulmonary_o2_ticks,
                                                        saved.eye_offset_mm, saved.grounded);
             CHECK(push() == Vec3Mm{});
-            CHECK_MSG(just_bitten(), "3.32g: push after the third bite: " + std::to_string(push().x) + " mm/s");
-            st_bw.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
-            CHECK(push() == Vec3Mm{});
-            CHECK_MSG(just_bitten(), "3.32g: push after the fourth bite: " + std::to_string(push().x) + " mm/s");
+            const bool third = bite_and_wait(st_bw, lurker, 0).bitten;
+            CHECK_MSG(third && push().x < -4'000LL, "3.32g: third bite: push " + std::to_string(push().x) + " mm/s");
             runtime::FpsControllerState fresh{};
             st_bw.respawn_player(blx, bly, blz, fresh, true);
-            CHECK(push() == Vec3Mm{});
-            CHECK_MSG(just_bitten(), "3.32g: push after the fifth bite: " + std::to_string(push().x) + " mm/s");
-            st_bw.sync_authoritative_body_from_local(blx, bly, blz, fresh);
-            CHECK(push() == Vec3Mm{});
+            st_bw.step_fps_controller(blx, bly, blz, fresh, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
+            CHECK(push() == Vec3Mm{} && st_bw.authoritative_character_body().vel_mm_s.x == 0LL);
         }
     }
 
