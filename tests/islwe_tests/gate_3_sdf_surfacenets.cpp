@@ -6003,6 +6003,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     const auto way = graph.find_path(q);
                     if (!way.found || way.chunks.size() < 3u || way.chunks[1].y != s_c.y) continue;
                     if (std::llabs(off.x) + std::llabs(off.z) > 17'000LL) continue;
+                    // Where the rock has a hole that is no passage, the straight way is right.
+                    const Vec3Mm eye{pred.pos_mm.x, pred.pos_mm.y + 720LL, pred.pos_mm.z};
+                    const auto direct = navigation::NavigationRuntime::find_local_path_3d(
+                        eye, Vec3Mm{eye.x + off.x, eye.y, eye.z + off.z}, q.capability_mask,
+                        [&](Vec3Mm p) { return st_i.eval_collision_sdf_mm(p); }, -1'000'000'000LL, 280u, q.allowed,
+                        &way.chunks);
+                    if (direct.found) continue;
                     ++tried;
                     runtime::InfiniteWorldStreamer st_one(seed, 1u, 16u, 320u);
                     st_one.set_attached_world(&wi);
