@@ -6,14 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.10`.)*
+*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.11`.)*
 
 ### Changed behaviour
 - **A predator's bite throws you back:** a bite now pushes the player away from the creature at 4.8 m/s, on top of the player's own movement. On rock you come to rest after about 1.6 m and 0.7 seconds; on ice you slide much farther, up to about 15 m in 6 seconds if nothing is in the way, and the creature can follow and bite again. A wall stops you; a ledge does not, so a bite can throw you off one. Before, the push was meant to be there, but it was lost in the next movement step. The push is not part of a save: one made while you are thrown goes on without the rest of it on rock, and slides on over ice. Walks and fights with a bite end elsewhere than in 3.3.3. *What you must do:* nothing.
 - **A converted world with a damaged header goes on:** when the first 192 bytes of the converted copy (`….v3.islwe`) of a world from before 3.0 are damaged, the copy is now opened and played on, as any other world is. The same holds for a branch made from it. Before, it was refused: with `--world`, the old file was converted again without what had been played since, and the copy was moved to a free name. A copy of which nothing can be read is still moved. *What you must do:* nothing. If you have a `….v3.old-1.islwe` from such a case, open it with `--world` to go on from there.
 - **`--play-loop-bench --script fight` refuses 2, 4 and 5 for `--steps-per-frame`** (exit code 2): the scripted player of this self-test decides on every third step, and these values skipped decisions. 1 and 3 are accepted as before, and `--script walk` takes 1 to 5. *What you must do:* nothing, unless a script of yours used these values.
+- **Creatures go round instead of into the wall:** a creature whose goal lies behind rock now walks to the passage from which a way leads there. Before, it went straight at the goal when that was too far for its short search, and stood at the wall. Its way takes shut gates and caved-in passages into account, and a gate counts as it stands, also right after a lever was pulled. *What you must do:* nothing. A predator can now reach you by a detour where a wall used to hold it off.
+- **Fish, salamanders and bats travel:** they now swim and fly from place to place around their home by ways through water and air, and rest in between. Before, each circled on a fixed curve that nothing checked against the rock. They never enter rock; fish and salamanders stay in the water, bats out of it. *What you must do:* nothing.
+- **The beacon avoids shut gates and cave-ins:** the lit way back leads round them when you have explored another way. If there is none, it shows the explored way as before. *What you must do:* nothing.
+- **Walks and fights end elsewhere than in 3.3.3**, because creatures move differently. Saves load as before.
 
 ### Changed (specification)
+- **`SPECIFICATION.md` 3.0.11** states what §12.3 left open about ways over passages (`ALG-NAV-HIER-ASTAR-v3`: size of districts and regions, cost of a step on each level, which passages count) and through water and air (`ALG-NAV-VOLUME-SPARSE3D-v3`: cost of the 26 neighbours, no corners cut, no flight under water).
 - **`SPECIFICATION.md` 3.0.10** adds the throw by a bite (§12.1, item 8), which the text did not mention. The conformance ledger gains its three requirement lines (`12.1-R2a` to `12.1-R2c`), all `verified`. Three lines of §11.4 and §12.3 that held several requirements each are now twelve (`11.4-R1a` to `11.4-R2b`, `12.3-R2a` to `12.3-R2e`), all `open`: `246/464` lines, still `6/121` parent units.
 
 ## [3.3.3] - 2026-12-26
