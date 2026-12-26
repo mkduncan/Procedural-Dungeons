@@ -25,6 +25,47 @@ struct LocalPathResult {
     bool found{false};
     std::vector<Vec3Mm> waypoints_mm;
     std::int64_t total_cost{0};
+    std::size_t expansions{0};
+    std::size_t distance_samples{0};
+};
+
+// Cell of the local search: 512 mm (§12.3)
+struct GridCell {
+    std::int64_t x{}, y{}, z{};
+    friend constexpr bool operator==(GridCell, GridCell) noexcept = default;
+    friend constexpr auto operator<=>(GridCell, GridCell) noexcept = default;
+};
+
+// Sparse octree over a distance function: one tree per chunk, leaves of 512 mm, built where a search looks.
+// A block of up to 4,096 mm whose middle is far enough from every surface is one node. How far is decided by the
+// steepness: how much faster than a true distance the function may change. 0 asks for every leaf on its own.
+class SparseVolumeTree {
+public:
+    static constexpr std::int64_t kCellMm = 512;
+    static constexpr std::int64_t kSolidMm = 100; // At most this: rock. More than kOpenMm: room for a body.
+    static constexpr std::int64_t kOpenMm = 200;
+
+    SparseVolumeTree(const std::function<std::int64_t(Vec3Mm)>& distance_mm, std::int64_t steepness)
+        : distance_mm_(distance_mm), steepness_(steepness) {}
+
+    // The distance in the middle of the cell, or for a uniform block a bound on the same side of both limits.
+    [[nodiscard]] std::int64_t sample(GridCell cell);
+    [[nodiscard]] std::size_t distance_samples() const noexcept { return samples_; }
+
+private:
+    static constexpr int kRootLevel = 6; // 64 leaves: one chunk
+    static constexpr int kMaxUniformLevel = 3;
+    struct Node {
+        enum class State : std::uint8_t { Unknown, Known, Split };
+        State state{State::Unknown};
+        std::int32_t children{0};
+        std::int64_t value{0};
+    };
+    const std::function<std::int64_t(Vec3Mm)>& distance_mm_;
+    std::int64_t steepness_;
+    std::size_t samples_{0};
+    std::map<GridCell, std::int32_t> roots_;
+    std::vector<Node> nodes_;
 };
 
 class NavigationRuntime {
@@ -41,13 +82,14 @@ public:
                                                             const PortalMaskFn& portal_fn,
                                                             std::int64_t search_radius_chunks = 16);
 
-    // Tier 2: Local 3D voxel/ledge/fluid A* (512 mm cell) inside resident chunk(s) & optional Tier 1 macro corridor
-    // (§12.3, AP5-B10, AP5-D4)
+    // ALG-NAV-VOLUME-SPARSE3D-v3: local A* over 512 mm cells inside resident chunk(s) & optional macro corridor
+    // (§12.3). On the ground 14 moves: one step may rise 450 mm, a drop may be 2,048 mm deep, crawling needs 680 mm of
+    // height. Flying and swimming use all 26 neighbours (cost 10, 14 or 17) and stay in the air or in the water.
     [[nodiscard]] static LocalPathResult
     find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask,
                        const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm = -1'000'000LL,
                        std::size_t max_expansions = 4096u, const ResidentChunkFn& is_chunk_resident = {},
-                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr);
+                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr, std::int64_t sdf_steepness = 0);
 };
 
 // Work of one route search: nodes taken from the open list on each level, and chunks visited to find connected areas.
