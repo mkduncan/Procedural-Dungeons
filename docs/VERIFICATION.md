@@ -498,6 +498,11 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `FUZZ-10` | 2026-12-25 | `71e9327` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51707237476 | Pre-tag fuzz check on `v3.3.2`. |
 | `REL-3.3.2-DRY` | 2026-12-25 | `71e9327` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51707240408 | Pre-tag release gate dry run for `v3.3.2`. |
 | `REL-3.3.2` | 2026-12-25 | `71e9327` | `release.yml` tag `v3.3.2` | Win + Linux | PASS 4/4; Win `13,600,317 B` (`c95de8e3`), Linux `25,450,066 B` (`33660820`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51710264728 | Published release. |
+| `CI-167` | 2026-12-25 | `a794abd` | `ci.yml` PR #167 | CI 3-OS | PASS 13/13: 244,412 checks; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51856556410 | Same tree as `main` at `90225b7` (`v3.3.3`). |
+| `CI-167m` | 2026-12-25 | `90225b7` | `ci.yml` push to `main` | plan job | PASS: the tree was already tested in `CI-167`, so the other 12 jobs were skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51860275233 | Not a test run of its own. |
+| `FUZZ-11` | 2026-12-25 | `90225b7` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51860347832 | Pre-tag fuzz check on `v3.3.3`. |
+| `REL-3.3.3-DRY` | 2026-12-26 | `90225b7` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51867803747 | Pre-tag release gate dry run for `v3.3.3`. |
+| `REL-3.3.3` | 2026-12-26 | `90225b7` | `release.yml` tag `v3.3.3` | Win + Linux | PASS 4/4; Win `13,639,912 B` (`0fbcfa67`), Linux `25,547,828 B` (`d36e8c54`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51870475699 | Published release. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
