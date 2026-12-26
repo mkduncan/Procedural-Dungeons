@@ -6023,7 +6023,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         const Vec3Mm last = after.nav_waypoints_mm.back();
                         const ChunkCoord3D last_c{floor_div(last.x, kChunkExtentMm), floor_div(last.y, kChunkExtentMm),
                                                   floor_div(last.z, kChunkExtentMm)};
-                        // It never leads deep into rock, and it leads to the prey (rock can have a hole that is no
+                        // It never leads into rock, and it leads to the prey (rock can have a hole that is no
                         // passage), into the next chunk of the route, or at least nearer to the passage there.
                         const auto plan_i = st_i.ensure_plan(s_c.x, s_c.y, s_c.z);
                         const ChunkCoord3D by{way.chunks[1].x - s_c.x, 0, way.chunks[1].z - s_c.z};
@@ -6038,7 +6038,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         auto to_door = [&](Vec3Mm p) { return std::llabs(p.x - door.x) + std::llabs(p.z - door.z); };
                         const Vec3Mm prey_mm{pred.pos_mm.x + off.x, 0, pred.pos_mm.z + off.z};
                         const bool at_prey = std::llabs(last.x - prey_mm.x) + std::llabs(last.z - prey_mm.z) <= 100;
-                        std::int64_t deep_mm = 0;
+                        std::int64_t rock_mm = 0;
                         Vec3Mm at = pred.pos_mm;
                         for (const Vec3Mm& wp : after.nav_waypoints_mm) {
                             const std::int64_t len =
@@ -6046,17 +6046,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             for (std::int64_t d = 0; d < len; d += 100) {
                                 const Vec3Mm on{at.x + (wp.x - at.x) * d / len, at.y + (wp.y - at.y) * d / len + 720LL,
                                                 at.z + (wp.z - at.z) * d / len};
-                                if (st_i.eval_collision_sdf_mm(on) <= -400) deep_mm += 100;
+                                // Without the creature's own body, which counts as solid too
+                                if (st_i.eval_collision_sdf_mm(on, nullptr, nullptr, pred.id) <= 0) rock_mm += 100;
                             }
                             at = wp;
                         }
                         if (last_c == way.chunks[1]) ++through_passage;
-                        if (deep_mm == 0 &&
+                        if (rock_mm == 0 &&
                             (at_prey || last_c == way.chunks[1] || to_door(last) < to_door(pred.pos_mm))) {
                             ++went_round;
                         }
                         seen += " [" + std::to_string(after.nav_waypoints_mm.size()) + " points, " +
-                                std::to_string(deep_mm) + " mm deep in rock, " + (at_prey ? "to the prey, " : "") +
+                                std::to_string(rock_mm) + " mm in rock, " + (at_prey ? "to the prey, " : "") +
                                 std::to_string(to_door(pred.pos_mm)) + " to " + std::to_string(to_door(last)) +
                                 " mm from the passage]";
                     }
@@ -6073,6 +6074,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             std::array<std::size_t, 5> animals{}, travelled{};
             std::size_t in_rock = 0, out_of_element = 0, placed = 0, bends = 0;
+            std::size_t wheels = 0, rock_after = 0, hanging = 0;
             for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
                 runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
                 ChunkCoord3D wet{};
@@ -6129,7 +6131,40 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         }
                     }
                 }
+                // The wheels nearby raise the water by 460 mm, then lower it to 340 mm below its first level, while
+                // the animals are on their way: they follow the water down as far as the bed lets them
+                for (int turn = 0; turn < 2; ++turn) {
+                    for (const auto& e : st_j.snapshot_entities()) {
+                        if (!e.active || e.kind != runtime::InteractiveKind::SluiceWheel || e.home_chunk != wet)
+                            continue;
+                        const float wx = static_cast<float>(e.pos_mm.x - wet.x * kChunkExtentMm) * 0.001f;
+                        const float wy = static_cast<float>(e.pos_mm.y - wet.y * kChunkExtentMm) * 0.001f;
+                        const float wz = static_cast<float>(e.pos_mm.z - wet.z * kChunkExtentMm) * 0.001f;
+                        const auto pulled = st_j.try_interact(wx, wy + 0.65f, wz - 1.2f, 0.0f, -0.3f, 0.95f, &still);
+                        if (pulled.triggered && pulled.water_changed) ++wheels;
+                        break;
+                    }
+                    for (int step = 0; step < 240; ++step) {
+                        st_j.step_living_entities(jx, jy, jz, still, 0.05f);
+                        for (const auto& e : st_j.snapshot_entities()) {
+                            if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature || e.home_chunk != wet)
+                                continue;
+                            if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                            if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++rock_after;
+                            if (step != 239 || e.subtype == 4u) continue;
+                            const auto home = st_j.ensure_plan(wet.x, wet.y, wet.z);
+                            const bool dry = e.pos_mm.y > st_j.effective_chunk_water_mm(*home);
+                            const Vec3Mm under{e.pos_mm.x, e.pos_mm.y - 100, e.pos_mm.z};
+                            if (dry && st_j.eval_collision_sdf_mm(under) > 200) ++hanging;
+                        }
+                    }
+                }
             }
+            CHECK_MSG(wheels >= 2u && rock_after == 0u && hanging == 0u,
+                      "3.32j: " + std::to_string(wheels) + " turns of a wheel, in rock " + std::to_string(rock_after) +
+                          ", above the water " + std::to_string(hanging));
+            std::cout << "[INFO] 3.32j " << wheels << " turns of a wheel, in rock " << rock_after
+                      << ", above the water " << hanging << "\n";
             const std::string seen_j =
                 "fish " + std::to_string(travelled[0]) + "/" + std::to_string(animals[0]) + ", salamanders " +
                 std::to_string(travelled[1]) + "/" + std::to_string(animals[1]) + ", bats " +
