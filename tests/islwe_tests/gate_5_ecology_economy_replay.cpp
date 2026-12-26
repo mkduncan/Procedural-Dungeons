@@ -11,6 +11,7 @@
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/flux_ledger.hpp"
@@ -118,6 +119,104 @@ void gate_5_ecology_economy_epistemic_realization() {
     blind_q.emitted_sound_db = 58;
     const auto blind_res = simulation::evaluate_sensory_detection(blind_q);
     CHECK(!blind_res.detected_by_sight && blind_res.detected_by_hearing);
+
+    // 5.5b ALG-PERCEPTION-VISION-v3 (§11.4)
+    {
+        const StableId target{7ull, 7ull};
+        simulation::PerceptionWork work{};
+        // A room without walls, and the same with a wall of 200 mm between x = 4,000 and 4,200
+        const simulation::DistanceMmFn open = [](Vec3Mm) -> std::int64_t { return 5'000; };
+        const simulation::DistanceMmFn wall = [](Vec3Mm p) -> std::int64_t { return std::llabs(p.x - 4'100) - 100; };
+        const simulation::DistanceMmFn low_wall = [&](Vec3Mm p) -> std::int64_t {
+            return (p.y > 1'200) ? std::max<std::int64_t>(100, std::min<std::int64_t>(5'000, p.y - 1'200)) : wall(p);
+        };
+        auto look = [&](std::int64_t away, std::int64_t mlx, const simulation::DistanceMmFn& cave, bool blind = false) {
+            simulation::VisionQuery q{};
+            q.now = WorldTime{42};
+            q.target_id = target;
+            q.eye_mm = Vec3Mm{0, 1'000, 0};
+            q.target_mm = {Vec3Mm{away, 1'800, 0}, Vec3Mm{away, 1'000, 0}};
+            q.target_mlx = mlx;
+            q.blind = blind;
+            return simulation::perceive_by_sight(q, cave, work);
+        };
+        // The own lamp shows its bearer from 8.88 m, as before; four times the light doubles the range, up to 40 m
+        CHECK(simulation::sight_range_mm(simulation::kOwnLampMlx, 120) == 8'880);
+        CHECK(simulation::sight_range_mm(4 * 5'476, 120) == 17'760 && simulation::sight_range_mm(5'476, 120) == 8'880);
+        CHECK(simulation::sight_range_mm(1'000'000, 120) == 40'000);
+        const auto seen = look(8'880, simulation::kOwnLampMlx, open);
+        CHECK(seen && seen->exact && seen->sense == simulation::Sense::Sight && seen->source_id == target &&
+              seen->detection_tick.ticks == 42 && (seen->place_mm == Vec3Mm{8'880, 1'000, 0}));
+        CHECK(!look(8'881, simulation::kOwnLampMlx, open));
+        // Without light a sighted creature sees nothing, not even at arm's length; a blind one never sees
+        CHECK(!look(300, 0, open) && !look(300, simulation::kOwnLampMlx, open, true));
+        // Not through rock; over a low wall it sees the head
+        CHECK(!look(6'000, simulation::kOwnLampMlx, wall) && look(3'000, simulation::kOwnLampMlx, wall));
+        const auto over = look(6'000, simulation::kOwnLampMlx, low_wall);
+        CHECK(over && over->place_mm.y == 1'800);
+
+        // Light falls off with the square of the distance and does not pass through rock
+        const std::vector<simulation::PointLight> lamp = {{StableId{1ull, 1ull}, Vec3Mm{6'000, 1'000, 0}, 40'000}};
+        CHECK(simulation::illuminance_mlx(Vec3Mm{4'000 + 4'000, 1'000, 0}, lamp, open, work) == 10'000);
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, lamp, open, work) == 2'500);
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, lamp, wall, work) == 0);
+        // Of fifty lamps the four strongest count
+        std::vector<simulation::PointLight> many;
+        for (std::uint64_t i = 0; i < 50; ++i)
+            many.push_back({StableId{1ull, i}, Vec3Mm{0, 1'000, 2'000}, 4'000 + static_cast<std::int64_t>(i)});
+        simulation::PerceptionWork one_look{};
+        CHECK(simulation::illuminance_mlx(Vec3Mm{0, 1'000, 0}, many, open, one_look) == 4'046 && one_look.lines == 4u);
+
+        // A line never slips through a wall of 120 mm, from whatever distance it comes, and its work is bounded
+        std::size_t slipped = 0;
+        std::size_t most = 0;
+        for (std::int64_t start = 0; start < 3'000; start += 7) {
+            for (const std::int64_t rise : {0LL, 900LL, 2'600LL}) {
+                simulation::PerceptionWork line{};
+                const simulation::DistanceMmFn thin = [](Vec3Mm p) -> std::int64_t {
+                    return 2 * (std::llabs(p.x - 4'060) - 60); // Twice as steep as a true distance
+                };
+                if (simulation::clear_line(Vec3Mm{start, 0, 0}, Vec3Mm{7'000, rise, 0}, thin, line)) ++slipped;
+                most = std::max(most, line.distance_samples);
+            }
+        }
+        CHECK_MSG(slipped == 0u && most <= simulation::kMaxLineSamples,
+                  "5.5b: " + std::to_string(slipped) + " lines through a wall, " + std::to_string(most) + " questions");
+        simulation::PerceptionWork tight{};
+        const simulation::DistanceMmFn squeeze = [](Vec3Mm) -> std::int64_t { return 20; };
+        CHECK(simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{15'000, 0, 0}, squeeze, tight));
+        CHECK(!simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{40'000, 0, 0}, squeeze, tight) &&
+              tight.distance_samples <= 2 * simulation::kMaxLineSamples);
+
+        // Evidence is ranked by tick, then source, then sense
+        std::vector<simulation::ObservationEvidence> ranked(4);
+        ranked[0] = {WorldTime{2}, StableId{1ull, 1ull}, simulation::Sense::Sight, {}, true, 1};
+        ranked[1] = {WorldTime{1}, StableId{2ull, 1ull}, simulation::Sense::Sight, {}, true, 2};
+        ranked[2] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Smell, {}, true, 3};
+        ranked[3] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Hearing, {}, true, 4};
+        simulation::rank_evidence(ranked);
+        CHECK(ranked[0].confidence_q16 == 4 && ranked[1].confidence_q16 == 3 && ranked[2].confidence_q16 == 2 &&
+              ranked[3].confidence_q16 == 1);
+
+        // What a creature believes: one record, replaced by the next, on the player of the world
+        world::World wb = world::World::create(seed, *config::resolve_rule_stack("determinism_reference", seed));
+        simulation::run_world_genesis(wb, 10u);
+        const ObjectId stalker{0x5Aull, 9ull};
+        for (const std::int64_t x : {3LL, 4LL}) {
+            simulation::RecordedCommand cmd{};
+            cmd.command_type = "creature_belief";
+            cmd.arg0 = 0x5A;
+            cmd.arg1 = 9;
+            cmd.arg2 = 40'000;
+            cmd.chunk = ChunkCoord3D{x, 0, 1};
+            cmd.tag = "player_seen";
+            simulation::apply_recorded_command(wb, cmd);
+        }
+        const auto& known = wb.Kappa.agent_knowledge.at(stalker);
+        CHECK(known.agent_id == stalker && known.beliefs.size() == 1u && known.maps.empty());
+        CHECK((known.beliefs[0].believed_chunk == ChunkCoord3D{4, 0, 1}) && known.beliefs[0].claim == "player_seen" &&
+              known.beliefs[0].confidence_q16 == 40'000 && known.beliefs[0].last_updated.ticks == wb.Omega.now.ticks);
+    }
 
     // 5.6 Strict Epistemic Separation (Kappa != Theta)
     const ObjectId npc_id{777, 1};
