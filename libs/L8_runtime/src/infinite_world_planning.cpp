@@ -2737,6 +2737,57 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
     plan->speleothems_ready = true;
 }
 
+namespace {
+
+// What can pass an open passage between two chunks (§6.2.1): a shaft must be climbed or flown.
+std::uint16_t portal_capabilities(bool shaft, bool has_water) noexcept {
+    using TC = world::TraversalCapability;
+    auto bits = [](auto... c) { return static_cast<std::uint16_t>((static_cast<unsigned>(c) | ...)); };
+    const std::uint16_t dry =
+        shaft ? bits(TC::Climb, TC::Fly, TC::Fluid) : bits(TC::Walk, TC::Crawl, TC::Fly, TC::Fluid);
+    return has_water ? static_cast<std::uint16_t>(dry | bits(TC::Swim, TC::Dive)) : dry;
+}
+
+} // namespace
+
+std::uint16_t InfiniteWorldStreamer::planned_portal_mask(ChunkCoord3D from, int axis, int dir) {
+    const auto p = ensure_plan(from.x, from.y, from.z);
+    const std::array<bool, 6> open = {p->portal_w, p->portal_e, p->portal_down, p->portal_up, p->portal_n, p->portal_s};
+    if (!open[static_cast<std::size_t>(axis * 2 + ((dir > 0) ? 1 : 0))]) return 0u;
+    if (axis == 2) { // A portcullis stands in the north passage of its chunk
+        const ChunkCoord3D gate_chunk{from.x, from.y, from.z + ((dir > 0) ? 1 : 0)};
+        if (ensure_plan(gate_chunk.x, gate_chunk.y, gate_chunk.z)->has_portcullis_gate) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            const auto it = gate_open_states_.find(gate_chunk);
+            if (it == gate_open_states_.end() || !it->second) return 0u;
+        }
+    }
+    return portal_capabilities(axis == 1, p->has_water);
+}
+
+void InfiniteWorldStreamer::refresh_route_graph(world::World& w) {
+    std::map<ChunkCoord3D, bool> gates;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        gates = gate_open_states_;
+    }
+    if (gates != gates_in_gamma_ || gates_seen_version_ != w.N.version) {
+        for (auto& e : w.Gamma.edges) {
+            if (!e.realized || !e.has_door || e.blocked) continue; // A seized or buried gate stays shut
+            const ChunkCoord3D a = w.Gamma.nodes[e.from].chunk;
+            const ChunkCoord3D b = w.Gamma.nodes[e.to].chunk;
+            const auto it = gates.find((a.z > b.z) ? a : b);
+            const bool open = it != gates.end() && it->second;
+            if (e.door_open == open) continue;
+            e.door_open = open;
+            ++w.N.version;
+        }
+        gates_in_gamma_ = std::move(gates);
+        gates_seen_version_ = w.N.version;
+    }
+    route_graph_.refresh(w);
+}
+
 void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c) {
     const auto plan = ensure_plan(c.x, c.y, c.z);
 
@@ -2790,6 +2841,10 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         return idx;
     };
     const std::uint32_t u_idx = find_or_add_node(c, *plan);
+    if (!w.Gamma.nodes[u_idx].joined) {
+        w.Gamma.nodes[u_idx].joined = true;
+        ++w.N.version;
+    }
     const std::array<std::pair<bool, ChunkCoord3D>, 6> portal_links = {{
         {plan->portal_w, ChunkCoord3D{c.x - 1, c.y, c.z}},
         {plan->portal_e, ChunkCoord3D{c.x + 1, c.y, c.z}},
@@ -2809,32 +2864,41 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             }
         }
         if (v_idx == 0xFFFFFFFFu) continue;
-        bool exists = false;
-        for (const auto& ed : w.Gamma.edges) {
-            if ((ed.from == u_idx && ed.to == v_idx) || (ed.from == v_idx && ed.to == u_idx)) {
-                exists = true;
-                break;
-            }
+        // The passage is the same whichever chunk joins first: both plans count as soon as both chunks have joined.
+        const auto np = w.Gamma.nodes[v_idx].joined ? ensure_plan(nc.x, nc.y, nc.z) : nullptr;
+        const ChunkPlan* gate_plan = (pi == 4u) ? plan.get() : ((pi == 5u) ? np.get() : nullptr);
+        const bool has_gate = gate_plan != nullptr && gate_plan->has_portcullis_gate;
+        const std::uint16_t caps =
+            portal_capabilities(pi == 2u || pi == 3u, plan->has_water || (np != nullptr && np->has_water));
+        const auto known = std::find_if(w.Gamma.edges.begin(), w.Gamma.edges.end(), [&](const auto& ed) {
+            return (ed.from == u_idx && ed.to == v_idx) || (ed.from == v_idx && ed.to == u_idx);
+        });
+        constexpr std::uint16_t kWet = static_cast<std::uint16_t>(world::TraversalCapability::Swim);
+        if (known != w.Gamma.edges.end() && known->realized && known->has_door == has_gate &&
+            (known->capabilities & kWet) == (caps & kWet)) {
+            continue;
         }
-        if (!exists) {
-            world::TopologyEdge ed{};
-            ed.from = u_idx;
-            ed.to = v_idx;
-            ed.length_mm = static_cast<std::int32_t>(kChunkExtentMm);
-            ed.min_width_mm = 2400;
-            ed.min_height_mm = 2800;
-            ed.capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
-                              static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
-            if (pi == 2u || pi == 3u) ed.capabilities |= static_cast<std::uint16_t>(world::TraversalCapability::Climb);
-            if (plan->has_water) ed.capabilities |= static_cast<std::uint16_t>(world::TraversalCapability::Swim);
-            ed.has_door = (pi == 4u && plan->has_portcullis_gate);
-            {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                ed.door_open = !ed.has_door || (gate_open_states_.count(c) ? gate_open_states_.at(c) : false);
-            }
+        world::TopologyEdge ed{};
+        ed.from = u_idx;
+        ed.to = v_idx;
+        ed.length_mm = static_cast<std::int32_t>(kChunkExtentMm);
+        ed.min_width_mm = 2400;
+        ed.min_height_mm = 2800;
+        ed.capabilities = caps;
+        ed.has_door = has_gate;
+        ed.realized = true;
+        if (has_gate) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            const auto it = gate_open_states_.find(gate_plan->coord);
+            ed.door_open = it != gate_open_states_.end() && it->second;
+        }
+        if (known != w.Gamma.edges.end()) {
+            ed.blocked = known->blocked;
+            *known = ed; // An intended route becomes the passage that it stood for
+        } else {
             w.Gamma.edges.push_back(ed);
-            ++w.N.version;
         }
+        ++w.N.version;
     }
     // Commit §10.1 / ALG-07 structural grammar nodes & edges into derivable World::Gamma (kind == 3u)
     if (plan->has_grammar_expansion && !plan->grammar_plan.nodes.empty()) {

@@ -10,10 +10,6 @@ namespace islwe::navigation {
 
 namespace {
 
-inline std::int64_t manhattan3(ChunkCoord3D a, ChunkCoord3D b) noexcept {
-    return std::llabs(a.x - b.x) + std::llabs(a.y - b.y) + std::llabs(a.z - b.z);
-}
-
 struct GridCell {
     std::int64_t x{}, y{}, z{};
     friend constexpr bool operator==(GridCell, GridCell) noexcept = default;
@@ -21,82 +17,6 @@ struct GridCell {
 };
 
 } // namespace
-
-MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkCoord3D goal,
-                                                      std::uint16_t agent_capability_mask,
-                                                      const PortalMaskFn& portal_fn,
-                                                      std::int64_t search_radius_chunks) {
-    MacroPathResult res{};
-    if (!portal_fn) return res;
-    if (start == goal) {
-        res.found = true;
-        res.chunks.push_back(start);
-        return res;
-    }
-
-    struct OpenItem {
-        std::int64_t f{};
-        std::int64_t g{};
-        ChunkCoord3D c{};
-        bool operator>(const OpenItem& o) const noexcept {
-            if (f != o.f) return f > o.f;
-            if (g != o.g) return g > o.g;
-            return c > o.c;
-        }
-    };
-
-    std::priority_queue<OpenItem, std::vector<OpenItem>, std::greater<OpenItem>> open;
-    std::map<ChunkCoord3D, std::int64_t> best_g;
-    std::map<ChunkCoord3D, ChunkCoord3D> came_from;
-
-    best_g[start] = 0;
-    open.push(OpenItem{manhattan3(start, goal) * 10, 0, start});
-
-    static constexpr int kDirs[6][4] = {
-        {1, 0, 0, 0}, {-1, 0, 0, 0}, {0, 1, 0, 1}, {0, -1, 0, 1}, {0, 0, 1, 2}, {0, 0, -1, 2},
-    };
-
-    while (!open.empty()) {
-        const OpenItem cur = open.top();
-        open.pop();
-        if (cur.c == goal) {
-            res.found = true;
-            res.total_cost = cur.g;
-            ChunkCoord3D p = goal;
-            while (!(p == start)) {
-                res.chunks.push_back(p);
-                p = came_from[p];
-            }
-            res.chunks.push_back(start);
-            std::reverse(res.chunks.begin(), res.chunks.end());
-            return res;
-        }
-        auto git = best_g.find(cur.c);
-        if (git != best_g.end() && cur.g > git->second) continue;
-
-        for (const auto& d : kDirs) {
-            const ChunkCoord3D nb{cur.c.x + d[0], cur.c.y + d[1], cur.c.z + d[2]};
-            if (std::llabs(nb.x - start.x) > search_radius_chunks ||
-                std::llabs(nb.y - start.y) > search_radius_chunks ||
-                std::llabs(nb.z - start.z) > search_radius_chunks) {
-                continue;
-            }
-            const int sign = d[0] + d[1] + d[2];
-            const std::uint16_t edge_mask = portal_fn(cur.c, d[3], sign);
-            if ((edge_mask & agent_capability_mask) == 0u) continue;
-
-            const std::int64_t step_cost = (d[3] == 1) ? 14 : 10; // Vertical shafts slightly pricier than flat drifts
-            const std::int64_t ng = cur.g + step_cost;
-            auto it = best_g.find(nb);
-            if (it == best_g.end() || ng < it->second) {
-                best_g[nb] = ng;
-                came_from[nb] = cur.c;
-                open.push(OpenItem{ng + manhattan3(nb, goal) * 10, ng, nb});
-            }
-        }
-    }
-    return res;
-}
 
 LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm,
                                                       std::uint16_t agent_capability_mask,

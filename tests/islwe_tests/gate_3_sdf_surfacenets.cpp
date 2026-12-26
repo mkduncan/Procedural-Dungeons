@@ -5907,6 +5907,132 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             st_bw.step_fps_controller(blx, bly, blz, fresh, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
             CHECK(push() == Vec3Mm{} && st_bw.authoritative_character_body().vel_mm_s.x == 0LL);
         }
+
+        // (h) Passages of the live world (§12.3): the same whichever chunk joins first, with their portcullis
+        {
+            auto rules_h = config::resolve_rule_stack("default", seed);
+            CHECK(rules_h.has_value());
+            ChunkCoord3D gate_c{};
+            bool have_gate = false;
+            runtime::InfiniteWorldStreamer st_h(seed, 1u, 16u, 320u);
+            for (std::int64_t r = 0; r <= 12 && !have_gate; ++r) {
+                for (std::int64_t x = -r; x <= r && !have_gate; ++x) {
+                    for (std::int64_t z = -r; z <= r && !have_gate; ++z) {
+                        if (std::max(std::llabs(x), std::llabs(z)) != r) continue;
+                        have_gate = st_h.ensure_plan(x, 0, z)->has_portcullis_gate;
+                        if (have_gate) gate_c = ChunkCoord3D{x, 0, z};
+                    }
+                }
+            }
+            CHECK_MSG(have_gate, "3.32h: expected a portcullis within 12 chunks");
+            const ChunkCoord3D north_c{gate_c.x, gate_c.y, gate_c.z - 1};
+            auto gate_edge = [&](const world::World& w) -> const world::TopologyEdge* {
+                for (const auto& e : w.Gamma.edges) {
+                    const ChunkCoord3D a = w.Gamma.nodes[e.from].chunk;
+                    const ChunkCoord3D b = w.Gamma.nodes[e.to].chunk;
+                    if (e.realized && ((a == gate_c && b == north_c) || (a == north_c && b == gate_c))) return &e;
+                }
+                return nullptr;
+            };
+            for (int order = 0; order < 2; ++order) {
+                world::World wh = world::World::create(seed, *rules_h);
+                st_h.set_attached_world(&wh);
+                st_h.set_portcullis_open_state(gate_c, false);
+                st_h.sync_chunk_to_world(wh, (order == 0) ? gate_c : north_c);
+                st_h.sync_chunk_to_world(wh, (order == 0) ? north_c : gate_c);
+                const auto* shut = gate_edge(wh);
+                CHECK_MSG(shut != nullptr && shut->has_door && !shut->door_open,
+                          "3.32h: the gate is missing in Gamma, order " + std::to_string(order));
+                st_h.set_portcullis_open_state(gate_c, true);
+                const std::uint64_t version = wh.N.version;
+                runtime::FpsControllerState ctrl_h{};
+                st_h.step_living_entities(16.0f, 10.0f, 16.0f, ctrl_h, 0.05f);
+                const auto* raised = gate_edge(wh);
+                CHECK_MSG(raised != nullptr && raised->door_open && wh.N.version > version,
+                          "3.32h: raising the gate must reach Gamma");
+                st_h.sync_chunk_to_world(wh, gate_c);
+                CHECK(gate_edge(wh) == raised && raised->door_open);
+            }
+            st_h.set_attached_world(nullptr);
+        }
+
+        // (i) A predator whose prey is behind solid rock takes the way round, not the straight line into the wall
+        {
+            auto rules_i = config::resolve_rule_stack("default", seed);
+            CHECK(rules_i.has_value());
+            world::World wi = world::World::create(seed, *rules_i);
+            runtime::InfiniteWorldStreamer st_i(seed, 1u, 16u, 320u);
+            st_i.set_attached_world(&wi);
+            float ilx = 16.384f, ily = 12.4f, ilz = 16.384f;
+            st_i.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, ilx, ily, ilz, false);
+            st_i.flush_streaming();
+            for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dz = -2; dz <= 2; ++dz)
+                        st_i.sync_chunk_to_world(wi, ChunkCoord3D{c_pred.x + dx, c_pred.y + dy, c_pred.z + dz});
+                }
+            }
+            navigation::HierNavGraph graph{};
+            graph.refresh(wi);
+            std::size_t tried = 0, went_round = 0;
+            std::string seen;
+            for (const auto& pred : st_i.snapshot_entities()) {
+                const ChunkCoord3D s_c = pred.home_chunk;
+                if (!pred.active || pred.kind != runtime::InteractiveKind::HostilePredator) continue;
+                if (std::max({std::llabs(s_c.x - c_pred.x), std::llabs(s_c.y - c_pred.y),
+                              std::llabs(s_c.z - c_pred.z)}) > 1) {
+                    continue;
+                }
+                const std::int64_t in_x = pred.pos_mm.x - s_c.x * kChunkExtentMm;
+                const std::int64_t in_z = pred.pos_mm.z - s_c.z * kChunkExtentMm;
+                const std::array<std::pair<Vec3Mm, ChunkCoord3D>, 4> beyond = {{
+                    {{-in_x - 800LL, 0, 0}, {s_c.x - 1, s_c.y, s_c.z}},
+                    {{kChunkExtentMm - in_x + 800LL, 0, 0}, {s_c.x + 1, s_c.y, s_c.z}},
+                    {{0, 0, -in_z - 800LL}, {s_c.x, s_c.y, s_c.z - 1}},
+                    {{0, 0, kChunkExtentMm - in_z + 800LL}, {s_c.x, s_c.y, s_c.z + 1}},
+                }};
+                for (const auto& [off, g_c] : beyond) {
+                    navigation::HierNavQuery q{};
+                    q.start = s_c;
+                    q.goal = g_c;
+                    q.search_radius_chunks = 4;
+                    q.capability_mask = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                        static_cast<std::uint16_t>(world::TraversalCapability::Crawl) |
+                                        static_cast<std::uint16_t>(world::TraversalCapability::Climb);
+                    q.allowed = [&](ChunkCoord3D c) { return wi.Gcal.chunk_cache.count(c) != 0u; };
+                    const auto way = graph.find_path(q);
+                    if (!way.found || way.chunks.size() < 3u || way.chunks[1].y != s_c.y) continue;
+                    if (std::llabs(off.x) + std::llabs(off.z) > 17'000LL) continue;
+                    ++tried;
+                    runtime::InfiniteWorldStreamer st_one(seed, 1u, 16u, 320u);
+                    st_one.set_attached_world(&wi);
+                    float olx = 16.384f, oly = 12.4f, olz = 16.384f;
+                    st_one.teleport_to_chunk(s_c.x, s_c.y, s_c.z, olx, oly, olz, false);
+                    st_one.flush_streaming();
+                    runtime::FpsControllerState prey{};
+                    prey.lantern_lit = true;
+                    prey.footstep_this_frame = true;
+                    prey.footstep_db = 90;
+                    st_one.step_living_entities(static_cast<float>(in_x + off.x) * 0.001f,
+                                                static_cast<float>(pred.pos_mm.y - s_c.y * kChunkExtentMm) * 0.001f +
+                                                    1.6f,
+                                                static_cast<float>(in_z + off.z) * 0.001f, prey, 0.05f);
+                    for (const auto& after : st_one.snapshot_entities()) {
+                        if (after.id != pred.id || after.nav_waypoints_mm.empty()) continue;
+                        const Vec3Mm last = after.nav_waypoints_mm.back();
+                        const ChunkCoord3D last_c{floor_div(last.x, kChunkExtentMm), floor_div(last.y, kChunkExtentMm),
+                                                  floor_div(last.z, kChunkExtentMm)};
+                        seen += " (" + std::to_string(last_c.x) + "," + std::to_string(last_c.y) + "," +
+                                std::to_string(last_c.z) + ") for (" + std::to_string(way.chunks[1].x) + "," +
+                                std::to_string(way.chunks[1].y) + "," + std::to_string(way.chunks[1].z) + ")";
+                        if (last_c == way.chunks[1]) ++went_round;
+                    }
+                }
+                if (tried >= 3u) break;
+            }
+            CHECK_MSG(tried >= 1u && went_round == tried,
+                      "3.32i: " + std::to_string(went_round) + " of " + std::to_string(tried) + " went round:" + seen);
+        }
     }
 
     // 3.33 Phase 5 PR 5A (§1.4 #5, §9.3): Ring-1 Manifold v4.0.0 CSG, watertight verification & Voronoi fracture

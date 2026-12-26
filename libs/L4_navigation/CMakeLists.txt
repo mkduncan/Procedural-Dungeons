@@ -1,4 +1,5 @@
 add_library(islwe_navigation STATIC
+    src/hier_graph.cpp
     src/navigation.cpp
 )
 add_library(ISLWE::navigation ALIAS islwe_navigation)

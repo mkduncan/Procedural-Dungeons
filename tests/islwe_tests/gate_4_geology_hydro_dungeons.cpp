@@ -417,6 +417,251 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const auto mpath_oob = navigation::NavigationRuntime::find_macro_path_3d(
         ChunkCoord3D{0, 0, 0}, ChunkCoord3D{4, 0, 0}, cap_walk | cap_climb, portal_pred, 2);
     CHECK(!mpath_oob.found);
+    CHECK(!navigation::NavigationRuntime::find_macro_path_3d(ChunkCoord3D{1, -1, 0}, ChunkCoord3D{1, -1, 0}, 0u,
+                                                             portal_pred, 4)
+               .found);
+
+    // ALG-NAV-HIER-ASTAR-v3 (§12.3): three levels over the passages of Gamma, against a plain flood fill
+    {
+        using Edge = std::pair<ChunkCoord3D, ChunkCoord3D>;
+        auto world_of = [&](const std::vector<Edge>& passages) {
+            world::World w{};
+            std::map<ChunkCoord3D, std::uint32_t> index;
+            auto node = [&](ChunkCoord3D c) {
+                const auto [it, added] = index.try_emplace(c, static_cast<std::uint32_t>(w.Gamma.nodes.size()));
+                if (added) {
+                    world::TopologyNode n{};
+                    n.chunk = c;
+                    n.joined = true;
+                    w.Gamma.nodes.push_back(n);
+                }
+                return it->second;
+            };
+            for (const auto& [a, b] : passages) {
+                world::TopologyEdge e{};
+                e.from = node(a);
+                e.to = node(b);
+                e.capabilities = (a.y != b.y) ? cap_climb : cap_walk;
+                e.realized = true;
+                w.Gamma.edges.push_back(e);
+            }
+            w.N.version = 1u;
+            return w;
+        };
+        auto query = [&](ChunkCoord3D from, ChunkCoord3D to, std::uint16_t caps, std::int64_t radius) {
+            navigation::HierNavQuery q{};
+            q.start = from;
+            q.goal = to;
+            q.capability_mask = caps;
+            q.search_radius_chunks = radius;
+            return q;
+        };
+        const std::uint16_t both = static_cast<std::uint16_t>(cap_walk | cap_climb);
+
+        // Costs: 10 on the level, 14 in a shaft. Two equal ways: the one through the smaller chunk, whatever the order
+        // in which the passages are stored.
+        std::vector<Edge> ring = {{{0, 0, 0}, {1, 0, 0}},
+                                  {{1, 0, 0}, {1, 0, 1}},
+                                  {{0, 0, 0}, {0, 0, 1}},
+                                  {{0, 0, 1}, {1, 0, 1}},
+                                  {{1, 0, 1}, {1, 1, 1}}};
+        for (int order = 0; order < 2; ++order) {
+            const world::World w = world_of(ring);
+            navigation::HierNavGraph g{};
+            g.refresh(w);
+            const auto up = g.find_path(query({0, 0, 0}, {1, 1, 1}, both, 4));
+            CHECK(up.found && up.total_cost == 34 &&
+                  up.chunks == (std::vector<ChunkCoord3D>{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}}));
+            CHECK(!g.find_path(query({0, 0, 0}, {1, 1, 1}, cap_walk, 4)).found);
+            CHECK(!g.find_path(query({0, 0, 0}, {0, 0, 0}, 0u, 4)).found);
+            CHECK(g.find_path(query({0, 0, 0}, {0, 0, 0}, cap_walk, 4)).found);
+            std::reverse(ring.begin(), ring.end());
+        }
+
+        // A closed gate means a detour, or no way. An intended route is no passage. Nobody knows unjoined chunks.
+        {
+            world::World w = world_of(ring);
+            navigation::HierNavGraph g{};
+            auto edge_between = [&](ChunkCoord3D a, ChunkCoord3D b) -> world::TopologyEdge& {
+                return *std::find_if(w.Gamma.edges.begin(), w.Gamma.edges.end(), [&](const auto& e) {
+                    const ChunkCoord3D ea = w.Gamma.nodes[e.from].chunk;
+                    const ChunkCoord3D eb = w.Gamma.nodes[e.to].chunk;
+                    return (ea == a && eb == b) || (ea == b && eb == a);
+                });
+            };
+            const auto q = query({0, 0, 0}, {0, 0, 1}, both, 4);
+            g.refresh(w);
+            CHECK(g.find_path(q).total_cost == 10);
+            auto& gate = edge_between({0, 0, 0}, {0, 0, 1});
+            gate.has_door = true;
+            gate.door_open = false;
+            ++w.N.version;
+            g.refresh(w);
+            CHECK(g.find_path(q).total_cost == 30 && g.find_path(q).chunks.size() == 4u);
+            edge_between({0, 0, 0}, {1, 0, 0}).blocked = true;
+            ++w.N.version;
+            g.refresh(w);
+            CHECK(!g.find_path(q).found);
+            gate.door_open = true;
+            ++w.N.version;
+            g.refresh(w);
+            CHECK(g.find_path(q).total_cost == 10);
+            gate.realized = false;
+            ++w.N.version;
+            g.refresh(w);
+            CHECK(!g.find_path(q).found && g.portal_mask({0, 0, 0}, 2, 1) == std::uint16_t{0});
+            w.Gamma.nodes[gate.from].joined = false;
+            w.Gamma.nodes[gate.to].joined = false;
+            navigation::HierNavGraph fresh{};
+            fresh.refresh(w);
+            CHECK(!fresh.portal_mask({0, 0, 0}, 2, 1).has_value() && !fresh.portal_mask({9, 9, 9}, 0, 1).has_value());
+        }
+
+        // A maze of 45 x 6 x 45 chunks around the corner of eight regions: about half of the passages are open
+        std::vector<Edge> maze;
+        auto maze_open = [](ChunkCoord3D c, int axis) {
+            std::uint64_t h = static_cast<std::uint64_t>(c.x + 1'000) * 0x9E3779B97F4A7C15ull +
+                              static_cast<std::uint64_t>(c.y + 1'000) * 0xBF58476D1CE4E5B9ull +
+                              static_cast<std::uint64_t>(c.z + 1'000) * 0x94D049BB133111EBull +
+                              static_cast<std::uint64_t>(axis);
+            h ^= h >> 31;
+            h *= 0xD6E8FEB86659FD93ull;
+            h ^= h >> 32;
+            return (h % 100u) < ((axis == 1) ? 16u : 50u);
+        };
+        auto in_maze = [](ChunkCoord3D c) {
+            return c.x >= -22 && c.x <= 22 && c.y >= -3 && c.y <= 2 && c.z >= -22 && c.z <= 22;
+        };
+        for (std::int64_t x = -22; x <= 22; ++x) {
+            for (std::int64_t y = -3; y <= 2; ++y) {
+                for (std::int64_t z = -22; z <= 22; ++z) {
+                    const ChunkCoord3D c{x, y, z};
+                    const ChunkCoord3D nbs[3] = {{x + 1, y, z}, {x, y + 1, z}, {x, y, z + 1}};
+                    for (int axis = 0; axis < 3; ++axis) {
+                        if (in_maze(nbs[axis]) && maze_open(c, axis)) maze.push_back({c, nbs[axis]});
+                    }
+                }
+            }
+        }
+        // Two halls of 5 x 1 x 5 chunks, 400 chunks apart, joined by one long road with dead ends
+        for (std::int64_t x = 0; x < 400; ++x) {
+            maze.push_back({{x, 40, 0}, {x + 1, 40, 0}});
+            if (x % 7 == 0) maze.push_back({{x, 40, 0}, {x, 40, 1}});
+        }
+        const world::World mw = world_of(maze);
+        navigation::HierNavGraph mg{};
+        mg.refresh(mw);
+        std::map<ChunkCoord3D, std::vector<std::pair<ChunkCoord3D, std::int64_t>>> links;
+        for (const auto& [a, b] : maze) {
+            const std::int64_t cost = (a.y != b.y) ? 14 : 10;
+            links[a].push_back({b, cost});
+            links[b].push_back({a, cost});
+        }
+        auto cheapest = [&](ChunkCoord3D from) { // Plain Dijkstra, without levels, heuristic or radius
+            std::map<ChunkCoord3D, std::int64_t> cost{{from, 0}};
+            std::set<std::pair<std::int64_t, ChunkCoord3D>> open{{0, from}};
+            while (!open.empty()) {
+                const auto [g, c] = *open.begin();
+                open.erase(open.begin());
+                for (const auto& [nb, step] : links[c]) {
+                    const auto it = cost.find(nb);
+                    if (it != cost.end() && it->second <= g + step) continue;
+                    if (it != cost.end()) open.erase({it->second, nb});
+                    cost[nb] = g + step;
+                    open.insert({g + step, nb});
+                }
+            }
+            return cost;
+        };
+        auto pick = [](std::uint64_t n) {
+            const std::uint64_t h = (n + 1u) * 0x9E3779B97F4A7C15ull;
+            return ChunkCoord3D{static_cast<std::int64_t>((h >> 8) % 45u) - 22,
+                                static_cast<std::int64_t>((h >> 24) % 6u) - 3,
+                                static_cast<std::int64_t>((h >> 40) % 45u) - 22};
+        };
+        auto cost_of_way = [&](const std::vector<ChunkCoord3D>& way) -> std::int64_t {
+            std::int64_t sum = 0;
+            for (std::size_t i = 1; i < way.size(); ++i) {
+                const auto& out = links[way[i - 1]];
+                const auto it = std::find_if(out.begin(), out.end(), [&](const auto& l) { return l.first == way[i]; });
+                if (it == out.end()) return -1;
+                sum += it->second;
+            }
+            return sum;
+        };
+        std::size_t near_pairs = 0, near_wrong = 0, far_pairs = 0, far_wrong = 0, far_found = 0;
+        std::int64_t far_cost = 0, far_cheapest = 0;
+        navigation::HierNavStats far_stats{};
+        for (std::uint64_t s = 0; s < 24u; ++s) {
+            const ChunkCoord3D from = pick(s);
+            const auto best = cheapest(from);
+            for (std::uint64_t k = 0; k < 24u; ++k) {
+                const ChunkCoord3D to = pick(1'000u + s * 24u + k);
+                const auto it = best.find(to);
+                const std::int64_t dd = std::max({std::llabs(floor_div(from.x, 16LL) - floor_div(to.x, 16LL)),
+                                                  std::llabs(floor_div(from.y, 16LL) - floor_div(to.y, 16LL)),
+                                                  std::llabs(floor_div(from.z, 16LL) - floor_div(to.z, 16LL))});
+                navigation::HierNavStats one{};
+                const auto way = mg.find_path(query(from, to, both, 64), &one);
+                const bool right = way.found == (it != best.end()) &&
+                                   (!way.found || (way.chunks.front() == from && way.chunks.back() == to &&
+                                                   cost_of_way(way.chunks) == way.total_cost));
+                if (dd <= 1) {
+                    ++near_pairs;
+                    if (!right || (way.found && way.total_cost != it->second)) ++near_wrong;
+                } else {
+                    ++far_pairs;
+                    far_stats.region_expansions += one.region_expansions;
+                    if (!right || (way.found && way.total_cost < it->second)) ++far_wrong;
+                    if (way.found) {
+                        ++far_found;
+                        far_cost += way.total_cost;
+                        far_cheapest += it->second;
+                    }
+                }
+            }
+        }
+        const std::string counts = "near " + std::to_string(near_wrong) + "/" + std::to_string(near_pairs) + " far " +
+                                   std::to_string(far_wrong) + "/" + std::to_string(far_pairs) + " found " +
+                                   std::to_string(far_found) + " cost " + std::to_string(far_cost) + " cheapest " +
+                                   std::to_string(far_cheapest) + " region expansions " +
+                                   std::to_string(far_stats.region_expansions);
+        CHECK_MSG(near_pairs >= 200u && near_wrong == 0u, "4.25 HIER: a near way must be the cheapest: " + counts);
+        CHECK_MSG(far_pairs >= 100u && far_wrong == 0u && far_found >= 50u && far_stats.region_expansions > 0u,
+                  "4.25 HIER: a far way must exist exactly when the flood fill finds one: " + counts);
+        CHECK_MSG(far_cost * 100 <= far_cheapest * 125, "4.25 HIER: far ways at most 25% dearer: " + counts);
+        std::cout << "[INFO] 4.25 HIER " << counts << "\n";
+
+        // 400 chunks along the road: the macro level is used, and the way is right
+        navigation::HierNavStats road{};
+        const auto long_way = mg.find_path(query({0, 40, 0}, {400, 40, 0}, both, 512), &road);
+        CHECK(long_way.found && long_way.total_cost == 4'000 && long_way.chunks.size() == 401u);
+        CHECK(road.macro_expansions >= 3u && road.region_expansions >= 25u && road.district_expansions >= 401u);
+        CHECK(!mg.find_path(query({0, 40, 0}, {400, 40, 0}, both, 399)).found);
+        CHECK(!mg.find_path(query({0, 40, 0}, {22, 2, 22}, both, 512)).found); // Not connected
+        navigation::HierNavStats again{};
+        (void)mg.find_path(query({0, 40, 0}, {400, 40, 0}, both, 512), &again);
+        CHECK(road.area_chunks > 0u && again.area_chunks == 0u); // Connected areas are kept until a passage changes
+
+        // Work in a crowded place: every passage open, the radius of a creature. No more than the 9 x 9 x 9 chunks.
+        std::vector<Edge> open_block;
+        for (std::int64_t x = -8; x <= 8; ++x) {
+            for (std::int64_t y = -8; y <= 8; ++y) {
+                for (std::int64_t z = -8; z <= 8; ++z) {
+                    if (x < 8) open_block.push_back({{x, y, z}, {x + 1, y, z}});
+                    if (y < 8) open_block.push_back({{x, y, z}, {x, y + 1, z}});
+                    if (z < 8) open_block.push_back({{x, y, z}, {x, y, z + 1}});
+                }
+            }
+        }
+        const world::World bw = world_of(open_block);
+        navigation::HierNavGraph bg{};
+        bg.refresh(bw);
+        navigation::HierNavStats crowded{};
+        CHECK(bg.find_path(query({0, 0, 0}, {4, 4, 4}, both, 4), &crowded).total_cost == 136);
+        CHECK_MSG(crowded.district_expansions <= 729u && crowded.area_chunks == 0u && crowded.region_expansions == 0u,
+                  "4.25 HIER: " + std::to_string(crowded.district_expansions) + " expansions");
+    }
 
     // Tier 2 local 3D voxel A* (512 mm cells): wall-with-doorway detour, blocked room, underwater dive, vertical climb
     auto room_with_wall_sdf = [](Vec3Mm p) -> std::int64_t {

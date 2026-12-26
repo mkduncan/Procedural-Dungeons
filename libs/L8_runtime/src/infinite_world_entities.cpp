@@ -113,6 +113,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::int64_t half_h_mm{0};
     };
 
+    if (attached_world_ != nullptr) refresh_route_graph(*attached_world_);
+
     MacroCoord macro_snap{};
     bool stalker_nearby = false;
     std::vector<WorldInteractiveEntity> ents_work;
@@ -440,28 +442,40 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         };
         std::vector<ChunkCoord3D> corridor{s_chunk};
         if (!(s_chunk == g_chunk)) {
-            auto portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
-                if (!resident_fn(from)) return 0u;
-                const auto fp = ensure_plan(from.x, from.y, from.z);
-                bool open = false;
-                if (axis == 0)
-                    open = (dir > 0) ? fp->portal_e : fp->portal_w;
-                else if (axis == 1)
-                    open = (dir > 0) ? fp->portal_up : fp->portal_down;
-                else
-                    open = (dir > 0) ? fp->portal_s : fp->portal_n;
-                if (!open) return 0u;
-                return (axis == 1) ? static_cast<std::uint16_t>(world::TraversalCapability::Climb)
-                                   : static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+            navigation::HierNavQuery q{};
+            q.start = s_chunk;
+            q.goal = g_chunk;
+            q.capability_mask = cap;
+            q.search_radius_chunks = 4;
+            q.allowed = resident_fn;
+            q.unknown_portal = [&](ChunkCoord3D from, int axis, int dir) {
+                return planned_portal_mask(from, axis, dir);
             };
-            const auto macro = navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
+            const auto macro = route_graph_.find_path(q);
             if (macro.found)
                 corridor = macro.chunks;
             else
                 corridor.push_back(g_chunk);
         }
-        const auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
-                                                                             resident_fn, &corridor);
+        auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
+                                                                       resident_fn, &corridor);
+        if (!astar.found && corridor.size() >= 3u && corridor[1].y == s_chunk.y) {
+            // The goal is too far for one local search: go to the passage into the next chunk of the route first.
+            const auto sp = ensure_plan(s_chunk.x, s_chunk.y, s_chunk.z);
+            const std::int64_t step_x = corridor[1].x - s_chunk.x;
+            const std::int64_t step_z = corridor[1].z - s_chunk.z;
+            constexpr float kBeyondM = 0.5f;
+            float px = (step_x > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
+            float pz = (step_x > 0) ? sp->portal_e_u : sp->portal_w_u;
+            if (step_z != 0) {
+                px = (step_z > 0) ? sp->portal_s_u : sp->portal_n_u;
+                pz = (step_z > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
+            }
+            goal_mm = chunk_local_f_to_mm(s_chunk, px, sp->floor_ly, pz);
+            astar =
+                navigation::NavigationRuntime::find_local_path_3d(s_mm, Vec3Mm{goal_mm.x, goal_mm.y + 720LL, goal_mm.z},
+                                                                  cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
+        }
 
         if (astar.found && astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;
