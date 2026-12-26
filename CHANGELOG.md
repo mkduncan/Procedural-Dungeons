@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`--play-loop-bench --script fight` refuses 2, 4 and 5 for `--steps-per-frame`** (exit code 2): the scripted player of this self-test decides on every third step, and these values skipped decisions. 1 and 3 are accepted as before, and `--script walk` takes 1 to 5. *What you must do:* nothing, unless a script of yours used these values.
 
 ### Changed (specification)
-- **`SPECIFICATION.md` 3.0.10** adds the throw by a bite (§12.1, item 8), which the text did not mention. The conformance ledger gains its three requirement lines (`12.1-R2a` to `12.1-R2c`), all `verified`: `246/455` lines, still `6/121` parent units.
+- **`SPECIFICATION.md` 3.0.10** adds the throw by a bite (§12.1, item 8), which the text did not mention. The conformance ledger gains its three requirement lines (`12.1-R2a` to `12.1-R2c`), all `verified`. Three lines of §11.4 and §12.3 that held several requirements each are now twelve (`11.4-R1a` to `11.4-R2b`, `12.3-R2a` to `12.3-R2e`), all `open`: `246/464` lines, still `6/121` parent units.
 
 ## [3.3.3] - 2026-12-26
 
