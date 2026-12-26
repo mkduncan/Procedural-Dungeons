@@ -109,6 +109,7 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     auth_char_body_.pulmonary_o2_ticks = 5'400'000;
     auth_char_body_.silt_turbidity_q16 = 0;
     auth_char_body_.vel_mm_s = Vec3Mm{};
+    auth_char_body_.push_mm_s = Vec3Mm{};
     auth_char_body_.mantling = false;
     auth_char_body_.mode = physics::LocomotionMode::Stand;
     auth_body_synced_ = false;
@@ -154,6 +155,7 @@ void InfiniteWorldStreamer::sync_authoritative_body_from_local(float lx_m, float
         static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.stamina) * 12000.0)), 0, 1'200'000);
     auth_char_body_.pulmonary_o2_ticks = std::clamp<std::int32_t>(
         static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.breath_o2_s) * 120000.0)), 0, 5'400'000);
+    auth_char_body_.push_mm_s = Vec3Mm{};
     auth_char_body_.mantling = false;
     auth_char_body_.mode = ctrl.free_fly ? physics::LocomotionMode::Fly : physics::LocomotionMode::Stand;
     last_synced_auth_feet_mm_ = in_feet_mm;

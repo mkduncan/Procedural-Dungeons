@@ -2413,6 +2413,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     const Vec3Mm teleport_feet_mm = chunk_local_f_to_mm(dest_c, lx_m, ground_y, lz_m);
     auth_char_body_.pos = QuantizedWorldPoint{teleport_feet_mm.x, teleport_feet_mm.y, teleport_feet_mm.z};
     auth_char_body_.vel_mm_s = Vec3Mm{};
+    auth_char_body_.push_mm_s = Vec3Mm{};
     auth_char_body_.eye_offset_mm = 1'680;
     auth_char_body_.grounded = true;
     auth_char_body_.mode = physics::LocomotionMode::Stand;
@@ -3518,6 +3519,7 @@ void InfiniteWorldStreamer::restore_authoritative_character_body(const Quantized
     // 1.4: Restore exact authoritative integer-mm CharacterBody pos/vel/vitals without float eye drift
     auth_char_body_.pos = pos;
     auth_char_body_.vel_mm_s = vel_mm_s;
+    auth_char_body_.push_mm_s = Vec3Mm{};
     auth_char_body_.mode = static_cast<physics::LocomotionMode>(std::min<std::uint8_t>(posture, 6u));
     auth_char_body_.stamina_ticks = std::clamp<std::int32_t>(stamina_ticks, 0, 1'200'000);
     auth_char_body_.pulmonary_o2_ticks = std::clamp<std::int32_t>(pulmonary_o2_ticks, 0, 5'400'000);

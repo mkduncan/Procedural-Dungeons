@@ -5806,7 +5806,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             std::int64_t aside_mm{0};
             std::int64_t down_mm{0};
         };
-        auto bite_and_wait = [&](runtime::InfiniteWorldStreamer& st, const runtime::WorldInteractiveEntity& lurker) {
+        auto bite_and_wait = [&](runtime::InfiniteWorldStreamer& st, const runtime::WorldInteractiveEntity& lurker,
+                                 int steps_after = 20) {
             const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
             const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
             const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
@@ -5817,7 +5818,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             Thrown out{};
             QuantizedWorldPoint at_bite{};
             // As the game does: three movement steps of 1/60 s, then the creatures. The next bite is 1.55 s away.
-            for (int step = 0, after = 0; step < 60 && after < 20; ++step) {
+            for (int step = 0, after = 0; step < 60 && (!out.bitten || after < steps_after); ++step) {
                 for (int sub = 0; sub < 3; ++sub) {
                     st.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
                                            1.0f / 60.0f);
@@ -5876,6 +5877,26 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(t.bitten, "3.32g: the spider did not bite the player at the wall within 3 s");
             CHECK_MSG(t.back_mm >= 100LL && t.back_mm <= 600LL - 160LL,
                       "3.32g: the wall must stop the player: back=" + std::to_string(t.back_mm) + " mm");
+
+            // A push that has just begun ends when the player is put somewhere else
+            const auto push = [&st_bw] { return st_bw.authoritative_character_body().push_mm_s; };
+            const auto just_bitten = [&] {
+                const bool bitten = bite_and_wait(st_bw, lurker, 0).bitten;
+                return bitten && push().x < -4'000LL;
+            };
+            CHECK_MSG(just_bitten(), "3.32g: push after the second bite: " + std::to_string(push().x) + " mm/s");
+            const physics::CharacterBody saved = st_bw.authoritative_character_body();
+            st_bw.restore_authoritative_character_body(saved.pos, saved.vel_mm_s, static_cast<std::uint8_t>(saved.mode),
+                                                       saved.stamina_ticks, saved.pulmonary_o2_ticks,
+                                                       saved.eye_offset_mm, saved.grounded);
+            CHECK(push() == Vec3Mm{});
+            CHECK_MSG(just_bitten(), "3.32g: push after the third bite: " + std::to_string(push().x) + " mm/s");
+            st_bw.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            CHECK(push() == Vec3Mm{});
+            CHECK_MSG(just_bitten(), "3.32g: push after the fourth bite: " + std::to_string(push().x) + " mm/s");
+            runtime::FpsControllerState fresh{};
+            st_bw.respawn_player(blx, bly, blz, fresh, true);
+            CHECK(push() == Vec3Mm{});
         }
     }
 

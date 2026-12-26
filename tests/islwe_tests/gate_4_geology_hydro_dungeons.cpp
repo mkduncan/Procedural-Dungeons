@@ -4360,6 +4360,84 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
         }
+
+        // H. 12.1-R2: the push of a bite (4,800 mm/s) comes on top of the walk, and friction brakes it
+        {
+            using physics::CharacterBody;
+            using physics::LocomotionMode;
+            using physics::PhysicsWorld;
+            const PhysicsWorld::SdfMmFn level = [](Vec3Mm p_mm) -> std::int64_t { return p_mm.y; };
+            const PhysicsWorld::SdfMmFn wall_at_500 = [](Vec3Mm p_mm) -> std::int64_t {
+                return std::min(p_mm.y, 500LL - p_mm.x);
+            };
+            physics::EnvironmentProbe rock{};
+            physics::EnvironmentProbe ice{};
+            ice.surface_friction_mu_q16 = 5'243;
+            const auto standing = [] {
+                CharacterBody b{};
+                b.grounded = true;
+                return b;
+            };
+            const auto move = [](CharacterBody& b, const physics::MoveInput& in, const physics::EnvironmentProbe& env,
+                                 const PhysicsWorld::SdfMmFn& sdf, int steps) {
+                for (int t = 0; t < steps; ++t)
+                    PhysicsWorld::move_character(b, in, env, sdf, 17);
+            };
+            const auto at_rest = [](const CharacterBody& b) {
+                return b.push_mm_s == Vec3Mm{} && b.vel_mm_s == Vec3Mm{};
+            };
+
+            // Dry rock (mu = 0.70) takes 116 mm/s per step of 17 ms: the body comes to rest 1,626 mm away
+            CharacterBody thrown = standing();
+            PhysicsWorld::push_character(thrown, 4'800LL, 0LL);
+            move(thrown, {}, rock, level, 41);
+            CHECK(thrown.push_mm_s.x == 44LL);
+            move(thrown, {}, rock, level, 1);
+            CHECK_MSG(at_rest(thrown) && thrown.pos.x_mm == 1'626LL && thrown.pos.y_mm == 0LL && thrown.pos.z_mm == 0LL,
+                      "12.1-R2: thrown to x=" + std::to_string(thrown.pos.x_mm) + " mm");
+
+            // Walking against it does not end it: both movements add up
+            physics::MoveInput against{};
+            against.wish_dir_x_q16 = -65'536;
+            CharacterBody walked = standing();
+            CharacterBody both = standing();
+            PhysicsWorld::push_character(both, 4'800LL, 0LL);
+            move(walked, against, rock, level, 60);
+            move(both, against, rock, level, 60);
+            CHECK_MSG(std::llabs(both.pos.x_mm - walked.pos.x_mm - thrown.pos.x_mm) <= 60LL,
+                      "12.1-R2: against the walk, x=" + std::to_string(both.pos.x_mm) + " mm");
+
+            // A wall ends it, and only in its own direction
+            CharacterBody at_wall = standing();
+            PhysicsWorld::push_character(at_wall, 3'840LL, 2'880LL);
+            move(at_wall, {}, rock, wall_at_500, 8);
+            CHECK_MSG(at_wall.pos.x_mm > 200LL && at_wall.pos.x_mm <= 340LL && at_wall.push_mm_s.x == 0LL &&
+                          at_wall.push_mm_s.z > 0LL,
+                      "12.1-R2: at the wall, x=" + std::to_string(at_wall.pos.x_mm) + " mm");
+
+            // Ice carries the body on as after a run of the same speed
+            CharacterBody pushed_on_ice = standing();
+            CharacterBody ran_onto_ice = standing();
+            PhysicsWorld::push_character(pushed_on_ice, 4'800LL, 0LL);
+            ran_onto_ice.vel_mm_s.x = 4'800LL;
+            move(pushed_on_ice, {}, ice, level, 120);
+            move(ran_onto_ice, {}, ice, level, 120);
+            CHECK_MSG(pushed_on_ice.pos.x_mm == ran_onto_ice.pos.x_mm && pushed_on_ice.pos.x_mm > 5'000LL,
+                      "12.1-R2: on ice, x=" + std::to_string(pushed_on_ice.pos.x_mm) + " mm");
+
+            // Pulling up onto a ledge and flying end it
+            CharacterBody mantling = standing();
+            mantling.mantling = true;
+            PhysicsWorld::push_character(mantling, 4'800LL, 0LL);
+            move(mantling, {}, rock, level, 1);
+            CHECK(mantling.push_mm_s == Vec3Mm{} && mantling.pos.x_mm == 0LL);
+            CharacterBody flying = standing();
+            physics::MoveInput fly{};
+            fly.want_fly = true;
+            PhysicsWorld::push_character(flying, 4'800LL, 0LL);
+            move(flying, fly, rock, level, 1);
+            CHECK(flying.mode == LocomotionMode::Fly && at_rest(flying) && flying.pos.x_mm == 0LL);
+        }
     }
 
     // 4.26 Part 6.1 Conformance Verification: Water-table Formula, Bridson 2*r Halo, SoS Bowyer-Watson Delaunay,
