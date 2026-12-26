@@ -5862,9 +5862,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const Vec3Mm feet{lurker.pos_mm.x - 1'750LL, lurker.pos_mm.y, lurker.pos_mm.z};
             geometry::SdfEditDelta wall{};
             wall.kind = geometry::SdfEditKind::PlaceMasonry;
-            wall.local_center_mm = Vec3Mm{feet.x - 700LL - c_pred.x * kChunkExtentMm,
-                                          feet.y + 1'200LL - c_pred.y * kChunkExtentMm,
-                                          feet.z - c_pred.z * kChunkExtentMm};
+            wall.local_center_mm =
+                Vec3Mm{feet.x - 700LL - c_pred.x * kChunkExtentMm, feet.y + 1'200LL - c_pred.y * kChunkExtentMm,
+                       feet.z - c_pred.z * kChunkExtentMm};
             wall.half_extents_mm = Vec3Mm{100LL, 1'400LL, 1'500LL};
             wall.mat_id = 1u;
             wall.tick = 100LL * kTicksPerMillisecond;
