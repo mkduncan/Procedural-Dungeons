@@ -21,9 +21,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "4 3", ref: be9b24241b7601403b3304857a83e8e1651ae080 }
-          - { repair: way-round, gate: "3", ref: be9b24241b7601403b3304857a83e8e1651ae080 }
-          - { repair: nearest-place, gate: "3", ref: be9b24241b7601403b3304857a83e8e1651ae080 }
+          - { repair: control, gate: "4 3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: way-round, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: nearest-place, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: corner, gate: "4", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: fish-on-land, gate: "4", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: through-rock, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: no-follow, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

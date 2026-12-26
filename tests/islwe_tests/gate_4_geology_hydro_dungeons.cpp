@@ -773,6 +773,17 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                           AabbMm{Vec3Mm{3'072, 0, 3'072}, Vec3Mm{4'096, 4'096, 5'120}}});
         const auto through = Nav::find_local_path_3d(middle(7, 3, 7), middle(8, 3, 8), cap_fly, touching);
         CHECK_MSG(!through.found, "4.25 VOLUME: flew through the edge of two blocks");
+        // Nor diagonally between two slim pillars, although the middle between them is open: 60 round them, not 14
+        auto two_pillars = [&hall](Vec3Mm p) -> std::int64_t {
+            const Vec3Mm q{p.x - 256, p.y, p.z - 256};
+            const std::int64_t first = std::max(std::llabs(q.x - 8 * kCell), std::llabs(q.z - 7 * kCell)) - 106;
+            const std::int64_t second = std::max(std::llabs(q.x - 7 * kCell), std::llabs(q.z - 8 * kCell)) - 106;
+            return std::min({hall(p), first, second});
+        };
+        CHECK(two_pillars(Vec3Mm{8 * kCell, 1'792, 8 * kCell}) > Tree::kSolidMm);
+        const auto between = Nav::find_local_path_3d(middle(7, 3, 7), middle(8, 3, 8), cap_fly, two_pillars);
+        CHECK_MSG(between.found && between.total_cost == 60,
+                  "4.25 VOLUME: between two pillars at a cost of " + std::to_string(between.total_cost));
         // Equal ways round a pillar in the middle: the one through the smaller cells
         auto pillar = [&hall](Vec3Mm p) -> std::int64_t {
             const std::int64_t out = std::max(std::llabs(p.x - 4'352), std::llabs(p.z - 4'352)) - 700;
@@ -804,6 +815,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK_MSG(!Nav::find_local_path_3d(pool_a, pool_b, cap_fish, with({gallery}), kSurface, 16'384u).found,
                   "4.25 VOLUME: a fish must not leave the water");
         CHECK(!Nav::find_local_path_3d(pool_a, air_a, cap_fish, with({siphon}), kSurface, 16'384u).found);
+        // The last cell below the surface, not the first one above it
+        CHECK(Nav::find_local_path_3d(pool_a, middle(4, 7, 4), cap_fish, with({siphon}), kSurface, 16'384u).found);
+        CHECK_MSG(!Nav::find_local_path_3d(pool_a, middle(4, 8, 4), cap_fish, with({siphon}), kSurface, 16'384u).found,
+                  "4.25 VOLUME: a fish must not go into the air above the water");
         const auto dive =
             Nav::find_local_path_3d(pool_a, pool_b, cap_walk | cap_fish, with({siphon}), kSurface, 16'384u);
         CHECK_MSG(dive.found, "4.25 VOLUME: a diver must pass the siphon");
