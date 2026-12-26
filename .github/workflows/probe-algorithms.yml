@@ -21,15 +21,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "3", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: tie, gate: "4", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: shaft-cost, gate: "4", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: closed-gate, gate: "4", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: intended-route, gate: "4", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: macro-level, gate: "4", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: join-order, gate: "3", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: lever, gate: "3", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
-          - { repair: way-round, gate: "3", ref: 1eaf6f7538af48d1392846675772c84ad09fc326 }
+          - { repair: control, gate: "4 3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: crawl, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: corner, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: fly-in-water, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: fish-on-land, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: volume-tie, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: octree-bound, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: no-octree, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: octree-bound, gate: "3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: fish-still, gate: "3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: through-rock, gate: "3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

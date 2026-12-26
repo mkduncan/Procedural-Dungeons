@@ -7,6 +7,9 @@ from pathlib import Path
 HIER = "libs/L4_navigation/src/hier_graph.cpp"
 PLANNING = "libs/L8_runtime/src/infinite_world_planning.cpp"
 ENTITIES = "libs/L8_runtime/src/infinite_world_entities.cpp"
+VOLUME = "libs/L4_navigation/src/navigation.cpp"
+TREE_H = "libs/L4_navigation/include/islwe/navigation/navigation.hpp"
+TREE = "libs/L4_navigation/src/sparse_volume_tree.cpp"
 
 # part: (file, text, replacement)
 UNDO = {
@@ -18,6 +21,15 @@ UNDO = {
     "join-order": (PLANNING, "(pi == 5u) ? np.get() : nullptr", "nullptr"),
     "lever": (PLANNING, "            e.door_open = open;\n", ""),
     "way-round": (ENTITIES, "if (!astar.found && corridor.size() >= 3u", "if (false && corridor.size() >= 3u"),
+    "crawl": (VOLUME, "kCrawlHeightMm = 680LL", "kCrawlHeightMm = 600LL"),
+    "corner": (VOLUME, "if (axes > 1 && cuts_corner(cur.c, dx, dy, dz)) continue;", ""),
+    "fly-in-water": (VOLUME, "    const bool uses_volume =", "    if (can_fly) water_y_mm = -1'000'000'000LL;\n    const bool uses_volume ="),
+    "fish-on-land": (VOLUME, "if (!swimming && !can_fly && !can_walk && !can_crawl && !can_climb)", "if (false)"),
+    "volume-tie": (VOLUME, "return c > o.c;", "return c < o.c;"),
+    "octree-bound": (TREE, "steepness_ * ((extent_mm * 887) / 1024 + 1)", "std::int64_t{0}"),
+    "no-octree": (TREE_H, "constexpr int kMaxUniformLevel = 3;", "constexpr int kMaxUniformLevel = 0;"),
+    "fish-still": (ENTITIES, "                step_swimmer_or_flyer(e, *home_p, spd);\n", ""),
+    "through-rock": (ENTITIES, "if (fits && stays) {", "if (true) {"),
 }
 
 path, old, new = UNDO[sys.argv[1]]

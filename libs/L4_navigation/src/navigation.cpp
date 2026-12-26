@@ -8,26 +8,16 @@
 
 namespace islwe::navigation {
 
-namespace {
-
-struct GridCell {
-    std::int64_t x{}, y{}, z{};
-    friend constexpr bool operator==(GridCell, GridCell) noexcept = default;
-    friend constexpr auto operator<=>(GridCell, GridCell) noexcept = default;
-};
-
-} // namespace
-
-LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm,
-                                                      std::uint16_t agent_capability_mask,
-                                                      const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm,
-                                                      std::size_t max_expansions,
-                                                      const ResidentChunkFn& is_chunk_resident,
-                                                      const std::vector<ChunkCoord3D>* macro_corridor) {
+LocalPathResult
+NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask,
+                                      const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm,
+                                      std::size_t max_expansions, const ResidentChunkFn& is_chunk_resident,
+                                      const std::vector<ChunkCoord3D>* macro_corridor, std::int64_t sdf_steepness) {
     LocalPathResult res{};
     if (!sdf_mm_fn || agent_capability_mask == 0u) return res;
-    constexpr std::int64_t kCellMm = 512LL; // 512 mm local 3D voxel cell (§12.3)
-    constexpr int kMaxDropCells = 4;        // <= 2.048 m safe drop without Fly/Climb/Swim
+    constexpr std::int64_t kCellMm = SparseVolumeTree::kCellMm;
+    constexpr std::int64_t kCrawlHeightMm = 680LL; // §12.3.1
+    constexpr int kMaxDropCells = 4;               // <= 2.048 m safe drop without Fly/Climb/Swim
 
     auto to_cell = [](Vec3Mm p) -> GridCell {
         return GridCell{floor_div(p.x, kCellMm), floor_div(p.y, kCellMm), floor_div(p.z, kCellMm)};
@@ -69,22 +59,12 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
     const bool can_dive = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Dive)) != 0u;
     const bool can_fly = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Fly)) != 0u;
 
-    // Memoize SDF evaluations per discrete 512 mm GridCell (15-20x speedup on expensive 3D world SDFs)
-    struct GridCellHash {
-        std::size_t operator()(const GridCell& c) const noexcept {
-            const std::uint64_t ux = static_cast<std::uint64_t>(c.x) * 0x9E3779B97F4A7C15ull;
-            const std::uint64_t uy = static_cast<std::uint64_t>(c.y) * 0xBF58476D1CE4E5B9ull;
-            const std::uint64_t uz = static_cast<std::uint64_t>(c.z) * 0x94D049BB133111EBull;
-            return static_cast<std::size_t>(ux ^ (uy >> 1) ^ (uz << 1));
-        }
-    };
-    std::unordered_map<GridCell, std::int64_t, GridCellHash> sdf_cell_cache;
-    sdf_cell_cache.reserve(std::min<std::size_t>(max_expansions * 4u, 16384u));
-    auto sample_cell_sdf = [&](GridCell cell) -> std::int64_t {
-        if (auto it = sdf_cell_cache.find(cell); it != sdf_cell_cache.end()) return it->second;
-        const std::int64_t d = sdf_mm_fn(to_mm(cell));
-        sdf_cell_cache.emplace(cell, d);
-        return d;
+    SparseVolumeTree tree(sdf_mm_fn, sdf_steepness);
+    std::size_t extra_samples = 0; // Between the middles of cells
+    auto sample_cell_sdf = [&](GridCell cell) -> std::int64_t { return tree.sample(cell); };
+    auto sample_at = [&](Vec3Mm p) -> std::int64_t {
+        ++extra_samples;
+        return sdf_mm_fn(p);
     };
 
     // Infer whether caller passes foot-level (floor 1 cell down) or waist-level (floor 2 cells down) reference height
@@ -99,6 +79,14 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
         return -1;
     };
 
+    struct GridCellHash {
+        std::size_t operator()(const GridCell& c) const noexcept {
+            const std::uint64_t ux = static_cast<std::uint64_t>(c.x) * 0x9E3779B97F4A7C15ull;
+            const std::uint64_t uy = static_cast<std::uint64_t>(c.y) * 0xBF58476D1CE4E5B9ull;
+            const std::uint64_t uz = static_cast<std::uint64_t>(c.z) * 0x94D049BB133111EBull;
+            return static_cast<std::size_t>(ux ^ (uy >> 1) ^ (uz << 1));
+        }
+    };
     // Exact SDF floor elevation (mm) to enforce PhysicsWorld::move_character's 450 mm max step-up (§12.1, 2.13)
     constexpr std::int64_t kMaxWalkStepUpMm = 450LL;
     std::unordered_map<GridCell, std::int64_t, GridCellHash> floor_y_cache;
@@ -108,19 +96,17 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
         const Vec3Mm c_mm = to_mm(cell);
         std::int64_t lo = c_mm.y - static_cast<std::int64_t>(std::max(1, floor_k)) * kCellMm - (kCellMm / 2LL);
         std::int64_t hi = c_mm.y;
-        std::int64_t ans = hi;
-        if (sdf_mm_fn(Vec3Mm{c_mm.x, lo, c_mm.z}) > 0LL) {
-            ans = lo;
-        } else {
-            for (int iter = 0; iter < 10; ++iter) {
+        std::int64_t ans = lo;
+        if (sample_at(Vec3Mm{c_mm.x, lo, c_mm.z}) <= 0LL) {
+            while (hi - lo > 1LL) { // Ends with the last millimetre of rock under the first one of air
                 const std::int64_t mid = lo + (hi - lo) / 2LL;
-                if (sdf_mm_fn(Vec3Mm{c_mm.x, mid, c_mm.z}) <= 0LL) {
+                if (sample_at(Vec3Mm{c_mm.x, mid, c_mm.z}) <= 0LL) {
                     lo = mid;
                 } else {
                     hi = mid;
                 }
             }
-            ans = hi;
+            ans = lo;
         }
         floor_y_cache.emplace(cell, ans);
         return ans;
@@ -133,10 +119,23 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
                sample_cell_sdf(GridCell{cell.x, floor_y_cell + 3, cell.z}) > 100LL;
     };
 
-    auto heuristic = [](GridCell a, GridCell b) noexcept -> std::int64_t {
-        const std::int64_t dh = std::llabs(a.x - b.x) + std::llabs(a.z - b.z);
-        const std::int64_t dv = std::llabs(a.y - b.y);
-        return std::max(dh, dv) * 10LL;
+    // Room to crawl: nothing between the floor and 680 mm above it
+    auto has_crawl_clearance = [&](GridCell cell, int floor_k) -> bool {
+        const Vec3Mm c_mm = to_mm(cell);
+        const std::int64_t top = find_floor_y_mm(cell, floor_k) + kCrawlHeightMm - 1LL;
+        for (std::int64_t y = c_mm.y; y < top; y += 64LL) {
+            if (sample_at(Vec3Mm{c_mm.x, y, c_mm.z}) <= 0LL) return false;
+        }
+        return sample_at(Vec3Mm{c_mm.x, top, c_mm.z}) > 0LL;
+    };
+
+    const bool uses_volume = can_fly || can_swim || can_dive;
+    auto heuristic = [uses_volume](GridCell a, GridCell b) noexcept -> std::int64_t {
+        const std::int64_t dx = std::llabs(a.x - b.x), dy = std::llabs(a.y - b.y), dz = std::llabs(a.z - b.z);
+        if (!uses_volume) return std::max(dx + dz, dy) * 10LL;
+        const std::int64_t most = std::max({dx, dy, dz}), least = std::min({dx, dy, dz});
+        const std::int64_t middle = dx + dy + dz - most - least;
+        return least * 17LL + (middle - least) * 14LL + (most - middle) * 10LL;
     };
 
     struct OpenItem {
@@ -165,11 +164,29 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
         {1, -1, 0}, {-1, -1, 0}, {0, -1, 1}, {0, -1, -1} // 1-cell step-down (stairs / safe ledges)
     };
 
-    std::size_t expanded = 0;
-    while (!open.empty() && expanded < max_expansions) {
+    // The box between two cells that touch only at an edge or a corner must be open as well.
+    auto cuts_corner = [&](GridCell c, int dx, int dy, int dz) -> bool {
+        for (int part = 1; part < 7; ++part) {
+            const GridCell side{c.x + ((part & 1) ? dx : 0), c.y + ((part & 2) ? dy : 0), c.z + ((part & 4) ? dz : 0)};
+            if (side == c || side == GridCell{c.x + dx, c.y + dy, c.z + dz}) continue;
+            if (sample_cell_sdf(side) <= SparseVolumeTree::kOpenMm) return true;
+        }
+        return false;
+    };
+    auto relax = [&](GridCell from, std::int64_t from_g, GridCell to, std::int64_t step_cost) {
+        const std::int64_t ng = from_g + step_cost;
+        const auto it = best_g.find(to);
+        if (it != best_g.end() && ng >= it->second) return;
+        best_g[to] = ng;
+        came_from[to] = from;
+        open.push(OpenItem{ng + heuristic(to, g), ng, to});
+    };
+    auto count_work = [&] { res.distance_samples = tree.distance_samples() + extra_samples; };
+
+    while (!open.empty() && res.expansions < max_expansions) {
         const OpenItem cur = open.top();
         open.pop();
-        ++expanded;
+        ++res.expansions;
 
         if (cur.c == g) {
             res.found = true;
@@ -181,6 +198,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
             }
             res.waypoints_mm.push_back(start_mm);
             std::reverse(res.waypoints_mm.begin(), res.waypoints_mm.end());
+            count_work();
             return res;
         }
         auto git = best_g.find(cur.c);
@@ -188,6 +206,30 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
 
         const Vec3Mm cur_mm = to_mm(cur.c);
         const bool cur_swimming = (cur_mm.y < water_y_mm);
+
+        if (cur_swimming ? (can_swim || can_dive) : can_fly) {
+            for (int move = 0; move < 27; ++move) {
+                const int dx = move % 3 - 1, dy = (move / 3) % 3 - 1, dz = move / 9 - 1;
+                const int axes = std::abs(dx) + std::abs(dy) + std::abs(dz);
+                if (axes == 0) continue;
+                const GridCell nb{cur.c.x + dx, cur.c.y + dy, cur.c.z + dz};
+                const std::int64_t step_cost = (axes == 1) ? 10LL : ((axes == 2) ? 14LL : 17LL);
+                if (const auto it = best_g.find(nb); it != best_g.end() && cur.g + step_cost >= it->second) continue;
+                const Vec3Mm p_mm = to_mm(nb);
+                if (!chunk_allowed(p_mm)) continue;
+                const bool swimming = p_mm.y < water_y_mm;
+                if (swimming && !can_swim && !can_dive) continue;
+                if (p_mm.y < water_y_mm - 500LL && !can_dive) continue;
+                if (!swimming && !can_fly && !can_walk && !can_crawl && !can_climb)
+                    continue; // A fish stays in the water
+                if (sample_cell_sdf(nb) <= SparseVolumeTree::kOpenMm) continue;
+                if (axes > 1 && cuts_corner(cur.c, dx, dy, dz)) continue;
+                const Vec3Mm half{(cur_mm.x + p_mm.x) / 2, (cur_mm.y + p_mm.y) / 2, (cur_mm.z + p_mm.z) / 2};
+                if (sample_at(half) <= SparseVolumeTree::kSolidMm) continue;
+                relax(cur.c, cur.g, nb, step_cost);
+            }
+            continue;
+        }
 
         for (const auto& d : kMoves) {
             const GridCell nb{cur.c.x + d[0], cur.c.y + d[1], cur.c.z + d[2]};
@@ -200,12 +242,12 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
             if (sample_cell_sdf(nb) <= 200LL) continue;
 
             const bool underwater = (p_mm.y < water_y_mm - 500LL);
-            if (underwater && !can_dive && !can_fly) continue;
+            if (underwater && !can_dive) continue;
             const bool swimming = (p_mm.y < water_y_mm);
-            if (swimming && !can_swim && !can_dive && !can_fly) continue;
+            if (swimming && !can_swim && !can_dive) continue;
 
             const bool horiz = (d[0] != 0 || d[2] != 0);
-            const bool free_3d = can_fly || swimming || cur_swimming;
+            const bool free_3d = swimming;
             int fdepth = -1;
 
             if (!free_3d) {
@@ -263,27 +305,19 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
                 }
             }
 
-            // Agent height clearance: Walk requires standing clearance (~1.8 m); Crawl fits 600 mm tubes (AP5-B10)
+            // Standing needs about 1.8 m of height, crawling 680 mm (§12.3.1)
             std::int64_t clearance_penalty = 0;
-            if (!can_fly && !underwater) {
+            if (!swimming) {
                 if (fdepth < 0) fdepth = floor_depth_cells(nb, support_reach);
-                const bool fits_walk = has_walk_clearance(nb, fdepth);
-                if (!fits_walk) {
-                    if (!can_crawl) continue; // Walk-only agent cannot enter 600 mm crawl tube!
-                    clearance_penalty = 8LL;  // Crawling is slower than walking
+                if (!has_walk_clearance(nb, fdepth)) {
+                    if (!can_crawl || !has_crawl_clearance(nb, fdepth)) continue;
+                    clearance_penalty = 8LL; // Crawling is slower than walking
                 }
             }
-
-            const std::int64_t step_cost = ((d[1] != 0) ? 14LL : 10LL) + clearance_penalty;
-            const std::int64_t ng = cur.g + step_cost;
-            auto it = best_g.find(nb);
-            if (it == best_g.end() || ng < it->second) {
-                best_g[nb] = ng;
-                came_from[nb] = cur.c;
-                open.push(OpenItem{ng + heuristic(nb, g), ng, nb});
-            }
+            relax(cur.c, cur.g, nb, ((d[1] != 0) ? 14LL : 10LL) + clearance_penalty);
         }
     }
+    count_work();
     return res;
 }
 

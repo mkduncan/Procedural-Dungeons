@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -6039,6 +6040,101 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
             CHECK_MSG(tried >= 1u && went_round == tried,
                       "3.32i: " + std::to_string(went_round) + " of " + std::to_string(tried) + " went round:" + seen);
+        }
+
+        // (j) Fish, salamanders and bats of five worlds: they travel, and never enter rock or leave their element
+        {
+            std::array<std::size_t, 5> animals{}, travelled{};
+            std::size_t in_rock = 0, out_of_element = 0;
+            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+                runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+                ChunkCoord3D wet{};
+                bool have_wet = false;
+                for (std::int64_t r = 0; r <= 8 && !have_wet; ++r) {
+                    for (std::int64_t x = -r; x <= r && !have_wet; ++x) {
+                        for (std::int64_t z = -r; z <= r && !have_wet; ++z) {
+                            if (std::max(std::llabs(x), std::llabs(z)) != r) continue;
+                            have_wet = st_j.ensure_plan(x, 0, z)->has_water;
+                            if (have_wet) wet = ChunkCoord3D{x, 0, z};
+                        }
+                    }
+                }
+                CHECK_MSG(have_wet, "3.32j: no water near the start of seed " + std::to_string(world_seed));
+                float jx = 16.384f, jy = 12.4f, jz = 16.384f;
+                st_j.teleport_to_chunk(wet.x, wet.y, wet.z, jx, jy, jz, false);
+                st_j.flush_streaming();
+                std::map<StableId, Vec3Mm> first;
+                std::map<StableId, std::int64_t> farthest;
+                runtime::FpsControllerState still{};
+                for (int step = 0; step < 1'200; ++step) {
+                    st_j.step_living_entities(jx, jy, jz, still, 0.05f);
+                    if (step % 10 != 0) continue;
+                    for (const auto& e : st_j.snapshot_entities()) {
+                        if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature) continue;
+                        if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                        if (std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
+                                      std::llabs(e.home_chunk.z - wet.z)}) > 1) {
+                            continue;
+                        }
+                        const Vec3Mm at = first.try_emplace(e.id, e.pos_mm).first->second;
+                        const std::int64_t gone =
+                            std::max({std::llabs(e.pos_mm.x - at.x), std::llabs(e.pos_mm.y - at.y),
+                                      std::llabs(e.pos_mm.z - at.z)});
+                        farthest[e.id] = std::max(farthest[e.id], gone);
+                        if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++in_rock;
+                        const auto home = st_j.ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
+                        const std::int64_t surface_mm = e.home_chunk.y * kChunkExtentMm +
+                                                        std::llround(static_cast<double>(home->water_ly) * 1000.0);
+                        if (home->has_water && (e.subtype == 4u) != (e.pos_mm.y > surface_mm)) ++out_of_element;
+                        if (step == 1'190) {
+                            ++animals[e.subtype];
+                            if (farthest[e.id] >= 1'500) ++travelled[e.subtype];
+                        }
+                    }
+                }
+            }
+            const std::string seen_j = "fish " + std::to_string(travelled[0]) + "/" + std::to_string(animals[0]) +
+                                       ", salamanders " + std::to_string(travelled[1]) + "/" +
+                                       std::to_string(animals[1]) + ", bats " + std::to_string(travelled[4]) + "/" +
+                                       std::to_string(animals[4]) + " travelled 1.5 m; in rock " +
+                                       std::to_string(in_rock) + ", out of element " + std::to_string(out_of_element);
+            CHECK_MSG(in_rock == 0u && out_of_element == 0u, "3.32j: " + seen_j);
+            for (const std::size_t kind : {std::size_t{0}, std::size_t{1}, std::size_t{4}})
+                CHECK_MSG(animals[kind] >= 5u && travelled[kind] * 2u >= animals[kind], "3.32j: " + seen_j);
+            std::cout << "[INFO] 3.32j " << seen_j << "\n";
+        }
+
+        // (k) The octree puts every cell of real chunks on the same side of both limits as the world's distance does
+        {
+            runtime::InfiniteWorldStreamer st_k(seed, 1u, 16u, 320u);
+            const std::function<std::int64_t(Vec3Mm)> world_mm = [&](Vec3Mm p) {
+                return st_k.eval_collision_sdf_mm(p);
+            };
+            using Tree = navigation::SparseVolumeTree;
+            std::size_t cells = 0, wrong = 0, questions = 0;
+            for (const ChunkCoord3D kc : {ChunkCoord3D{0, 0, 0}, c_pred}) {
+                Tree tree(world_mm, 2);
+                for (std::int64_t x = 0; x < 64; x += 2) {
+                    for (std::int64_t y = 0; y < 64; y += 2) {
+                        for (std::int64_t z = 0; z < 64; z += 2) {
+                            const navigation::GridCell cell{kc.x * 64 + x + (y / 2) % 2, kc.y * 64 + y + (z / 2) % 2,
+                                                            kc.z * 64 + z + (x / 2) % 2};
+                            const std::int64_t d =
+                                world_mm(Vec3Mm{cell.x * 512 + 256, cell.y * 512 + 256, cell.z * 512 + 256});
+                            const std::int64_t t = tree.sample(cell);
+                            ++cells;
+                            if ((d > Tree::kOpenMm) != (t > Tree::kOpenMm) ||
+                                (d <= Tree::kSolidMm) != (t <= Tree::kSolidMm)) {
+                                ++wrong;
+                            }
+                        }
+                    }
+                }
+                questions += tree.distance_samples();
+            }
+            CHECK_MSG(wrong == 0u, "3.32k: " + std::to_string(wrong) + " of " + std::to_string(cells) +
+                                       " cells differ from the world, " + std::to_string(questions) + " questions");
+            std::cout << "[INFO] 3.32k " << cells << " cells, " << questions << " questions\n";
         }
     }
 
