@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.11`.)*
+*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.12`.)*
 
 ### Changed behaviour
 - **A predator's bite throws you back:** a bite now pushes the player away from the creature at 4.8 m/s, on top of the player's own movement. On rock you come to rest after about 1.6 m and 0.7 seconds; on ice you slide much farther, up to about 15 m in 6 seconds if nothing is in the way, and the creature can follow and bite again. A wall stops you; a ledge does not, so a bite can throw you off one. Before, the push was meant to be there, but it was lost in the next movement step. The push is not part of a save: one made while you are thrown goes on without the rest of it on rock, and slides on over ice. Walks and fights with a bite end elsewhere than in 3.3.3. *What you must do:* nothing.

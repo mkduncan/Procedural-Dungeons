@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.11` (Part 12 Routes over Passages and through Water and Air Amendment)  
+**Version:** `3.0.12` (Part 11 Senses of Creatures Amendment)  
 **Date:** `2026-12-26`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -76,6 +76,11 @@
   1. **§12.3 Tiers 0–2 (`ALG-NAV-HIER-ASTAR-v3`):** The contract named three graphs without saying what their nodes are, how large a district or region is, what a step costs on the upper levels, or when a level is used. Now stated: `16³` and `128³` chunks, areas named by their smallest chunk, the crossing of a cluster as the cost, and the promise that a way is found exactly when one exists. A far way need not be the cheapest one; that is what the levels save their work on.
   2. **§12.3 Passages:** Which edges of `Gamma_N` count, and that a passage must not depend on the order in which chunks join the world.
   3. **§12.3 Tier 3 (`ALG-NAV-VOLUME-SPARSE3D-v3`):** Costs of the `26` neighbours, no cutting of corners, no flight under water, no fish on land, and what the game bounds. Appendix B remains empty (`0` open items).
+- **`3.0.12` (Work Item 3 of `3.4.0` — Part 11 Senses Amendment under Decisions 1 & 2):**
+  1. **§11.4 Vision:** The contract named the light on the target and the line of sight, but no strengths of lamps, no reach, and no way to test the line. Now stated; the reach of the player's own lamp is the one the game had (`8.88 m`).
+  2. **§11.4 Hearing:** The contract named bands, a portal graph and a noise floor without saying how many bands there are, how they add up, or where the graph has its nodes. Now stated: four bands of which the loudest decides, points in every room, and which noises mask. Thresholds and loudness are the game's.
+  3. **§11.4 Smell:** The scent grid of `Hcal` has one value per room. Now stated, with how a room takes over the scent of the air that flows in, and who smells.
+  4. **§11.4 Evidence:** Which part of a perception is kept in `Kappa`. Appendix B remains empty (`0` open items).
 
 ---
 
@@ -106,7 +111,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.11`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.12`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -118,7 +123,7 @@ This document is a **flat-authority standalone specification**. All multi-docume
 ### Mandatory `SpecAmbiguity` STOP Protocol & 4-Stage Claim-Honesty Ladder
 
 1. **Algorithmic Closure & `SpecAmbiguity` STOP Gate:**
-   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.11)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
+   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.12)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
 2. **Strict 4-Stage Claim-Honesty Ladder (Zero Self-Certification):**
    Implementations and release manifests `MUST` distinguish four strictly ordered maturity states—no earlier state implies any later state, and no automated agent may self-certify human perceptual quality:
    - `SpecificationClosed`: Zero unresolved normative design choices or missing wire/math definitions.
@@ -1373,8 +1378,19 @@ Every good in `Xi` carries an exact integer `unit_mass_g`, and every production 
 
 1. **Tri-Modal Subterranean Perception (`ALG-PERCEPTION-VISION-v3`, `ALG-PERCEPTION-HEARING-v3`, `ALG-PERCEPTION-CHEMICAL-v3`):**
    - **Photonic Vision:** Scales strictly with local authoritative surface illuminance $E_{\text{lux}}$ and line-of-sight; extinguishing one's lamp in an unlit cave drops visual detection by sighted agents to $0.0\text{ m}$ (while blind `Echo Stalker` and `Cave Salamander` predators hunt unimpaired).
+     - **Light:** The light on a target is `5,500 mlx` from a lamp it carries itself, plus $I/d^2$ of the four strongest other sources that have a clear line to it: `150 cd` a flare, `15 cd` a lamp of the room, `10 cd` a companion, a hoist or a hanging lantern, `0.3 cd` a glowing plant.
+     - **Reach:** $\min(40\text{ m}, \lfloor\sqrt{E}\rfloor \cdot 120\text{ mm})$ with $E$ in `mlx`. The observer looks at the target's head and at its middle.
+     - **Line of sight:** It ends at rock, masonry, shut gates, props and bodies, and `MUST NOT` pass a wall of `120 mm` or more, wherever it begins. One line asks for the distance to the rock at most `160` times.
    - **3D Portal Hearing:** Propagates source band power across `Psi` portals (attenuated by bends, doors, and rock walls; alerted by `mycelial_cord` floor vibrations).
+     - **Loudness:** A source has a level in each of four bands (`125`, `500`, `2,000`, `8,000 Hz`). After a way of `m` whole metres each has lost $6 \lfloor\log_2 m\rfloor$ dB, `4.5 dB` per bend and `18 dB` per closed door, and what lies above the cut-off of the low-pass of §15.2 `12 dB` per octave more. The loudest band decides.
+     - **Ways:** The straight line, if no rock is in it. Otherwise from room to room over points in the open air: the mouths of the passages, the middle of the room, the feet of the shafts and the bends of the passages, at most `12` per room. Two points are joined only by a clear line, and each point on a way is a bend. Rock lets nothing through. The game searches the `27` rooms around the player; it measures one room per step, and again after an edit.
+     - **Threshold:** `14 dB` for blind creatures, `22 dB` for others. In the listener's room running water drowns what is below `24 dB`, and wind of `v m/s` what is below $6 \lfloor\log_2 4v\rfloor$ dB.
+     - **Web of cords:** A step on `mycelial_cord` is felt up to `20 m` along the same ways by creatures that walk in a room with such a web, whatever the noise.
+     - **What is learned:** On the straight line, where the source is. Round a bend, only the last point the sound came from.
    - **Wind-Advected Olfaction:** Transports chemical scent plumes downwind along `Hcal` barometric/chimney airflow vectors.
+     - **Scent grid:** One value from `0` to `65,536` per room. The player leaves `50,000` in its room once a second, but not under water. A room takes over from the air that comes in the share of the difference that the wind carries through its `32.768 m` in the step; so it never smells stronger than its source, and nothing travels against the wind. Scent fades with a time constant of `120 s`.
+     - **Who smells:** The blind echo stalker, from `16,384` on, once a second while it neither hears nor feels prey. It walks to the neighbouring room from which the air brings the strongest scent, at most `32.768 m` from where it lives.
+   - **Evidence:** Each step makes its `ObservationEvidence` anew, in the order of the contract. A creature acts on where it perceived the player, never on where the player is. What it then believes is kept in $\Kappa_a$ as one record per creature, with room, sense and confidence, and replaced by the next.
 2. **Epistemic Parchment Maps & Overdue Guild Rescue Expeditions (`Kappa`, `Sigma`):**
    - NPC `item.parchment_map` scrolls serialize the author's actual $\Kappa_a$ beliefs—accurate along surveyed routes, blank in unvisited branches, and potentially outdated where a `RoofCollapse` or `AquiferFlood` occurred after the survey date!
    - Guild shifts record `expected_return_tick` in the hold's ledger; if a party fails to return past `grace_ticks`, the hold commissions a physical **Rescue Expedition** equipped with `miners_safety_lamp`, `climb_piton`, `rope_coil`, and `medicine` along their filed route.
@@ -2802,7 +2818,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.11)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.12)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2812,4 +2828,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.11) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.12) -->
