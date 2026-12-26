@@ -6315,6 +6315,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 saw = false;
                 for (int step = 1; step <= most; ++step) {
                     runtime::FpsControllerState ctrl{};
+                    ctrl.combat_clock_ms = 50 * step;
                     ctrl.footstep_this_frame = true; // Heard in any case
                     ctrl.footstep_db = 60;
                     runtime::LivingWorldAudioEvents ev{};
