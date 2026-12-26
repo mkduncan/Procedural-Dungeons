@@ -538,7 +538,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     const ChunkCoord3D c{x, y, z};
                     const ChunkCoord3D nbs[3] = {{x + 1, y, z}, {x, y + 1, z}, {x, y, z + 1}};
                     for (int axis = 0; axis < 3; ++axis) {
-                        if (in_maze(nbs[axis]) && maze_open(c, axis)) maze.push_back({c, nbs[axis]});
+                        if (in_maze(nbs[axis]) && maze_open(c, axis)) maze.emplace_back(c, nbs[axis]);
                     }
                 }
             }
@@ -554,8 +554,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         std::map<ChunkCoord3D, std::vector<std::pair<ChunkCoord3D, std::int64_t>>> links;
         for (const auto& [a, b] : maze) {
             const std::int64_t cost = (a.y != b.y) ? 14 : 10;
-            links[a].push_back({b, cost});
-            links[b].push_back({a, cost});
+            links[a].emplace_back(b, cost);
+            links[b].emplace_back(a, cost);
         }
         auto cheapest = [&](ChunkCoord3D from) { // Plain Dijkstra, without levels, heuristic or radius
             std::map<ChunkCoord3D, std::int64_t> cost{{from, 0}};
@@ -735,7 +735,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             return Vec3Mm{x * kCell + 256, y * kCell + 256, z * kCell + 256};
         };
         // Distance to the walls of open boxes: at least the true one inside their union
-        auto open_boxes = [](std::vector<AabbMm> boxes) {
+        auto open_boxes = [](const std::vector<AabbMm>& boxes) {
             return [boxes](Vec3Mm p) -> std::int64_t {
                 std::int64_t d = -20'000;
                 for (const auto& b : boxes) {

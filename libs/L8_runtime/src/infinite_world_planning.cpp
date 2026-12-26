@@ -2753,7 +2753,7 @@ std::uint16_t portal_capabilities(bool shaft, bool has_water) noexcept {
 std::uint16_t InfiniteWorldStreamer::planned_portal_mask(ChunkCoord3D from, int axis, int dir) {
     const auto p = ensure_plan(from.x, from.y, from.z);
     const std::array<bool, 6> open = {p->portal_w, p->portal_e, p->portal_down, p->portal_up, p->portal_n, p->portal_s};
-    if (!open[static_cast<std::size_t>(axis * 2 + ((dir > 0) ? 1 : 0))]) return 0u;
+    if (!open[static_cast<std::size_t>(axis) * 2u + ((dir > 0) ? 1u : 0u)]) return 0u;
     if (axis == 2) { // A portcullis stands in the north passage of its chunk
         const ChunkCoord3D gate_chunk{from.x, from.y, from.z + ((dir > 0) ? 1 : 0)};
         if (ensure_plan(gate_chunk.x, gate_chunk.y, gate_chunk.z)->has_portcullis_gate) {
