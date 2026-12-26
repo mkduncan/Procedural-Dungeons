@@ -21,12 +21,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "5 3", ref: 76a5aadb59eced281e1c8374b9d734f389a71a25 }
-          - { repair: bite-through-wall, gate: "3", ref: 76a5aadb59eced281e1c8374b9d734f389a71a25 }
-          - { repair: hear-through-rock, gate: "3", ref: 76a5aadb59eced281e1c8374b9d734f389a71a25 }
-          - { repair: rooms-apart, gate: "3", ref: 76a5aadb59eced281e1c8374b9d734f389a71a25 }
-          - { repair: gate-silent, gate: "3", ref: 76a5aadb59eced281e1c8374b9d734f389a71a25 }
-          - { repair: no-bend-loss, gate: "5", ref: 76a5aadb59eced281e1c8374b9d734f389a71a25 }
+          - { repair: control, gate: "5 4 3", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: bite-through-wall, gate: "3", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: hear-through-rock, gate: "3", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: rooms-apart, gate: "3", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: gate-silent, gate: "3", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: smell-unused, gate: "3", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: no-bend-loss, gate: "5", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: smell-adds-up, gate: "5", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
+          - { repair: smell-upwind, gate: "5", ref: f05996dede8aea5231b3b87b5b3b2a1d94d3d9a9 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

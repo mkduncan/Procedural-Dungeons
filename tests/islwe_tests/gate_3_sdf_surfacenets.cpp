@@ -6596,6 +6596,101 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "3.32n: " + heard_n);
             std::cout << "[INFO] 3.32n " << heard_n << "\n";
         }
+
+        // (o) A blind stalker follows the smell the wind brings into its room, and none that blows away from it. The
+        // player is two rooms away, silent and in the dark.
+        {
+            std::size_t stalkers = 0, followed = 0, recorded_o = 0, astray = 0;
+            std::string log_o;
+            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+                const Seed128 seed_o = seed128_from_u64(world_seed, 0ull);
+                auto rules_o = config::resolve_rule_stack("default", seed_o);
+                CHECK(rules_o.has_value());
+                for (const bool towards : {true, false}) {
+                    world::World wo = world::World::create(seed_o, *rules_o);
+                    runtime::InfiniteWorldStreamer st_o(seed_o, 1u, 16u, 320u);
+                    st_o.set_attached_world(&wo);
+                    float olx = 16.384f, oly = 12.4f, olz = 16.384f;
+                    st_o.teleport_to_chunk(0, 0, 0, olx, oly, olz, false);
+                    st_o.flush_streaming();
+                    std::vector<runtime::WorldInteractiveEntity> blind;
+                    for (const auto& e : st_o.snapshot_entities()) {
+                        if (e.active && e.kind == runtime::InteractiveKind::HostilePredator && e.subtype == 0u &&
+                            std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y),
+                                      std::llabs(e.home_chunk.z)}) <= 1) {
+                            blind.push_back(e);
+                        }
+                    }
+                    auto index_of = [&](ChunkCoord3D c) {
+                        std::size_t i = 0;
+                        while (i < wo.Hcal.chambers.size() && !(wo.Hcal.chambers[i].chunk == c))
+                            ++i;
+                        return static_cast<std::uint32_t>(i);
+                    };
+                    for (const auto& e : blind) {
+                        // Air from the first neighbouring room that has a passage, or into it
+                        const std::uint32_t own = index_of(e.home_chunk);
+                        if (own >= wo.Hcal.chambers.size()) continue;
+                        const auto door =
+                            std::find_if(wo.Hcal.conduits.begin(), wo.Hcal.conduits.end(), [&](const auto& c) {
+                                const std::uint32_t far = (c.node_a == own) ? c.node_b : c.node_a;
+                                return (c.node_a == own || c.node_b == own) && far < wo.Hcal.chambers.size() &&
+                                       wo.Hcal.chambers[far].chunk.y == e.home_chunk.y;
+                            });
+                        if (door == wo.Hcal.conduits.end()) continue;
+                        const std::uint32_t far = (door->node_a == own) ? door->node_b : door->node_a;
+                        const std::int64_t inwards = (door->node_b == own) ? 5'000 : -5'000;
+                        for (auto& c : wo.Hcal.conduits)
+                            c.last_air_flux_mL = 0;
+                        door->last_air_flux_mL = towards ? inwards : -inwards;
+                        for (auto& ch : wo.Hcal.chambers)
+                            ch.scent_intensity_q16 = 0;
+                        wo.Hcal.chambers[far].scent_intensity_q16 = 50'000;
+                        wo.Hcal.chambers[own].scent_intensity_q16 = towards ? 30'000 : 0;
+                        wo.Hcal.chambers[own].scent_source_chunk = wo.Hcal.chambers[far].chunk;
+                        wo.Hcal.chambers[far].scent_source_chunk = wo.Hcal.chambers[far].chunk;
+                        ++stalkers;
+                        const ChunkCoord3D upwind = wo.Hcal.chambers[far].chunk;
+                        auto from_there = [&](Vec3Mm p) {
+                            const auto there = st_o.ensure_plan(upwind.x, upwind.y, upwind.z);
+                            const double x = static_cast<double>(upwind.x * kChunkExtentMm - p.x) +
+                                             static_cast<double>(there->hub_lx) * 1000.0;
+                            const double z = static_cast<double>(upwind.z * kChunkExtentMm - p.z) +
+                                             static_cast<double>(there->hub_lz) * 1000.0;
+                            return std::llround(std::hypot(x, z));
+                        };
+                        runtime::WorldInteractiveEntity now = e;
+                        float held = 0.0f;
+                        for (int step = 0; step < 200; ++step) {
+                            runtime::FpsControllerState ctrl{};
+                            ctrl.lantern_lit = false;
+                            ctrl.diving = true; // Leaves no smell of its own here
+                            st_o.step_living_entities(16.384f, 12.4f, 16.384f, ctrl, 0.05f);
+                            for (const auto& a : st_o.snapshot_entities())
+                                if (a.id == e.id) now = a;
+                            held = std::max(held, now.scent_hold_s);
+                        }
+                        const std::int64_t nearer = from_there(e.pos_mm) - from_there(now.pos_mm);
+                        const auto& known = wo.Kappa.agent_knowledge[e.id].beliefs;
+                        const bool believes =
+                            !known.empty() && known[0].claim == "player_smelled" && known[0].believed_chunk == upwind;
+                        if (towards) {
+                            log_o += " " + std::to_string(nearer);
+                            if (held > 0.0f && nearer > 1'000LL) ++followed;
+                            if (believes) ++recorded_o;
+                        } else if (held > 0.0f || believes) {
+                            ++astray;
+                        }
+                    }
+                }
+            }
+            const std::string smell_o = std::to_string(stalkers) + " cases, " + std::to_string(followed) +
+                                        " followed the wind, " + std::to_string(recorded_o) + " believe it, " +
+                                        std::to_string(astray) + " smelled against the wind; nearer by" + log_o;
+            CHECK_MSG(stalkers >= 4u && followed * 4u >= stalkers && recorded_o * 2u == stalkers && astray == 0u,
+                      "3.32o: " + smell_o);
+            std::cout << "[INFO] 3.32o " << smell_o << "\n";
+        }
     }
 
     // 3.33 Phase 5 PR 5A (§1.4 #5, §9.3): Ring-1 Manifold v4.0.0 CSG, watertight verification & Voronoi fracture

@@ -2888,17 +2888,16 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                 }
             }
             // Advect olfaction scent plume strictly downwind along conduit air flux (§11.4, AP4-C6)
-            if (donor.scent_intensity_q16 > 64) {
-                const std::int64_t scent_frac_bp =
-                    std::clamp<std::int64_t>((abs_q * dt_ticks) / (4'000LL * kTicksPerMillisecond), 250LL, 5'000LL);
-                const std::int32_t sent = static_cast<std::int32_t>(
-                    (static_cast<std::int64_t>(donor.scent_intensity_q16) * scent_frac_bp) / 10'000LL);
-                if (sent > 0) {
-                    const std::int32_t new_recv = std::min<std::int32_t>(65536, recv.scent_intensity_q16 + sent);
-                    if (new_recv > recv.scent_intensity_q16) {
-                        recv.scent_intensity_q16 = new_recv;
-                        recv.scent_source_chunk = donor.scent_source_chunk;
-                    }
+            // A room cannot smell stronger than the air that comes in: it takes over the share of the difference that
+            // the wind carries through its length in this step.
+            if (donor.scent_intensity_q16 > recv.scent_intensity_q16) {
+                const std::int64_t more = donor.scent_intensity_q16 - recv.scent_intensity_q16;
+                const std::int64_t wind_mm_s = std::min<std::int64_t>(20'000LL, abs_q * 2LL);
+                const std::int64_t came = std::min<std::int64_t>(
+                    more, (more * wind_mm_s * dt_ticks) / (kChunkExtentMm * 1'000LL * kTicksPerMillisecond));
+                if (came > 0) {
+                    recv.scent_intensity_q16 += static_cast<std::int32_t>(came);
+                    recv.scent_source_chunk = donor.scent_source_chunk;
                 }
             }
         }

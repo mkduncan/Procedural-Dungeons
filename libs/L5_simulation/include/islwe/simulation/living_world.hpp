@@ -98,28 +98,6 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = null
 // 10.3 Economy & Physical Caravan Transit Step
 void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
-// 10.4 Tri-Modal Subterranean Sensory AI (Zero Omniscience)
-struct SensoryQuery {
-    bool observer_is_blind_troglomorph{false};
-    std::int32_t target_illuminance_millilux{0}; // 0 when lantern doused in pitch blackness.
-    std::int32_t distance_mm{5000};
-    std::int32_t emitted_sound_db{40};
-    std::int32_t portal_bends{0};
-    std::int32_t closed_doors{0};
-    bool downwind_from_target{false};
-    std::int32_t wind_flux_mL{0};
-};
-
-struct SensoryResult {
-    bool detected_by_sight{false};
-    bool detected_by_hearing{false};
-    bool detected_by_scent{false};
-    std::int32_t max_sight_range_mm{0};
-    std::int32_t received_sound_db{0};
-};
-
-[[nodiscard]] SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept;
-
 // 10.4 Overdue Expedition Rescue Dispatch & Epistemic Parchment Map Authoring (Kappa != Theta)
 std::uint32_t step_expeditions_and_rescues(world::World& w);
 world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_id);

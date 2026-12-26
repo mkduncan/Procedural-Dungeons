@@ -148,4 +148,20 @@ inline constexpr std::int64_t kWebReachMm = 20'000;
                                                                      const DistanceMmFn& distance_mm,
                                                                      PerceptionWork& work);
 
+// ---------------------------------------------------------------------------------------------------------------------
+// ALG-PERCEPTION-CHEMICAL-v3
+
+inline constexpr std::int32_t kScentThresholdQ16 = 16'384;
+
+struct ScentTrace {
+    StableId plume_id{};
+    ChunkCoord3D upwind{}; // The room from which the air brings the scent, or the own room
+    bool from_here{false}; // The source is in the own room
+    std::int32_t strength_q16{0};
+};
+
+// The scent in a room and where its air brings it from: the neighbouring room with the strongest scent from which air
+// flows in. Empty below kScentThresholdQ16. The scent grid of Hcal has one value per room.
+[[nodiscard]] std::optional<ScentTrace> trace_scent(const world::World& w, ChunkCoord3D room);
+
 } // namespace islwe::simulation

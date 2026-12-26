@@ -1518,41 +1518,6 @@ void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxRe
     commit_or_append_flux(w, delivery_receipts, out_flux);
 }
 
-SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
-    SensoryResult r{};
-
-    // 1. Photonic Sight (§11.4):
-    // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for
-    // sighted agents. Blind troglomorphic predators never use sight (unaffected by lantern dousing).
-    if (!q.observer_is_blind_troglomorph && q.target_illuminance_millilux > 0) {
-        // Range ~ 2.5m * sqrt(lux) capped at 40m
-        const std::int64_t sq =
-            static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(q.target_illuminance_millilux)));
-        r.max_sight_range_mm = static_cast<std::int32_t>(std::min<std::int64_t>(40'000LL, sq * 120LL));
-        r.detected_by_sight = (q.distance_mm <= r.max_sight_range_mm) && (q.closed_doors == 0);
-    } else {
-        r.max_sight_range_mm = 0;
-        r.detected_by_sight = false;
-    }
-
-    // 2. Topological Hearing (§11.4 & §15.2):
-    // L_dB = L0 - 20*log10(max(1m, d)) - 4.5*bends - 18.0*closed_doors (exact integer approx)
-    const std::int32_t dist_m = std::max<std::int32_t>(1, q.distance_mm / 1000);
-    // Integer 20*log10(d): log2(d) * 6 dB
-    std::int32_t log2_d = 0;
-    for (std::int32_t v = dist_m; v > 1; v >>= 1)
-        ++log2_d;
-    const std::int32_t atten_db = log2_d * 6 + (q.portal_bends * 9) / 2 + q.closed_doors * 18;
-    r.received_sound_db = q.emitted_sound_db - atten_db;
-    const std::int32_t hearing_threshold = q.observer_is_blind_troglomorph ? 14 : 22;
-    r.detected_by_hearing = (r.received_sound_db >= hearing_threshold);
-
-    // 3. Advected Olfaction along Hcal barometric/chimney wind edges
-    r.detected_by_scent =
-        q.downwind_from_target && (q.wind_flux_mL > 10 || q.wind_flux_mL < -10) && (q.distance_mm <= 24'000);
-    return r;
-}
-
 namespace {
 
 std::uint32_t step_expeditions_and_rescues_at(world::World& w, WorldTime eval_now) {
@@ -2767,6 +2732,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             lf->shielded_safety_lamp = (cmd.arg2 != 0);
             lf->active = (cmd.arg3 != 0);
         }
+    } else if (cmd.command_type == "player_scent") {
+        inject_chamber_scent(w, cmd.chunk,
+                             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 65'536LL)));
     } else if (cmd.command_type == "creature_belief") {
         // Where a creature believes the player to be after its senses found something (§11.4): one record per creature
         ObjectId player_id{1ull, 1ull};

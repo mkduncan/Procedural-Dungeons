@@ -177,6 +177,8 @@ struct WorldInteractiveEntity {
     bool toggled{false}; // Lever/gate open, sluice open, brazier lit
     bool alerted_sight{false};
     bool alerted_sound{false};
+    float scent_hold_s{0.0f}; // An echo stalker follows a smell for so long,
+    Vec3Mm scent_goal_mm{};   // to here
     physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 66'000, 16'800, 103'200};
     bool hit_delivered_this_arc{false};
 };

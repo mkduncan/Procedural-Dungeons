@@ -10,6 +10,7 @@ ENTITIES = "libs/L8_runtime/src/infinite_world_entities.cpp"
 VOLUME = "libs/L4_navigation/src/navigation.cpp"
 TREE_H = "libs/L4_navigation/include/islwe/navigation/navigation.hpp"
 SOUND = "libs/L8_runtime/src/infinite_world_sound.cpp"
+GAS = "libs/L5_simulation/src/hydro_gas_fire.cpp"
 PERC = "libs/L5_simulation/src/perception.cpp"
 TREE = "libs/L4_navigation/src/sparse_volume_tree.cpp"
 
@@ -41,6 +42,9 @@ UNDO = {
     "rooms-apart": (SOUND, "if (twin >= 0 &&", "if (twin >= 9'999 &&"),
     "gate-silent": (SOUND, "shut = rooms.count(south) != 0u && gate_shut(south);", "shut = rooms.count(south) > 99u && gate_shut(south);"),
     "no-bend-loss": (PERC, "45 * way.bends", "0 * way.bends"),
+    "smell-adds-up": (GAS, "recv.scent_intensity_q16 += static_cast<std::int32_t>(came);", "recv.scent_intensity_q16 = std::min<std::int32_t>(65536, recv.scent_intensity_q16 + donor.scent_intensity_q16 / 8 + static_cast<std::int32_t>(0 * came));"),
+    "smell-upwind": (PERC, "const bool into_b = c.last_air_flux_mL > 0;", "const bool into_b = c.last_air_flux_mL < 0;"),
+    "smell-unused": (ENTITIES, "(e.scent_hold_s > 0.0f) ? e.scent_goal_mm : patrol_mm", "(e.scent_hold_s > 99.0f) ? e.scent_goal_mm : patrol_mm"),
     "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 
