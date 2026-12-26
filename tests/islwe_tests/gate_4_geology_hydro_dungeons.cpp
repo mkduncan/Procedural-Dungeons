@@ -895,6 +895,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // Work: the search stops at its limit, and a large open space costs fewer questions than cells
         const auto sealed = Nav::find_local_path_3d(middle(5, 5, 5), middle(40, 5, 5), cap_fly, hall, kDry, 512u);
         CHECK(!sealed.found && sealed.expansions == 512u && sealed.distance_samples <= 512u * 27u);
+        // Its way ends at the wall in front of the goal, not at the start and not in the rock
+        CHECK(sealed.waypoints_mm.front() == middle(5, 5, 5) && sealed.waypoints_mm.back() == middle(31, 5, 5));
         const std::function<std::int64_t(Vec3Mm)> hall_fn =
             open_boxes({AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}}});
         Tree blocks(hall_fn, 1), leaves(hall_fn, 0);

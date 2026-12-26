@@ -181,7 +181,14 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
         came_from[to] = from;
         open.push(OpenItem{ng + heuristic(to, g), ng, to});
     };
-    auto count_work = [&] { res.distance_samples = tree.distance_samples() + extra_samples; };
+    auto way_to = [&](GridCell end) {
+        for (GridCell p = end; !(p == s); p = came_from.at(p))
+            res.waypoints_mm.push_back(to_mm(p));
+        res.waypoints_mm.push_back(start_mm);
+        std::reverse(res.waypoints_mm.begin(), res.waypoints_mm.end());
+        res.distance_samples = tree.distance_samples() + extra_samples;
+    };
+    OpenItem nearest{heuristic(s, g), 0, s}; // Smallest estimate to the goal, then (g, cell)
 
     while (!open.empty() && res.expansions < max_expansions) {
         const OpenItem cur = open.top();
@@ -191,18 +198,12 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
         if (cur.c == g) {
             res.found = true;
             res.total_cost = cur.g;
-            GridCell p = g;
-            while (!(p == s)) {
-                res.waypoints_mm.push_back(to_mm(p));
-                p = came_from[p];
-            }
-            res.waypoints_mm.push_back(start_mm);
-            std::reverse(res.waypoints_mm.begin(), res.waypoints_mm.end());
-            count_work();
+            way_to(g);
             return res;
         }
         auto git = best_g.find(cur.c);
         if (git != best_g.end() && cur.g > git->second) continue;
+        if (const OpenItem here{cur.f - cur.g, cur.g, cur.c}; nearest > here) nearest = here;
 
         const Vec3Mm cur_mm = to_mm(cur.c);
         const bool cur_swimming = (cur_mm.y < water_y_mm);
@@ -317,7 +318,7 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
             relax(cur.c, cur.g, nb, ((d[1] != 0) ? 14LL : 10LL) + clearance_penalty);
         }
     }
-    count_work();
+    way_to(nearest.c);
     return res;
 }
 

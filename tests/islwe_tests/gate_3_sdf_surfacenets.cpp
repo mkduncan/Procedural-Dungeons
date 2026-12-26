@@ -5975,7 +5975,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
             navigation::HierNavGraph graph{};
             graph.refresh(wi);
-            std::size_t tried = 0, went_round = 0;
+            std::size_t tried = 0, went_round = 0, through_passage = 0;
             std::string seen;
             for (const auto& pred : st_i.snapshot_entities()) {
                 const ChunkCoord3D s_c = pred.home_chunk;
@@ -6023,8 +6023,22 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         const Vec3Mm last = after.nav_waypoints_mm.back();
                         const ChunkCoord3D last_c{floor_div(last.x, kChunkExtentMm), floor_div(last.y, kChunkExtentMm),
                                                   floor_div(last.z, kChunkExtentMm)};
-                        // Rock can have a hole that is no passage. A way through it is right if no rock is on it.
-                        std::int64_t in_rock_mm = 0;
+                        // It never leads deep into rock, and it leads to the prey (rock can have a hole that is no
+                        // passage), into the next chunk of the route, or at least nearer to the passage there.
+                        const auto plan_i = st_i.ensure_plan(s_c.x, s_c.y, s_c.z);
+                        const ChunkCoord3D by{way.chunks[1].x - s_c.x, 0, way.chunks[1].z - s_c.z};
+                        const auto mm = [](float m) { return std::llround(static_cast<double>(m) * 1000.0); };
+                        const Vec3Mm door{s_c.x * kChunkExtentMm +
+                                              (by.x != 0 ? (by.x > 0 ? kChunkExtentMm : 0LL)
+                                                         : mm(by.z > 0 ? plan_i->portal_s_u : plan_i->portal_n_u)),
+                                          0,
+                                          s_c.z * kChunkExtentMm +
+                                              (by.z != 0 ? (by.z > 0 ? kChunkExtentMm : 0LL)
+                                                         : mm(by.x > 0 ? plan_i->portal_e_u : plan_i->portal_w_u))};
+                        auto to_door = [&](Vec3Mm p) { return std::llabs(p.x - door.x) + std::llabs(p.z - door.z); };
+                        const Vec3Mm prey_mm{pred.pos_mm.x + off.x, 0, pred.pos_mm.z + off.z};
+                        const bool at_prey = std::llabs(last.x - prey_mm.x) + std::llabs(last.z - prey_mm.z) <= 100;
+                        std::int64_t deep_mm = 0;
                         Vec3Mm at = pred.pos_mm;
                         for (const Vec3Mm& wp : after.nav_waypoints_mm) {
                             const std::int64_t len =
@@ -6032,22 +6046,26 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             for (std::int64_t d = 0; d < len; d += 100) {
                                 const Vec3Mm on{at.x + (wp.x - at.x) * d / len, at.y + (wp.y - at.y) * d / len + 720LL,
                                                 at.z + (wp.z - at.z) * d / len};
-                                if (st_i.eval_collision_sdf_mm(on) <= 0) in_rock_mm += 100;
+                                if (st_i.eval_collision_sdf_mm(on) <= -400) deep_mm += 100;
                             }
                             at = wp;
                         }
+                        if (last_c == way.chunks[1]) ++through_passage;
+                        if (deep_mm == 0 &&
+                            (at_prey || last_c == way.chunks[1] || to_door(last) < to_door(pred.pos_mm))) {
+                            ++went_round;
+                        }
                         seen += " [" + std::to_string(after.nav_waypoints_mm.size()) + " points, " +
-                                std::to_string(in_rock_mm) + " mm of rock]";
-                        seen += " (" + std::to_string(last_c.x) + "," + std::to_string(last_c.y) + "," +
-                                std::to_string(last_c.z) + ") for (" + std::to_string(way.chunks[1].x) + "," +
-                                std::to_string(way.chunks[1].y) + "," + std::to_string(way.chunks[1].z) + ")";
-                        if (last_c == way.chunks[1] || in_rock_mm == 0) ++went_round;
+                                std::to_string(deep_mm) + " mm deep in rock, " + (at_prey ? "to the prey, " : "") +
+                                std::to_string(to_door(pred.pos_mm)) + " to " + std::to_string(to_door(last)) +
+                                " mm from the passage]";
                     }
                 }
                 if (tried >= 3u) break;
             }
-            CHECK_MSG(tried >= 1u && went_round == tried,
-                      "3.32i: " + std::to_string(went_round) + " of " + std::to_string(tried) + " went round:" + seen);
+            CHECK_MSG(tried >= 1u && went_round == tried && through_passage >= 1u,
+                      "3.32i: " + std::to_string(went_round) + " of " + std::to_string(tried) + " went round, " +
+                          std::to_string(through_passage) + " through the passage:" + seen);
             std::cout << "[INFO] 3.32i " << went_round << "/" << tried << seen << "\n";
         }
 

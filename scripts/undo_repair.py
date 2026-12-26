@@ -21,6 +21,7 @@ UNDO = {
     "join-order": (PLANNING, "(pi == 5u) ? np.get() : nullptr", "nullptr"),
     "lever": (PLANNING, "            e.door_open = open;\n", ""),
     "way-round": (ENTITIES, "if (!astar.found && corridor.size() >= 3u", "if (false && corridor.size() >= 3u"),
+    "nearest-place": (ENTITIES, "if (astar.waypoints_mm.size() >= 2u) {", "if (astar.found && astar.waypoints_mm.size() >= 2u) {"),
     "crawl": (VOLUME, "kCrawlHeightMm = 680LL", "kCrawlHeightMm = 600LL"),
     "corner": (VOLUME, "if (axes > 1 && cuts_corner(cur.c, dx, dy, dz)) continue;", "if (axes > 9 && cuts_corner(cur.c, dx, dy, dz)) continue;"),
     "fly-in-water": (VOLUME, "    const bool uses_volume =", "    if (can_fly) water_y_mm = -1'000'000'000LL;\n    const bool uses_volume ="),
