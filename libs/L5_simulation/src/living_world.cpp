@@ -2767,6 +2767,27 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             lf->shielded_safety_lamp = (cmd.arg2 != 0);
             lf->active = (cmd.arg3 != 0);
         }
+    } else if (cmd.command_type == "creature_belief") {
+        // Where a creature believes the player to be after its senses found something (§11.4): one record per creature
+        ObjectId player_id{1ull, 1ull};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+        const ObjectId who{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
+        auto& ak = w.Kappa.agent_knowledge[who];
+        ak.agent_id = who;
+        auto it = std::find_if(ak.beliefs.begin(), ak.beliefs.end(),
+                               [&](const world::BeliefRecord& b) { return b.subject_id == player_id; });
+        if (it == ak.beliefs.end()) it = ak.beliefs.insert(ak.beliefs.end(), world::BeliefRecord{});
+        it->subject_id = player_id;
+        it->believed_chunk = cmd.chunk;
+        it->claim = cmd.tag;
+        it->confidence_q16 = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg2, 0LL, 65'536LL));
+        it->last_updated = w.Omega.now;
+        it->stale_or_distorted = false;
     } else if (cmd.command_type == "silt_disturb") {
         const std::int32_t target_q16 = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 121'242LL));
         if (target_q16 > 0) {

@@ -9,6 +9,7 @@ PLANNING = "libs/L8_runtime/src/infinite_world_planning.cpp"
 ENTITIES = "libs/L8_runtime/src/infinite_world_entities.cpp"
 VOLUME = "libs/L4_navigation/src/navigation.cpp"
 TREE_H = "libs/L4_navigation/include/islwe/navigation/navigation.hpp"
+PERC = "libs/L5_simulation/src/perception.cpp"
 TREE = "libs/L4_navigation/src/sparse_volume_tree.cpp"
 
 # part: (file, text, replacement)
@@ -31,6 +32,10 @@ UNDO = {
     "octree-bound": (TREE, "steepness_ * ((extent_mm * 887) / 1024 + 1)", "std::int64_t{0}"),
     "no-octree": (TREE_H, "constexpr int kMaxUniformLevel = 3;", "constexpr int kMaxUniformLevel = 0;"),
     "fish-still": (ENTITIES, "                step_swimmer_or_flyer(e, *home_p, spd);\n", ""),
+    "see-through-rock": (ENTITIES, "q, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); }, last_perception_.work);", "q, [&](Vec3Mm) -> std::int64_t { return 5'000; }, last_perception_.work);"),
+    "see-in-dark": (ENTITIES, "q.target_mlx = blind ? 0 : player_lit_mlx();", "q.target_mlx = simulation::kOwnLampMlx + 0 * player_lit_mlx();"),
+    "bite-through-wall": (ENTITIES, "jaw_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); },", "jaw_mm, player_body_mm, [&](Vec3Mm) -> std::int64_t { return 5'000; },"),
+    "knows-place": (ENTITIES, "const float tdx = static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f;", "e.last_target_mm = player_mm;\n                    const float tdx = static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f;"),
     "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 

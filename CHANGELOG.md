@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Walks and fights end elsewhere than in 3.3.3**, because creatures move differently. Saves load as before.
 
 ### Changed (specification)
-- **`SPECIFICATION.md` 3.0.11** states what §12.3 left open about ways over passages (`ALG-NAV-HIER-ASTAR-v3`: size of districts and regions, cost of a step on each level, which passages count) and through water and air (`ALG-NAV-VOLUME-SPARSE3D-v3`: cost of the 26 neighbours, no corners cut, no flight under water).
+- **`SPECIFICATION.md` 3.0.11** states what §12.3 left open about ways over passages (`ALG-NAV-HIER-ASTAR-v3`: size of districts and regions, cost of a step on each level, which passages count) and through water and air (`ALG-NAV-VOLUME-SPARSE3D-v3`: cost of the 26 neighbours, no corners cut, no flight under water). The ledger line `ALG-28` is now `verified`: `247/464` lines and `7/121` parent units.
 - **`SPECIFICATION.md` 3.0.10** adds the throw by a bite (§12.1, item 8), which the text did not mention. The conformance ledger gains its three requirement lines (`12.1-R2a` to `12.1-R2c`), all `verified`. Three lines of §11.4 and §12.3 that held several requirements each are now twelve (`11.4-R1a` to `11.4-R2b`, `12.3-R2a` to `12.3-R2e`), all `open`: `246/464` lines, still `6/121` parent units.
 
 ## [3.3.3] - 2026-12-26

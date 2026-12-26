@@ -21,13 +21,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "4 3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
-          - { repair: way-round, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
-          - { repair: nearest-place, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
-          - { repair: corner, gate: "4", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
-          - { repair: fish-on-land, gate: "4", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
-          - { repair: through-rock, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
-          - { repair: no-follow, gate: "3", ref: aa881e6bb8087d8332129de4498a024a502736d1 }
+          - { repair: control, gate: "5 3", ref: ddf2482d4b2b15b10c99924bee2bc887ab8b1ae4 }
+          - { repair: see-through-rock, gate: "3", ref: ddf2482d4b2b15b10c99924bee2bc887ab8b1ae4 }
+          - { repair: see-in-dark, gate: "3", ref: ddf2482d4b2b15b10c99924bee2bc887ab8b1ae4 }
+          - { repair: bite-through-wall, gate: "3", ref: ddf2482d4b2b15b10c99924bee2bc887ab8b1ae4 }
+          - { repair: knows-place, gate: "3", ref: ddf2482d4b2b15b10c99924bee2bc887ab8b1ae4 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,7 +94,7 @@ jobs:
           for gate in ${{ matrix.gate }}; do
             ./build/determinism/tests/islwe_tests/islwe_tests --gate "$gate" > proof.log 2>&1
             rc=$?
-            grep -E "FAIL|->|INFO. (4\.25|3\.32)" proof.log | cut -c1-600
+            grep -E "FAIL|->|INFO. (4\.25|3\.32|5\.5)" proof.log | cut -c1-600
             echo "PROOF ${{ matrix.repair }} gate $gate: exit $rc"
             [ "$rc" -gt "$worst" ] && worst=$rc
           done

@@ -5913,19 +5913,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             auto rules_h = config::resolve_rule_stack("default", seed);
             CHECK(rules_h.has_value());
-            ChunkCoord3D gate_c{};
-            bool have_gate = false;
+            constexpr ChunkCoord3D gate_c{0, 0, 2};
             runtime::InfiniteWorldStreamer st_h(seed, 1u, 16u, 320u);
-            for (std::int64_t r = 0; r <= 12 && !have_gate; ++r) {
-                for (std::int64_t x = -r; x <= r && !have_gate; ++x) {
-                    for (std::int64_t z = -r; z <= r && !have_gate; ++z) {
-                        if (std::max(std::llabs(x), std::llabs(z)) != r) continue;
-                        have_gate = st_h.ensure_plan(x, 0, z)->has_portcullis_gate;
-                        if (have_gate) gate_c = ChunkCoord3D{x, 0, z};
-                    }
-                }
-            }
-            CHECK_MSG(have_gate, "3.32h: expected a portcullis within 12 chunks");
+            CHECK_MSG(st_h.ensure_plan(gate_c.x, gate_c.y, gate_c.z)->has_portcullis_gate,
+                      "3.32h: expected a portcullis in chunk (0, 0, 2)");
             const ChunkCoord3D north_c{gate_c.x, gate_c.y, gate_c.z - 1};
             auto gate_edge = [&](const world::World& w) -> const world::TopologyEdge* {
                 for (const auto& e : w.Gamma.edges) {
@@ -6075,20 +6066,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             std::array<std::size_t, 5> animals{}, travelled{};
             std::size_t in_rock = 0, out_of_element = 0, placed = 0, bends = 0;
             std::size_t wheels = 0, rock_after = 0, hanging = 0;
-            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+            constexpr std::array<std::pair<std::uint64_t, ChunkCoord3D>, 5> kWetChunks = {{
+                {42ull, {-2, 0, 1}},
+                {108ull, {-1, 0, -1}},
+                {777ull, {0, 0, 0}},
+                {2026ull, {0, 0, 0}},
+                {99999ull, {0, 0, 1}},
+            }};
+            for (const auto& [world_seed, wet] : kWetChunks) {
                 runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
-                ChunkCoord3D wet{};
-                bool have_wet = false;
-                for (std::int64_t r = 0; r <= 8 && !have_wet; ++r) {
-                    for (std::int64_t x = -r; x <= r && !have_wet; ++x) {
-                        for (std::int64_t z = -r; z <= r && !have_wet; ++z) {
-                            if (std::max(std::llabs(x), std::llabs(z)) != r) continue;
-                            have_wet = st_j.ensure_plan(x, 0, z)->has_water;
-                            if (have_wet) wet = ChunkCoord3D{x, 0, z};
-                        }
-                    }
-                }
-                CHECK_MSG(have_wet, "3.32j: no water near the start of seed " + std::to_string(world_seed));
+                CHECK_MSG(st_j.ensure_plan(wet.x, wet.y, wet.z)->has_water,
+                          "3.32j: no water in the named chunk of seed " + std::to_string(world_seed));
                 float jx = 16.384f, jy = 12.4f, jz = 16.384f;
                 st_j.teleport_to_chunk(wet.x, wet.y, wet.z, jx, jy, jz, false);
                 st_j.flush_streaming();
@@ -6210,6 +6198,195 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(wrong == 0u, "3.32k: " + std::to_string(wrong) + " of " + std::to_string(cells) +
                                        " cells differ from the world, " + std::to_string(questions) + " questions");
             std::cout << "[INFO] 3.32k " << cells << " cells, " << questions << " questions\n";
+        }
+
+        // (l) What companions and sighted predators see of the player (§11.4) is what a finely sampled line says, in
+        // both directions; without light they see nothing
+        {
+            std::size_t seen = 0, hidden = 0, grazing = 0, wrongly_seen = 0, missed = 0, dark = 0, seen_in_dark = 0;
+            std::size_t most_lines = 0, most_samples = 0, observers = 0;
+            for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+                runtime::InfiniteWorldStreamer st_l(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+                float llx = 16.384f, lly = 12.4f, llz = 16.384f;
+                st_l.teleport_to_chunk(0, 0, 0, llx, lly, llz, false);
+                st_l.flush_streaming();
+                std::vector<StableId> watchers;
+                for (const auto& e : st_l.snapshot_entities()) {
+                    if (!e.active || std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y),
+                                               std::llabs(e.home_chunk.z)}) > 1) {
+                        continue;
+                    }
+                    if (e.kind == runtime::InteractiveKind::NpcExplorer ||
+                        (e.kind == runtime::InteractiveKind::HostilePredator && e.subtype != 0u)) {
+                        watchers.push_back(e.id);
+                    }
+                }
+                observers += watchers.size();
+                for (std::size_t k = 0; k < watchers.size() * 24u; ++k) {
+                    const StableId id = watchers[k % watchers.size()];
+                    const auto before = st_l.snapshot_entities();
+                    const auto it =
+                        std::find_if(before.begin(), before.end(), [&](const auto& e) { return e.id == id; });
+                    if (it == before.end()) continue;
+                    const bool npc = it->kind == runtime::InteractiveKind::NpcExplorer;
+                    const float turn = 2.399963f * static_cast<float>(k);
+                    const float away = 2.0f + (npc ? 4.4f : 6.4f) * static_cast<float>((k * 7u) % 10u) * 0.1f;
+                    const Vec3Mm eye{it->pos_mm.x + std::llround(static_cast<double>(std::cos(turn) * away) * 1000.0),
+                                     it->pos_mm.y + 1'680,
+                                     it->pos_mm.z + std::llround(static_cast<double>(std::sin(turn) * away) * 1000.0)};
+                    const Vec3Mm body{eye.x, eye.y - 840, eye.z};
+                    const Vec3Mm from{it->pos_mm.x, it->pos_mm.y + it->half_h_mm * 17 / 10, it->pos_mm.z};
+                    if (st_l.eval_collision_sdf_mm(eye) <= 0 || st_l.eval_collision_sdf_mm(body) <= 0) continue;
+                    // 2: clear with 60 mm to spare, 0: through at least 300 mm of rock, 1: between the two
+                    auto line = [&](Vec3Mm to) {
+                        std::int64_t least = 1'000'000, in_rock_mm = 0;
+                        const std::int64_t parts = 1'600;
+                        const std::int64_t part_mm = std::llround(static_cast<double>(away) * 1000.0) / parts + 1;
+                        for (std::int64_t i = 0; i <= parts; i += 6) {
+                            const Vec3Mm at{from.x + (to.x - from.x) * i / parts, from.y + (to.y - from.y) * i / parts,
+                                            from.z + (to.z - from.z) * i / parts};
+                            const std::int64_t d = st_l.eval_collision_sdf_mm(at, nullptr, nullptr, id);
+                            least = std::min(least, d);
+                            if (d <= 0) in_rock_mm += 6 * part_mm;
+                        }
+                        return (least > 60) ? 2 : ((in_rock_mm >= 300) ? 0 : 1);
+                    };
+                    const int truth = std::max(line(eye), line(body));
+                    for (const bool lamp : {true, false}) {
+                        runtime::FpsControllerState quiet{};
+                        quiet.lantern_lit = lamp;
+                        st_l.step_living_entities(static_cast<float>(eye.x) * 0.001f,
+                                                  static_cast<float>(eye.y) * 0.001f,
+                                                  static_cast<float>(eye.z) * 0.001f, quiet, 0.05f);
+                        most_lines = std::max(most_lines, st_l.last_perception().work.lines);
+                        most_samples = std::max(most_samples, st_l.last_perception().work.distance_samples);
+                        bool sees = false;
+                        for (const auto& e : st_l.snapshot_entities()) {
+                            if (e.id == id) sees = e.alerted_sight && (npc || e.alert_hold_s > 3.19f);
+                        }
+                        if (!lamp) {
+                            if (st_l.last_perception().player_mlx == 0) {
+                                ++dark;
+                                if (sees) ++seen_in_dark;
+                            }
+                            continue;
+                        }
+                        if (truth == 1) ++grazing;
+                        if (truth == 2) ++(sees ? seen : missed);
+                        if (truth == 0) ++(sees ? wrongly_seen : hidden);
+                    }
+                }
+            }
+            const std::string seen_l =
+                std::to_string(seen) + " seen, " + std::to_string(missed) + " missed, " + std::to_string(hidden) +
+                " hidden, " + std::to_string(wrongly_seen) + " seen through rock, " + std::to_string(grazing) +
+                " grazing, " + std::to_string(dark) + " in the dark, " + std::to_string(seen_in_dark) +
+                " of them seen; " + std::to_string(observers) + " watchers, at most " + std::to_string(most_lines) +
+                " lines and " + std::to_string(most_samples) + " questions in a step";
+            CHECK_MSG(missed == 0u && wrongly_seen == 0u && seen_in_dark == 0u, "3.32l: " + seen_l);
+            CHECK_MSG(seen >= 20u && hidden >= 5u && dark >= 5u, "3.32l: " + seen_l);
+            CHECK_MSG(most_lines <= 80u, "3.32l: " + seen_l);
+            std::cout << "[INFO] 3.32l " << seen_l << "\n";
+        }
+
+        // (m) No bite through a wall; a predator goes to where it last saw its prey, and the world records that place
+        {
+            auto steps_to_bite = [&](bool wall_between, int most, bool& saw) {
+                runtime::InfiniteWorldStreamer st_m(seed, 1u, 16u, 320u);
+                float mlx = 16.384f, mly = 12.4f, mlz = 16.384f;
+                st_m.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, mlx, mly, mlz, false);
+                st_m.flush_streaming();
+                runtime::WorldInteractiveEntity lurker{};
+                CHECK_MSG(find_lurker(st_m, lurker), "3.32m: expected HostilePredator in {-1,0,0}");
+                if (wall_between) {
+                    geometry::SdfEditDelta wall{};
+                    wall.kind = geometry::SdfEditKind::PlaceMasonry;
+                    wall.local_center_mm = Vec3Mm{lurker.pos_mm.x - 1'000LL - c_pred.x * kChunkExtentMm,
+                                                  lurker.pos_mm.y + 1'000LL - c_pred.y * kChunkExtentMm,
+                                                  lurker.pos_mm.z - c_pred.z * kChunkExtentMm};
+                    wall.half_extents_mm = Vec3Mm{150LL, 1'600LL, 2'000LL};
+                    wall.mat_id = 1u;
+                    wall.tick = 100LL * kTicksPerMillisecond;
+                    st_m.apply_chunk_edit(c_pred, wall);
+                }
+                const float px = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f - 1.9f;
+                const float py = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f + 1.68f;
+                const float pz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
+                saw = false;
+                for (int step = 1; step <= most; ++step) {
+                    runtime::FpsControllerState ctrl{};
+                    ctrl.footstep_this_frame = true; // Heard in any case
+                    ctrl.footstep_db = 60;
+                    runtime::LivingWorldAudioEvents ev{};
+                    st_m.step_living_entities(px, py, pz, ctrl, 0.05f, nullptr, nullptr, &ev);
+                    for (const auto& e : st_m.snapshot_entities())
+                        if (e.id == lurker.id) saw = saw || e.alerted_sight;
+                    if (ev.player_attacked) return step;
+                }
+                return 0;
+            };
+            bool saw_open = false, saw_walled = false;
+            const int open_bite = steps_to_bite(false, 60, saw_open);
+            CHECK_MSG(open_bite > 0 && saw_open, "3.32m: the spider must see and bite without a wall");
+            const int walled_bite = steps_to_bite(true, open_bite, saw_walled);
+            CHECK_MSG(walled_bite == 0 && !saw_walled,
+                      "3.32m: bitten through a wall in step " + std::to_string(walled_bite) + " of " +
+                          std::to_string(open_bite) + (saw_walled ? ", seen through it" : ""));
+
+            std::size_t tried = 0, went_there = 0, recorded = 0;
+            std::string log_m;
+            for (int k = 0; k < 8; ++k) {
+                auto rules_m = config::resolve_rule_stack("default", seed);
+                CHECK(rules_m.has_value());
+                world::World wm = world::World::create(seed, *rules_m);
+                runtime::InfiniteWorldStreamer st_m(seed, 1u, 16u, 320u);
+                st_m.set_attached_world(&wm);
+                float mlx = 16.384f, mly = 12.4f, mlz = 16.384f;
+                st_m.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, mlx, mly, mlz, false);
+                st_m.flush_streaming();
+                runtime::WorldInteractiveEntity lurker{};
+                CHECK_MSG(find_lurker(st_m, lurker), "3.32m: expected HostilePredator in {-1,0,0}");
+                const double turn = 0.785398 * k;
+                const Vec3Mm out{std::llround(std::cos(turn) * 4'500.0), 0, std::llround(std::sin(turn) * 4'500.0)};
+                const Vec3Mm eye{lurker.pos_mm.x + out.x, lurker.pos_mm.y + 1'680, lurker.pos_mm.z + out.z};
+                const Vec3Mm later{lurker.pos_mm.x - out.x, eye.y, lurker.pos_mm.z - out.z};
+                auto step_at = [&](Vec3Mm at, bool lamp) {
+                    runtime::FpsControllerState ctrl{};
+                    ctrl.lantern_lit = lamp;
+                    st_m.step_living_entities(static_cast<float>(at.x - c_pred.x * kChunkExtentMm) * 0.001f,
+                                              static_cast<float>(at.y - c_pred.y * kChunkExtentMm) * 0.001f,
+                                              static_cast<float>(at.z - c_pred.z * kChunkExtentMm) * 0.001f, ctrl,
+                                              0.05f);
+                    for (const auto& e : st_m.snapshot_entities())
+                        if (e.id == lurker.id) return e;
+                    return runtime::WorldInteractiveEntity{};
+                };
+                if (!step_at(eye, true).alerted_sight) continue;
+                bool seen_again = false;
+                runtime::WorldInteractiveEntity now{};
+                for (int step = 0; step < 24; ++step) {
+                    now = step_at(later, false);
+                    seen_again = seen_again || std::llabs(now.last_target_mm.x - eye.x) > 1 ||
+                                 std::llabs(now.last_target_mm.z - eye.z) > 1;
+                }
+                ++tried;
+                const std::int64_t nearer =
+                    static_cast<std::int64_t>(std::llround(std::hypot(out.x, out.z))) -
+                    static_cast<std::int64_t>(std::llround(std::hypot(static_cast<double>(now.pos_mm.x - eye.x),
+                                                                      static_cast<double>(now.pos_mm.z - eye.z))));
+                if (!seen_again && nearer > 800LL) ++went_there;
+                const auto& known = wm.Kappa.agent_knowledge[lurker.id].beliefs;
+                const ChunkCoord3D place{floor_div(eye.x, kChunkExtentMm), floor_div(eye.y, kChunkExtentMm),
+                                         floor_div(eye.z, kChunkExtentMm)};
+                if (known.size() == 1u && known[0].believed_chunk == place && known[0].claim == "player_seen")
+                    ++recorded;
+                log_m += " " + std::to_string(nearer);
+            }
+            CHECK_MSG(tried >= 2u && went_there == tried && recorded == tried,
+                      "3.32m: " + std::to_string(went_there) + " of " + std::to_string(tried) + " went to the place, " +
+                          std::to_string(recorded) + " recorded it; nearer by" + log_m);
+            std::cout << "[INFO] 3.32m bite in step " << open_bite << ", nearer to the last place by" << log_m
+                      << " mm\n";
         }
     }
 
