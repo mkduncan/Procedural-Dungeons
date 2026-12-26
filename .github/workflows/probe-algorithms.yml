@@ -21,17 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "4 3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: crawl, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: corner, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: fly-in-water, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: fish-on-land, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: volume-tie, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: octree-bound, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: no-octree, gate: "4", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: octree-bound, gate: "3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: fish-still, gate: "3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
-          - { repair: through-rock, gate: "3", ref: ef1f1fd295001dcd13ab1d2f71cde2c4760ae728 }
+          - { repair: control, gate: "3", ref: d2a436f5f03a8b0fca249dedd32c0b524c3e71b6 }
+          - { repair: way-round, gate: "3", ref: d2a436f5f03a8b0fca249dedd32c0b524c3e71b6 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -6004,13 +6004,6 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     const auto way = graph.find_path(q);
                     if (!way.found || way.chunks.size() < 3u || way.chunks[1].y != s_c.y) continue;
                     if (std::llabs(off.x) + std::llabs(off.z) > 17'000LL) continue;
-                    // Where the rock has a hole that is no passage, the straight way is right.
-                    const Vec3Mm eye{pred.pos_mm.x, pred.pos_mm.y + 720LL, pred.pos_mm.z};
-                    const auto direct = navigation::NavigationRuntime::find_local_path_3d(
-                        eye, Vec3Mm{eye.x + off.x, eye.y, eye.z + off.z}, q.capability_mask,
-                        [&](Vec3Mm p) { return st_i.eval_collision_sdf_mm(p); }, -1'000'000'000LL, 280u, q.allowed,
-                        &way.chunks);
-                    if (direct.found) continue;
                     ++tried;
                     runtime::InfiniteWorldStreamer st_one(seed, 1u, 16u, 320u);
                     st_one.set_attached_world(&wi);
@@ -6030,16 +6023,32 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         const Vec3Mm last = after.nav_waypoints_mm.back();
                         const ChunkCoord3D last_c{floor_div(last.x, kChunkExtentMm), floor_div(last.y, kChunkExtentMm),
                                                   floor_div(last.z, kChunkExtentMm)};
+                        // Rock can have a hole that is no passage. A way through it is right if no rock is on it.
+                        std::int64_t in_rock_mm = 0;
+                        Vec3Mm at = pred.pos_mm;
+                        for (const Vec3Mm& wp : after.nav_waypoints_mm) {
+                            const std::int64_t len =
+                                std::max({std::llabs(wp.x - at.x), std::llabs(wp.y - at.y), std::llabs(wp.z - at.z)});
+                            for (std::int64_t d = 0; d < len; d += 100) {
+                                const Vec3Mm on{at.x + (wp.x - at.x) * d / len, at.y + (wp.y - at.y) * d / len + 720LL,
+                                                at.z + (wp.z - at.z) * d / len};
+                                if (st_i.eval_collision_sdf_mm(on) <= 0) in_rock_mm += 100;
+                            }
+                            at = wp;
+                        }
+                        seen += " [" + std::to_string(after.nav_waypoints_mm.size()) + " points, " +
+                                std::to_string(in_rock_mm) + " mm of rock]";
                         seen += " (" + std::to_string(last_c.x) + "," + std::to_string(last_c.y) + "," +
                                 std::to_string(last_c.z) + ") for (" + std::to_string(way.chunks[1].x) + "," +
                                 std::to_string(way.chunks[1].y) + "," + std::to_string(way.chunks[1].z) + ")";
-                        if (last_c == way.chunks[1]) ++went_round;
+                        if (last_c == way.chunks[1] || in_rock_mm == 0) ++went_round;
                     }
                 }
                 if (tried >= 3u) break;
             }
             CHECK_MSG(tried >= 1u && went_round == tried,
                       "3.32i: " + std::to_string(went_round) + " of " + std::to_string(tried) + " went round:" + seen);
+            std::cout << "[INFO] 3.32i " << went_round << "/" << tried << seen << "\n";
         }
 
         // (j) Fish, salamanders and bats of five worlds: they travel, and never enter rock or leave their element
