@@ -498,6 +498,11 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `FUZZ-10` | 2026-12-25 | `71e9327` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51707237476 | Pre-tag fuzz check on `v3.3.2`. |
 | `REL-3.3.2-DRY` | 2026-12-25 | `71e9327` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51707240408 | Pre-tag release gate dry run for `v3.3.2`. |
 | `REL-3.3.2` | 2026-12-25 | `71e9327` | `release.yml` tag `v3.3.2` | Win + Linux | PASS 4/4; Win `13,600,317 B` (`c95de8e3`), Linux `25,450,066 B` (`33660820`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51710264728 | Published release. |
+| `PROOF-169a` | 2026-12-26 | `4e73ae9` | `ci.yml` PR #169 (draft) | Win + Linux | FAIL as intended: without the repair, a converted world with a damaged header is converted anew | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51985592850 | The tests alone, before the repair. |
+| `PROOF-169b` | 2026-12-26 | `proof/3.4.0-repairs` | `probe-340.yml` | Linux | FAIL as intended: without the refusal, a fight at 2, 4 and 5 steps per picture exits with 0 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51987493309 | Its two Gate 6 jobs did not compile and prove nothing. |
+| `CI-169a-FAIL` | 2026-12-26 | `a885982` | `ci.yml` PR #169 (draft) | Win + Linux | FAIL: four checks of the new Gate 6 test, with the repair | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51987551224 | The test dated the old file ahead of the saved copy; corrected. |
+| `PROOF-169` | 2026-12-26 | `proof/3.4.0-repairs` | `probe-340.yml` | Linux | Both parts of the header repair, undone one by one, FAIL as intended; control PASS (711 checks) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51989910468 | Gate 6; never merged. |
+| `CI-169b` | 2026-12-26 | `1962d8f` | `ci.yml` PR #169 (draft) | Win + Linux | PASS: 244,424 checks; the live-play hashes are those of `CI-167` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51989910736 | Quick checks. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
