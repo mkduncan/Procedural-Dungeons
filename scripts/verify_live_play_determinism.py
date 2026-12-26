@@ -9,7 +9,8 @@ the nearest creature, digs through what is in the way and strikes, and one confi
 steps per frame, as a slow computer does; at least one dig and one hit are required for every seed. The
 digest of a fight covers the world, the player, the creatures, the loose props and the rock edits after
 every step, and a failure names the first step that differs. No creature may plan a route through a chunk
-that has not joined the world yet.
+that has not joined the world yet. The player of a fight decides on every third step, so the game must refuse
+a fight at 2, 4 and 5 steps per frame, which would skip decisions.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ CONFIGS: dict[str, tuple[Config, ...]] = {
     "walk": ((1, 0, 1), (2, 12, 1), (4, 0, 1), (4, 25, 1)),
     "fight": ((1, 0, 1), (2, 12, 1), (4, 0, 3), (4, 25, 1)),
 }
-
+FIGHT_REFUSES_STEPS_PER_FRAME = (2, 4, 5)
 
 STEP_PARTS = ("world", "player", "creatures", "props", "rock edits")
 
@@ -130,6 +131,16 @@ def format_hash_line(seed: str, results: list[tuple[Config, dict]], script: str 
         f"LIVE_PLAY_SEED_{seed}: world_hash={ref['world_hash']} "
         f"state_digest={ref['state_digest']} crossings={ref['chunk_border_crossings']}"
     )
+
+
+def check_refusals(game_exe: Path) -> list[str]:
+    errors: list[str] = []
+    for steps_per_frame in FIGHT_REFUSES_STEPS_PER_FRAME:
+        cmd = [str(game_exe), "--play-loop-bench", "--script", "fight", "--steps-per-frame", str(steps_per_frame)]
+        res = subprocess.run([*cmd, "--frames", "1"], capture_output=True, text=True, check=False)
+        if res.returncode != 2 or "steps-per-frame must be" not in res.stdout:
+            errors.append(f"a fight at {steps_per_frame} steps per frame must be refused with 2, got {res.returncode}")
+    return errors
 
 
 def _run_one(game_exe: Path, script: str, steps: int, seed: str, tier: str, config: Config) -> dict:
@@ -288,12 +299,15 @@ def main() -> int:
     if args.game_exe is None:
         ap.error("--game-exe is required (or pass --self-test)")
 
+    refusals = check_refusals(args.game_exe) if args.script == "fight" else []
+    for e in refusals:
+        print(f"FAIL: {e}", file=sys.stderr)
     seeds = [check_seed(args, seed) for seed in args.seed]
     failed = [s for s in seeds if not s["ok"]]
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "ok": not failed,
+            "ok": not failed and not refusals,
             "script": args.script,
             "steps": args.steps,
             "tier": args.tier,
@@ -307,6 +321,7 @@ def main() -> int:
         for s in failed:
             for e in s["errors"]:
                 print(f"  - seed {s['seed']}: {e}", file=sys.stderr)
+    if failed or refusals:
         return 1
 
     print(

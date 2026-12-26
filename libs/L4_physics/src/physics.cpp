@@ -71,6 +71,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
 
     // 0. Continue multi-tick smooth Mantle vaulting toward verified full-standing ledge (§12.1, AP5-B16)
     if (body.mantling) {
+        body.push_mm_s = Vec3Mm{};
         body.mantle_elapsed_ticks += static_cast<std::int32_t>(dt_ticks);
         const std::int32_t dur = std::max<std::int32_t>(1, body.mantle_duration_ticks);
         if (body.mantle_elapsed_ticks >= dur) {
@@ -263,23 +264,35 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
 
     std::int64_t vx = vx_target;
     std::int64_t vz = vz_target;
+    // Friction changes the horizontal velocity by at most this much in one step
+    const std::int64_t eff_mu_q16 = std::max<std::int64_t>(655LL, env.surface_friction_mu_q16);
+    const std::int64_t a_max_mm_s2 = std::max<std::int64_t>(100LL, math::mul_q16(9'810LL, eff_mu_q16));
+    const std::int64_t max_dv = std::max<std::int64_t>(1LL, (a_max_mm_s2 * static_cast<std::int64_t>(dt_ms)) / 1000LL);
     if (body.grounded &&
         (body.mode == LocomotionMode::Stand || body.mode == LocomotionMode::Crouch ||
          body.mode == LocomotionMode::Crawl) &&
         env.surface_friction_mu_q16 < 32'768) {
         // Coulomb kinetic friction limited horizontal acceleration/deceleration on low-friction ice (mu = 0.08, §5.2)
-        const std::int64_t eff_mu_q16 = std::max<std::int64_t>(655LL, env.surface_friction_mu_q16);
-        const std::int64_t a_max_mm_s2 = std::max<std::int64_t>(100LL, math::mul_q16(9'810LL, eff_mu_q16));
-        const std::int64_t max_dv =
-            std::max<std::int64_t>(1LL, (a_max_mm_s2 * static_cast<std::int64_t>(dt_ms)) / 1000LL);
-        const std::int64_t dvx = vx_target - body.vel_mm_s.x;
-        const std::int64_t dvz = vz_target - body.vel_mm_s.z;
+        const std::int64_t own_vx = body.vel_mm_s.x - body.push_mm_s.x;
+        const std::int64_t own_vz = body.vel_mm_s.z - body.push_mm_s.z;
+        const std::int64_t dvx = vx_target - own_vx;
+        const std::int64_t dvz = vz_target - own_vz;
         const std::int64_t dv_mag =
             static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dvx * dvx + dvz * dvz)));
         if (dv_mag > max_dv) {
-            vx = body.vel_mm_s.x + (dvx * max_dv) / dv_mag;
-            vz = body.vel_mm_s.z + (dvz * max_dv) / dv_mag;
+            vx = own_vx + (dvx * max_dv) / dv_mag;
+            vz = own_vz + (dvz * max_dv) / dv_mag;
         }
+    }
+    // A push comes on top, and friction brakes it
+    const std::int64_t push = static_cast<std::int64_t>(
+        isqrt64(static_cast<std::uint64_t>(body.push_mm_s.x * body.push_mm_s.x + body.push_mm_s.z * body.push_mm_s.z)));
+    if (push > 0) {
+        const std::int64_t left = (body.mode == LocomotionMode::Fly) ? 0LL : std::max<std::int64_t>(0LL, push - max_dv);
+        body.push_mm_s.x = (body.push_mm_s.x * left) / push;
+        body.push_mm_s.z = (body.push_mm_s.z * left) / push;
+        vx += body.push_mm_s.x;
+        vz += body.push_mm_s.z;
     }
 
     if (body.mode == LocomotionMode::Swim || body.mode == LocomotionMode::SubmergedDive) {
@@ -443,10 +456,17 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         }
     }
 
-    if (dx != 0 && body.pos.x_mm == pre_x_mm) vx = 0;
-    if (dz != 0 && body.pos.z_mm == pre_z_mm) vz = 0;
+    if (dx != 0 && body.pos.x_mm == pre_x_mm) vx = body.push_mm_s.x = 0;
+    if (dz != 0 && body.pos.z_mm == pre_z_mm) vz = body.push_mm_s.z = 0;
     body.vel_mm_s.x = vx;
     body.vel_mm_s.z = vz;
+}
+
+void PhysicsWorld::push_character(CharacterBody& body, std::int64_t vx_mm_s, std::int64_t vz_mm_s) noexcept {
+    body.push_mm_s.x += vx_mm_s;
+    body.push_mm_s.z += vz_mm_s;
+    body.vel_mm_s.x += vx_mm_s;
+    body.vel_mm_s.z += vz_mm_s;
 }
 
 void PhysicsWorld::push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn& sdf_mm_fn) {

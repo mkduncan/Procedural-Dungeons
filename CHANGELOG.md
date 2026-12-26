@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.10`.)*
+
+### Changed behaviour
+- **A predator's bite throws you back:** a bite now pushes the player away from the creature at 4.8 m/s, on top of the player's own movement. On rock you come to rest after about 1.6 m and 0.7 seconds; on ice you slide much farther, up to about 15 m in 6 seconds if nothing is in the way, and the creature can follow and bite again. A wall stops you; a ledge does not, so a bite can throw you off one. Before, the push was meant to be there, but it was lost in the next movement step. The push is not part of a save: one made while you are thrown goes on without the rest of it on rock, and slides on over ice. Walks and fights with a bite end elsewhere than in 3.3.3. *What you must do:* nothing.
+- **A converted world with a damaged header goes on:** when the first 192 bytes of the converted copy (`….v3.islwe`) of a world from before 3.0 are damaged, the copy is now opened and played on, as any other world is. The same holds for a branch made from it. Before, it was refused: with `--world`, the old file was converted again without what had been played since, and the copy was moved to a free name. A copy of which nothing can be read is still moved. *What you must do:* nothing. If you have a `….v3.old-1.islwe` from such a case, open it with `--world` to go on from there.
+- **`--play-loop-bench --script fight` refuses 2, 4 and 5 for `--steps-per-frame`** (exit code 2): the scripted player of this self-test decides on every third step, and these values skipped decisions. 1 and 3 are accepted as before, and `--script walk` takes 1 to 5. *What you must do:* nothing, unless a script of yours used these values.
+
+### Changed (specification)
+- **`SPECIFICATION.md` 3.0.10** adds the throw by a bite (§12.1, item 8), which the text did not mention. The conformance ledger gains its three requirement lines (`12.1-R2a` to `12.1-R2c`), all `verified`: `246/455` lines, still `6/121` parent units.
+
 ## [3.3.3] - 2026-12-26
 
 *(Small faults at the start repaired, the same creatures at every frame rate, and a test of live play with a fight and digging for five seeds. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.9`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger unchanged from `v3.3.2`: `6/121` parent units and `243/452` requirement lines `verified`; this release closes no further row. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*

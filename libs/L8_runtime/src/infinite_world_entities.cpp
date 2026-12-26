@@ -803,8 +803,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         e.attack_cooldown_s = 1.55f;
                         const float dmg = is_blind_stalker ? 25.0f : 18.0f;
                         apply_player_damage(ctrl, dmg, e.name);
-                        ctrl.vx += (dx / hdist) * 4.8f;
-                        ctrl.vz += (dz / hdist) * 4.8f;
+                        if (!ctrl.is_dead) {
+                            constexpr double kBitePushMmS = 4'800.0; // §12.1
+                            const std::int64_t push_x = std::llround(static_cast<double>(dx / hdist) * kBitePushMmS);
+                            const std::int64_t push_z = std::llround(static_cast<double>(dz / hdist) * kBitePushMmS);
+                            physics::PhysicsWorld::push_character(auth_char_body_, push_x, push_z);
+                            ctrl.vx += static_cast<float>(push_x) * 0.001f;
+                            ctrl.vz += static_cast<float>(push_z) * 0.001f;
+                        }
                         ctrl.camera_dip_vel += 3.2f;
                         ctrl.camera_roll_rad = 0.14f;
                         ctrl.stagger_timer_s = 0.35f;

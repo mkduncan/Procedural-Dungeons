@@ -2364,6 +2364,9 @@ int run_play_loop_bench(const tools::CliArgs& args) {
                                                               : "steps-per-frame must be in 1..5");
     }
     const std::int64_t steps_per_frame = *steps_per_frame_res;
+    if (script == "fight" && kFightDecisionSteps % steps_per_frame != 0) {
+        return game::emit_game_cli_error("steps-per-frame must be 1 or 3 for a fight, which decides every 3 steps");
+    }
     const float frame_dt_s = 0.05f * static_cast<float>(steps_per_frame);
 
     auto rules_res = config::resolve_rule_stack(preset, seed);

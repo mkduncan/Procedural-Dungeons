@@ -25,6 +25,7 @@ enum class LocomotionMode : std::uint8_t {
 struct CharacterBody {
     QuantizedWorldPoint pos{}; // Feet position in mm
     Vec3Mm vel_mm_s{};
+    Vec3Mm push_mm_s{}; // Part of vel_mm_s that a blow gave: friction brakes it, a wall ends it (§12.1)
     LocomotionMode mode{LocomotionMode::Stand};
     std::int32_t radius_mm{320};
     std::int32_t height_mm{1800};
@@ -170,6 +171,9 @@ public:
     // most kMaxSidewaysPushMm, and only to a place with more room; otherwise the body stays where it is.
     static constexpr std::int64_t kMaxSidewaysPushMm = 180;
     static void push_sideways_out_of_rock(CharacterBody& body, const SdfMmFn& sdf_mm_fn);
+
+    // A blow gives the body this velocity on top of its own (§12.1)
+    static void push_character(CharacterBody& body, std::int64_t vx_mm_s, std::int64_t vz_mm_s) noexcept;
 
     // Advances explicit Windup -> ActiveArc -> Recovery combat/strike state machine
     static void step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept;

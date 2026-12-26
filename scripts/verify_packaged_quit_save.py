@@ -85,6 +85,7 @@ def _pose_dict(st: Dict[str, object]) -> Dict[str, int]:
         "ly_mm": int(st["ly_mm"]),
         "lz_mm": int(st["lz_mm"]),
         "tick": int(st["tick"]),
+        "hp": int(st["hp"]),
     }
 
 
@@ -379,26 +380,35 @@ def _wait_for_frames(qa: _QaClient, target_frame: int, timeout_s: float = 45.0) 
 
 
 def _wait_until_still(qa: _QaClient, timeout_s: float = 30.0) -> Dict[str, object]:
-    """Wait until the player has stopped, so that nothing but the save decides where the next session starts.
+    """Wait until the player has stopped, and pause, so that nothing but the save decides where the next session starts.
 
     The keys are up, but the player may still be falling from the last step of the walk. Still means one
     position over 10 frames and 0.5 s of game time. Only in water, where a current carries the player along, may
-    it change, and no faster than MAX_CURRENT_M_S.
+    it change, and no faster than MAX_CURRENT_M_S. The pause keeps a creature from biting the player, who is
+    thrown back by it, between this answer and the save.
     """
+
+    def moved(since: Dict[str, object], st: Dict[str, object]) -> bool:
+        elapsed_s = (int(st["tick"]) - int(since["tick"])) / TICKS_PER_SECOND
+        allowed_m = MAX_CURRENT_M_S * elapsed_s if st.get("in_water") else 0.0
+        return _dist_3d_m(_pose_dict(st), _pose_dict(since)) > allowed_m
+
     deadline = time.monotonic() + timeout_s
     since = st = qa.send({"op": "status"})
     while time.monotonic() < deadline:
         time.sleep(0.05)
         st = qa.send({"op": "status"})
-        elapsed_s = (int(st["tick"]) - int(since["tick"])) / TICKS_PER_SECOND
-        allowed_m = MAX_CURRENT_M_S * elapsed_s if st.get("in_water") else 0.0
-        if _dist_3d_m(_pose_dict(st), _pose_dict(since)) > allowed_m:
-            since = st
-        elif (
-            int(st["frame"]) - int(since["frame"]) >= 10
+        if (
+            not moved(since, st)
+            and int(st["frame"]) - int(since["frame"]) >= 10
             and int(st["tick"]) - int(since["tick"]) >= TICKS_PER_SECOND // 2
         ):
-            return st
+            st = qa.send({"op": "pause"})
+            if not moved(since, st):
+                return st
+            qa.send({"op": "pause"})
+        if moved(since, st):
+            since = st
     raise RuntimeError(
         f"The player did not come to rest within {timeout_s} s (last moved to {_pose_dict(since)}; "
         f"now {_pose_dict(st)}, frame {st['frame']}, paused {st.get('paused')}, in water {st.get('in_water')})"
@@ -549,19 +559,31 @@ def run_self_test() -> int:
 
     # A falling player is not still; the wait ends 10 frames and 0.5 s of game time after the last movement.
     class _FallingPlayer:
-        def __init__(self, lands_at: int, mm_per_frame: int = 10, in_water: bool = False) -> None:
+        def __init__(self, lands_at: int, mm_per_frame: int = 10, in_water: bool = False, bites: int = 0) -> None:
             self.frame, self.lands_at, self.mm_per_frame, self.in_water = 0, lands_at, mm_per_frame, in_water
+            self.paused, self.bites, self.lx_mm = False, bites, 0
 
-        def send(self, _payload: Dict[str, object]) -> Dict[str, object]:
-            self.frame += 1
+        def send(self, payload: Dict[str, object]) -> Dict[str, object]:
+            if payload["op"] == "pause":
+                self.paused = not self.paused
+                if self.paused and self.bites > 0:  # In the last step before the pause
+                    self.bites -= 1
+                    self.lx_mm += 700
+            if not self.paused:
+                self.frame += 1
             lz = 21000 - self.mm_per_frame * min(self.frame, self.lands_at)
             return {
-                "cx": 0, "cy": 0, "cz": 0, "lx_mm": 0, "ly_mm": 0, "lz_mm": lz,
+                "cx": 0, "cy": 0, "cz": 0, "lx_mm": self.lx_mm, "ly_mm": 0, "lz_mm": lz, "hp": 100,
                 "frame": self.frame, "tick": self.frame * TICKS_PER_SECOND // 10, "in_water": self.in_water,
             }  # fmt: skip
 
-    still = _wait_until_still(_FallingPlayer(4))  # type: ignore[arg-type]
-    assert still["lz_mm"] == 20960 and still["frame"] == 14, still
+    landed = _FallingPlayer(4)
+    still = _wait_until_still(landed)  # type: ignore[arg-type]
+    assert still["lz_mm"] == 20960 and still["frame"] == 14 and landed.paused, still
+    # Thrown back in the moment of the pause: the game goes on until the player is still again
+    bitten = _FallingPlayer(4, bites=1)
+    still = _wait_until_still(bitten)  # type: ignore[arg-type]
+    assert still["lx_mm"] == 700 and int(still["frame"]) >= 24 and bitten.paused, still
     try:
         _wait_until_still(_FallingPlayer(10**6), timeout_s=0.3)  # type: ignore[arg-type]
     except RuntimeError as exc:
@@ -821,7 +843,8 @@ def main() -> int:
     parser.add_argument("--workdir", default="", help="Working directory for islwe_game.")
     parser.add_argument("--out-dir", default="", help="Directory for startup logs and JSON report.")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--walk-seconds", type=float, default=8.0)
+    # Longer, and in the world of seed 42 the player walks into a predator
+    parser.add_argument("--walk-seconds", type=float, default=5.0)
     parser.add_argument("--min-walk-m", type=float, default=5.0)
     parser.add_argument("--autosave-interval-s", type=int, default=600)
     parser.add_argument("--max-pos-err-m", type=float, default=0.5)

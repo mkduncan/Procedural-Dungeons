@@ -3518,6 +3518,7 @@ void InfiniteWorldStreamer::restore_authoritative_character_body(const Quantized
     // 1.4: Restore exact authoritative integer-mm CharacterBody pos/vel/vitals without float eye drift
     auth_char_body_.pos = pos;
     auth_char_body_.vel_mm_s = vel_mm_s;
+    auth_char_body_.push_mm_s = Vec3Mm{};
     auth_char_body_.mode = static_cast<physics::LocomotionMode>(std::min<std::uint8_t>(posture, 6u));
     auth_char_body_.stamina_ticks = std::clamp<std::int32_t>(stamina_ticks, 0, 1'200'000);
     auth_char_body_.pulmonary_o2_ticks = std::clamp<std::int32_t>(pulmonary_o2_ticks, 0, 5'400'000);

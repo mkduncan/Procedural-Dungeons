@@ -1546,6 +1546,15 @@ void gate_6_persistence_crash_recovery_sandbox() {
                           "1.3: mismatched generator_bundle_hash must fail closed on load_world_snapshot()");
                 auto forced = re->load_world_snapshot(true);
                 CHECK_MSG(forced.has_value(), "1.3: allow_incompatible_generator=true must still permit inspection");
+
+                // A damaged header does not open it: the recovered container is not one that was migrated from V2
+                std::ifstream mf(mis_path, std::ios::binary);
+                std::vector<std::uint8_t> raw((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+                std::memset(raw.data(), 0, 192u);
+                persistence::RecoveryReport hrep{};
+                auto recovered = persistence::SaveContainer::open_from_bytes(raw, ParserLimits{}, &hrep);
+                CHECK(recovered.has_value() && hrep.identity_recovered && recovered->header().flags == 0u);
+                CHECK(recovered.has_value() && !recovered->load_world_snapshot().has_value());
             }
 
             // 1.3b: Legacy all-zero generator_bundle_hash (v2.2.0 style) MUST be refused by load_world_snapshot()
@@ -2252,20 +2261,43 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     CHECK(open_v2() == before);
                     CHECK(kept == old_1 && ticks_in(old_1) == before + 720'000LL);
 
-                    // The header of the migrated file is damaged: the file is kept as it is, and repairing the header
-                    // brings back what was played
-                    CHECK(play_and_save(before + 720'000LL));
-                    const std::vector<char> played_file = bytes_of(v3_auto);
-                    std::vector<char> damaged_file = played_file;
-                    for (std::size_t i = 0u; i < 16u && i < damaged_file.size(); ++i)
-                        damaged_file[i] = static_cast<char>(~damaged_file[i]);
+                    // The header of the migrated file is damaged: it is recovered, the game goes on, and saves
+                    const auto with_damage = [](std::vector<char> bytes, std::size_t count) {
+                        for (std::size_t i = 0u; i < count && i < bytes.size(); ++i)
+                            bytes[i] = static_cast<char>(~bytes[i]);
+                        return bytes;
+                    };
                     const auto write_file = [](const std::filesystem::path& file, const std::vector<char>& bytes) {
                         std::ofstream(file, std::ios::binary | std::ios::trunc)
                             .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
                     };
+                    // V2 is dated one minute ahead, so every later save of the migrated file needs a newer date
+                    const auto make_migrated_newer = [&]() {
+                        std::filesystem::last_write_time(v3_auto, std::filesystem::last_write_time(v2_auto) +
+                                                                      std::chrono::minutes(1));
+                    };
+                    CHECK(play_and_save(before + 480'000LL));
+                    write_file(v3_auto, with_damage(bytes_of(v3_auto), 192u));
+                    make_migrated_newer();
+                    CHECK(open_v2() == before + 480'000LL && kept.empty());
+                    CHECK(play_and_save(before + 720'000LL));
+                    make_migrated_newer();
+                    CHECK(open_v2() == before + 720'000LL && kept.empty());
+                    const auto healed = persistence::SaveContainer::open_existing(v3_auto);
+                    CHECK(healed.has_value() && healed->header().flags == persistence::kFileFlagMigratedFromV2);
+
+                    // So is the header of a branch of it, which has no record of the migration
+                    const std::filesystem::path branch = tmp_dir / "auto_mig_branch.v3.islwe";
+                    CHECK(persistence::fork_local_branch(v3_auto, branch).has_value());
+                    write_file(branch, with_damage(bytes_of(branch), 192u));
+                    CHECK(ticks_in(branch) == before + 720'000LL);
+
+                    // Nothing of the migrated file can be read: the file is kept as it is, and repairing it brings
+                    // back what was played
+                    const std::vector<char> played_file = bytes_of(v3_auto);
+                    const std::vector<char> damaged_file = with_damage(played_file, played_file.size());
                     write_file(v3_auto, damaged_file);
-                    std::filesystem::last_write_time(v3_auto, std::filesystem::last_write_time(v2_auto) +
-                                                                  std::chrono::minutes(1));
+                    make_migrated_newer();
                     CHECK(open_v2() == before);
                     CHECK(kept == old_2 && bytes_of(old_2) == damaged_file);
                     write_file(old_2, played_file);

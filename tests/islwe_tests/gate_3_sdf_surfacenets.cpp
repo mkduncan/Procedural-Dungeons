@@ -5798,6 +5798,115 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
         }
+
+        // (g) A bite throws the player back: on level ground, and not through a wall behind the player
+        struct Thrown {
+            bool bitten{false};
+            std::int64_t back_mm{0}; // Away from the spider, along -X
+            std::int64_t aside_mm{0};
+            std::int64_t down_mm{0};
+        };
+        auto bite_and_wait = [&](runtime::InfiniteWorldStreamer& st, const runtime::WorldInteractiveEntity& lurker,
+                                 int steps_after = 20) {
+            const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
+            const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
+            const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
+            float px = lkx - 1.75f, py = lky + 1.68f, pz = lkz;
+            runtime::FpsControllerState ctrl{};
+            ctrl.grounded = true;
+            st.sync_authoritative_body_from_local(px, py, pz, ctrl);
+            Thrown out{};
+            QuantizedWorldPoint at_bite{};
+            // As the game does: three movement steps of 1/60 s, then the creatures. The next bite is 1.55 s away.
+            for (int step = 0, after = 0; step < 60 && (!out.bitten || after < steps_after); ++step) {
+                for (int sub = 0; sub < 3; ++sub) {
+                    st.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
+                                           1.0f / 60.0f);
+                }
+                runtime::LivingWorldAudioEvents ev{};
+                st.step_living_entities(px, py, pz, ctrl, 0.05f, nullptr, nullptr, &ev);
+                if (out.bitten) ++after;
+                if (ev.player_attacked && !out.bitten) {
+                    out.bitten = true;
+                    at_bite = st.authoritative_character_body().pos;
+                }
+            }
+            const QuantizedWorldPoint end = st.authoritative_character_body().pos;
+            out.back_mm = at_bite.x_mm - end.x_mm;
+            out.aside_mm = end.z_mm - at_bite.z_mm;
+            out.down_mm = at_bite.y_mm - end.y_mm;
+            return out;
+        };
+        {
+            runtime::InfiniteWorldStreamer st_bt(seed, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_bt.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_bt.flush_streaming();
+            runtime::WorldInteractiveEntity lurker{};
+            CHECK_MSG(find_lurker(st_bt, lurker), "3.32g: expected HostilePredator in {-1,0,0}");
+            // The cave floor drops by 0.3 m behind the player: lay a level one of masonry, 2.4 m to the back
+            const Vec3Mm feet{lurker.pos_mm.x - 1'750LL, lurker.pos_mm.y, lurker.pos_mm.z};
+            geometry::SdfEditDelta slab{};
+            slab.kind = geometry::SdfEditKind::PlaceMasonry;
+            slab.local_center_mm =
+                Vec3Mm{feet.x - 1'050LL - c_pred.x * kChunkExtentMm, feet.y - 100LL - c_pred.y * kChunkExtentMm,
+                       feet.z - c_pred.z * kChunkExtentMm};
+            slab.half_extents_mm = Vec3Mm{1'350LL, 100LL, 800LL};
+            slab.mat_id = 1u;
+            slab.tick = 100LL * kTicksPerMillisecond;
+            st_bt.apply_chunk_edit(c_pred, slab);
+            CHECK_MSG(st_bt.eval_collision_sdf_mm(Vec3Mm{feet.x - 2'000LL, feet.y - 50LL, feet.z}) < 0LL,
+                      "3.32g: expected a floor behind the player");
+            const Thrown t = bite_and_wait(st_bt, lurker);
+            const std::string where = "back=" + std::to_string(t.back_mm) + " aside=" + std::to_string(t.aside_mm) +
+                                      " down=" + std::to_string(t.down_mm) + " mm";
+            CHECK_MSG(t.bitten, "3.32g: the spider did not bite within 3 s");
+            CHECK_MSG(t.back_mm >= 300LL && t.back_mm <= 1'800LL,
+                      "3.32g: a bite must throw the player back by 0.3 to 1.8 m: " + where);
+            CHECK_MSG(std::llabs(t.down_mm) <= 20LL, "3.32g: the ground must be level: " + where);
+        }
+        {
+            runtime::InfiniteWorldStreamer st_bw(seed, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_bw.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_bw.flush_streaming();
+            runtime::WorldInteractiveEntity lurker{};
+            CHECK_MSG(find_lurker(st_bw, lurker), "3.32g: expected HostilePredator in {-1,0,0}");
+            // A wall of 0.2 m, whose near side is 0.6 m behind the player's middle
+            const Vec3Mm feet{lurker.pos_mm.x - 1'750LL, lurker.pos_mm.y, lurker.pos_mm.z};
+            geometry::SdfEditDelta wall{};
+            wall.kind = geometry::SdfEditKind::PlaceMasonry;
+            wall.local_center_mm =
+                Vec3Mm{feet.x - 700LL - c_pred.x * kChunkExtentMm, feet.y + 1'200LL - c_pred.y * kChunkExtentMm,
+                       feet.z - c_pred.z * kChunkExtentMm};
+            wall.half_extents_mm = Vec3Mm{100LL, 1'400LL, 1'500LL};
+            wall.mat_id = 1u;
+            wall.tick = 100LL * kTicksPerMillisecond;
+            st_bw.apply_chunk_edit(c_pred, wall);
+            CHECK_MSG(st_bw.eval_collision_sdf_mm(Vec3Mm{feet.x - 700LL, feet.y + 900LL, feet.z}) < 0LL &&
+                          st_bw.eval_collision_sdf_mm(Vec3Mm{feet.x, feet.y + 900LL, feet.z}) > 320LL,
+                      "3.32g: expected a wall behind the player");
+            const Thrown t = bite_and_wait(st_bw, lurker);
+            CHECK_MSG(t.bitten, "3.32g: the spider did not bite the player at the wall within 3 s");
+            CHECK_MSG(t.back_mm >= 100LL && t.back_mm <= 600LL - 160LL,
+                      "3.32g: the wall must stop the player: back=" + std::to_string(t.back_mm) + " mm");
+
+            // Loading a save and respawning end a push that has just begun
+            const auto push = [&st_bw] { return st_bw.authoritative_character_body().push_mm_s; };
+            const bool second = bite_and_wait(st_bw, lurker, 0).bitten;
+            CHECK_MSG(second && push().x < -4'000LL, "3.32g: second bite: push " + std::to_string(push().x) + " mm/s");
+            const physics::CharacterBody saved = st_bw.authoritative_character_body();
+            st_bw.restore_authoritative_character_body(saved.pos, saved.vel_mm_s, static_cast<std::uint8_t>(saved.mode),
+                                                       saved.stamina_ticks, saved.pulmonary_o2_ticks,
+                                                       saved.eye_offset_mm, saved.grounded);
+            CHECK(push() == Vec3Mm{});
+            const bool third = bite_and_wait(st_bw, lurker, 0).bitten;
+            CHECK_MSG(third && push().x < -4'000LL, "3.32g: third bite: push " + std::to_string(push().x) + " mm/s");
+            runtime::FpsControllerState fresh{};
+            st_bw.respawn_player(blx, bly, blz, fresh, true);
+            st_bw.step_fps_controller(blx, bly, blz, fresh, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
+            CHECK(push() == Vec3Mm{} && st_bw.authoritative_character_body().vel_mm_s.x == 0LL);
+        }
     }
 
     // 3.33 Phase 5 PR 5A (§1.4 #5, §9.3): Ring-1 Manifold v4.0.0 CSG, watertight verification & Voronoi fracture

@@ -1075,7 +1075,11 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                     std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
                     sc.header_.container_version = rec_ver;
                     sc.header_.header_size = 192u;
-                    sc.header_.flags = 0u;
+                    // Only a migration makes a V3 container with the generators of V2 (§16.1.3 #5)
+                    const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
+                    const bool migrated = rec_ver == kContainerVersionV3 &&
+                                          std::memcmp(id.generator_bundle_hash, v2_gbh.data(), 32u) == 0;
+                    sc.header_.flags = migrated ? kFileFlagMigratedFromV2 : 0u;
                     sc.header_.endian_marker = kEndianMarkerV2;
                     std::memcpy(sc.header_.world_id, id.world_id, 16u);
                     std::memcpy(sc.header_.master_seed, id.master_seed, 16u);
@@ -4057,7 +4061,7 @@ Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::pat
     auto sc_res = SaveContainer::open_existing(path, limits, report_out);
     if (!sc_res) return std::unexpected(sc_res.error());
     if (sc_res->header().container_version == kContainerVersionV2) {
-        // The migrated file holds everything that was saved since. One with a damaged header may open, but not load.
+        // The migrated file holds everything that was saved since. A damaged one may open, but not load.
         const std::filesystem::path migrated = default_migration_path(path);
         std::error_code v2_ec, v3_ec;
         const auto v2_time = std::filesystem::last_write_time(path, v2_ec);
