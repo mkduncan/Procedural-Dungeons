@@ -2271,12 +2271,17 @@ void gate_6_persistence_crash_recovery_sandbox() {
                         std::ofstream(file, std::ios::binary | std::ios::trunc)
                             .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
                     };
+                    // V2 is dated one minute ahead, so every later save of the migrated file needs a newer date
+                    const auto make_migrated_newer = [&]() {
+                        std::filesystem::last_write_time(v3_auto, std::filesystem::last_write_time(v2_auto) +
+                                                                      std::chrono::minutes(1));
+                    };
                     CHECK(play_and_save(before + 480'000LL));
                     write_file(v3_auto, with_damage(bytes_of(v3_auto), 192u));
-                    std::filesystem::last_write_time(v3_auto, std::filesystem::last_write_time(v2_auto) +
-                                                                  std::chrono::minutes(1));
+                    make_migrated_newer();
                     CHECK(open_v2() == before + 480'000LL && kept.empty());
                     CHECK(play_and_save(before + 720'000LL));
+                    make_migrated_newer();
                     CHECK(open_v2() == before + 720'000LL && kept.empty());
                     const auto healed = persistence::SaveContainer::open_existing(v3_auto);
                     CHECK(healed.has_value() && healed->header().flags == persistence::kFileFlagMigratedFromV2);
@@ -2292,8 +2297,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     const std::vector<char> played_file = bytes_of(v3_auto);
                     const std::vector<char> damaged_file = with_damage(played_file, played_file.size());
                     write_file(v3_auto, damaged_file);
-                    std::filesystem::last_write_time(v3_auto, std::filesystem::last_write_time(v2_auto) +
-                                                                  std::chrono::minutes(1));
+                    make_migrated_newer();
                     CHECK(open_v2() == before);
                     CHECK(kept == old_2 && bytes_of(old_2) == damaged_file);
                     write_file(old_2, played_file);
