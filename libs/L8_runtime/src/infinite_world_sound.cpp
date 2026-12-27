@@ -17,6 +17,17 @@ bool within(Vec3Mm a, Vec3Mm b, std::int64_t mm) noexcept {
 
 } // namespace
 
+std::optional<SolidColliderMm> gate_for_sound(const ChunkPlan& p) {
+    const auto gate = std::find_if(p.prop_colliders.begin(), p.prop_colliders.end(),
+                                   [](const SolidColliderMm& c) { return c.is_gate; });
+    if (gate == p.prop_colliders.end()) return std::nullopt;
+    SolidColliderMm whole = *gate;
+    whole.half_extents_mm.x = std::max(whole.half_extents_mm.x, chunk_local_f_to_mm({}, p.portal_n_r, 0, 0).x) + 300;
+    whole.local_mm.y = kChunkExtentMm / 2;
+    whole.half_extents_mm.y = kChunkExtentMm / 2;
+    return whole;
+}
+
 SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn& rock_mm,
                              simulation::PerceptionWork& work) {
     SoundRoom room;
@@ -48,10 +59,9 @@ SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn&
         add(way.bx, way.by, way.bz, 2'000);
     }
     // The portcullis stands inside its room, a few metres behind the mouth of the passage
-    const auto gate = std::find_if(p.prop_colliders.begin(), p.prop_colliders.end(),
-                                   [](const SolidColliderMm& c) { return c.is_gate; });
+    const auto gate = gate_for_sound(p);
     auto passes_gate = [&](Vec3Mm a, Vec3Mm b) {
-        if (gate == p.prop_colliders.end()) return false;
+        if (!gate) return false;
         const std::int64_t north_z = gate->local_mm.z - gate->half_extents_mm.z;
         const std::int64_t south_z = gate->local_mm.z + gate->half_extents_mm.z;
         if (std::max(a.z, b.z) < north_z || std::min(a.z, b.z) > south_z) return false;

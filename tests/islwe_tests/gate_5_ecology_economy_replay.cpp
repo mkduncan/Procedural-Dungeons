@@ -386,20 +386,25 @@ void live_creatures() {
             return Vec3Mm{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
         };
 
-        // The player stands in the passage before the gate. One step, 9 dB louder than it has to be on the straight
-        // line: the gate takes 18 dB, and every way in goes through it.
+        // The player stands in the passage before the gate. One step, 15 dB louder than it has to be on the straight
+        // line: enough for a bend and a longer way, but the gate takes 18 dB, and every short way goes through it.
         std::size_t behind = 0;
         std::array<std::size_t, 2> heard_gate{};
-        for (std::size_t n = 0; n < std::min<std::size_t>(gated_rooms.size(), 3u); ++n) {
+        for (std::size_t n = 0; n < std::min<std::size_t>(gated_rooms.size(), 5u); ++n) {
             const ChunkCoord3D c = gated_rooms[n];
             runtime::InfiniteWorldStreamer st_g(seed_g, 1u, 16u, 320u);
             float glx = 16.384f, gly = 12.4f, glz = 16.384f;
             st_g.teleport_to_chunk(c.x, c.y, c.z, glx, gly, glz, false);
             st_g.flush_streaming();
             const auto plan = st_g.ensure_plan(c.x, c.y, c.z);
-            const Vec3Mm eye{c.x * kChunkExtentMm + std::llround(static_cast<double>(plan->portal_n_u) * 1000.0),
-                             c.y * kChunkExtentMm + std::llround(static_cast<double>(plan->floor_ly) * 1000.0) + 1'680,
-                             c.z * kChunkExtentMm + 1'500};
+            Vec3Mm eye{c.x * kChunkExtentMm + std::llround(static_cast<double>(plan->portal_n_u) * 1000.0),
+                       c.y * kChunkExtentMm + std::llround(static_cast<double>(plan->floor_ly) * 1000.0),
+                       c.z * kChunkExtentMm + 1'500};
+            std::int64_t below_floor_mm = 0; // The passage climbs to its mouth
+            for (std::int64_t up = 0; up <= 6'000; up += 100)
+                if (st_g.eval_collision_sdf_mm(Vec3Mm{eye.x, eye.y + up, eye.z}) <= 0 && up == below_floor_mm)
+                    below_floor_mm += 100;
+            eye.y += below_floor_mm + 1'600;
             runtime::FpsControllerState quiet{};
             quiet.lantern_lit = false;
             for (int step = 0; step < 30; ++step) // Each room is measured once
@@ -427,7 +432,7 @@ void live_creatures() {
                     runtime::FpsControllerState loud = quiet;
                     loud.footstep_this_frame = true;
                     loud.footstep_db =
-                        (blind ? 14 : 22) + 9 -
+                        (blind ? 14 : 22) + 15 -
                         simulation::sound_level_ddb({0, 0, 0, 0}, simulation::SoundWay{away_mm, 0, 0}) / 10;
                     local_step(st_g, c, eye, loud);
                     for (int step = 0; step < 3; ++step)
