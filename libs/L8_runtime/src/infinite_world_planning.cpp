@@ -2205,11 +2205,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         constexpr std::int64_t kGateStepMm = 200LL;
         constexpr int kGateNx = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
         constexpr int kGateNy = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
-        std::vector<std::uint8_t> gate_seen(static_cast<std::size_t>(kGateNx * kGateNy), 0u);
+        std::vector<std::uint8_t> gate_seen(static_cast<std::size_t>(kGateNx) * static_cast<std::size_t>(kGateNy), 0u);
         std::vector<std::pair<int, int>> gate_queue;
         auto push_open_cell = [&](int ix, int iy) {
             if (ix < 0 || ix >= kGateNx || iy < 0 || iy >= kGateNy) return;
-            const std::size_t idx = static_cast<std::size_t>(iy * kGateNx + ix);
+            const std::size_t idx =
+                static_cast<std::size_t>(iy) * static_cast<std::size_t>(kGateNx) + static_cast<std::size_t>(ix);
             if (gate_seen[idx] != 0u) return;
             if (rock_open_in_plane(static_cast<std::int64_t>(ix) * kGateStepMm,
                                    static_cast<std::int64_t>(iy) * kGateStepMm)) {

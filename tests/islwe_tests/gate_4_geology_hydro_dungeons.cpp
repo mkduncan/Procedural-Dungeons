@@ -208,7 +208,8 @@ void shut_gates_are_shut_200_seeds() {
             auto box_bfs_crosses = [&](bool gate_open) -> bool {
                 st.set_portcullis_open_state(cc, gate_open);
                 // 0 = unknown, 1 = solid, 2 = crawl-passable, 3 = visited
-                std::vector<std::uint8_t> state(static_cast<std::size_t>(kNx * kNy * kNz), 0u);
+                std::vector<std::uint8_t> state(
+                    static_cast<std::size_t>(kNx) * static_cast<std::size_t>(kNy) * static_cast<std::size_t>(kNz), 0u);
                 auto lin = [&](int ix, int iy, int iz) -> std::size_t {
                     return (static_cast<std::size_t>(iz) * static_cast<std::size_t>(kNy) +
                             static_cast<std::size_t>(iy)) *
