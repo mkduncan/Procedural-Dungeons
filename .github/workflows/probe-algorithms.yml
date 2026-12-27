@@ -21,9 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "5 4 3", ref: 00cb2549ed351d3a04de119287fef2a3dc8a7e99 }
-          - { repair: as-before, gate: "4 3", ref: 36f4668571f6cf3287501cb06d61bab0b345f731 }
-          - { repair: animals-early, gate: "3", ref: 00cb2549ed351d3a04de119287fef2a3dc8a7e99 }
+          - { repair: control, gate: "4", ref: ddab716727831fde9136b83ab62dda7be5311906 }
+          - { repair: as-before, gate: "4", ref: a3507aa3d5fee3725a26bf53eddf5e6176a49f43 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +91,7 @@ jobs:
           for gate in ${{ matrix.gate }}; do
             ./build/determinism/tests/islwe_tests/islwe_tests --gate "$gate" > proof.log 2>&1
             rc=$?
-            grep -E "FAIL|->|INFO. (4\.25|3\.32|5\.5)" proof.log | cut -c1-600
+            grep -E "FAIL|FATAL|xception|what|->|INFO. (4\.25|3\.32|5\.5)" proof.log | cut -c1-600
             echo "PROOF ${{ matrix.repair }} gate $gate: exit $rc"
             [ "$rc" -gt "$worst" ] && worst=$rc
           done

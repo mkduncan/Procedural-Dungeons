@@ -525,6 +525,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const auto rules_p = config::resolve_rule_stack("default", seed_p);
             CHECK(rules_p.has_value());
             world::World wp = world::World::create(seed_p, *rules_p);
+            simulation::run_world_genesis(wp, 1u);
             constexpr std::size_t kSluice = 1; // Of the five conduits that every world begins with
             CHECK(wp.Hcal.conduits.at(kSluice).model == world::HydraulicEdgeModelId::SluiceGate);
             const ChunkCoord3D near_c = wp.Hcal.chambers.at(wp.Hcal.conduits[kSluice].node_a).chunk;
@@ -574,7 +575,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "4.25 HIER: rule " + std::to_string(rule) + " left the passage in another state");
             // A real change is still seen, and once
             if (rule == 0) wp.Dcal.sdf_edits.clear();
-            if (rule == 1) wp.Rho.spans.back().collapsed = false;
+            if (rule == 1) wp.Rho.spans.pop_back();
             if (rule == 2) wp.Dcal.door_states[StableId{0xD002ED6Eull, passage}] = true;
             for (int step = 0; step < 5; ++step) {
                 simulation::step_world_tick(wp, kEnvStepTicks20Hz);
