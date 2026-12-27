@@ -37,7 +37,7 @@ bool clear_line(Vec3Mm from, Vec3Mm to, const DistanceMmFn& distance_mm, Percept
         const std::int64_t room = distance_mm(at);
         if (room <= 0) return false;
         if (gone >= len) return true;
-        gone = std::min(len, gone + std::max<std::int64_t>(100, room / 2));
+        gone = std::min(len, gone + std::max<std::int64_t>(1, room / 2));
     }
     return false;
 }

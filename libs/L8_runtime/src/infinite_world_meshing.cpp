@@ -2634,6 +2634,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         e.pos_mm = shift_mm(e.pos_mm);
         e.base_mm = shift_mm(e.base_mm);
         e.last_target_mm = shift_mm(e.last_target_mm);
+        e.scent_goal_mm = shift_mm(e.scent_goal_mm);
         if (e.kind == InteractiveKind::HoistLift) {
             e.rail_min_mm -= dy_mm;
             e.rail_max_mm -= dy_mm;

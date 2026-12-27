@@ -51,6 +51,8 @@ UNDO = {
     "gate-in-room": ('libs/L8_runtime/src/infinite_world_sound.cpp', 'leg.through_gate && gate_shut(c)', 'false && gate_shut(c)'),
     "gate-at-source": ('libs/L8_runtime/src/infinite_world_entities.cpp', 'simulation::gates_between(player_mm, at, shut_gates) > 0', 'simulation::gates_between(player_mm, at, shut_gates) > 99'),
     "gate-at-listener": ('libs/L5_simulation/src/perception.cpp', 'gates_between(q.ear_mm, at, q.shut_gates) > 0', 'gates_between(q.ear_mm, at, q.shut_gates) > 99'),
+    "steps-over": ('libs/L5_simulation/src/perception.cpp', 'std::max<std::int64_t>(1, room / 2)', 'std::max<std::int64_t>(100, room / 2)'),
+    "scent-stays": ('libs/L8_runtime/src/infinite_world_meshing.cpp', '        e.scent_goal_mm = shift_mm(e.scent_goal_mm);\n', ''),
     "gates-as-one": ('libs/L5_simulation/src/perception.cpp', 'straight.closed_doors = gates_between(q.source_mm, q.ear_mm, q.shut_gates);', 'straight.closed_doors = std::min(1, gates_between(q.source_mm, q.ear_mm, q.shut_gates));'),
     "web-forgotten": ('libs/L8_runtime/src/infinite_world_entities.cpp', 'recent_web_step && (e.subtype == 2u || e.subtype == 3u)', '(recent_web_step && ctrl.stepped_mycelium_this_frame) && (e.subtype == 2u || e.subtype == 3u)'),
     "lamp-order": ('libs/L5_simulation/src/perception.cpp', 'std::tie(a.light->id, a.light->at_mm) < std::tie(b.light->id, b.light->at_mm)', 'a.light->id < b.light->id'),

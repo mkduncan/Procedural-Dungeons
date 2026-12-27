@@ -21,10 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "5 3", ref: b4fe41e5388e1e8b0b72bb06bcbe717d56b80ff9 }
-          - { repair: gates-as-one, gate: "5", ref: b4fe41e5388e1e8b0b72bb06bcbe717d56b80ff9 }
-          - { repair: gate-at-source, gate: "5", ref: b4fe41e5388e1e8b0b72bb06bcbe717d56b80ff9 }
-          - { repair: gate-at-listener, gate: "5", ref: b4fe41e5388e1e8b0b72bb06bcbe717d56b80ff9 }
+          - { repair: control, gate: "5 4 3", ref: c57c77dc0f0b5e36f8d04caa60d54f733e3f5394 }
+          - { repair: steps-over, gate: "5", ref: c57c77dc0f0b5e36f8d04caa60d54f733e3f5394 }
+          - { repair: scent-stays, gate: "4", ref: c57c77dc0f0b5e36f8d04caa60d54f733e3f5394 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

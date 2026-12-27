@@ -52,7 +52,7 @@ namespace {
 // 4.39 A blind stalker follows the smell the wind brings into its room, and none that blows away from it. The
 // player stands still in the dark and leaves no smell of its own.
 void smell_on_the_wind() {
-    std::size_t stalkers = 0, followed = 0, recorded_o = 0, astray = 0;
+    std::size_t stalkers = 0, followed = 0, recorded_o = 0, astray = 0, on_scent = 0, moved_along = 0;
     std::string log_o;
     for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull}) {
         const Seed128 seed_o = seed128_from_u64(world_seed, 0ull);
@@ -150,6 +150,16 @@ void smell_on_the_wind() {
                 } else if (held > 0.0f || believes) {
                     ++astray;
                 }
+                if (now.scent_hold_s <= 0.0f) continue;
+                // When the origin of the world moves, the place it walks to moves with it
+                ++on_scent;
+                st_o.shift_macro(1, 0, 0, true);
+                for (const auto& a : st_o.snapshot_entities()) {
+                    if (a.id == e.id && a.pos_mm.x != now.pos_mm.x &&
+                        a.scent_goal_mm.x - a.pos_mm.x == now.scent_goal_mm.x - now.pos_mm.x) {
+                        ++moved_along;
+                    }
+                }
             }
         }
     }
@@ -158,7 +168,10 @@ void smell_on_the_wind() {
                                 std::to_string(astray) + " smelled against the wind; nearer by" + log_o;
     CHECK_MSG(stalkers >= 4u && followed * 4u >= stalkers && recorded_o * 2u == stalkers && astray == 0u,
               "4.39: " + smell_o);
-    std::cout << "[INFO] 4.39 " << smell_o << "\n";
+    CHECK_MSG(on_scent >= 2u && moved_along == on_scent, "4.39: the place of the smell moved along with " +
+                                                             std::to_string(moved_along) + " of " +
+                                                             std::to_string(on_scent));
+    std::cout << "[INFO] 4.39 " << smell_o << "; " << on_scent << " still follow it when the origin moves\n";
 }
 
 } // namespace
