@@ -12,13 +12,27 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <map>
+#include <vector>
 
 namespace islwe::runtime::detail {
 
 inline constexpr float kChunkM = 32.768f;
 inline constexpr float kPiF = 3.14159265358979323846f;
 inline thread_local bool g_in_async_job_dispatch{false};
+
+// The rooms around the player as one net for ALG-PERCEPTION-HEARING-v3, and the points of each room in it
+struct SoundNet {
+    simulation::SoundField field;
+    std::map<ChunkCoord3D, std::vector<int>> points;
+};
+
+[[nodiscard]] SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn& rock_mm,
+                                           simulation::PerceptionWork& work);
+[[nodiscard]] SoundNet join_sound_rooms(const std::map<ChunkCoord3D, SoundRoom>& rooms,
+                                        const std::function<bool(ChunkCoord3D)>& gate_shut);
 
 struct SdfEditEvalHook {
     using Fn = bool (*)(void* ctx, Vec3Mm global_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept;

@@ -11,10 +11,12 @@
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/flux_ledger.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -105,19 +107,318 @@ void gate_5_ecology_economy_epistemic_realization() {
     CHECK(rescues >= 1u);
 
     // 5.5 Tri-Modal Sensory AI (Zero Omniscience: lantern doused -> 0 m sight)
-    simulation::SensoryQuery dark_q{};
-    dark_q.observer_is_blind_troglomorph = false;
-    dark_q.target_illuminance_millilux = 0; // Pitch black.
-    dark_q.distance_mm = 2000;
-    dark_q.emitted_sound_db = 10;
-    const auto dark_res = simulation::evaluate_sensory_detection(dark_q);
-    CHECK(!dark_res.detected_by_sight && dark_res.max_sight_range_mm == 0);
+    CHECK(simulation::sight_range_mm(0, 120) == 0);
+    {
+        // In pitch black a blind hunter hears a step of 58 dB two metres away, and nothing of one who stands still
+        simulation::PerceptionWork work{};
+        simulation::HearingQuery q{};
+        q.ear_mm = Vec3Mm{2'000, 0, 0};
+        q.threshold_db = 14;
+        q.source_db = simulation::footstep_bands(58);
+        auto heard = [&] {
+            return simulation::perceive_by_hearing(q, {}, {}, [](Vec3Mm) { return 5'000LL; }, work).has_value();
+        };
+        CHECK(heard());
+        q.source_db = simulation::footstep_bands(10);
+        CHECK(!heard());
+    }
 
-    simulation::SensoryQuery blind_q = dark_q;
-    blind_q.observer_is_blind_troglomorph = true;
-    blind_q.emitted_sound_db = 58;
-    const auto blind_res = simulation::evaluate_sensory_detection(blind_q);
-    CHECK(!blind_res.detected_by_sight && blind_res.detected_by_hearing);
+    // 5.5b ALG-PERCEPTION-VISION-v3 (§11.4)
+    {
+        const StableId target{7ull, 7ull};
+        simulation::PerceptionWork work{};
+        // A room without walls, and the same with a wall of 200 mm between x = 4,000 and 4,200
+        const simulation::DistanceMmFn open = [](Vec3Mm) -> std::int64_t { return 5'000; };
+        const simulation::DistanceMmFn wall = [](Vec3Mm p) -> std::int64_t { return std::llabs(p.x - 4'100) - 100; };
+        const simulation::DistanceMmFn low_wall = [&](Vec3Mm p) -> std::int64_t {
+            return (p.y > 1'200) ? std::max<std::int64_t>(100, std::min<std::int64_t>(5'000, p.y - 1'200)) : wall(p);
+        };
+        auto look = [&](std::int64_t away, std::int64_t mlx, const simulation::DistanceMmFn& cave, bool blind = false) {
+            simulation::VisionQuery q{};
+            q.now = WorldTime{42};
+            q.target_id = target;
+            q.eye_mm = Vec3Mm{0, 1'000, 0};
+            q.target_mm = {Vec3Mm{away, 1'800, 0}, Vec3Mm{away, 1'000, 0}};
+            q.target_mlx = mlx;
+            q.blind = blind;
+            return simulation::perceive_by_sight(q, cave, work);
+        };
+        // The own lamp shows its bearer from 8.88 m, as before; four times the light doubles the range, up to 40 m
+        CHECK(simulation::sight_range_mm(simulation::kOwnLampMlx, 120) == 8'880);
+        CHECK(simulation::sight_range_mm(4 * 5'476, 120) == 17'760 && simulation::sight_range_mm(5'476, 120) == 8'880);
+        CHECK(simulation::sight_range_mm(1'000'000, 120) == 40'000);
+        const auto seen = look(8'880, simulation::kOwnLampMlx, open);
+        CHECK(seen && seen->exact && seen->sense == simulation::Sense::Sight && seen->source_id == target &&
+              seen->detection_tick.ticks == 42 && (seen->place_mm == Vec3Mm{8'880, 1'000, 0}));
+        CHECK(!look(8'881, simulation::kOwnLampMlx, open));
+        // Without light a sighted creature sees nothing, not even at arm's length; a blind one never sees
+        CHECK(!look(300, 0, open) && !look(300, simulation::kOwnLampMlx, open, true));
+        // Not through rock; over a low wall it sees the head
+        CHECK(!look(6'000, simulation::kOwnLampMlx, wall) && look(3'000, simulation::kOwnLampMlx, wall));
+        const auto over = look(6'000, simulation::kOwnLampMlx, low_wall);
+        CHECK(over && over->place_mm.y == 1'800);
+
+        // Light falls off with the square of the distance and does not pass through rock
+        const std::vector<simulation::PointLight> lamp = {{StableId{1ull, 1ull}, Vec3Mm{6'000, 1'000, 0}, 40'000}};
+        CHECK(simulation::illuminance_mlx(Vec3Mm{4'000 + 4'000, 1'000, 0}, lamp, open, work) == 10'000);
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, lamp, open, work) == 2'500);
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, lamp, wall, work) == 0);
+        // Of fifty lamps the four strongest count
+        std::vector<simulation::PointLight> many;
+        for (std::uint64_t i = 0; i < 50; ++i)
+            many.push_back({StableId{1ull, i}, Vec3Mm{0, 1'000, 2'000}, 4'000 + static_cast<std::int64_t>(i)});
+        simulation::PerceptionWork one_look{};
+        CHECK(simulation::illuminance_mlx(Vec3Mm{0, 1'000, 0}, many, open, one_look) == 4'046 && one_look.lines == 4u);
+
+        // A line never slips through a wall of 120 mm, from whatever distance it comes, and its work is bounded
+        std::size_t slipped = 0;
+        std::size_t most = 0;
+        for (std::int64_t start = 0; start < 3'000; start += 7) {
+            for (const std::int64_t rise : {0LL, 900LL, 2'600LL}) {
+                simulation::PerceptionWork line{};
+                const simulation::DistanceMmFn thin = [](Vec3Mm p) -> std::int64_t {
+                    return 2 * (std::llabs(p.x - 4'060) - 60); // Twice as steep as a true distance
+                };
+                if (simulation::clear_line(Vec3Mm{start, 0, 0}, Vec3Mm{7'000, rise, 0}, thin, line)) ++slipped;
+                most = std::max(most, line.distance_samples);
+            }
+        }
+        CHECK_MSG(slipped == 0u && most <= simulation::kMaxLineSamples,
+                  "5.5b: " + std::to_string(slipped) + " lines through a wall, " + std::to_string(most) + " questions");
+        simulation::PerceptionWork tight{};
+        const simulation::DistanceMmFn squeeze = [](Vec3Mm) -> std::int64_t { return 20; };
+        CHECK(simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{15'000, 0, 0}, squeeze, tight));
+        CHECK(!simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{40'000, 0, 0}, squeeze, tight) &&
+              tight.distance_samples <= 2 * simulation::kMaxLineSamples);
+
+        // Evidence is ranked by tick, then source, then sense
+        std::vector<simulation::ObservationEvidence> ranked(4);
+        ranked[0] = {WorldTime{2}, StableId{1ull, 1ull}, simulation::Sense::Sight, {}, true, 1};
+        ranked[1] = {WorldTime{1}, StableId{2ull, 1ull}, simulation::Sense::Sight, {}, true, 2};
+        ranked[2] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Smell, {}, true, 3};
+        ranked[3] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Hearing, {}, true, 4};
+        std::sort(ranked.begin(), ranked.end(), simulation::ranks_before);
+        CHECK(ranked[0].confidence_q16 == 4 && ranked[1].confidence_q16 == 3 && ranked[2].confidence_q16 == 2 &&
+              ranked[3].confidence_q16 == 1);
+
+        // What a creature believes: one record, replaced by the next, on the player of the world
+        world::World wb = world::World::create(seed, *config::resolve_rule_stack("determinism_reference", seed));
+        simulation::run_world_genesis(wb, 10u);
+        const ObjectId stalker{0x5Aull, 9ull};
+        for (const std::int64_t x : {3LL, 4LL}) {
+            simulation::RecordedCommand cmd{};
+            cmd.command_type = "creature_belief";
+            cmd.arg0 = 0x5A;
+            cmd.arg1 = 9;
+            cmd.arg2 = 40'000;
+            cmd.chunk = ChunkCoord3D{x, 0, 1};
+            cmd.tag = "player_seen";
+            simulation::apply_recorded_command(wb, cmd);
+        }
+        const auto& known = wb.Kappa.agent_knowledge.at(stalker);
+        CHECK(known.agent_id == stalker && known.beliefs.size() == 1u && known.maps.empty());
+        CHECK((known.beliefs[0].believed_chunk == ChunkCoord3D{4, 0, 1}) && known.beliefs[0].claim == "player_seen" &&
+              known.beliefs[0].confidence_q16 == 40'000 && known.beliefs[0].last_updated.ticks == wb.Omega.now.ticks);
+    }
+
+    // 5.5c ALG-PERCEPTION-HEARING-v3 (§11.4, §15.2)
+    {
+        using simulation::SoundField;
+        using simulation::SoundWay;
+        simulation::PerceptionWork work{};
+        // Straight on, a footstep is as loud as it was before: 6 dB less for each doubling of 1 m
+        for (const auto& [away_mm, db] :
+             {std::pair{900LL, 44}, {1'999LL, 44}, {2'000LL, 38}, {7'999LL, 32}, {8'000LL, 26}, {17'500LL, 20}}) {
+            CHECK((simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{away_mm, 0, 0}) == db * 10));
+        }
+        // 4.5 dB for a bend, 18 dB for a closed door; after five bends (cut-off 1,892 Hz) the clang at 2 kHz has lost
+        // 0.9 dB
+        CHECK((simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{1'000, 3, 0}) == 440 - 135));
+        CHECK((simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{1'000, 0, 1}) == 440 - 180));
+        CHECK((simulation::sound_level_ddb(simulation::hammer_bands(72), SoundWay{1'000, 4, 0}) == 720 - 180));
+        CHECK((simulation::sound_level_ddb(simulation::hammer_bands(72), SoundWay{1'000, 5, 0}) == 720 - 225 - 9));
+
+        // A passage with a right angle: source at one end, listener at the other, rock between them
+        const simulation::DistanceMmFn corner = [](Vec3Mm p) -> std::int64_t {
+            const std::int64_t first = std::min({1'000 - std::abs(p.z), p.x + 1'000, 11'000 - p.x});
+            const std::int64_t second = std::min({1'000 - std::abs(p.x - 10'000), p.z + 1'000, 9'000 - p.z});
+            return std::max(first, second);
+        };
+        simulation::HearingQuery q{};
+        q.now = WorldTime{42};
+        q.source_id = StableId{7ull, 7ull};
+        q.source_mm = Vec3Mm{0, 0, 0};
+        q.source_db = simulation::footstep_bands(44);
+        q.ear_mm = Vec3Mm{10'000, 0, 8'000};
+        q.threshold_db = 14;
+        SoundField way;
+        const int bend = way.add_point(Vec3Mm{10'000, 0, 0}, false);
+        CHECK(!simulation::clear_line(q.source_mm, q.ear_mm, corner, work));
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work))); // Nothing has reached the bend yet
+        way.spread(q.source_mm, {bend}, work);
+        const auto round = simulation::perceive_by_hearing(q, way, {bend}, corner, work);
+        CHECK((round && !round->exact && round->place_mm == Vec3Mm{10'000, 0, 0} &&
+               round->sense == simulation::Sense::Hearing && round->source_id == q.source_id &&
+               round->detection_tick.ticks == 42));
+        // 18 m and one bend leave 44 - 24 - 4.5 = 15.5 dB: enough for 14 and 15, not for 16
+        q.threshold_db = 15;
+        CHECK((simulation::perceive_by_hearing(q, way, {bend}, corner, work).has_value()));
+        q.threshold_db = 16;
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work)));
+        q.threshold_db = 14;
+        q.noise_db = 16; // Water in the listener's room drowns it
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work)));
+        q.noise_db = 0;
+        // The same place behind closed rock, and without anything in the way
+        const simulation::DistanceMmFn rock = [&](Vec3Mm p) -> std::int64_t {
+            return std::min(corner(p), std::abs(p.z - 4'000) - 150);
+        };
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, rock, work)));
+        const auto open = simulation::perceive_by_hearing(q, way, {bend}, [](Vec3Mm) { return 5'000LL; }, work);
+        CHECK(open && open->exact && open->place_mm == q.source_mm);
+        // A step on the web of cords: felt 20 m along the way, not through the rock
+        q.source_db = simulation::footstep_bands(0);
+        const auto felt = simulation::perceive_by_web(q, way, {bend}, corner, work);
+        CHECK((felt && felt->place_mm == Vec3Mm{10'000, 0, 0}));
+        CHECK((!simulation::perceive_by_web(q, way, {bend}, rock, work)));
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work)));
+
+        // Closed door on the short way, open detour: the louder one counts
+        SoundField two;
+        const int door = two.add_point(Vec3Mm{4'000, 0, 0}, true);
+        const int by1 = two.add_point(Vec3Mm{0, 0, 6'000}, false);
+        const int by2 = two.add_point(Vec3Mm{8'000, 0, 6'000}, false);
+        two.add_leg(by1, by2);
+        two.spread(Vec3Mm{0, 0, 0}, {door, by1}, work);
+        const auto shut = two.way_through(door, Vec3Mm{8'000, 0, 0}, simulation::footstep_bands(44));
+        const auto detour = two.way_through(by2, Vec3Mm{8'000, 0, 0}, simulation::footstep_bands(44));
+        CHECK(shut && shut->closed_doors == 1 && shut->bends == 1 && shut->length_mm == 8'000);
+        CHECK(detour && detour->closed_doors == 0 && detour->bends == 2 && detour->length_mm == 20'000);
+
+        // Against every way without a repeated point, in 40 random caves of nine points
+        std::uint64_t state = 0x1234'5678'9ABC'DEF1ull;
+        auto next = [&state](std::uint64_t below) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            return static_cast<std::int64_t>(state % below);
+        };
+        std::size_t compared = 0, wrong = 0;
+        for (int cave = 0; cave < 40; ++cave) {
+            constexpr int kPoints = 9;
+            SoundField field;
+            std::array<Vec3Mm, kPoints> at{};
+            std::array<bool, kPoints> closed{};
+            std::array<std::array<bool, kPoints>, kPoints> leg{};
+            for (int i = 0; i < kPoints; ++i) {
+                at[static_cast<std::size_t>(i)] = Vec3Mm{next(24'000), next(6'000), next(24'000)};
+                closed[static_cast<std::size_t>(i)] = next(5) == 0;
+                field.add_point(at[static_cast<std::size_t>(i)], closed[static_cast<std::size_t>(i)]);
+            }
+            for (int i = 0; i < kPoints; ++i) {
+                for (int j = i + 1; j < kPoints; ++j) {
+                    if (next(3) != 0) continue;
+                    leg[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = true;
+                    leg[static_cast<std::size_t>(j)][static_cast<std::size_t>(i)] = true;
+                    field.add_leg(i, j);
+                }
+            }
+            const Vec3Mm source{next(24'000), 0, next(24'000)}, ear{next(24'000), 0, next(24'000)};
+            const auto sound = simulation::hammer_bands(72);
+            field.spread(source, {0, 1}, work);
+            auto length = [](Vec3Mm a, Vec3Mm b) {
+                const std::int64_t x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+                return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
+            };
+            std::array<std::int32_t, kPoints> best{};
+            best.fill(-100'000);
+            std::array<bool, kPoints> used{};
+            auto walk = [&](auto& self, int i, std::int64_t len, int bends, int doors) -> void {
+                const auto k = static_cast<std::size_t>(i);
+                doors += closed[k] ? 1 : 0;
+                ++bends;
+                if (bends + 4 * doors <= SoundField::kMaxUnits + 1 + (closed[k] ? 4 : 0)) {
+                    best[k] = std::max(
+                        best[k], simulation::sound_level_ddb(sound, SoundWay{len + length(at[k], ear), bends, doors}));
+                }
+                used[k] = true;
+                for (int j = 0; j < kPoints; ++j) {
+                    const auto m = static_cast<std::size_t>(j);
+                    if (!leg[k][m] || used[m] || bends + 4 * doors > SoundField::kMaxUnits) continue;
+                    if (len + length(at[k], at[m]) <= SoundField::kMaxWayMm)
+                        self(self, j, len + length(at[k], at[m]), bends, doors);
+                }
+                used[k] = false;
+            };
+            for (const int i : {0, 1})
+                walk(walk, i, length(source, at[static_cast<std::size_t>(i)]), 0, 0);
+            for (int i = 0; i < kPoints; ++i) {
+                const auto found = field.way_through(i, ear, sound);
+                const std::int32_t level = found ? simulation::sound_level_ddb(sound, *found) : -100'000;
+                ++compared;
+                if (level != best[static_cast<std::size_t>(i)]) ++wrong;
+            }
+        }
+        CHECK_MSG(wrong == 0u && compared == 360u,
+                  "5.5c: " + std::to_string(wrong) + " of " + std::to_string(compared) + " ways are not the loudest");
+    }
+
+    // 5.5d ALG-PERCEPTION-CHEMICAL-v3 (§11.4): scent goes with the air of Hcal, never against it
+    {
+        world::World wc = world::World::create(seed, *config::resolve_rule_stack("determinism_reference", seed));
+        auto chamber = [](std::uint64_t id, ChunkCoord3D c, std::int32_t pressure) {
+            world::HydroChamberNode n{};
+            n.id = StableId{0x5D0Cull, id};
+            n.chunk = c;
+            n.floor_y_mm = -120'000LL;
+            n.ceil_y_mm = -100'000LL;
+            n.vented = true;
+            n.sealed = false;
+            n.temperature_mK = 286'000;
+            n.pressure_Pa = pressure;
+            return n;
+        };
+        constexpr ChunkCoord3D kUp{0, 0, 0}, kSource{1, 0, 0}, kDown{2, 0, 0}, kLast{3, 0, 0};
+        wc.Hcal.chambers = {chamber(1, kUp, 102'600), chamber(2, kSource, 102'200), chamber(3, kDown, 101'800),
+                            chamber(4, kLast, 101'400)};
+        for (std::uint32_t i = 0; i < 3u; ++i)
+            wc.Hcal.conduits.push_back(world::HydroConduitEdge{i, i + 1u, world::HydraulicEdgeModelId::FreeSurfaceWeir,
+                                                               0LL, 0LL, 32'768u, 120LL});
+        auto scent = [&](std::size_t i) { return wc.Hcal.chambers[i].scent_intensity_q16; };
+        simulation::RecordedCommand smell{};
+        smell.command_type = "player_scent";
+        smell.chunk = kSource;
+        smell.arg0 = 50'000;
+        std::size_t stronger_than_source = 0;
+        for (int t = 0; t < 400; ++t) {
+            simulation::apply_recorded_command(wc, smell);
+            // The wind of this test does not die down
+            for (std::size_t i = 0; i < 4u; ++i)
+                wc.Hcal.chambers[i].pressure_Pa = 102'600 - 400 * static_cast<std::int32_t>(i);
+            simulation::step_three_zone_gases_and_wind(wc, 6'000);
+            if (scent(2) > 50'000 || scent(3) > scent(2)) ++stronger_than_source;
+        }
+        CHECK(wc.Hcal.conduits[0].last_air_flux_mL > 0 && wc.Hcal.conduits[2].last_air_flux_mL > 0);
+        CHECK_MSG(scent(0) == 0 && scent(2) > simulation::kScentThresholdQ16 && stronger_than_source == 0u,
+                  "5.5d: scent upwind " + std::to_string(scent(0)) + ", at the source " + std::to_string(scent(1)) +
+                      ", downwind " + std::to_string(scent(2)) + " and " + std::to_string(scent(3)) + "; " +
+                      std::to_string(stronger_than_source) + " steps stronger than what came in");
+        CHECK(!simulation::trace_scent(wc, kUp));
+        const auto here = simulation::trace_scent(wc, kSource);
+        CHECK(here && here->from_here && here->upwind == kSource);
+        const auto down = simulation::trace_scent(wc, kDown);
+        CHECK(down && !down->from_here && down->upwind == kSource && down->strength_q16 == scent(2) &&
+              down->plume_id == here->plume_id);
+        // With the wind turned the same smell leads nowhere: no air comes in from the source
+        for (auto& c : wc.Hcal.conduits)
+            c.last_air_flux_mL = -c.last_air_flux_mL;
+        const auto turned = simulation::trace_scent(wc, kDown);
+        CHECK(turned && !(turned->upwind == kSource));
+        // Below a quarter of the scale nothing is smelled, and a room without a chamber has no smell
+        wc.Hcal.chambers[2].scent_intensity_q16 = simulation::kScentThresholdQ16 - 1;
+        CHECK(!simulation::trace_scent(wc, kDown));
+        CHECK((!simulation::trace_scent(wc, ChunkCoord3D{9, 0, 0})));
+    }
 
     // 5.6 Strict Epistemic Separation (Kappa != Theta)
     const ObjectId npc_id{777, 1};

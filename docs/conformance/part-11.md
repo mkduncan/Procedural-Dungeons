@@ -1,6 +1,6 @@
-# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.11`)
+# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.11`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`).
 
 ## §11.1 Finite Genesis Envelope & Lazy `HistoricalFrontier` Civilizations (`Theta`, `Sigma`)
 
@@ -27,9 +27,9 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `11.4-R1a` | `§11.4` | Vision (`ALG-PERCEPTION-VISION-v3`): the reach follows the light on the target and the line of sight; without light a sighted creature sees nothing, a blind one hunts on | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | The reach depends on the lamp alone; no line of sight, no evidence records (Phase 6) | `open` |
-| `11.4-R1b` | `§11.4` | Hearing (`ALG-PERCEPTION-HEARING-v3`): sound power per band through the openings of the rock, weakened by bends, doors and walls, carried by `mycelial_cord` | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | Straight distance only, also through rock (Phase 6) | `open` |
-| `11.4-R1c` | `§11.4` | Smell (`ALG-PERCEPTION-CHEMICAL-v3`): scent carried downwind by the airflow of `Hcal` | `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | No scent; `echo_stalker` receives no wind (Phase 6) | `open` |
+| `11.4-R1a` | `§11.4` | Vision (`ALG-PERCEPTION-VISION-v3`): the reach follows the light on the target and the line of sight; without light a sighted creature sees nothing, a blind one hunts on | `libs/L5_simulation/src/perception.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5b`; `gate_3` `3.32l` in five worlds: seen exactly when a line of its own finds no rock, nothing in the dark; `3.32m`: bites need a clear line, and it goes to the last place it knew | `verified` |
+| `11.4-R1b` | `§11.4` | Hearing (`ALG-PERCEPTION-HEARING-v3`): sound power per band through the openings of the rock, weakened by bends, doors and walls, carried by `mycelial_cord` | `libs/L5_simulation/src/perception.cpp`, `libs/L8_runtime/src/infinite_world_sound.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5c`; `gate_3` `3.32n` in five worlds: round bends and through passages, never through rock, `18 dB` at a shut gate; a creature learns only the last bend | `verified` |
+| `11.4-R1c` | `§11.4` | Smell (`ALG-PERCEPTION-CHEMICAL-v3`): scent carried downwind by the airflow of `Hcal` | `libs/L5_simulation/src/perception.cpp`, `libs/L5_simulation/src/hydro_gas_fire.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5d`: only downwind, never stronger than its source; `gate_3` `3.32o`: a stalker follows it upwind, and learns nothing when the wind blows the other way | `verified` |
 | `11.4-R1d` | `§11.4` | Parchment maps hold what their author believes, also where a collapse or flood has changed the way since | `libs/L5_simulation/src/living_world.cpp` | `gate_5` shows a map outdated by a moved artifact, not by a collapse or flood (Phase 6) | `open` |
 | `11.4-R1e` | `§11.4` | An overdue guild party is followed by a rescue expedition with lamp, piton, rope and medicine along the filed route | `libs/L5_simulation/src/living_world.cpp` | `gate_5`: sent from the stock of the hold and moved from chunk to chunk of the filed list, whether or not a way leads there (Phase 6) | `open` |
 | `11.4-R2a` | `§11.4` | Single-owner `R0`–`R4` realization in `World::E` with `FluxReceipt` conservation and hysteresis (`ALG-REALIZATION-ASSIGN-v3`) | `libs/L3_world/include/islwe/world/channels.hpp`, `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/` | Creatures, props and talus of the streamer live outside `World::E` (Phase 6) | `open` |
