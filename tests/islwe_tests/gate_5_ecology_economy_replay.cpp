@@ -390,6 +390,7 @@ void live_creatures() {
         // line: enough for a bend and a longer way, but the gate takes 18 dB, and every short way goes through it.
         std::size_t behind = 0;
         std::array<std::size_t, 2> heard_gate{};
+        std::string who;
         for (std::size_t n = 0; n < std::min<std::size_t>(gated_rooms.size(), 5u); ++n) {
             const ChunkCoord3D c = gated_rooms[n];
             runtime::InfiniteWorldStreamer st_g(seed_g, 1u, 16u, 320u);
@@ -438,14 +439,22 @@ void live_creatures() {
                     for (int step = 0; step < 3; ++step)
                         local_step(st_g, c, eye, quiet);
                     const auto after = find_in(st_g, id);
-                    if (after.alert_hold_s > 0.0f && after.alerted_sound) ++heard_gate[open ? 1u : 0u];
+                    if (after.alert_hold_s <= 0.0f || !after.alerted_sound) continue;
+                    ++heard_gate[open ? 1u : 0u];
+                    if (!open) {
+                        who += " [room " + std::to_string(c.x) + " " + std::to_string(c.z) + ", kind " +
+                               std::to_string(static_cast<int>(before.kind)) + "." + std::to_string(before.subtype) +
+                               ", " + std::to_string(away_mm) + " mm away, at " +
+                               std::to_string(before.pos_mm.x - c.x * kChunkExtentMm) + " " +
+                               std::to_string(before.pos_mm.z - c.z * kChunkExtentMm) + "]";
+                    }
                 }
             }
         }
         const std::string gates = std::to_string(gated_rooms.size()) + " rooms with a gate, " + std::to_string(behind) +
                                   " listeners behind it: " + std::to_string(heard_gate[0]) +
                                   " hear the step while it is shut, " + std::to_string(heard_gate[1]) +
-                                  " once it is open";
+                                  " once it is open" + who;
         CHECK_MSG(behind >= 4u && heard_gate[0] == 0u && heard_gate[1] >= 2u, "5.5g: " + gates);
 
         // One step on the web, too quiet to be heard: every animal of the web that has a clear line feels it, in

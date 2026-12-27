@@ -21,10 +21,17 @@ std::optional<SolidColliderMm> gate_for_sound(const ChunkPlan& p) {
     const auto gate = std::find_if(p.prop_colliders.begin(), p.prop_colliders.end(),
                                    [](const SolidColliderMm& c) { return c.is_gate; });
     if (gate == p.prop_colliders.end()) return std::nullopt;
+    // The passage runs from the middle of the room to 3.2 m beyond the border (add_horiz_tunnel)
+    const double gate_lz = static_cast<double>(gate->local_mm.z) * 0.001;
+    const double mouth_lx = static_cast<double>(p.portal_n_u);
+    const double here_lx = static_cast<double>(p.hub_lx) + (mouth_lx - static_cast<double>(p.hub_lx)) *
+                                                               (static_cast<double>(p.hub_lz) - gate_lz) /
+                                                               (static_cast<double>(p.hub_lz) + 3.2);
+    const double wide_m = std::max(3.3, static_cast<double>(p.portal_n_r)) * 1.1 + 0.3; // It crosses at an angle
     SolidColliderMm whole = *gate;
-    whole.half_extents_mm.x = std::max(whole.half_extents_mm.x, chunk_local_f_to_mm({}, p.portal_n_r, 0, 0).x) + 300;
-    whole.local_mm.y = kChunkExtentMm / 2;
-    whole.half_extents_mm.y = kChunkExtentMm / 2;
+    whole.local_mm = {std::llround((mouth_lx + here_lx) * 500.0), kChunkExtentMm / 2, gate->local_mm.z};
+    whole.half_extents_mm = {std::llround(std::fabs(mouth_lx - here_lx) * 500.0 + wide_m * 1000.0), kChunkExtentMm / 2,
+                             gate->half_extents_mm.z};
     return whole;
 }
 
