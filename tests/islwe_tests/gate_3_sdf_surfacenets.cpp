@@ -6165,6 +6165,50 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             for (const std::size_t kind : {std::size_t{0}, std::size_t{1}, std::size_t{4}})
                 CHECK_MSG(animals[kind] >= 5u && travelled[kind] * 2u >= animals[kind], "3.32j: " + seen_j);
             std::cout << "[INFO] 3.32j " << seen_j << "\n";
+
+            // An animal sets out only when its room has joined the world, as creatures on foot do
+            const Seed128 seed_w = seed128_from_u64(42ull, 0ull);
+            const auto rules_w = config::resolve_rule_stack("default", seed_w);
+            CHECK(rules_w.has_value());
+            world::World ww = world::World::create(seed_w, *rules_w);
+            runtime::InfiniteWorldStreamer st_w(seed_w, 1u, 16u, 320u);
+            st_w.set_attached_world(&ww);
+            constexpr ChunkCoord3D kWet{-2, 0, 1};
+            float wjx = 16.384f, wjy = 12.4f, wjz = 16.384f;
+            st_w.teleport_to_chunk(kWet.x, kWet.y, kWet.z, wjx, wjy, wjz, false);
+            st_w.flush_streaming();
+            st_w.sync_chunk_to_world(ww, kWet);
+            std::array<std::size_t, 2> outside_routes{}, outside_animals{};
+            runtime::FpsControllerState waits{};
+            for (std::size_t joined = 0; joined < 2u; ++joined) {
+                for (int step = 0; step < 60; ++step)
+                    st_w.step_living_entities(wjx, wjy, wjz, waits, 0.05f);
+                for (const auto& e : st_w.snapshot_entities()) {
+                    if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature || e.home_chunk == kWet)
+                        continue;
+                    if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                    if (std::max({std::llabs(e.home_chunk.x - kWet.x), std::llabs(e.home_chunk.y - kWet.y),
+                                  std::llabs(e.home_chunk.z - kWet.z)}) > 1) {
+                        continue;
+                    }
+                    ++outside_animals[joined];
+                    if (!e.nav_waypoints_mm.empty()) ++outside_routes[joined];
+                }
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dz = -1; dz <= 1; ++dz)
+                            st_w.sync_chunk_to_world(ww, ChunkCoord3D{kWet.x + dx, kWet.y + dy, kWet.z + dz});
+                    }
+                }
+            }
+            const std::string waited = std::to_string(outside_routes[0]) + " of " + std::to_string(outside_animals[0]) +
+                                       " animals on a way before their rooms join, " +
+                                       std::to_string(outside_routes[1]) + " of " + std::to_string(outside_animals[1]) +
+                                       " after it";
+            CHECK_MSG(outside_animals[0] >= 10u && outside_routes[0] == 0u && outside_routes[1] >= 5u,
+                      "3.32j: " + waited);
+            std::cout << "[INFO] 3.32j " << waited << "\n";
+            st_w.set_attached_world(nullptr);
         }
 
         // (k) The octree puts every cell of real chunks on the same side of both limits as the world's distance does
