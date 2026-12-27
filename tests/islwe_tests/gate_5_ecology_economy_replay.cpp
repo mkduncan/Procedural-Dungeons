@@ -490,6 +490,22 @@ void gate_5_ecology_economy_epistemic_realization() {
             many.push_back({StableId{1ull, i}, Vec3Mm{0, 1'000, 2'000}, 4'000 + static_cast<std::int64_t>(i)});
         simulation::PerceptionWork one_look{};
         CHECK(simulation::illuminance_mlx(Vec3Mm{0, 1'000, 0}, many, open, one_look) == 4'046 && one_look.lines == 4u);
+        // Four lamps behind a wall do not hide the light of a weaker one in the open
+        std::vector<simulation::PointLight> behind(4, {StableId{4ull, 0ull}, Vec3Mm{6'000, 1'000, 0}, 40'000});
+        behind.push_back({StableId{4ull, 0ull}, Vec3Mm{-2'000, 1'000, 0}, 16'000});
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, behind, wall, work) == 1'000);
+        // Of 24 equally strong lamps with one id, one is in the open: the order of the list does not matter
+        std::vector<simulation::PointLight> alike(23, {StableId{4ull, 0ull}, Vec3Mm{6'000, 1'000, 0}, 40'000});
+        alike.push_back({StableId{4ull, 0ull}, Vec3Mm{-2'000, 1'000, 0}, 40'000});
+        std::size_t same = 0, most_lines = 0;
+        for (std::size_t turn = 0; turn < alike.size(); ++turn) {
+            std::rotate(alike.begin(), alike.begin() + 1, alike.end());
+            simulation::PerceptionWork lamps{};
+            if (simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, alike, wall, lamps) == 2'500) ++same;
+            most_lines = std::max(most_lines, lamps.lines);
+        }
+        CHECK_MSG(same == alike.size() && most_lines <= simulation::kMaxLightsTried,
+                  "5.5b: " + std::to_string(same) + " of 24 orders alike, " + std::to_string(most_lines) + " lines");
 
         // A line never slips through a wall of 120 mm, from whatever distance it comes, and its work is bounded
         std::size_t slipped = 0;
