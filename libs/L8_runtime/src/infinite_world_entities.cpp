@@ -914,9 +914,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::vector<std::pair<Vec3Mm, SolidColliderMm>> shut_gates;
     for (const ChunkCoord3D rc : rooms_near) {
         if (!gate_shut(rc)) continue;
-        const auto room = ensure_plan(rc.x, rc.y, rc.z);
-        for (const auto& col : room->prop_colliders)
-            if (col.is_gate) shut_gates.emplace_back(chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f), col);
+        if (const auto gate = gate_for_sound(*ensure_plan(rc.x, rc.y, rc.z)))
+            shut_gates.emplace_back(chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f), *gate);
     }
     const simulation::DistanceMmFn shut_gate_mm = [&](Vec3Mm p) -> std::int64_t {
         double d = 5'000.0;
