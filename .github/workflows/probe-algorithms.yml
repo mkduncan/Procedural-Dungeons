@@ -21,9 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "5", ref: d5115713429c1871a8a826ad88b4d058e3cc35da }
-          - { repair: lamp-order, gate: "5", ref: d5115713429c1871a8a826ad88b4d058e3cc35da }
-          - { repair: lamps-behind, gate: "5", ref: d5115713429c1871a8a826ad88b4d058e3cc35da }
+          - { repair: control, gate: "5", ref: 84afa894ddfdb2d1279326c8edf3070e5bd0f6d8 }
+          - { repair: see-in-dark, gate: "5", ref: 84afa894ddfdb2d1279326c8edf3070e5bd0f6d8 }
+          - { repair: see-through-rock, gate: "5", ref: 84afa894ddfdb2d1279326c8edf3070e5bd0f6d8 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -184,9 +184,10 @@ void live_creatures() {
     }
 
     // 5.5e What companions and sighted predators see of the player (§11.4) is what a finely sampled line says, in
-    // both directions; without light they see nothing
+    // both directions. Without the player's own lamp the light of the place decides how far.
     {
-        std::size_t seen = 0, hidden = 0, grazing = 0, wrongly_seen = 0, missed = 0, dark = 0, seen_in_dark = 0;
+        std::size_t seen = 0, hidden = 0, grazing = 0, wrongly_seen = 0, missed = 0;
+        std::size_t lit = 0, lit_missed = 0, too_dark = 0, seen_in_dark = 0, pitch_dark = 0;
         std::size_t most_lines = 0, most_samples = 0, observers = 0;
         for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
             runtime::InfiniteWorldStreamer st_l(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
@@ -205,8 +206,10 @@ void live_creatures() {
                 }
             }
             observers += watchers.size();
-            for (std::size_t k = 0; k < watchers.size() * 4u; ++k) {
+            // Four places with the own lamp and two without it for each watcher, one step each
+            for (std::size_t k = 0; k < watchers.size() * 6u; ++k) {
                 const StableId id = watchers[k % watchers.size()];
+                const bool lamp = k / watchers.size() < 4u;
                 const auto before = st_l.snapshot_entities();
                 const auto it = std::find_if(before.begin(), before.end(), [&](const auto& e) { return e.id == id; });
                 if (it == before.end()) continue;
@@ -233,39 +236,50 @@ void live_creatures() {
                     }
                     return (least > 60) ? 2 : ((in_rock_mm >= 300) ? 0 : 1);
                 };
-                const int truth = std::max(line(eye), line(body));
-                for (const bool lamp : {true, false}) {
-                    runtime::FpsControllerState quiet{};
-                    quiet.lantern_lit = lamp;
-                    st_l.step_living_entities(static_cast<float>(eye.x) * 0.001f, static_cast<float>(eye.y) * 0.001f,
-                                              static_cast<float>(eye.z) * 0.001f, quiet, 0.05f);
-                    most_lines = std::max(most_lines, st_l.last_perception().work.lines);
-                    most_samples = std::max(most_samples, st_l.last_perception().work.distance_samples);
-                    bool sees = false;
-                    for (const auto& e : st_l.snapshot_entities()) {
-                        if (e.id == id) sees = e.alerted_sight && (npc || e.alert_hold_s > 3.19f);
-                    }
-                    if (!lamp) {
-                        if (st_l.last_perception().player_mlx == 0) {
-                            ++dark;
-                            if (sees) ++seen_in_dark;
-                        }
-                        continue;
-                    }
+                const std::array<int, 2> clear = {line(eye), line(body)};
+                const int truth = std::max(clear[0], clear[1]);
+                runtime::FpsControllerState quiet{};
+                quiet.lantern_lit = lamp;
+                st_l.step_living_entities(static_cast<float>(eye.x) * 0.001f, static_cast<float>(eye.y) * 0.001f,
+                                          static_cast<float>(eye.z) * 0.001f, quiet, 0.05f);
+                most_lines = std::max(most_lines, st_l.last_perception().work.lines);
+                most_samples = std::max(most_samples, st_l.last_perception().work.distance_samples);
+                bool sees = false;
+                for (const auto& e : st_l.snapshot_entities()) {
+                    if (e.id == id) sees = e.alerted_sight && (npc || e.alert_hold_s > 3.19f);
+                }
+                if (lamp) {
                     if (truth == 1) ++grazing;
                     if (truth == 2) ++(sees ? seen : missed);
                     if (truth == 0) ++(sees ? wrongly_seen : hidden);
+                    continue;
+                }
+                const std::int64_t mlx = st_l.last_perception().player_mlx;
+                const std::int64_t range = simulation::sight_range_mm(mlx, 120);
+                auto spare_mm = [&](Vec3Mm to) {
+                    const std::int64_t x = to.x - from.x, y = to.y - from.y, z = to.z - from.z;
+                    return range -
+                           static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
+                };
+                const std::array<std::int64_t, 2> spare = {spare_mm(eye), spare_mm(body)};
+                if (mlx == 0) ++pitch_dark;
+                if ((clear[0] == 2 && spare[0] > 100) || (clear[1] == 2 && spare[1] > 100)) ++(sees ? lit : lit_missed);
+                if (spare[0] < -100 && spare[1] < -100) {
+                    if (sees) ++seen_in_dark;
+                    if (truth == 2) ++too_dark;
                 }
             }
         }
         const std::string seen_l =
             std::to_string(seen) + " seen, " + std::to_string(missed) + " missed, " + std::to_string(hidden) +
             " hidden, " + std::to_string(wrongly_seen) + " seen through rock, " + std::to_string(grazing) +
-            " grazing, " + std::to_string(dark) + " in the dark, " + std::to_string(seen_in_dark) + " of them seen; " +
-            std::to_string(observers) + " watchers, at most " + std::to_string(most_lines) + " lines and " +
-            std::to_string(most_samples) + " questions in a step";
-        CHECK_MSG(missed == 0u && wrongly_seen == 0u && seen_in_dark == 0u, "5.5e: " + seen_l);
-        CHECK_MSG(seen >= 20u && hidden >= 5u && dark >= 5u, "5.5e: " + seen_l);
+            " grazing; without a lamp " + std::to_string(lit) + " seen, " + std::to_string(lit_missed) + " missed, " +
+            std::to_string(too_dark) + " in the open but too dark, " + std::to_string(seen_in_dark) +
+            " seen in the dark, " + std::to_string(pitch_dark) + " without any light; " + std::to_string(observers) +
+            " watchers, at most " + std::to_string(most_lines) + " lines and " + std::to_string(most_samples) +
+            " questions in a step";
+        CHECK_MSG(missed == 0u && wrongly_seen == 0u && lit_missed == 0u && seen_in_dark == 0u, "5.5e: " + seen_l);
+        CHECK_MSG(seen >= 20u && hidden >= 5u && lit >= 5u && too_dark >= 5u, "5.5e: " + seen_l);
         CHECK_MSG(most_lines <= 80u, "5.5e: " + seen_l);
         std::cout << "[INFO] 5.5e " << seen_l << "\n";
     }
