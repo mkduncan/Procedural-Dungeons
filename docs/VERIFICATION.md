@@ -526,6 +526,10 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROOF-RTe` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Undone, 29 of 84 animals set out before their room joins: FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52038661214 | Control: Gates 3 and 5 PASS; Gate 4 stopped in a new test, see `PROOF-RTf`. |
 | `PROOF-RTf` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Undone, the passages are read in every step: FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52039690214 | Control: Gate 4 PASS. |
 | `CI-170b` | 2026-12-27 | `ddab716` | `ci.yml` PR #170 (draft) | Win + Linux | PASS: 244,537 checks at 3,916 places | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52039756922 | Quick checks. |
+| `PROOF-SEa` | 2026-12-26 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Sight: through rock, in the dark, knowing the place: undone, each FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52016412661 | Its control failed 3.32m, which was itself wrong; see `PROOF-SEd`. |
+| `PROOF-SEb` | 2026-12-26 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | 7 undone parts of sound, smell and bite FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52019561821 | Its control failed 3.32i and 3.32o, both themselves wrong; see `PROOF-SEd`. |
+| `PROOF-SEc-FAIL` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | FAIL: 3.32i counted a route that ends before the passage | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52040233482 | The test now walks the way to its end. Shut gates, undone: FAIL as intended. |
+| `PROOF-SEd` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Control PASS (Gates 3 to 5); 5 undone parts FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52041866826 | Smell not used, way round, bite and sound through rock, rooms apart. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
