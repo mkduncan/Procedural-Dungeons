@@ -672,23 +672,25 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK_MSG(same == alike.size() && most_lines <= simulation::kMaxLightsTried,
                   "5.5b: " + std::to_string(same) + " of 24 orders alike, " + std::to_string(most_lines) + " lines");
 
-        // A line never slips through a wall of 120 mm, from whatever distance it comes, and its work is bounded
+        // A line never slips through a wall, however thin, from whatever distance it comes, and its work is bounded
         std::size_t slipped = 0;
         std::size_t most = 0;
         for (std::int64_t start = 0; start < 3'000; start += 7) {
             for (const std::int64_t rise : {0LL, 900LL, 2'600LL}) {
-                simulation::PerceptionWork line{};
-                const simulation::DistanceMmFn thin = [](Vec3Mm p) -> std::int64_t {
-                    return 2 * (std::llabs(p.x - 4'060) - 60); // Twice as steep as a true distance
-                };
-                if (simulation::clear_line(Vec3Mm{start, 0, 0}, Vec3Mm{7'000, rise, 0}, thin, line)) ++slipped;
-                most = std::max(most, line.distance_samples);
+                for (const std::int64_t half : {60LL, 40LL, 1LL}) {
+                    simulation::PerceptionWork line{};
+                    const simulation::DistanceMmFn thin = [half](Vec3Mm p) -> std::int64_t {
+                        return 2 * (std::llabs(p.x - 4'060) - half); // Twice as steep as a true distance
+                    };
+                    if (simulation::clear_line(Vec3Mm{start, 0, 0}, Vec3Mm{7'000, rise, 0}, thin, line)) ++slipped;
+                    most = std::max(most, line.distance_samples);
+                }
             }
         }
         CHECK_MSG(slipped == 0u && most <= simulation::kMaxLineSamples,
                   "5.5b: " + std::to_string(slipped) + " lines through a wall, " + std::to_string(most) + " questions");
         simulation::PerceptionWork tight{};
-        const simulation::DistanceMmFn squeeze = [](Vec3Mm) -> std::int64_t { return 20; };
+        const simulation::DistanceMmFn squeeze = [](Vec3Mm) -> std::int64_t { return 200; };
         CHECK(simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{15'000, 0, 0}, squeeze, tight));
         CHECK(!simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{40'000, 0, 0}, squeeze, tight) &&
               tight.distance_samples <= 2 * simulation::kMaxLineSamples);
