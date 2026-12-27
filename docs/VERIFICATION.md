@@ -562,6 +562,12 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-170m` | 2026-12-27 | `2617765` | `ci.yml` push to `main` | plan job | PASS: the tree was already tested in `CI-170`, so the other 12 jobs were skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52089931028 | Not a test run of its own. |
 | `FUZZ-12` | 2026-12-27 | `2617765` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52089964222 | All the code of `v3.4.0`. |
 | `REL-3.4.0-DRY-FAIL` | 2026-12-27 | `2617765` | `release.yml` dry run | Win + Linux | FAIL: `ci_benchmarks.json` still named version 3.3.3 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52091975848 | Refreshed from `CI-170` in the next pull request. |
+| `CI-174` | 2026-12-27 | `3085ede` | `ci.yml` PR #174 | CI 3-OS | PASS 13/13: 244,652 checks; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52098269157 | Same tree as `main` at `5d5797d` (`v3.4.0`). |
+| `CI-174m` | 2026-12-27 | `5d5797d` | `ci.yml` push to `main` | plan job | PASS: the tree was already tested in `CI-174`, so the other 12 jobs were skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52102816648 | Not a test run of its own. |
+| `FUZZ-13` | 2026-12-27 | `2617765` | `fuzz.yml` weekly schedule | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52099276564 | All the code of `v3.4.0`. |
+| `FUZZ-14` | 2026-12-27 | `5d5797d` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52102819112 | Pre-tag fuzz check on `v3.4.0`. |
+| `REL-3.4.0-DRY` | 2026-12-27 | `5d5797d` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52102928147 | Pre-tag release gate dry run for `v3.4.0`. |
+| `REL-3.4.0` | 2026-12-27 | `5d5797d` | `release.yml` tag `v3.4.0` | Win + Linux | PASS 4/4; Win `13,780,744 B` (`a20c4065`), Linux `25,985,410 B` (`14082a7c`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52105310628 | Published release. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
