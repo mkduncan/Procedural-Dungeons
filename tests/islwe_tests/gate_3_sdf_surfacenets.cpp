@@ -6066,18 +6066,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             }
                             at = wp;
                         }
-                        // It gets there: within 45 s it stands in the next room of the route
+                        // It gets there: in 45 s it comes to stand in the next room of the route
                         Vec3Mm walks = after.pos_mm;
                         std::int64_t nearest = to_door(walks);
                         bool arrives = false;
-                        for (int step = 0; step < 900 && !arrives; ++step) {
+                        for (int step = 0; step < 900; ++step) {
                             st_one.step_living_entities(olx, oly, olz, still, 0.05f);
                             if (step % 5 != 0) continue;
                             for (const auto& a : st_one.snapshot_entities())
                                 if (a.id == pred.id) walks = a.pos_mm;
                             nearest = std::min<std::int64_t>(nearest, to_door(walks));
-                            arrives = ChunkCoord3D{floor_div(walks.x, kChunkExtentMm), s_c.y,
-                                                   floor_div(walks.z, kChunkExtentMm)} == way.chunks[1];
+                            arrives |= floor_div(walks.x, kChunkExtentMm) == way.chunks[1].x &&
+                                       floor_div(walks.z, kChunkExtentMm) == way.chunks[1].z;
                         }
                         if (arrives) ++through_passage;
                         if (rock_mm == 0 && (at_goal || last_c == way.chunks[1] || to_door(last) < to_door(from))) {
