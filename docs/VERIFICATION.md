@@ -522,6 +522,10 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROOF-RTb-FAIL` | 2026-12-26 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | FAIL: 38 animals stood in rock, 18 of 41 salamanders travelled | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52005990161 | Repaired. 5 undone parts of the volume search FAIL as intended. |
 | `PROOF-RTc` | 2026-12-26 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | All 446 animals have room, none enters rock; 444 travel 1.5 m or more | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52008328968 | The corner rule, undone, was not caught: a test was added. |
 | `PROOF-RTd` | 2026-12-26 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Control PASS (Gates 3 and 4); 5 more undone parts FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52012130365 | Not caught alone: the last check before each step of an animal. |
+| `CI-170a-FAIL` | 2026-12-26 | `293098f` | `ci.yml` PR #170 (draft) | Win + Linux | FAIL: animals planned ways through rooms not yet in the world (3 of 5 fights) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52019914524 | All gates passed. Repaired; see `PROOF-RTe`. |
+| `PROOF-RTe` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Undone, 29 of 84 animals set out before their room joins: FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52038661214 | Control: Gates 3 and 5 PASS; Gate 4 stopped in a new test, see `PROOF-RTf`. |
+| `PROOF-RTf` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Undone, the passages are read in every step: FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52039690214 | Control: Gate 4 PASS. |
+| `CI-170b` | 2026-12-27 | `ddab716` | `ci.yml` PR #170 (draft) | Win + Linux | PASS: 244,537 checks at 3,916 places | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52039756922 | Quick checks. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
