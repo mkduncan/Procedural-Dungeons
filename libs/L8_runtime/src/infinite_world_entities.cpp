@@ -84,10 +84,23 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
     const float player_spd = std::sqrt(ctrl.vx * ctrl.vx + ctrl.vz * ctrl.vz);
     // Drive acoustic stealth detection directly from authoritative PhysicsWorld::move_character footstep_db (AP5-B17)
-    std::int32_t player_sound_db =
-        ctrl.footstep_this_frame ? ctrl.footstep_db : (player_spd > 1.2f ? std::max(10, ctrl.footstep_db - 9) : 10);
-    if (ctrl.stepped_mycelium_this_frame) player_sound_db = std::max(player_sound_db, 68);
-    if (ctrl.hammer_swing_phase > 0.85f) player_sound_db = std::max(player_sound_db, 72);
+    simulation::SoundBandsDb player_sound = simulation::footstep_bands(
+        ctrl.footstep_this_frame ? ctrl.footstep_db : (player_spd > 1.2f ? std::max(10, ctrl.footstep_db - 9) : 10));
+    auto louder = [](simulation::SoundBandsDb a, const simulation::SoundBandsDb& b) {
+        for (std::size_t i = 0; i < a.size(); ++i)
+            a[i] = std::max(a[i], b[i]);
+        return a;
+    };
+    if (ctrl.hammer_swing_phase > 0.85f) player_sound = louder(player_sound, simulation::hammer_bands(72));
+    // Animals listen in every fourth step, to the loudest of the last four
+    recent_sounds_[senses_step_ % recent_sounds_.size()] = player_sound;
+    recent_web_steps_[senses_step_ % recent_web_steps_.size()] = ctrl.stepped_mycelium_this_frame;
+    ++senses_step_;
+    simulation::SoundBandsDb recent_sound = player_sound;
+    for (const auto& s : recent_sounds_)
+        recent_sound = louder(recent_sound, s);
+    const bool recent_web_step =
+        std::any_of(recent_web_steps_.begin(), recent_web_steps_.end(), [](bool stepped) { return stepped; });
 
     const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
                                                : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
@@ -112,6 +125,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::int64_t radius_mm{0};
         std::int64_t half_h_mm{0};
     };
+
+    if (attached_world_ != nullptr) refresh_route_graph(*attached_world_);
 
     MacroCoord macro_snap{};
     bool stalker_nearby = false;
@@ -440,37 +455,52 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         };
         std::vector<ChunkCoord3D> corridor{s_chunk};
         if (!(s_chunk == g_chunk)) {
-            auto portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
-                if (!resident_fn(from)) return 0u;
-                const auto fp = ensure_plan(from.x, from.y, from.z);
-                bool open = false;
-                if (axis == 0)
-                    open = (dir > 0) ? fp->portal_e : fp->portal_w;
-                else if (axis == 1)
-                    open = (dir > 0) ? fp->portal_up : fp->portal_down;
-                else
-                    open = (dir > 0) ? fp->portal_s : fp->portal_n;
-                if (!open) return 0u;
-                return (axis == 1) ? static_cast<std::uint16_t>(world::TraversalCapability::Climb)
-                                   : static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+            navigation::HierNavQuery q{};
+            q.start = s_chunk;
+            q.goal = g_chunk;
+            q.capability_mask = cap;
+            q.search_radius_chunks = 4;
+            q.allowed = resident_fn;
+            q.unknown_portal = [&](ChunkCoord3D from, int axis, int dir) {
+                return planned_portal_mask(from, axis, dir);
             };
-            const auto macro = navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
+            const auto macro = route_graph_.find_path(q);
             if (macro.found)
                 corridor = macro.chunks;
             else
                 corridor.push_back(g_chunk);
         }
-        const auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
-                                                                             resident_fn, &corridor);
+        auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
+                                                                       resident_fn, &corridor);
+        if (!astar.found && corridor.size() >= 3u && corridor[1].y == s_chunk.y) {
+            // The goal is too far for one local search: go to the passage into the next chunk of the route first.
+            const auto sp = ensure_plan(s_chunk.x, s_chunk.y, s_chunk.z);
+            const std::int64_t step_x = corridor[1].x - s_chunk.x;
+            const std::int64_t step_z = corridor[1].z - s_chunk.z;
+            constexpr float kBeyondM = 0.5f;
+            float px = (step_x > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
+            float pz = (step_x > 0) ? sp->portal_e_u : sp->portal_w_u;
+            if (step_z != 0) {
+                px = (step_z > 0) ? sp->portal_s_u : sp->portal_n_u;
+                pz = (step_z > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
+            }
+            goal_mm = chunk_local_f_to_mm(s_chunk, px, sp->floor_ly, pz);
+            astar =
+                navigation::NavigationRuntime::find_local_path_3d(s_mm, Vec3Mm{goal_mm.x, goal_mm.y + 720LL, goal_mm.z},
+                                                                  cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
+        }
 
-        if (astar.found && astar.waypoints_mm.size() >= 2u) {
+        // A search that ends early gives the way to the nearest place it reached, so that the next one starts there.
+        if (astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;
             raw.reserve(astar.waypoints_mm.size() + 1u);
             for (const auto& w : astar.waypoints_mm) {
                 raw.push_back(Vec3Mm{w.x, w.y - 720LL, w.z});
             }
-            raw.back().x = goal_mm.x;
-            raw.back().z = goal_mm.z;
+            if (astar.found) {
+                raw.back().x = goal_mm.x;
+                raw.back().z = goal_mm.z;
+            }
 
             std::size_t cur_i = 0;
             while (cur_i + 1 < raw.size()) {
@@ -627,6 +657,369 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     // A* solves deterministically so step 0 never causes a thundering-herd stall on High/Ultra tiers.
     constexpr std::uint32_t kMaxOuterPatrolPathsPerTick = 4u;
     std::uint32_t outer_patrol_paths_used = 0u;
+    bool volume_route_used = false; // At most one route through water or air per step
+
+    // Fish, salamanders and bats: to a place near home, straight where the way is clear, otherwise by a route through
+    // water or air (ALG-NAV-VOLUME-SPARSE3D-v3)
+    auto step_swimmer_or_flyer = [&](WorldInteractiveEntity& e, const ChunkPlan& home_p, float speed) {
+        using TC = world::TraversalCapability;
+        constexpr std::int64_t kBodyMm = 180;         // Distance to the rock that the body keeps
+        constexpr std::int64_t kPlaceMm = 220;        // The same for a place to stay at
+        constexpr std::int64_t kBelowSurfaceMm = 200; // So much water a fish keeps above itself
+        constexpr std::int64_t kRouteDepthMm = 260;   // The same for the middle of a route's cells
+        constexpr std::size_t kMaxRouteCells = 512;   // Nodes one route may take from its open list
+        constexpr std::int64_t kSdfSteepness = 2;     // The world's distances are approximate
+        const bool swims = e.subtype != 4u;
+        const std::int64_t water_mm = home_p.has_water ? effective_chunk_water_mm(home_p) : -1'000'000'000LL;
+        const std::function<std::int64_t(Vec3Mm)> distance = [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); };
+        auto in_medium = [&](Vec3Mm p) {
+            const ChunkCoord3D cc{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
+                                  floor_div(p.z, kChunkExtentMm)};
+            return cc == e.home_chunk && (swims ? (p.y <= water_mm - kBelowSurfaceMm) : (p.y > water_mm + kBodyMm));
+        };
+        // The plan places animals without looking at the rock. Before its first move, one that has no room there goes
+        // to the nearest place that has; without such a place within 4 m it is left out.
+        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm && (!in_medium(e.base_mm) || distance(e.base_mm) < kPlaceMm)) {
+            static constexpr std::array<std::array<std::int64_t, 2>, 8> kSides = {
+                {{500, 0}, {354, 354}, {0, 500}, {-354, 354}, {-500, 0}, {-354, -354}, {0, -500}, {354, -354}}};
+            bool placed = false;
+            for (std::int64_t ring = 0; ring <= 8 && !placed; ++ring) {
+                for (std::size_t side = 0; side < kSides.size() && !placed; ++side) {
+                    for (const std::int64_t rise : {0LL, -150LL, -400LL, 400LL}) {
+                        const Vec3Mm at{e.base_mm.x + ring * kSides[side][0], e.base_mm.y + rise,
+                                        e.base_mm.z + ring * kSides[side][1]};
+                        if (!in_medium(at) || distance(at) < kPlaceMm) continue;
+                        e.pos_mm = e.base_mm = at;
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+            if (!placed) {
+                e.active = false;
+                return;
+            }
+        }
+        auto way_is_clear = [&](Vec3Mm to) {
+            const Vec3Mm by{to.x - e.pos_mm.x, to.y - e.pos_mm.y, to.z - e.pos_mm.z};
+            const std::int64_t parts = std::max({std::llabs(by.x), std::llabs(by.y), std::llabs(by.z)}) / 200LL + 1LL;
+            for (std::int64_t k = 1; k <= parts; ++k) {
+                const Vec3Mm on{e.pos_mm.x + by.x * k / parts, e.pos_mm.y + by.y * k / parts,
+                                e.pos_mm.z + by.z * k / parts};
+                if (!in_medium(on) || distance(on) < kBodyMm) return false;
+            }
+            return true;
+        };
+        e.nav_repath_timer_s = std::max(0.0f, e.nav_repath_timer_s - dt);
+        const bool room_joined =
+            std::binary_search(resident_chunks_snap.begin(), resident_chunks_snap.end(), e.home_chunk);
+        if (e.nav_repath_timer_s <= 0.0f && !volume_route_used && room_joined) {
+            e.nav_waypoints_mm.clear();
+            e.nav_wp_idx = 0;
+            e.nav_repath_timer_s = 1.0f;
+            // Places around home, a golden angle apart, so that following ones lie on different sides
+            for (int tries = 0; tries < 4 && e.nav_waypoints_mm.empty(); ++tries) {
+                ++e.patrol_idx;
+                const float turn = 2.399963f * static_cast<float>(e.patrol_idx) + static_cast<float>(e.id.lo & 7u);
+                const float reach = (swims ? 1.8f : 3.0f) + 0.8f * static_cast<float>(e.patrol_idx % 5u);
+                const std::int64_t rise = swims ? -100LL * static_cast<std::int64_t>(e.patrol_idx % 3u)
+                                                : 350LL * (static_cast<std::int64_t>(e.patrol_idx % 5u) - 2LL);
+                const Vec3Mm goal{e.base_mm.x + std::llround(static_cast<double>(det_cos_f(turn) * reach) * 1000.0),
+                                  swims ? std::min(e.base_mm.y + rise, water_mm - kRouteDepthMm) : (e.base_mm.y + rise),
+                                  e.base_mm.z + std::llround(static_cast<double>(det_sin_f(turn) * reach) * 1000.0)};
+                if (!in_medium(goal) || distance(goal) < kPlaceMm) continue;
+                if (way_is_clear(goal)) {
+                    e.nav_waypoints_mm.push_back(goal);
+                    e.nav_repath_timer_s = 9.0f;
+                    break;
+                }
+                volume_route_used = true;
+                const auto caps = static_cast<std::uint16_t>(
+                    swims ? (static_cast<unsigned>(TC::Swim) | static_cast<unsigned>(TC::Dive))
+                          : static_cast<unsigned>(TC::Fly));
+                // The cell that holds the start must lie in the water, not only the start itself
+                const Vec3Mm from{e.pos_mm.x, swims ? std::min(e.pos_mm.y, water_mm - kRouteDepthMm) : e.pos_mm.y,
+                                  e.pos_mm.z};
+                auto route = navigation::NavigationRuntime::find_local_path_3d(
+                    from, goal, caps, distance, water_mm, kMaxRouteCells,
+                    [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr, kSdfSteepness);
+                if (route.found) {
+                    e.nav_waypoints_mm = std::move(route.waypoints_mm);
+                    e.nav_repath_timer_s = 9.0f;
+                }
+                break; // One search, whatever it finds
+            }
+        }
+
+        std::array<float, 3> wish{};
+        if (e.nav_wp_idx < e.nav_waypoints_mm.size()) {
+            Vec3Mm wp = e.nav_waypoints_mm[e.nav_wp_idx];
+            if (swims) wp.y = std::min(wp.y, water_mm - kBelowSurfaceMm);
+            const float wx = static_cast<float>(wp.x - e.pos_mm.x) * 0.001f;
+            const float wy = static_cast<float>(wp.y - e.pos_mm.y) * 0.001f;
+            const float wz = static_cast<float>(wp.z - e.pos_mm.z) * 0.001f;
+            const float wd = std::sqrt(wx * wx + wy * wy + wz * wz);
+            if (wd < 0.25f) {
+                if (++e.nav_wp_idx == e.nav_waypoints_mm.size()) { // Arrived: rest for one to three seconds
+                    e.nav_waypoints_mm.clear();
+                    e.nav_wp_idx = 0;
+                    e.nav_repath_timer_s = 1.0f + 0.25f * static_cast<float>(e.id.lo & 7u);
+                }
+            } else {
+                wish = {wx / wd * speed, wy / wd * speed, wz / wd * speed};
+            }
+        }
+        if (!in_medium(e.pos_mm)) wish = {0.0f, swims ? -speed : speed, 0.0f}; // The water has fallen or risen
+        const float gain = std::min(1.0f, dt * 6.0f);
+        e.vx += (wish[0] - e.vx) * gain;
+        e.vy += (wish[1] - e.vy) * gain;
+        e.vz += (wish[2] - e.vz) * gain;
+        const Vec3Mm next{e.pos_mm.x + std::llround(static_cast<double>(e.vx * dt) * 1000.0),
+                          e.pos_mm.y + std::llround(static_cast<double>(e.vy * dt) * 1000.0),
+                          e.pos_mm.z + std::llround(static_cast<double>(e.vz * dt) * 1000.0)};
+        // Never into rock or out of water. A body that starts too close to either may move away from it.
+        const std::int64_t room = distance(next);
+        const bool fits = room >= kBodyMm || (room > 0 && room >= distance(e.pos_mm));
+        const bool stays = in_medium(next) || (!in_medium(e.pos_mm) && (swims == (next.y < e.pos_mm.y)));
+        if (fits && stays) {
+            e.pos_mm = next;
+        } else {
+            e.vx = e.vy = e.vz = 0.0f;
+            e.nav_waypoints_mm.clear();
+            e.nav_wp_idx = 0;
+        }
+        if (det_hypot_f(e.vx, e.vz) > 0.05f) {
+            const float diff = wrap_angle_pi(det_atan2_f(e.vx, -e.vz) - e.yaw);
+            e.yaw = wrap_angle_pi(e.yaw + std::clamp(diff, -5.2f * dt, 5.2f * dt));
+        }
+    };
+
+    // What the creatures perceive of the player (§11.4): evidence, made anew in every step
+    last_perception_ = {};
+    StableId player_id{1ull, 1ull};
+    if (attached_world_ != nullptr) {
+        for (const auto& ent : attached_world_->E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+    }
+    const Vec3Mm player_body_mm{player_mm.x, player_mm.y - std::llround(static_cast<double>(ctrl.eye_height_m) * 500.0),
+                                player_mm.z};
+    auto head_of = [](const WorldInteractiveEntity& e) {
+        return Vec3Mm{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
+    };
+    // The light on the player: the own lamp and what the lamps, flares and glowing plants nearby add
+    auto player_lit_mlx = [&]() -> std::int64_t {
+        if (last_perception_.player_mlx >= 0) return last_perception_.player_mlx;
+        std::vector<simulation::PointLight> lights;
+        auto lamp = [&](StableId id, Vec3Mm at, std::int64_t above_mm, std::int64_t millicandela) {
+            lights.push_back({id, Vec3Mm{at.x, at.y + above_mm, at.z}, millicandela});
+        };
+        for (const auto& l : ents_work) {
+            if (!l.active) continue;
+            if (l.kind == InteractiveKind::NpcExplorer) lamp(l.id, l.pos_mm, 1'150, 10'000);
+            if (l.kind == InteractiveKind::HoistLift) lamp(l.id, l.pos_mm, 2'000, 10'000);
+            if (l.kind == InteractiveKind::HarvestableFlora) lamp(l.id, l.pos_mm, 650, 300);
+        }
+        for (std::size_t i = 0; i < projs_copy.size(); ++i) {
+            if (projs_copy[i].is_flare && projs_copy[i].life_s > 0.0f)
+                lamp(StableId{2ull, i}, projs_copy[i].pos_mm, 180, 150'000);
+        }
+        for (std::size_t i = 0; i < phys_props_snap.size(); ++i) {
+            const auto& pp = phys_props_snap[i];
+            if (pp.active && pp.lit && pp.kind == PhysicsPropKind::HangingLantern)
+                lamp(StableId{3ull, i}, pp.body.pos_mm, 0, 10'000);
+        }
+        for (const ChunkCoord3D rc : resident_chunks_snap) {
+            if (std::max({std::llabs(rc.x - cur_origin.x), std::llabs(rc.y - cur_origin.y),
+                          std::llabs(rc.z - cur_origin.z)}) > 1) {
+                continue;
+            }
+            const auto room = ensure_plan(rc.x, rc.y, rc.z);
+            for (std::size_t i = 0; i < room->lights.size(); ++i) {
+                const auto& l = room->lights[i];
+                lamp(StableId{4ull, i}, chunk_local_f_to_mm(rc, l.lx, l.ly, l.lz), 0, 15'000);
+            }
+        }
+        last_perception_.player_mlx =
+            (ctrl.lantern_lit ? simulation::kOwnLampMlx : 0) +
+            simulation::illuminance_mlx(
+                player_body_mm, lights, [&](Vec3Mm p) { return fast_collision_sdf_mm(p); }, last_perception_.work);
+        return last_perception_.player_mlx;
+    };
+    auto see_player = [&](const WorldInteractiveEntity& e, bool blind) {
+        simulation::VisionQuery q{};
+        q.now = combat_now;
+        q.target_id = player_id;
+        q.eye_mm = head_of(e);
+        q.target_mm = {player_mm, player_body_mm};
+        q.target_mlx = blind ? 0 : player_lit_mlx();
+        q.blind = blind;
+        return simulation::perceive_by_sight(
+            q, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); }, last_perception_.work);
+    };
+    // Sound goes through open air: straight, or from room to room around the bends. Rock lets nothing through.
+    const simulation::DistanceMmFn rock_mm = [&](Vec3Mm p) -> std::int64_t {
+        return std::llround(static_cast<double>(fast_terrain_sdf_m(p)) * 1000.0);
+    };
+    auto gate_shut = [&](ChunkCoord3D c) {
+        const auto it = gate_states_snap.find(c);
+        return (it == gate_states_snap.end() || !it->second) && ensure_plan(c.x, c.y, c.z)->has_portcullis_gate;
+    };
+    std::vector<ChunkCoord3D> rooms_near; // The nearest first
+    for (const ChunkCoord3D rc : resident_chunks_snap) {
+        if (std::max({std::llabs(rc.x - cur_origin.x), std::llabs(rc.y - cur_origin.y),
+                      std::llabs(rc.z - cur_origin.z)}) <= 1) {
+            rooms_near.push_back(rc);
+        }
+    }
+    auto steps_away = [&](ChunkCoord3D c) {
+        return std::llabs(c.x - cur_origin.x) + std::llabs(c.y - cur_origin.y) + std::llabs(c.z - cur_origin.z);
+    };
+    std::stable_sort(rooms_near.begin(), rooms_near.end(),
+                     [&](ChunkCoord3D a, ChunkCoord3D b) { return steps_away(a) < steps_away(b); });
+    {
+        // One room is measured per step: each one once, and again after it was dug or buried
+        std::optional<ChunkCoord3D> next;
+        std::uint64_t epoch = 0;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (const ChunkCoord3D rc : rooms_near) {
+                const auto ep = chunk_edit_epoch_.find(rc);
+                epoch = (ep != chunk_edit_epoch_.end()) ? ep->second : 0ull;
+                const auto it = sound_rooms_.find(rc);
+                if (it != sound_rooms_.end() && it->second.edit_epoch == epoch) continue;
+                next = rc;
+                break;
+            }
+        }
+        if (next) {
+            SoundRoom room =
+                measure_sound_room(*ensure_plan(next->x, next->y, next->z), rock_mm, last_perception_.work);
+            room.edit_epoch = epoch;
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            sound_rooms_[*next] = std::move(room);
+            std::erase_if(sound_rooms_, [&](const auto& kv) {
+                return std::max({std::llabs(kv.first.x - cur_origin.x), std::llabs(kv.first.y - cur_origin.y),
+                                 std::llabs(kv.first.z - cur_origin.z)}) > 2;
+            });
+        }
+    }
+    auto room_of = [](Vec3Mm p) {
+        return ChunkCoord3D{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
+                            floor_div(p.z, kChunkExtentMm)};
+    };
+    std::vector<simulation::ShutGate> shut_gates;
+    for (const ChunkCoord3D rc : rooms_near) {
+        if (!gate_shut(rc)) continue;
+        auto gate = gate_for_sound(*ensure_plan(rc.x, rc.y, rc.z));
+        if (!gate) continue;
+        const Vec3Mm room_mm = chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f);
+        gate->at_mm = {gate->at_mm.x + room_mm.x, gate->at_mm.y + room_mm.y, gate->at_mm.z + room_mm.z};
+        shut_gates.push_back(*gate);
+    }
+    // How the sound of this step spreads, worked out when the first creature could hear it
+    std::optional<SoundNet> net;
+    auto sound_net = [&]() -> const SoundNet& {
+        if (net) return *net;
+        std::map<ChunkCoord3D, SoundRoom> rooms;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (const ChunkCoord3D rc : rooms_near)
+                if (const auto it = sound_rooms_.find(rc); it != sound_rooms_.end()) rooms.insert(*it);
+        }
+        net = join_sound_rooms(rooms, gate_shut);
+        std::vector<simulation::SoundReach> around;
+        for (const int i : net->points[room_of(player_mm)]) {
+            const Vec3Mm at = net->field.point(i);
+            if (simulation::clear_line(player_mm, at, rock_mm, last_perception_.work))
+                around.push_back({i, simulation::gates_between(player_mm, at, shut_gates) > 0});
+        }
+        net->field.spread(player_mm, around, last_perception_.work);
+        return *net;
+    };
+    // Running water and wind in the room of the listener drown what is quieter
+    auto noise_db = [&](ChunkCoord3D c, const ChunkPlan& room) {
+        std::int32_t db = (room.has_water && room.hydro.has_river_channel) ? 24 : 0;
+        if (attached_world_ != nullptr) {
+            const auto it = attached_world_->Psi.chunks.find(c);
+            if (it != attached_world_->Psi.chunks.end()) {
+                const auto quarter_mps = static_cast<std::uint32_t>(std::max(0.0f, it->second.wind_speed_mps * 4.0f));
+                if (quarter_mps > 0u) db = std::max(db, 6 * (std::bit_width(quarter_mps) - 1));
+            }
+        }
+        return db;
+    };
+    auto hear_player = [&](const WorldInteractiveEntity& e, const simulation::SoundBandsDb& sound,
+                           std::int32_t threshold_db, bool web_step) -> std::optional<simulation::ObservationEvidence> {
+        simulation::HearingQuery q{};
+        q.now = combat_now;
+        q.source_id = player_id;
+        q.source_mm = player_mm;
+        q.source_db = sound;
+        q.ear_mm = head_of(e);
+        q.threshold_db = threshold_db;
+        const Vec3Mm way{q.source_mm.x - q.ear_mm.x, q.source_mm.y - q.ear_mm.y, q.source_mm.z - q.ear_mm.z};
+        const auto away_mm = static_cast<std::int64_t>(
+            isqrt64(static_cast<std::uint64_t>(way.x * way.x + way.y * way.y + way.z * way.z)));
+        const bool on_web = web_step && away_mm <= simulation::kWebReachMm;
+        const bool loud = simulation::sound_level_ddb(sound, {away_mm, 0, 0}) >= 10 * threshold_db;
+        if (!on_web && !loud) return std::nullopt; // Too far even without anything in the way
+        const ChunkCoord3D ear_room = room_of(q.ear_mm);
+        const auto room = ensure_plan(ear_room.x, ear_room.y, ear_room.z);
+        const auto& found_net = sound_net();
+        static const std::vector<int> kNoPoints;
+        const auto here = found_net.points.find(ear_room);
+        const auto& nearby = (here != found_net.points.end()) ? here->second : kNoPoints;
+        if (loud) {
+            q.noise_db = noise_db(ear_room, *room);
+            q.shut_gates = shut_gates;
+            if (auto heard =
+                    simulation::perceive_by_hearing(q, found_net.field, nearby, rock_mm, last_perception_.work))
+                return heard;
+        }
+        if (on_web && !room->mycelial_webs.empty())
+            return simulation::perceive_by_web(q, found_net.field, nearby, rock_mm, last_perception_.work);
+        return std::nullopt;
+    };
+    // The room from which the wind brings the smell of the player (§11.4), in the middle of its floor
+    auto smell_player = [&](const WorldInteractiveEntity& e) -> std::optional<simulation::ObservationEvidence> {
+        if (attached_world_ == nullptr) return std::nullopt;
+        const auto trace = simulation::trace_scent(*attached_world_, room_of(head_of(e)));
+        if (!trace || !std::binary_search(resident_chunks_snap.begin(), resident_chunks_snap.end(), trace->upwind))
+            return std::nullopt;
+        const auto room = ensure_plan(trace->upwind.x, trace->upwind.y, trace->upwind.z);
+        return simulation::ObservationEvidence{
+            combat_now,
+            trace->plume_id,
+            simulation::Sense::Smell,
+            chunk_local_f_to_mm(trace->upwind, room->hub_lx, room->floor_ly, room->hub_lz),
+            false,
+            trace->strength_q16};
+    };
+    // What a creature believes from now on is kept in the world (Kappa); only a change is recorded
+    std::vector<std::pair<simulation::ObservationEvidence, simulation::RecordedCommand>> beliefs;
+    auto believe = [&](const WorldInteractiveEntity& e, const simulation::ObservationEvidence& seen) {
+        if (attached_world_ == nullptr) return;
+        static constexpr std::array<const char*, 3> kClaims = {"player_seen", "player_heard", "player_smelled"};
+        simulation::RecordedCommand cmd{};
+        cmd.command_type = "creature_belief";
+        cmd.arg0 = static_cast<std::int64_t>(e.id.hi);
+        cmd.arg1 = static_cast<std::int64_t>(e.id.lo);
+        cmd.arg2 = seen.confidence_q16;
+        cmd.chunk = ChunkCoord3D{floor_div(seen.place_mm.x, kChunkExtentMm), floor_div(seen.place_mm.y, kChunkExtentMm),
+                                 floor_div(seen.place_mm.z, kChunkExtentMm)};
+        cmd.tag = kClaims[static_cast<std::size_t>(seen.sense)];
+        const auto& known = attached_world_->Kappa.agent_knowledge;
+        if (const auto it = known.find(e.id); it != known.end()) {
+            for (const auto& b : it->second.beliefs) {
+                if (b.subject_id == player_id && b.believed_chunk == cmd.chunk && b.claim == cmd.tag) return;
+            }
+        }
+        beliefs.emplace_back(seen, std::move(cmd));
+    };
 
     for (auto& e : ents_work) {
         if (!e.active) continue;
@@ -647,21 +1040,22 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             e.idle_pause_s = std::max(0.0f, e.idle_pause_s - dt);
             e.alert_hold_s = std::max(0.0f, e.alert_hold_s - dt);
 
-            simulation::SensoryQuery sq{};
-            sq.observer_is_blind_troglomorph = false;
-            sq.target_illuminance_millilux =
-                ctrl.lantern_lit ? static_cast<std::int32_t>(85000.0f / (1.0f + 0.18f * dist_m * dist_m)) : 0;
-            sq.distance_mm = static_cast<std::int32_t>(dist_m * 1000.0f);
-            sq.emitted_sound_db = player_sound_db;
-            const auto sres = simulation::evaluate_sensory_detection(sq);
-            e.alerted_sight = sres.detected_by_sight;
-            e.alerted_sound = sres.detected_by_hearing;
-            if (!ctrl.is_dead && dist_m < 6.8f && (e.alerted_sight || e.alerted_sound)) {
+            std::optional<simulation::ObservationEvidence> found;
+            if (!ctrl.is_dead && dist_m < 6.8f) {
+                found = see_player(e, false);
+                if (!found) found = hear_player(e, player_sound, 22, false);
+            }
+            e.alerted_sight = found && found->sense == simulation::Sense::Sight;
+            e.alerted_sound = found && found->sense == simulation::Sense::Hearing;
+            if (found) {
                 e.alert_hold_s = std::max(e.alert_hold_s, 1.85f);
+                e.last_target_mm = found->place_mm;
+                believe(e, *found);
             }
 
             if (e.alert_hold_s > 0.0f && dist_m < 8.2f) {
-                const float face_yaw = det_atan2_f(dx, -dz);
+                const float face_yaw = det_atan2_f(static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f,
+                                                   static_cast<float>(e.pos_mm.z - e.last_target_mm.z) * 0.001f);
                 float keep_away_vx = 0.0f, keep_away_vz = 0.0f;
                 const float hd = det_hypot_f(dx, dz);
                 if (hd < 1.55f && hd > 1e-3f) {
@@ -730,17 +1124,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             e.alert_hold_s = std::max(0.0f, e.alert_hold_s - dt);
 
             const bool is_blind_stalker = (e.subtype == 0u);
-            simulation::SensoryQuery sq{};
-            sq.observer_is_blind_troglomorph = is_blind_stalker;
-            sq.target_illuminance_millilux =
-                ctrl.lantern_lit ? static_cast<std::int32_t>(75000.0f / (1.0f + 0.16f * dist_m * dist_m)) : 0;
-            sq.distance_mm = static_cast<std::int32_t>(dist_m * 1000.0f);
-            sq.emitted_sound_db = player_sound_db;
-            const auto sres = simulation::evaluate_sensory_detection(sq);
-            const bool fresh_detect =
-                (!ctrl.free_fly && !ctrl.is_dead) && (sres.detected_by_sight || sres.detected_by_hearing ||
-                                                      (ctrl.stepped_mycelium_this_frame && dist_m < 20.0f));
-            if (fresh_detect && dist_m < 17.5f && std::fabs(dy) < 5.0f) {
+            std::optional<simulation::ObservationEvidence> found;
+            if (!ctrl.free_fly && !ctrl.is_dead && dist_m < 17.5f && std::fabs(dy) < 5.0f) {
+                found = see_player(e, is_blind_stalker);
+                if (!found)
+                    found = hear_player(e, player_sound, is_blind_stalker ? 14 : 22, ctrl.stepped_mycelium_this_frame);
+            }
+            if (found) {
                 if (e.alert_hold_s <= 0.0f && e.vocal_cooldown_s <= 0.0f && out_events) {
                     out_events->predator_shriek = true;
                     out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
@@ -749,12 +1139,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
                 e.alert_hold_s = 3.2f;
                 e.last_target_mm =
-                    Vec3Mm{player_mm.x,
+                    Vec3Mm{found->place_mm.x,
                            home_p->coord.y * kChunkExtentMm +
                                static_cast<std::int64_t>(std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
-                           player_mm.z};
-                e.alerted_sight = sres.detected_by_sight;
-                e.alerted_sound = sres.detected_by_hearing;
+                           found->place_mm.z};
+                e.alerted_sight = found->sense == simulation::Sense::Sight;
+                e.alerted_sound = found->sense == simulation::Sense::Hearing;
+                believe(e, *found);
             } else if (e.alert_hold_s <= 0.0f) {
                 e.alerted_sight = false;
                 e.alerted_sound = false;
@@ -784,10 +1175,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                         det_atan2_f(flare_rx, -flare_rz), true, 4.8f, *home_p);
             } else if (e.alert_hold_s > 0.0f && !ctrl.is_dead) {
                 const float hdist = std::max(det_hypot_f(dx, dz), 1e-3f);
-                const float face_player_yaw = det_atan2_f(dx, -dz);
 
-                if (hdist <= 2.45f && std::fabs(dy) < 2.2f) {
-                    steer_and_ground_walker(e, 0.0f, 0.0f, 9.5f, 6.2f, face_player_yaw, true, 4.5f, *home_p);
+                // Within reach it feels the player, but never bites through rock or a shut gate
+                const Vec3Mm jaw_mm{e.pos_mm.x, e.pos_mm.y + e.half_h_mm, e.pos_mm.z};
+                if (hdist <= 2.45f && std::fabs(dy) < 2.2f &&
+                    simulation::clear_line(
+                        jaw_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); },
+                        last_perception_.work)) {
+                    steer_and_ground_walker(e, 0.0f, 0.0f, 9.5f, 6.2f, det_atan2_f(dx, -dz), true, 4.5f, *home_p);
                     // Gate predator melee attack strictly on CombatSwingState::ActiveArc driven by Omega.now (AP5-B7)
                     const bool want_trigger =
                         (e.attack_cooldown_s <= 0.0f && e.combat_swing.phase == physics::CombatPhase::Idle);
@@ -834,8 +1229,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         e.nav_repath_timer_s = 0.45f;
                     }
                     const float chase_spd = is_blind_stalker ? 4.2f : (ctrl.lantern_lit ? 2.6f : 4.4f);
-                    float wvx = (dx / hdist) * chase_spd;
-                    float wvz = (dz / hdist) * chase_spd;
+                    // It goes to where it last perceived the player, not to where the player is
+                    const float tdx = static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f;
+                    const float tdz = static_cast<float>(e.last_target_mm.z - e.pos_mm.z) * 0.001f;
+                    const float tdist = std::max(det_hypot_f(tdx, tdz), 1e-3f);
+                    const bool arrived = tdist < 0.70f;
+                    float wvx = arrived ? 0.0f : (tdx / tdist) * chase_spd;
+                    float wvz = arrived ? 0.0f : (tdz / tdist) * chase_spd;
                     if (e.nav_wp_idx < e.nav_waypoints_mm.size()) {
                         const auto& wp = e.nav_waypoints_mm[e.nav_wp_idx];
                         const float wdx = static_cast<float>(wp.x - e.pos_mm.x) * 0.001f;
@@ -848,10 +1248,26 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                             wvz = (wdz / wd) * chase_spd;
                         }
                     }
-                    steer_and_ground_walker(e, wvx, wvz, 8.5f, 5.6f, face_player_yaw, false, 4.6f, *home_p);
+                    steer_and_ground_walker(e, wvx, wvz, 8.5f, 5.6f, arrived ? e.yaw : det_atan2_f(tdx, -tdz), false,
+                                            4.6f, *home_p);
                 }
             } else {
                 e.windup_s = std::max(0.0f, e.windup_s - dt * 2.0f);
+                // Once a second a blind stalker smells the air, and goes to where the smell comes from
+                e.scent_hold_s = std::max(0.0f, e.scent_hold_s - dt);
+                if (is_blind_stalker && !ctrl.free_fly && !ctrl.is_dead && (senses_step_ + e.id.lo) % 20u == 0u) {
+                    constexpr std::int64_t kScentRangeMm = 32'768; // From where it lives
+                    const auto smelled = smell_player(e);
+                    if (smelled && std::llabs(smelled->place_mm.x - e.base_mm.x) <= kScentRangeMm &&
+                        std::llabs(smelled->place_mm.y - e.base_mm.y) <= kScentRangeMm &&
+                        std::llabs(smelled->place_mm.z - e.base_mm.z) <= kScentRangeMm) {
+                        if (e.scent_hold_s <= 0.0f || !(e.scent_goal_mm == smelled->place_mm))
+                            e.nav_repath_timer_s = 0.0f;
+                        e.scent_hold_s = 3.0f;
+                        e.scent_goal_mm = smelled->place_mm;
+                        believe(e, *smelled);
+                    }
+                }
                 if (e.nav_waypoints_mm.empty() || e.nav_wp_idx >= e.nav_waypoints_mm.size() ||
                     e.nav_repath_timer_s <= 0.0f) {
                     const bool can_repath = (r_home == 0) || (outer_patrol_paths_used < kMaxOuterPatrolPathsPerTick);
@@ -863,7 +1279,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                             home_p->coord.y * kChunkExtentMm +
                                 static_cast<std::int64_t>(std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
                             e.base_mm.z + static_cast<std::int64_t>(std::llround(det_sin_f(ang) * 2100.0))};
-                        plan_smooth_entity_path(e, patrol_mm, *home_p);
+                        plan_smooth_entity_path(e, (e.scent_hold_s > 0.0f) ? e.scent_goal_mm : patrol_mm, *home_p);
                         e.nav_repath_timer_s = 2.6f + static_cast<float>(e.id.lo & 7u) * 0.25f;
                     }
                 }
@@ -899,13 +1315,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const auto home_p = ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
             e.vocal_cooldown_s = std::max(0.0f, e.vocal_cooldown_s - dt);
             e.alert_hold_s = std::max(0.0f, e.alert_hold_s - dt);
-            simulation::SensoryQuery sq{};
-            sq.observer_is_blind_troglomorph = (e.subtype <= 2u);
-            sq.target_illuminance_millilux = ctrl.lantern_lit ? 25000 : 0;
-            sq.distance_mm = static_cast<std::int32_t>(dist_m * 1000.0f);
-            sq.emitted_sound_db = player_sound_db;
-            const auto sres = simulation::evaluate_sensory_detection(sq);
-            if (sres.detected_by_hearing) e.alert_hold_s = 1.6f;
+            if ((senses_step_ + e.id.lo) % recent_sounds_.size() == 0u &&
+                hear_player(e, recent_sound, (e.subtype <= 2u) ? 14 : 22,
+                            recent_web_step && (e.subtype == 2u || e.subtype == 3u))) {
+                e.alert_hold_s = 1.6f;
+            }
             e.alerted_sound = (e.alert_hold_s > 0.0f);
 
             const float spd = e.alerted_sound ? 1.85f : 0.85f;
@@ -915,24 +1329,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const auto cur_hp = mm_to_chunk_local_f(e.pos_mm, home_p->coord);
 
             if (e.subtype == 0u || e.subtype == 1u) {
-                float tx_f = base_hp[0] + det_cos_f(ph) * 1.6f;
-                float tz_f = base_hp[2] + det_sin_f(ph) * 1.3f;
-                if (home_p->portal_down) {
-                    const float sdx = tx_f - home_p->down_shaft_lx, sdz = tz_f - home_p->down_shaft_lz;
-                    const float sd = det_hypot_f(sdx, sdz);
-                    if (sd < home_p->down_shaft_r + 1.5f && sd > 1e-3f) {
-                        tx_f = home_p->down_shaft_lx + (sdx / sd) * (home_p->down_shaft_r + 1.6f);
-                        tz_f = home_p->down_shaft_lz + (sdz / sd) * (home_p->down_shaft_r + 1.6f);
-                    }
-                }
-                e.vx += ((tx_f - cur_hp[0]) * 2.2f - e.vx) * std::min(1.0f, dt * 4.5f);
-                e.vz += ((tz_f - cur_hp[2]) * 2.2f - e.vz) * std::min(1.0f, dt * 4.5f);
-                e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vx * dt) * 1000.0));
-                e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vz * dt) * 1000.0));
-                if (det_hypot_f(e.vx, e.vz) > 0.03f) {
-                    const float diff = wrap_angle_pi(det_atan2_f(e.vx, -e.vz) - e.yaw);
-                    e.yaw = wrap_angle_pi(e.yaw + std::clamp(diff, -4.0f * dt, 4.0f * dt));
-                }
+                step_swimmer_or_flyer(e, *home_p, spd);
             } else if (e.subtype == 2u || e.subtype == 3u) {
                 const float tx_f = base_hp[0] + det_cos_f(ph * 0.8f) * 1.1f;
                 const float tz_f = base_hp[2] + det_sin_f(ph) * 0.9f;
@@ -947,20 +1344,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     e.vocal_cooldown_s = 5.4f + static_cast<float>(e.id.lo & 3u);
                 }
             } else if (e.subtype == 4u) {
-                const float tx_b = base_hp[0] + det_cos_f(ph * 1.3f) * 3.6f;
-                const float tz_b = base_hp[2] + det_sin_f(ph * 1.3f) * 3.1f;
-                const float ty_b = base_hp[1] + det_sin_f(ph * 2.6f) * 0.32f;
-                e.vx += ((tx_b - cur_hp[0]) * 3.2f - e.vx) * std::min(1.0f, dt * 5.0f);
-                e.vy += ((ty_b - cur_hp[1]) * 3.2f - e.vy) * std::min(1.0f, dt * 5.0f);
-                e.vz += ((tz_b - cur_hp[2]) * 3.2f - e.vz) * std::min(1.0f, dt * 5.0f);
-                e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vx * dt) * 1000.0));
-                e.pos_mm.y += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vy * dt) * 1000.0));
-                e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vz * dt) * 1000.0));
-                if (det_hypot_f(e.vx, e.vz) > 0.05f) {
-                    const float diff = wrap_angle_pi(det_atan2_f(e.vx, -e.vz) - e.yaw);
-                    e.yaw = wrap_angle_pi(e.yaw + std::clamp(diff, -5.2f * dt, 5.2f * dt));
-                }
-                if (dist_m < 20.0f && e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
+                step_swimmer_or_flyer(e, *home_p, e.alerted_sound ? 5.0f : 3.0f);
+                if (e.active && dist_m < 20.0f && e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
                     out_events->fauna_call = true;
                     out_events->fauna_species_idx = 10u;
                     out_events->fauna_az_rad = az_from_cam_mm(e.pos_mm);
@@ -1021,6 +1406,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
+    std::stable_sort(beliefs.begin(), beliefs.end(),
+                     [](const auto& a, const auto& b) { return simulation::ranks_before(a.first, b.first); });
+    for (auto& [seen, cmd] : beliefs)
+        dispatch_world_command(*attached_world_, std::move(cmd));
+
     // Advance continuous Flash-Flood Sluice Water-Level Surge Waves via non-blocking async rebuilds (§8.1, AP2-C19)
     std::vector<ChunkCoord3D> water_rebuilds;
     {
@@ -1067,6 +1457,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             auto& dst = entities_[scan];
             if (dst.active) {
                 dst.pos_mm = src.pos_mm;
+                dst.base_mm = src.base_mm;
+                dst.active = src.active;
                 dst.vx = src.vx;
                 dst.vy = src.vy;
                 dst.vz = src.vz;
@@ -1084,6 +1476,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 dst.nav_waypoints_mm = src.nav_waypoints_mm;
                 dst.alerted_sight = src.alerted_sight;
                 dst.alerted_sound = src.alerted_sound;
+                dst.scent_hold_s = src.scent_hold_s;
+                dst.scent_goal_mm = src.scent_goal_mm;
                 dst.combat_swing = src.combat_swing;
                 dst.hit_delivered_this_arc = src.hit_delivered_this_arc;
             }
@@ -1101,6 +1495,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         lcmd.arg2 = ctrl.safety_lamp_intact ? 1LL : 0LL;
         lcmd.arg3 = (ctrl.lantern_lit && !ctrl.diving && ctrl.lamp_oil > 0.0f) ? 1LL : 0LL;
         dispatch_world_command(*attached_world_, std::move(lcmd));
+
+        // Once a second the player leaves its smell in the air of the room; water takes it
+        if (senses_step_ % 20u == 0u && !ctrl.diving && !ctrl.is_dead && !ctrl.free_fly) {
+            simulation::RecordedCommand smell{};
+            smell.command_type = "player_scent";
+            smell.chunk = cur_origin;
+            smell.arg0 = 50'000;
+            dispatch_world_command(*attached_world_, std::move(smell));
+        }
     }
 
     // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§9.2)

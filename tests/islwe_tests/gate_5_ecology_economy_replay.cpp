@@ -5,26 +5,511 @@
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/job_system.hpp"
+#include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/geometry/manifold_adapter.hpp"
+#include "islwe/persistence/container_v2.hpp"
 #include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/flux_ledger.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <span>
 #include <string>
+#include <system_error>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace islwe::tests {
+
+namespace {
+
+// Creatures in live worlds around the player. These worlds are built and stepped here, and not in Gate 3, which has
+// less time to spare under the sanitizers.
+void live_creatures() {
+    // 5.1b Fish, salamanders and bats of three worlds: they travel, and never enter rock or leave their element
+    {
+        std::array<std::size_t, 5> animals{}, travelled{};
+        std::size_t in_rock = 0, out_of_element = 0, placed = 0, bends = 0;
+        std::size_t wheels = 0, rock_after = 0, hanging = 0;
+        constexpr std::array<std::pair<std::uint64_t, ChunkCoord3D>, 3> kWetChunks = {{
+            {42ull, {-2, 0, 1}},
+            {108ull, {-1, 0, -1}},
+            {777ull, {0, 0, 0}},
+        }};
+        for (const auto& [world_seed, wet] : kWetChunks) {
+            runtime::InfiniteWorldStreamer st_j(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+            CHECK_MSG(st_j.ensure_plan(wet.x, wet.y, wet.z)->has_water,
+                      "5.1b: no water in the named chunk of seed " + std::to_string(world_seed));
+            float jx = 16.384f, jy = 12.4f, jz = 16.384f;
+            st_j.teleport_to_chunk(wet.x, wet.y, wet.z, jx, jy, jz, false);
+            st_j.flush_streaming();
+            for (const auto& e : st_j.snapshot_entities()) {
+                const bool near_wet = std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
+                                                std::llabs(e.home_chunk.z - wet.z)}) <= 1;
+                if (e.active && near_wet && e.kind == runtime::InteractiveKind::FaunaCreature &&
+                    (e.subtype == 0u || e.subtype == 1u || e.subtype == 4u)) {
+                    ++placed;
+                }
+            }
+            std::map<StableId, Vec3Mm> first;
+            std::map<StableId, std::int64_t> farthest;
+            runtime::FpsControllerState still{};
+            for (int step = 0; step < 300; ++step) {
+                st_j.step_living_entities(jx, jy, jz, still, 0.05f);
+                if (step % 10 != 0) continue;
+                for (const auto& e : st_j.snapshot_entities()) {
+                    if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature) continue;
+                    if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                    if (std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
+                                  std::llabs(e.home_chunk.z - wet.z)}) > 1) {
+                        continue;
+                    }
+                    const Vec3Mm at = first.try_emplace(e.id, e.pos_mm).first->second;
+                    const std::int64_t gone = std::max(
+                        {std::llabs(e.pos_mm.x - at.x), std::llabs(e.pos_mm.y - at.y), std::llabs(e.pos_mm.z - at.z)});
+                    farthest[e.id] = std::max(farthest[e.id], gone);
+                    if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++in_rock;
+                    if (e.nav_waypoints_mm.size() >= 2u) ++bends;
+                    const auto home = st_j.ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
+                    const std::int64_t surface_mm =
+                        e.home_chunk.y * kChunkExtentMm + std::llround(static_cast<double>(home->water_ly) * 1000.0);
+                    if (home->has_water && (e.subtype == 4u) != (e.pos_mm.y > surface_mm)) ++out_of_element;
+                    if (step == 290) {
+                        ++animals[e.subtype];
+                        if (farthest[e.id] >= 1'500) ++travelled[e.subtype];
+                    }
+                }
+            }
+            // In two of the worlds, the wheels nearby raise the water by 460 mm, then lower it to 340 mm below its
+            // first level, while the animals are on their way: they follow the water down as far as the bed lets them
+            for (int turn = 0; turn < 2 && world_seed != 777ull; ++turn) {
+                for (const auto& e : st_j.snapshot_entities()) {
+                    if (!e.active || e.kind != runtime::InteractiveKind::SluiceWheel || e.home_chunk != wet) continue;
+                    const float wx = static_cast<float>(e.pos_mm.x - wet.x * kChunkExtentMm) * 0.001f;
+                    const float wy = static_cast<float>(e.pos_mm.y - wet.y * kChunkExtentMm) * 0.001f;
+                    const float wz = static_cast<float>(e.pos_mm.z - wet.z * kChunkExtentMm) * 0.001f;
+                    const auto pulled = st_j.try_interact(wx, wy + 0.65f, wz - 1.2f, 0.0f, -0.3f, 0.95f, &still);
+                    if (pulled.triggered && pulled.water_changed) ++wheels;
+                    break;
+                }
+                for (int step = 0; step < (turn == 0 ? 60 : 240); ++step) {
+                    st_j.step_living_entities(jx, jy, jz, still, 0.05f);
+                    for (const auto& e : st_j.snapshot_entities()) {
+                        if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature || e.home_chunk != wet)
+                            continue;
+                        if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                        if (st_j.eval_world_sdf_global_mm(e.pos_mm) <= 0.0f) ++rock_after;
+                        if (step != 239 || e.subtype == 4u) continue;
+                        const auto home = st_j.ensure_plan(wet.x, wet.y, wet.z);
+                        const bool dry = e.pos_mm.y > st_j.effective_chunk_water_mm(*home);
+                        const Vec3Mm under{e.pos_mm.x, e.pos_mm.y - 100, e.pos_mm.z};
+                        if (dry && st_j.eval_collision_sdf_mm(under) > 200) ++hanging;
+                    }
+                }
+            }
+        }
+        CHECK_MSG(wheels >= 2u && rock_after == 0u && hanging == 0u,
+                  "5.1b: " + std::to_string(wheels) + " turns of a wheel, in rock " + std::to_string(rock_after) +
+                      ", above the water " + std::to_string(hanging));
+        std::cout << "[INFO] 5.1b " << wheels << " turns of a wheel, in rock " << rock_after << ", above the water "
+                  << hanging << "\n";
+        const std::string seen_j =
+            "fish " + std::to_string(travelled[0]) + "/" + std::to_string(animals[0]) + ", salamanders " +
+            std::to_string(travelled[1]) + "/" + std::to_string(animals[1]) + ", bats " + std::to_string(travelled[4]) +
+            "/" + std::to_string(animals[4]) + " travelled 1.5 m; in rock " + std::to_string(in_rock) +
+            ", out of element " + std::to_string(out_of_element) + "; " +
+            std::to_string(animals[0] + animals[1] + animals[4]) + " of " + std::to_string(placed) +
+            " have room, on a route in " + std::to_string(bends) + " looks";
+        CHECK_MSG(in_rock == 0u && out_of_element == 0u, "5.1b: " + seen_j);
+        CHECK_MSG(bends > 0u && (animals[0] + animals[1] + animals[4]) * 10u >= placed * 9u, "5.1b: " + seen_j);
+        for (const std::size_t kind : {std::size_t{0}, std::size_t{1}, std::size_t{4}})
+            CHECK_MSG(animals[kind] >= 5u && travelled[kind] * 2u >= animals[kind], "5.1b: " + seen_j);
+        std::cout << "[INFO] 5.1b " << seen_j << "\n";
+
+        // An animal sets out only when its room has joined the world, as creatures on foot do
+        const Seed128 seed_w = seed128_from_u64(42ull, 0ull);
+        const auto rules_w = config::resolve_rule_stack("default", seed_w);
+        CHECK(rules_w.has_value());
+        world::World ww = world::World::create(seed_w, *rules_w);
+        runtime::InfiniteWorldStreamer st_w(seed_w, 1u, 16u, 320u);
+        st_w.set_attached_world(&ww);
+        constexpr ChunkCoord3D kWet{-2, 0, 1};
+        float wjx = 16.384f, wjy = 12.4f, wjz = 16.384f;
+        st_w.teleport_to_chunk(kWet.x, kWet.y, kWet.z, wjx, wjy, wjz, false);
+        st_w.flush_streaming();
+        st_w.sync_chunk_to_world(ww, kWet);
+        std::array<std::size_t, 2> outside_routes{}, outside_animals{};
+        runtime::FpsControllerState waits{};
+        for (std::size_t joined = 0; joined < 2u; ++joined) {
+            for (int step = 0; step < 60; ++step)
+                st_w.step_living_entities(wjx, wjy, wjz, waits, 0.05f);
+            for (const auto& e : st_w.snapshot_entities()) {
+                if (!e.active || e.kind != runtime::InteractiveKind::FaunaCreature || e.home_chunk == kWet) continue;
+                if (e.subtype != 0u && e.subtype != 1u && e.subtype != 4u) continue;
+                if (std::max({std::llabs(e.home_chunk.x - kWet.x), std::llabs(e.home_chunk.y - kWet.y),
+                              std::llabs(e.home_chunk.z - kWet.z)}) > 1) {
+                    continue;
+                }
+                ++outside_animals[joined];
+                if (!e.nav_waypoints_mm.empty()) ++outside_routes[joined];
+            }
+            for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dz = -1; dz <= 1; ++dz)
+                        st_w.sync_chunk_to_world(ww, ChunkCoord3D{kWet.x + dx, kWet.y + dy, kWet.z + dz});
+                }
+            }
+        }
+        const std::string waited = std::to_string(outside_routes[0]) + " of " + std::to_string(outside_animals[0]) +
+                                   " animals on a way before their rooms join, " + std::to_string(outside_routes[1]) +
+                                   " of " + std::to_string(outside_animals[1]) + " after it";
+        CHECK_MSG(outside_animals[0] >= 10u && outside_routes[0] == 0u && outside_routes[1] >= 5u, "5.1b: " + waited);
+        std::cout << "[INFO] 5.1b " << waited << "\n";
+        st_w.set_attached_world(nullptr);
+    }
+
+    // 5.5e What companions and sighted predators see of the player (§11.4) is what a finely sampled line says, in
+    // both directions. Without the player's own lamp the light of the place decides how far.
+    {
+        std::size_t seen = 0, hidden = 0, grazing = 0, wrongly_seen = 0, missed = 0;
+        std::size_t lit = 0, lit_missed = 0, too_dark = 0, seen_in_dark = 0, pitch_dark = 0;
+        std::size_t most_lines = 0, most_samples = 0, observers = 0;
+        for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+            runtime::InfiniteWorldStreamer st_l(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+            float llx = 16.384f, lly = 12.4f, llz = 16.384f;
+            st_l.teleport_to_chunk(0, 0, 0, llx, lly, llz, false);
+            st_l.flush_streaming();
+            std::vector<StableId> watchers;
+            for (const auto& e : st_l.snapshot_entities()) {
+                if (!e.active || std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y),
+                                           std::llabs(e.home_chunk.z)}) > 1) {
+                    continue;
+                }
+                if (e.kind == runtime::InteractiveKind::NpcExplorer ||
+                    (e.kind == runtime::InteractiveKind::HostilePredator && e.subtype != 0u)) {
+                    watchers.push_back(e.id);
+                }
+            }
+            observers += watchers.size();
+            // Four places with the own lamp and two without it for each watcher, one step each
+            for (std::size_t k = 0; k < watchers.size() * 6u; ++k) {
+                const StableId id = watchers[k % watchers.size()];
+                const bool lamp = k / watchers.size() < 4u;
+                const auto before = st_l.snapshot_entities();
+                const auto it = std::find_if(before.begin(), before.end(), [&](const auto& e) { return e.id == id; });
+                if (it == before.end()) continue;
+                const bool npc = it->kind == runtime::InteractiveKind::NpcExplorer;
+                const float turn = 2.399963f * static_cast<float>(k);
+                const float away = 2.0f + (npc ? 4.4f : 6.4f) * static_cast<float>((k * 7u) % 10u) * 0.1f;
+                const Vec3Mm eye{it->pos_mm.x + std::llround(static_cast<double>(std::cos(turn) * away) * 1000.0),
+                                 it->pos_mm.y + 1'680,
+                                 it->pos_mm.z + std::llround(static_cast<double>(std::sin(turn) * away) * 1000.0)};
+                const Vec3Mm body{eye.x, eye.y - 840, eye.z};
+                const Vec3Mm from{it->pos_mm.x, it->pos_mm.y + it->half_h_mm * 17 / 10, it->pos_mm.z};
+                if (st_l.eval_collision_sdf_mm(eye) <= 0 || st_l.eval_collision_sdf_mm(body) <= 0) continue;
+                // 2: clear with 60 mm to spare, 0: through at least 300 mm of rock, 1: between the two
+                auto line = [&](Vec3Mm to) {
+                    std::int64_t least = 1'000'000, in_rock_mm = 0;
+                    const std::int64_t parts = 1'600;
+                    const std::int64_t part_mm = std::llround(static_cast<double>(away) * 1000.0) / parts + 1;
+                    for (std::int64_t i = 0; i <= parts; i += 6) {
+                        const Vec3Mm at{from.x + (to.x - from.x) * i / parts, from.y + (to.y - from.y) * i / parts,
+                                        from.z + (to.z - from.z) * i / parts};
+                        const std::int64_t d = st_l.eval_collision_sdf_mm(at, nullptr, nullptr, id);
+                        least = std::min(least, d);
+                        if (d <= 0) in_rock_mm += 6 * part_mm;
+                    }
+                    return (least > 60) ? 2 : ((in_rock_mm >= 300) ? 0 : 1);
+                };
+                const std::array<int, 2> clear = {line(eye), line(body)};
+                const int truth = std::max(clear[0], clear[1]);
+                runtime::FpsControllerState quiet{};
+                quiet.lantern_lit = lamp;
+                st_l.step_living_entities(static_cast<float>(eye.x) * 0.001f, static_cast<float>(eye.y) * 0.001f,
+                                          static_cast<float>(eye.z) * 0.001f, quiet, 0.05f);
+                most_lines = std::max(most_lines, st_l.last_perception().work.lines);
+                most_samples = std::max(most_samples, st_l.last_perception().work.distance_samples);
+                bool sees = false;
+                for (const auto& e : st_l.snapshot_entities()) {
+                    if (e.id == id) sees = e.alerted_sight && (npc || e.alert_hold_s > 3.19f);
+                }
+                if (lamp) {
+                    if (truth == 1) ++grazing;
+                    if (truth == 2) ++(sees ? seen : missed);
+                    if (truth == 0) ++(sees ? wrongly_seen : hidden);
+                    continue;
+                }
+                const std::int64_t mlx = st_l.last_perception().player_mlx;
+                const std::int64_t range = simulation::sight_range_mm(mlx, 120);
+                auto spare_mm = [&](Vec3Mm to) {
+                    const std::int64_t x = to.x - from.x, y = to.y - from.y, z = to.z - from.z;
+                    return range -
+                           static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
+                };
+                const std::array<std::int64_t, 2> spare = {spare_mm(eye), spare_mm(body)};
+                if (mlx == 0) ++pitch_dark;
+                if ((clear[0] == 2 && spare[0] > 100) || (clear[1] == 2 && spare[1] > 100)) ++(sees ? lit : lit_missed);
+                if (spare[0] < -100 && spare[1] < -100) {
+                    if (sees) ++seen_in_dark;
+                    if (truth == 2) ++too_dark;
+                }
+            }
+        }
+        const std::string seen_l =
+            std::to_string(seen) + " seen, " + std::to_string(missed) + " missed, " + std::to_string(hidden) +
+            " hidden, " + std::to_string(wrongly_seen) + " seen through rock, " + std::to_string(grazing) +
+            " grazing; without a lamp " + std::to_string(lit) + " seen, " + std::to_string(lit_missed) + " missed, " +
+            std::to_string(too_dark) + " in the open but too dark, " + std::to_string(seen_in_dark) +
+            " seen in the dark, " + std::to_string(pitch_dark) + " without any light; " + std::to_string(observers) +
+            " watchers, at most " + std::to_string(most_lines) + " lines and " + std::to_string(most_samples) +
+            " questions in a step";
+        CHECK_MSG(missed == 0u && wrongly_seen == 0u && lit_missed == 0u && seen_in_dark == 0u, "5.5e: " + seen_l);
+        CHECK_MSG(seen >= 20u && hidden >= 5u && lit >= 20u && too_dark >= 20u, "5.5e: " + seen_l);
+        CHECK_MSG(most_lines <= 80u, "5.5e: " + seen_l);
+        std::cout << "[INFO] 5.5e " << seen_l << "\n";
+    }
+
+    // 5.5f Predators of five worlds, the player behind rock in the dark, one blow of the hammer at a time (§11.4)
+    {
+        std::size_t round_bends = 0, unheard = 0, straight = 0, listeners = 0;
+        std::size_t most_lines_n = 0, most_samples_n = 0, most_steps_n = 0;
+        for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 99999ull}) {
+            runtime::InfiniteWorldStreamer st_n(seed128_from_u64(world_seed, 0ull), 1u, 16u, 320u);
+            float nlx = 16.384f, nly = 12.4f, nlz = 16.384f;
+            st_n.teleport_to_chunk(0, 0, 0, nlx, nly, nlz, false);
+            st_n.flush_streaming();
+            auto step_at = [&](Vec3Mm eye, bool blow) {
+                runtime::FpsControllerState ctrl{};
+                ctrl.lantern_lit = false;
+                ctrl.hammer_swing_phase = blow ? 0.9f : 0.0f;
+                st_n.step_living_entities(static_cast<float>(eye.x) * 0.001f, static_cast<float>(eye.y) * 0.001f,
+                                          static_cast<float>(eye.z) * 0.001f, ctrl, 0.05f);
+                most_lines_n = std::max(most_lines_n, st_n.last_perception().work.lines);
+                most_samples_n = std::max(most_samples_n, st_n.last_perception().work.distance_samples);
+                most_steps_n = std::max(most_steps_n, st_n.last_perception().work.path_steps);
+            };
+            for (int step = 0; step < 30; ++step) // Each room is measured once
+                step_at(Vec3Mm{16'384, 12'400, 16'384}, false);
+            std::vector<StableId> hunters;
+            for (const auto& e : st_n.snapshot_entities()) {
+                if (e.active && e.kind == runtime::InteractiveKind::HostilePredator &&
+                    std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y), std::llabs(e.home_chunk.z)}) <=
+                        1) {
+                    hunters.push_back(e.id);
+                }
+            }
+            listeners += hunters.size();
+            for (std::size_t k = 0; k < hunters.size() * 12u; ++k) {
+                const StableId id = hunters[k % hunters.size()];
+                auto find_one = [&] {
+                    for (const auto& e : st_n.snapshot_entities())
+                        if (e.id == id) return e;
+                    return runtime::WorldInteractiveEntity{};
+                };
+                const auto before = find_one();
+                const double turn = 2.399963 * static_cast<double>(k);
+                const double away = 5'000.0 + 1'100.0 * static_cast<double>((k * 7u) % 10u);
+                const Vec3Mm eye{before.pos_mm.x + std::llround(std::cos(turn) * away), before.pos_mm.y + 1'680,
+                                 before.pos_mm.z + std::llround(std::sin(turn) * away)};
+                const Vec3Mm ear{before.pos_mm.x, before.pos_mm.y + before.half_h_mm * 17 / 10, before.pos_mm.z};
+                if (st_n.eval_collision_sdf_mm(eye) <= 0) continue;
+                std::int64_t in_rock_mm = 0;
+                for (std::int64_t i = 0; i <= 300; ++i) {
+                    const Vec3Mm at{ear.x + (eye.x - ear.x) * i / 300, ear.y + (eye.y - ear.y) * i / 300,
+                                    ear.z + (eye.z - ear.z) * i / 300};
+                    if (st_n.eval_world_sdf_global_mm(at) <= 0) in_rock_mm += std::llround(away) / 300;
+                }
+                if (in_rock_mm < 300) continue;
+                step_at(eye, true);
+                const auto after = find_one();
+                if (after.alert_hold_s < 3.19f) {
+                    ++unheard;
+                } else if (std::llabs(after.last_target_mm.x - eye.x) <= 1 &&
+                           std::llabs(after.last_target_mm.z - eye.z) <= 1) {
+                    ++straight;
+                } else {
+                    ++round_bends;
+                }
+            }
+        }
+        const std::string heard_n = std::to_string(round_bends) + " blows heard round a bend, " +
+                                    std::to_string(unheard) + " not heard, " + std::to_string(straight) +
+                                    " straight through rock; " + std::to_string(listeners) + " predators, at most " +
+                                    std::to_string(most_lines_n) + " lines, " + std::to_string(most_samples_n) +
+                                    " questions and " + std::to_string(most_steps_n) + " steps of the search in a step";
+        CHECK_MSG(straight == 0u && round_bends >= 5u && round_bends >= 4u * unheard, "5.5f: " + heard_n);
+        CHECK_MSG(most_lines_n <= 200u && most_samples_n <= 5'000u && most_steps_n <= 10'000u, "5.5f: " + heard_n);
+        std::cout << "[INFO] 5.5f " << heard_n << "\n";
+    }
+
+    // 5.5g A shut portcullis and a step on the web of cords (§11.4), in the rooms around the start of one world
+    {
+        const Seed128 seed_g = seed128_from_u64(42ull, 0ull);
+        std::vector<ChunkCoord3D> gated_rooms, web_rooms;
+        {
+            runtime::InfiniteWorldStreamer st_p(seed_g, 1u, 16u, 320u);
+            for (std::int64_t x = -3; x <= 3; ++x) {
+                for (std::int64_t z = -3; z <= 3; ++z) {
+                    const auto plan = st_p.ensure_plan(x, 0, z);
+                    if (plan->has_portcullis_gate) gated_rooms.push_back(plan->coord);
+                    if (!plan->mycelial_webs.empty()) web_rooms.push_back(plan->coord);
+                }
+            }
+        }
+        auto find_in = [](const runtime::InfiniteWorldStreamer& st, StableId id) {
+            for (const auto& e : st.snapshot_entities())
+                if (e.id == id) return e;
+            return runtime::WorldInteractiveEntity{};
+        };
+        auto local_step = [](runtime::InfiniteWorldStreamer& st, ChunkCoord3D c, Vec3Mm eye,
+                             runtime::FpsControllerState& ctrl) {
+            st.step_living_entities(static_cast<float>(eye.x - c.x * kChunkExtentMm) * 0.001f,
+                                    static_cast<float>(eye.y - c.y * kChunkExtentMm) * 0.001f,
+                                    static_cast<float>(eye.z - c.z * kChunkExtentMm) * 0.001f, ctrl, 0.05f);
+        };
+        auto head = [](const runtime::WorldInteractiveEntity& e) {
+            return Vec3Mm{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
+        };
+
+        // The player stands in the passage before the gate. One step, 15 dB louder than it has to be on the straight
+        // line: enough for a bend and a longer way, but the gate takes 18 dB, and every short way goes through it.
+        std::size_t behind = 0;
+        std::array<std::size_t, 2> heard_gate{};
+        std::string who;
+        for (std::size_t n = 0; n < std::min<std::size_t>(gated_rooms.size(), 5u); ++n) {
+            const ChunkCoord3D c = gated_rooms[n];
+            runtime::InfiniteWorldStreamer st_g(seed_g, 1u, 16u, 320u);
+            float glx = 16.384f, gly = 12.4f, glz = 16.384f;
+            st_g.teleport_to_chunk(c.x, c.y, c.z, glx, gly, glz, false);
+            st_g.flush_streaming();
+            const auto plan = st_g.ensure_plan(c.x, c.y, c.z);
+            Vec3Mm eye{c.x * kChunkExtentMm + std::llround(static_cast<double>(plan->portal_n_u) * 1000.0),
+                       c.y * kChunkExtentMm + std::llround(static_cast<double>(plan->floor_ly) * 1000.0),
+                       c.z * kChunkExtentMm + 1'500};
+            std::int64_t below_floor_mm = 0; // The passage climbs to its mouth
+            for (std::int64_t up = 0; up <= 6'000; up += 100)
+                if (st_g.eval_collision_sdf_mm(Vec3Mm{eye.x, eye.y + up, eye.z}) <= 0 && up == below_floor_mm)
+                    below_floor_mm += 100;
+            eye.y += below_floor_mm + 1'600;
+            runtime::FpsControllerState quiet{};
+            quiet.lantern_lit = false;
+            for (int step = 0; step < 30; ++step) // Each room is measured once
+                local_step(st_g, c, eye, quiet);
+            std::vector<StableId> listeners;
+            for (const auto& e : st_g.snapshot_entities()) {
+                if (!e.active || !(e.home_chunk == c)) continue;
+                if (e.kind == runtime::InteractiveKind::HostilePredator ||
+                    e.kind == runtime::InteractiveKind::FaunaCreature) {
+                    listeners.push_back(e.id);
+                }
+            }
+            for (const bool open : {false, true}) {
+                st_g.set_portcullis_open_state(c, open);
+                for (const StableId id : listeners) {
+                    const auto before = find_in(st_g, id);
+                    const Vec3Mm ear = head(before);
+                    const std::int64_t x = ear.x - eye.x, y = ear.y - eye.y, z = ear.z - eye.z;
+                    const auto away_mm =
+                        static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
+                    if (before.alert_hold_s > 0.0f || away_mm > 17'000 || std::llabs(y) > 4'000) continue;
+                    if (before.pos_mm.z < c.z * kChunkExtentMm + 4'000) continue; // Some fly out of their room
+                    const bool blind = before.kind == runtime::InteractiveKind::HostilePredator ? before.subtype == 0u
+                                                                                                : before.subtype <= 2u;
+                    if (!open) ++behind;
+                    runtime::FpsControllerState loud = quiet;
+                    loud.footstep_this_frame = true;
+                    loud.footstep_db =
+                        (blind ? 14 : 22) + 15 -
+                        simulation::sound_level_ddb({0, 0, 0, 0}, simulation::SoundWay{away_mm, 0, 0}) / 10;
+                    local_step(st_g, c, eye, loud);
+                    for (int step = 0; step < 3; ++step)
+                        local_step(st_g, c, eye, quiet);
+                    const auto after = find_in(st_g, id);
+                    if (after.alert_hold_s <= 0.0f || !after.alerted_sound) continue;
+                    ++heard_gate[open ? 1u : 0u];
+                    if (!open) {
+                        who += " [room " + std::to_string(c.x) + " " + std::to_string(c.z) + ", kind " +
+                               std::to_string(static_cast<int>(before.kind)) + "." + std::to_string(before.subtype) +
+                               ", " + std::to_string(away_mm) + " mm away, at " +
+                               std::to_string(before.pos_mm.x - c.x * kChunkExtentMm) + " " +
+                               std::to_string(before.pos_mm.z - c.z * kChunkExtentMm) + "]";
+                    }
+                }
+            }
+        }
+        const std::string gates = std::to_string(gated_rooms.size()) + " rooms with a gate, " + std::to_string(behind) +
+                                  " listeners behind it: " + std::to_string(heard_gate[0]) +
+                                  " hear the step while it is shut, " + std::to_string(heard_gate[1]) +
+                                  " once it is open" + who;
+        CHECK_MSG(behind >= 4u && heard_gate[0] == 0u && heard_gate[1] >= 2u, "5.5g: " + gates);
+
+        // One step on the web, too quiet to be heard: every animal of the web that has a clear line feels it, in
+        // whichever of four steps it listens
+        std::size_t near_web = 0, felt = 0;
+        std::array<std::size_t, 4> by_turn{};
+        for (std::size_t n = 0; n < std::min<std::size_t>(web_rooms.size(), 6u); ++n) {
+            const ChunkCoord3D c = web_rooms[n];
+            runtime::InfiniteWorldStreamer st_g(seed_g, 1u, 16u, 320u);
+            float glx = 16.384f, gly = 12.4f, glz = 16.384f;
+            st_g.teleport_to_chunk(c.x, c.y, c.z, glx, gly, glz, false);
+            st_g.flush_streaming();
+            const auto plan = st_g.ensure_plan(c.x, c.y, c.z);
+            const auto& web = plan->mycelial_webs.front();
+            const Vec3Mm eye{c.x * kChunkExtentMm + std::llround(static_cast<double>(web[0]) * 1000.0),
+                             c.y * kChunkExtentMm + std::llround(static_cast<double>(web[1]) * 1000.0) + 1'680,
+                             c.z * kChunkExtentMm + std::llround(static_cast<double>(web[2]) * 1000.0)};
+            std::vector<StableId> feelers;
+            for (const auto& e : st_g.snapshot_entities()) {
+                if (!e.active || !(e.home_chunk == c) || e.kind != runtime::InteractiveKind::FaunaCreature) continue;
+                if (e.subtype != 2u && e.subtype != 3u) continue;
+                const Vec3Mm ear = head(e);
+                std::int64_t least = 1'000'000;
+                for (std::int64_t i = 0; i <= 200; ++i) {
+                    const Vec3Mm at{ear.x + (eye.x - ear.x) * i / 200, ear.y + (eye.y - ear.y) * i / 200,
+                                    ear.z + (eye.z - ear.z) * i / 200};
+                    least = std::min<std::int64_t>(least, st_g.eval_collision_sdf_mm(at, nullptr, nullptr, e.id));
+                }
+                if (least < 200) continue;
+                feelers.push_back(e.id);
+                ++by_turn[e.id.lo % 4u];
+            }
+            runtime::FpsControllerState quiet{};
+            quiet.lantern_lit = false;
+            runtime::FpsControllerState on_web = quiet;
+            on_web.stepped_mycelium_this_frame = true;
+            local_step(st_g, c, eye, on_web);
+            for (int step = 0; step < 3; ++step)
+                local_step(st_g, c, eye, quiet);
+            near_web += feelers.size();
+            for (const StableId id : feelers)
+                if (find_in(st_g, id).alert_hold_s > 0.0f) ++felt;
+        }
+        const auto turns = static_cast<std::size_t>(
+            std::count_if(by_turn.begin(), by_turn.end(), [](std::size_t animals) { return animals > 0u; }));
+        const std::string webs = std::to_string(web_rooms.size()) + " rooms with a web, " + std::to_string(felt) +
+                                 " of " + std::to_string(near_web) + " animals feel one step, in " +
+                                 std::to_string(turns) + " of 4 turns";
+        CHECK_MSG(near_web >= 4u && felt == near_web && turns >= 2u, "5.5g: " + webs);
+        std::cout << "[INFO] 5.5g " << gates << "; " << webs << "\n";
+    }
+}
+
+} // namespace
 
 // =============================================================================
 // GATE 5: 12-Species Ecology, 18-Good / 12-Recipe Gram Balance, Epistemic, R0<->R4
@@ -50,6 +535,9 @@ void gate_5_ecology_economy_epistemic_realization() {
         for (std::int64_t b : reg.biomass_mg)
             CHECK(b >= 0);
     }
+
+    // 5.1b and 5.5e to 5.5g
+    live_creatures();
 
     // 5.2 Exact Integer Gram Equality across ALL 12 Recipes + Live execute_recipe Conservation.
     CHECK(simulation::goods_catalog().size() == 18u);
@@ -105,19 +593,392 @@ void gate_5_ecology_economy_epistemic_realization() {
     CHECK(rescues >= 1u);
 
     // 5.5 Tri-Modal Sensory AI (Zero Omniscience: lantern doused -> 0 m sight)
-    simulation::SensoryQuery dark_q{};
-    dark_q.observer_is_blind_troglomorph = false;
-    dark_q.target_illuminance_millilux = 0; // Pitch black.
-    dark_q.distance_mm = 2000;
-    dark_q.emitted_sound_db = 10;
-    const auto dark_res = simulation::evaluate_sensory_detection(dark_q);
-    CHECK(!dark_res.detected_by_sight && dark_res.max_sight_range_mm == 0);
+    CHECK(simulation::sight_range_mm(0, 120) == 0);
+    {
+        // In pitch black a blind hunter hears a step of 58 dB two metres away, and nothing of one who stands still
+        simulation::PerceptionWork work{};
+        simulation::HearingQuery q{};
+        q.ear_mm = Vec3Mm{2'000, 0, 0};
+        q.threshold_db = 14;
+        q.source_db = simulation::footstep_bands(58);
+        auto heard = [&] {
+            return simulation::perceive_by_hearing(q, {}, {}, [](Vec3Mm) { return 5'000LL; }, work).has_value();
+        };
+        CHECK(heard());
+        q.source_db = simulation::footstep_bands(10);
+        CHECK(!heard());
+    }
 
-    simulation::SensoryQuery blind_q = dark_q;
-    blind_q.observer_is_blind_troglomorph = true;
-    blind_q.emitted_sound_db = 58;
-    const auto blind_res = simulation::evaluate_sensory_detection(blind_q);
-    CHECK(!blind_res.detected_by_sight && blind_res.detected_by_hearing);
+    // 5.5b ALG-PERCEPTION-VISION-v3 (§11.4)
+    {
+        const StableId target{7ull, 7ull};
+        simulation::PerceptionWork work{};
+        // A room without walls, and the same with a wall of 200 mm between x = 4,000 and 4,200
+        const simulation::DistanceMmFn open = [](Vec3Mm) -> std::int64_t { return 5'000; };
+        const simulation::DistanceMmFn wall = [](Vec3Mm p) -> std::int64_t { return std::llabs(p.x - 4'100) - 100; };
+        const simulation::DistanceMmFn low_wall = [&](Vec3Mm p) -> std::int64_t {
+            return (p.y > 1'200) ? std::max<std::int64_t>(100, std::min<std::int64_t>(5'000, p.y - 1'200)) : wall(p);
+        };
+        auto look = [&](std::int64_t away, std::int64_t mlx, const simulation::DistanceMmFn& cave, bool blind = false) {
+            simulation::VisionQuery q{};
+            q.now = WorldTime{42};
+            q.target_id = target;
+            q.eye_mm = Vec3Mm{0, 1'000, 0};
+            q.target_mm = {Vec3Mm{away, 1'800, 0}, Vec3Mm{away, 1'000, 0}};
+            q.target_mlx = mlx;
+            q.blind = blind;
+            return simulation::perceive_by_sight(q, cave, work);
+        };
+        // The own lamp shows its bearer from 8.88 m, as before; four times the light doubles the range, up to 40 m
+        CHECK(simulation::sight_range_mm(simulation::kOwnLampMlx, 120) == 8'880);
+        CHECK(simulation::sight_range_mm(4 * 5'476, 120) == 17'760 && simulation::sight_range_mm(5'476, 120) == 8'880);
+        CHECK(simulation::sight_range_mm(1'000'000, 120) == 40'000);
+        const auto seen = look(8'880, simulation::kOwnLampMlx, open);
+        CHECK(seen && seen->exact && seen->sense == simulation::Sense::Sight && seen->source_id == target &&
+              seen->detection_tick.ticks == 42 && (seen->place_mm == Vec3Mm{8'880, 1'000, 0}));
+        CHECK(!look(8'881, simulation::kOwnLampMlx, open));
+        // Without light a sighted creature sees nothing, not even at arm's length; a blind one never sees
+        CHECK(!look(300, 0, open) && !look(300, simulation::kOwnLampMlx, open, true));
+        // Not through rock; over a low wall it sees the head
+        CHECK(!look(6'000, simulation::kOwnLampMlx, wall) && look(3'000, simulation::kOwnLampMlx, wall));
+        const auto over = look(6'000, simulation::kOwnLampMlx, low_wall);
+        CHECK(over && over->place_mm.y == 1'800);
+
+        // Light falls off with the square of the distance and does not pass through rock
+        const std::vector<simulation::PointLight> lamp = {{StableId{1ull, 1ull}, Vec3Mm{6'000, 1'000, 0}, 40'000}};
+        CHECK(simulation::illuminance_mlx(Vec3Mm{4'000 + 4'000, 1'000, 0}, lamp, open, work) == 10'000);
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, lamp, open, work) == 2'500);
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, lamp, wall, work) == 0);
+        // Of fifty lamps the four strongest count
+        std::vector<simulation::PointLight> many;
+        for (std::uint64_t i = 0; i < 50; ++i)
+            many.push_back({StableId{1ull, i}, Vec3Mm{0, 1'000, 2'000}, 4'000 + static_cast<std::int64_t>(i)});
+        simulation::PerceptionWork one_look{};
+        CHECK(simulation::illuminance_mlx(Vec3Mm{0, 1'000, 0}, many, open, one_look) == 4'046 && one_look.lines == 4u);
+        // Four lamps behind a wall do not hide the light of a weaker one in the open
+        std::vector<simulation::PointLight> behind(4, {StableId{4ull, 0ull}, Vec3Mm{6'000, 1'000, 0}, 40'000});
+        behind.push_back({StableId{4ull, 0ull}, Vec3Mm{-2'000, 1'000, 0}, 16'000});
+        CHECK(simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, behind, wall, work) == 1'000);
+        // Of 24 equally strong lamps with one id, one is in the open: the order of the list does not matter
+        std::vector<simulation::PointLight> alike(23, {StableId{4ull, 0ull}, Vec3Mm{6'000, 1'000, 0}, 40'000});
+        alike.push_back({StableId{4ull, 0ull}, Vec3Mm{-2'000, 1'000, 0}, 40'000});
+        std::size_t same = 0, most_lines = 0;
+        for (std::size_t turn = 0; turn < alike.size(); ++turn) {
+            std::rotate(alike.begin(), alike.begin() + 1, alike.end());
+            simulation::PerceptionWork lamps{};
+            if (simulation::illuminance_mlx(Vec3Mm{2'000, 1'000, 0}, alike, wall, lamps) == 2'500) ++same;
+            most_lines = std::max(most_lines, lamps.lines);
+        }
+        CHECK_MSG(same == alike.size() && most_lines <= simulation::kMaxLightsTried,
+                  "5.5b: " + std::to_string(same) + " of 24 orders alike, " + std::to_string(most_lines) + " lines");
+
+        // A line never slips through a wall, however thin, from whatever distance it comes, and its work is bounded
+        std::size_t slipped = 0;
+        std::size_t most = 0;
+        for (std::int64_t start = 0; start < 3'000; start += 7) {
+            for (const std::int64_t rise : {0LL, 900LL, 2'600LL}) {
+                for (const std::int64_t half : {60LL, 40LL, 1LL}) {
+                    simulation::PerceptionWork line{};
+                    const simulation::DistanceMmFn thin = [half](Vec3Mm p) -> std::int64_t {
+                        return 2 * (std::llabs(p.x - 4'060) - half); // Twice as steep as a true distance
+                    };
+                    if (simulation::clear_line(Vec3Mm{start, 0, 0}, Vec3Mm{7'000, rise, 0}, thin, line)) ++slipped;
+                    most = std::max(most, line.distance_samples);
+                }
+            }
+        }
+        CHECK_MSG(slipped == 0u && most <= simulation::kMaxLineSamples,
+                  "5.5b: " + std::to_string(slipped) + " lines through a wall, " + std::to_string(most) + " questions");
+        simulation::PerceptionWork tight{};
+        const simulation::DistanceMmFn squeeze = [](Vec3Mm) -> std::int64_t { return 200; };
+        CHECK(simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{15'000, 0, 0}, squeeze, tight));
+        CHECK(!simulation::clear_line(Vec3Mm{0, 0, 0}, Vec3Mm{40'000, 0, 0}, squeeze, tight) &&
+              tight.distance_samples <= 2 * simulation::kMaxLineSamples);
+
+        // Evidence is ranked by tick, then source, then sense
+        std::vector<simulation::ObservationEvidence> ranked(4);
+        ranked[0] = {WorldTime{2}, StableId{1ull, 1ull}, simulation::Sense::Sight, {}, true, 1};
+        ranked[1] = {WorldTime{1}, StableId{2ull, 1ull}, simulation::Sense::Sight, {}, true, 2};
+        ranked[2] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Smell, {}, true, 3};
+        ranked[3] = {WorldTime{1}, StableId{1ull, 1ull}, simulation::Sense::Hearing, {}, true, 4};
+        std::sort(ranked.begin(), ranked.end(), simulation::ranks_before);
+        CHECK(ranked[0].confidence_q16 == 4 && ranked[1].confidence_q16 == 3 && ranked[2].confidence_q16 == 2 &&
+              ranked[3].confidence_q16 == 1);
+
+        // What a creature believes: one record, replaced by the next, on the player of the world
+        world::World wb = world::World::create(seed, *config::resolve_rule_stack("determinism_reference", seed));
+        simulation::run_world_genesis(wb, 10u);
+        const ObjectId stalker{0x5Aull, 9ull};
+        for (const std::int64_t x : {3LL, 4LL}) {
+            simulation::RecordedCommand cmd{};
+            cmd.command_type = "creature_belief";
+            cmd.arg0 = 0x5A;
+            cmd.arg1 = 9;
+            cmd.arg2 = 40'000;
+            cmd.chunk = ChunkCoord3D{x, 0, 1};
+            cmd.tag = "player_seen";
+            simulation::apply_recorded_command(wb, cmd);
+        }
+        const auto& known = wb.Kappa.agent_knowledge.at(stalker);
+        CHECK(known.agent_id == stalker && known.beliefs.size() == 1u && known.maps.empty());
+        CHECK((known.beliefs[0].believed_chunk == ChunkCoord3D{4, 0, 1}) && known.beliefs[0].claim == "player_seen" &&
+              known.beliefs[0].confidence_q16 == 40'000 && known.beliefs[0].last_updated.ticks == wb.Omega.now.ticks);
+    }
+
+    // 5.5c ALG-PERCEPTION-HEARING-v3 (§11.4, §15.2)
+    {
+        using simulation::SoundField;
+        using simulation::SoundWay;
+        simulation::PerceptionWork work{};
+        // Straight on, a footstep is as loud as it was before: 6 dB less for each doubling of 1 m
+        for (const auto& [away_mm, db] :
+             {std::pair{900LL, 44}, {1'999LL, 44}, {2'000LL, 38}, {7'999LL, 32}, {8'000LL, 26}, {17'500LL, 20}}) {
+            CHECK((simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{away_mm, 0, 0}) == db * 10));
+        }
+        // 4.5 dB for a bend, 18 dB for a closed door; after five bends (cut-off 1,892 Hz) the clang at 2 kHz has lost
+        // 0.9 dB
+        CHECK((simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{1'000, 3, 0}) == 440 - 135));
+        CHECK((simulation::sound_level_ddb(simulation::footstep_bands(44), SoundWay{1'000, 0, 1}) == 440 - 180));
+        CHECK((simulation::sound_level_ddb(simulation::hammer_bands(72), SoundWay{1'000, 4, 0}) == 720 - 180));
+        CHECK((simulation::sound_level_ddb(simulation::hammer_bands(72), SoundWay{1'000, 5, 0}) == 720 - 225 - 9));
+
+        // A passage with a right angle: source at one end, listener at the other, rock between them
+        const simulation::DistanceMmFn corner = [](Vec3Mm p) -> std::int64_t {
+            const std::int64_t first = std::min({1'000 - std::abs(p.z), p.x + 1'000, 11'000 - p.x});
+            const std::int64_t second = std::min({1'000 - std::abs(p.x - 10'000), p.z + 1'000, 9'000 - p.z});
+            return std::max(first, second);
+        };
+        simulation::HearingQuery q{};
+        q.now = WorldTime{42};
+        q.source_id = StableId{7ull, 7ull};
+        q.source_mm = Vec3Mm{0, 0, 0};
+        q.source_db = simulation::footstep_bands(44);
+        q.ear_mm = Vec3Mm{10'000, 0, 8'000};
+        q.threshold_db = 14;
+        SoundField way;
+        const int bend = way.add_point(Vec3Mm{10'000, 0, 0});
+        CHECK(!simulation::clear_line(q.source_mm, q.ear_mm, corner, work));
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work))); // Nothing has reached the bend yet
+        way.spread(q.source_mm, {{bend, false}}, work);
+        const auto round = simulation::perceive_by_hearing(q, way, {bend}, corner, work);
+        CHECK((round && !round->exact && round->place_mm == Vec3Mm{10'000, 0, 0} &&
+               round->sense == simulation::Sense::Hearing && round->source_id == q.source_id &&
+               round->detection_tick.ticks == 42));
+        // 18 m and one bend leave 44 - 24 - 4.5 = 15.5 dB: enough for 14 and 15, not for 16
+        q.threshold_db = 15;
+        CHECK((simulation::perceive_by_hearing(q, way, {bend}, corner, work).has_value()));
+        q.threshold_db = 16;
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work)));
+        q.threshold_db = 14;
+        q.noise_db = 16; // Water in the listener's room drowns it
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work)));
+        q.noise_db = 0;
+        // The same place behind closed rock, and without anything in the way
+        const simulation::DistanceMmFn rock = [&](Vec3Mm p) -> std::int64_t {
+            return std::min(corner(p), std::abs(p.z - 4'000) - 150);
+        };
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, rock, work)));
+        const auto open = simulation::perceive_by_hearing(q, way, {bend}, [](Vec3Mm) { return 5'000LL; }, work);
+        CHECK(open && open->exact && open->place_mm == q.source_mm);
+        // A step on the web of cords: felt 20 m along the way, not through the rock
+        q.source_db = simulation::footstep_bands(0);
+        const auto felt = simulation::perceive_by_web(q, way, {bend}, corner, work);
+        CHECK((felt && felt->place_mm == Vec3Mm{10'000, 0, 0}));
+        CHECK((!simulation::perceive_by_web(q, way, {bend}, rock, work)));
+        CHECK((!simulation::perceive_by_hearing(q, way, {bend}, corner, work)));
+
+        // Closed door on the short way, open detour: the louder one counts
+        SoundField two;
+        const int door = two.add_point(Vec3Mm{4'000, 0, 0});
+        const int by1 = two.add_point(Vec3Mm{0, 0, 6'000});
+        const int by2 = two.add_point(Vec3Mm{8'000, 0, 6'000});
+        two.add_leg(by1, by2, false);
+        two.spread(Vec3Mm{0, 0, 0}, {{door, true}, {by1, false}}, work);
+        const auto shut = two.way_through({door, false}, Vec3Mm{8'000, 0, 0}, simulation::footstep_bands(44));
+        const auto detour = two.way_through({by2, false}, Vec3Mm{8'000, 0, 0}, simulation::footstep_bands(44));
+        CHECK(shut && shut->closed_doors == 1 && shut->bends == 1 && shut->length_mm == 8'000);
+        CHECK(detour && detour->closed_doors == 0 && detour->bends == 2 && detour->length_mm == 20'000);
+
+        // A shut gate in one room, and a place that both sides see: the way over it passes the gate all the same,
+        // wherever the gate stands on it
+        const simulation::DistanceMmFn room_air = [](Vec3Mm) { return 5'000LL; };
+        const std::vector<simulation::ShutGate> gate = {{Vec3Mm{4'000, 0, 0}, Vec3Mm{200, 9'000, 9'000}}};
+        q.source_mm = Vec3Mm{0, 0, 0};
+        q.ear_mm = Vec3Mm{8'000, 0, 0};
+        for (const std::int64_t middle_x : {2'000LL, 6'000LL}) {
+            SoundField hall;
+            const int middle = hall.add_point(Vec3Mm{middle_x, 0, 2'000});
+            hall.spread(q.source_mm, {{middle, middle_x > 4'000}}, work);
+            q.source_db = simulation::footstep_bands(44);
+            q.shut_gates.clear();
+            CHECK((simulation::perceive_by_hearing(q, hall, {middle}, room_air, work).has_value()));
+            q.shut_gates = gate;
+            CHECK((!simulation::perceive_by_hearing(q, hall, {middle}, room_air, work)));
+            q.source_db = simulation::hammer_bands(72);
+            CHECK((simulation::perceive_by_hearing(q, hall, {middle}, room_air, work).has_value()));
+        }
+        // Two ways round a pillar: the shorter one is louder, until a gate shuts between it and the listener
+        const simulation::DistanceMmFn pillar = [](Vec3Mm p) -> std::int64_t {
+            return std::max(std::llabs(p.x - 4'000) - 200, std::llabs(p.z) - 500);
+        };
+        const simulation::ShutGate side_gate{Vec3Mm{6'000, 0, 500}, Vec3Mm{200, 9'000, 1'000}};
+        SoundField fork;
+        const int nearer = fork.add_point(Vec3Mm{4'000, 0, 1'000});
+        const int farther = fork.add_point(Vec3Mm{4'000, 0, -8'000});
+        fork.spread(q.source_mm, {{nearer, false}, {farther, false}}, work);
+        q.source_db = simulation::footstep_bands(60);
+        for (const bool shut_side : {false, true}) {
+            q.shut_gates.clear();
+            if (shut_side) q.shut_gates.push_back(side_gate);
+            const auto found = simulation::perceive_by_hearing(q, fork, {nearer, farther}, pillar, work);
+            CHECK(found && found->place_mm == fork.point(shut_side ? farther : nearer));
+        }
+        // Each gate on a straight line counts: a blow is heard 33 m through one, not through two
+        const simulation::ShutGate first{Vec3Mm{2'000, 0, 0}, Vec3Mm{200, 9'000, 3'000}};
+        const simulation::ShutGate second{Vec3Mm{34'000, 0, 0}, Vec3Mm{200, 9'000, 3'000}};
+        q.source_db = simulation::hammer_bands(72);
+        q.ear_mm = Vec3Mm{35'000, 0, 0};
+        q.shut_gates = {first};
+        CHECK((simulation::perceive_by_hearing(q, {}, {}, room_air, work).has_value()));
+        q.shut_gates = {first, second};
+        CHECK((!simulation::perceive_by_hearing(q, {}, {}, room_air, work)));
+        // Past the side of a gate, before it, along it and against it
+        auto crossed = [&](Vec3Mm a, Vec3Mm b) {
+            const auto there = simulation::gates_between(a, b, q.shut_gates);
+            return there == simulation::gates_between(b, a, q.shut_gates) ? there : -1;
+        };
+        CHECK((crossed(Vec3Mm{0, 0, 0}, Vec3Mm{4'000, 0, 5'900}) == 1));
+        CHECK((crossed(Vec3Mm{0, 0, 0}, Vec3Mm{4'000, 0, 7'000}) == 0));
+        CHECK(
+            (crossed(Vec3Mm{0, 0, 0}, Vec3Mm{1'799, 0, 0}) == 0 && crossed(Vec3Mm{0, 0, 0}, Vec3Mm{1'800, 0, 0}) == 1));
+        CHECK((crossed(Vec3Mm{2'000, 0, -5'000}, Vec3Mm{2'000, 0, 5'000}) == 1));
+        CHECK((crossed(Vec3Mm{1'000, 0, -5'000}, Vec3Mm{1'000, 0, 5'000}) == 0));
+        CHECK((crossed(Vec3Mm{0, 20'000, 0}, Vec3Mm{40'000, 20'000, 0}) == 0));
+
+        // Against every way without a repeated point, in 40 random caves of nine points
+        std::uint64_t state = 0x1234'5678'9ABC'DEF1ull;
+        auto next = [&state](std::uint64_t below) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            return static_cast<std::int64_t>(state % below);
+        };
+        std::size_t compared = 0, wrong = 0;
+        for (int cave = 0; cave < 40; ++cave) {
+            constexpr int kPoints = 9;
+            SoundField field;
+            std::array<Vec3Mm, kPoints> at{};
+            std::array<bool, kPoints> last_closed{};
+            std::array<std::array<bool, kPoints>, kPoints> leg{}, leg_closed{};
+            for (int i = 0; i < kPoints; ++i) {
+                at[static_cast<std::size_t>(i)] = Vec3Mm{next(24'000), next(6'000), next(24'000)};
+                last_closed[static_cast<std::size_t>(i)] = next(4) == 0;
+                field.add_point(at[static_cast<std::size_t>(i)]);
+            }
+            for (int i = 0; i < kPoints; ++i) {
+                for (int j = i + 1; j < kPoints; ++j) {
+                    if (next(3) != 0) continue;
+                    const auto a = static_cast<std::size_t>(i), b = static_cast<std::size_t>(j);
+                    leg[a][b] = leg[b][a] = true;
+                    leg_closed[a][b] = leg_closed[b][a] = next(4) == 0;
+                    field.add_leg(i, j, leg_closed[a][b]);
+                }
+            }
+            const Vec3Mm source{next(24'000), 0, next(24'000)}, ear{next(24'000), 0, next(24'000)};
+            const auto sound = simulation::hammer_bands(72);
+            const bool first_closed = cave % 2 == 1;
+            field.spread(source, {{0, false}, {1, first_closed}}, work);
+            auto length = [](Vec3Mm a, Vec3Mm b) {
+                const std::int64_t x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+                return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
+            };
+            std::array<std::int32_t, kPoints> best{};
+            best.fill(-100'000);
+            std::array<bool, kPoints> used{};
+            auto walk = [&](auto& self, int i, std::int64_t len, int bends, int doors) -> void {
+                const auto k = static_cast<std::size_t>(i);
+                ++bends;
+                const SoundWay whole{len + length(at[k], ear), bends, doors + (last_closed[k] ? 1 : 0)};
+                best[k] = std::max(best[k], simulation::sound_level_ddb(sound, whole));
+                used[k] = true;
+                for (int j = 0; j < kPoints; ++j) {
+                    const auto m = static_cast<std::size_t>(j);
+                    const int then = doors + (leg_closed[k][m] ? 1 : 0);
+                    if (!leg[k][m] || used[m] || bends + 4 * then > SoundField::kMaxUnits) continue;
+                    if (len + length(at[k], at[m]) <= SoundField::kMaxWayMm)
+                        self(self, j, len + length(at[k], at[m]), bends, then);
+                }
+                used[k] = false;
+            };
+            for (const int i : {0, 1})
+                walk(walk, i, length(source, at[static_cast<std::size_t>(i)]), 0, (i == 1 && first_closed) ? 1 : 0);
+            for (int i = 0; i < kPoints; ++i) {
+                const auto found = field.way_through({i, last_closed[static_cast<std::size_t>(i)]}, ear, sound);
+                const std::int32_t level = found ? simulation::sound_level_ddb(sound, *found) : -100'000;
+                ++compared;
+                if (level != best[static_cast<std::size_t>(i)]) ++wrong;
+            }
+        }
+        CHECK_MSG(wrong == 0u && compared == 360u,
+                  "5.5c: " + std::to_string(wrong) + " of " + std::to_string(compared) + " ways are not the loudest");
+    }
+
+    // 5.5d ALG-PERCEPTION-CHEMICAL-v3 (§11.4): scent goes with the air of Hcal, never against it
+    {
+        world::World wc = world::World::create(seed, *config::resolve_rule_stack("determinism_reference", seed));
+        auto chamber = [](std::uint64_t id, ChunkCoord3D c, std::int32_t pressure) {
+            world::HydroChamberNode n{};
+            n.id = StableId{0x5D0Cull, id};
+            n.chunk = c;
+            n.floor_y_mm = -120'000LL;
+            n.ceil_y_mm = -100'000LL;
+            n.vented = true;
+            n.sealed = false;
+            n.temperature_mK = 286'000;
+            n.pressure_Pa = pressure;
+            return n;
+        };
+        constexpr ChunkCoord3D kUp{0, 0, 0}, kSource{1, 0, 0}, kDown{2, 0, 0}, kLast{3, 0, 0};
+        wc.Hcal.chambers = {chamber(1, kUp, 102'600), chamber(2, kSource, 102'200), chamber(3, kDown, 101'800),
+                            chamber(4, kLast, 101'400)};
+        for (std::uint32_t i = 0; i < 3u; ++i)
+            wc.Hcal.conduits.push_back(world::HydroConduitEdge{i, i + 1u, world::HydraulicEdgeModelId::FreeSurfaceWeir,
+                                                               0LL, 0LL, 32'768u, 120LL});
+        auto scent = [&](std::size_t i) { return wc.Hcal.chambers[i].scent_intensity_q16; };
+        simulation::RecordedCommand smell{};
+        smell.command_type = "player_scent";
+        smell.chunk = kSource;
+        smell.arg0 = 50'000;
+        std::size_t stronger_than_source = 0;
+        for (int t = 0; t < 400; ++t) {
+            simulation::apply_recorded_command(wc, smell);
+            // The wind of this test does not die down
+            for (std::size_t i = 0; i < 4u; ++i)
+                wc.Hcal.chambers[i].pressure_Pa = 102'600 - 400 * static_cast<std::int32_t>(i);
+            simulation::step_three_zone_gases_and_wind(wc, 6'000);
+            if (scent(2) > 50'000 || scent(3) > scent(2)) ++stronger_than_source;
+        }
+        CHECK(wc.Hcal.conduits[0].last_air_flux_mL > 0 && wc.Hcal.conduits[2].last_air_flux_mL > 0);
+        CHECK_MSG(scent(0) == 0 && scent(2) > simulation::kScentThresholdQ16 && stronger_than_source == 0u,
+                  "5.5d: scent upwind " + std::to_string(scent(0)) + ", at the source " + std::to_string(scent(1)) +
+                      ", downwind " + std::to_string(scent(2)) + " and " + std::to_string(scent(3)) + "; " +
+                      std::to_string(stronger_than_source) + " steps stronger than what came in");
+        CHECK(!simulation::trace_scent(wc, kUp));
+        const auto here = simulation::trace_scent(wc, kSource);
+        CHECK(here && here->from_here && here->upwind == kSource);
+        const auto down = simulation::trace_scent(wc, kDown);
+        CHECK(down && !down->from_here && down->upwind == kSource && down->strength_q16 == scent(2) &&
+              down->plume_id == here->plume_id);
+        // With the wind turned the same smell leads nowhere: no air comes in from the source
+        for (auto& c : wc.Hcal.conduits)
+            c.last_air_flux_mL = -c.last_air_flux_mL;
+        const auto turned = simulation::trace_scent(wc, kDown);
+        CHECK(turned && !(turned->upwind == kSource));
+        // Below a quarter of the scale nothing is smelled, and a room without a chamber has no smell
+        wc.Hcal.chambers[2].scent_intensity_q16 = simulation::kScentThresholdQ16 - 1;
+        CHECK(!simulation::trace_scent(wc, kDown));
+        CHECK((!simulation::trace_scent(wc, ChunkCoord3D{9, 0, 0})));
+    }
 
     // 5.6 Strict Epistemic Separation (Kappa != Theta)
     const ObjectId npc_id{777, 1};
@@ -2099,6 +2960,7 @@ void gate_5_ecology_economy_epistemic_realization() {
     {
         const Seed128 seed_w = seed128_from_u64(42ull, 0u);
         const auto rules_w = *config::resolve_rule_stack("default", seed_w);
+        constexpr std::uint64_t kBiomassAccount = 0x45434F3000000000ull;
 
         // Sub-case A: exact 0 umol gas & 0 mJ thermal conservation across shared-parent demotion + re-promotion
         world::World w_cons = world::World::create(seed_w, rules_w);
@@ -2255,6 +3117,89 @@ void gate_5_ecology_economy_epistemic_realization() {
         const Blake3Hash h1 = run_walk_loop();
         const Blake3Hash h2 = run_walk_loop();
         CHECK_MSG(h1 == h2, "5.18B: walk/revisit loop must be bit-identical across runs");
+
+        // Sub-case C: every chunk has accounts of its own, so they fit the world after a save is loaded. A save holds
+        // no balances: the first step afterwards takes them from the world, chunk by chunk.
+        std::vector<StableId> owners;
+        for (std::int64_t x = -6; x <= 6; ++x) {
+            for (std::int64_t y = -3; y <= 3; ++y) {
+                for (std::int64_t z = -6; z <= 6; ++z) {
+                    owners.push_back(simulation::gas_grid_flux_owner(ChunkCoord3D{x, y, z}));
+                    owners.push_back(simulation::surge_grid_flux_owner(ChunkCoord3D{x, y, z}));
+                    owners.push_back(simulation::chunk_flux_owner(kBiomassAccount, ChunkCoord3D{x, y, z}));
+                }
+            }
+        }
+        const std::size_t n_owners = owners.size();
+        std::sort(owners.begin(), owners.end());
+        owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+        CHECK_MSG(owners.size() == n_owners, "5.18C: " + std::to_string(n_owners) + " accounts have only " +
+                                                 std::to_string(owners.size()) + " owners");
+
+        world::World w_pair = world::World::create(seed_w, rules_w);
+        simulation::run_world_genesis(w_pair, 120u);
+        CHECK(w_pair.Hcal.chambers.size() >= 2u);
+        const std::array<ChunkCoord3D, 4> mirrored = {{{-1, 0, 1}, {0, 0, 1}, {1, 0, -1}, {0, 0, -1}}};
+        for (std::size_t i = 0u; i < mirrored.size(); ++i) {
+            (void)simulation::enable_spatial_gas_grid(w_pair, mirrored[i], i < 2u ? 0u : 1u, 300, 0);
+            auto& life = w_pair.Lambda.regions[mirrored[i]];
+            life.region_chunk = mirrored[i];
+            life.e_detritus = 40'000'000LL;
+            life.biomass_mg.fill(1'000'000LL * static_cast<std::int64_t>(i + 1u));
+        }
+        for (int t = 0; t < 6; ++t) {
+            simulation::step_world_tick(w_pair, kEnvStepTicks20Hz);
+        }
+        const auto pair_path = std::filesystem::temp_directory_path() / "islwe_gate5_accounts.islwe";
+        std::error_code pair_ec;
+        std::filesystem::remove(pair_path, pair_ec);
+        auto pair_out = persistence::SaveContainer::create_new(pair_path, w_pair.Omega.world_id, seed_w);
+        CHECK(pair_out.has_value() && pair_out->save_world_snapshot(w_pair, true).has_value());
+        auto pair_in = persistence::SaveContainer::open_existing(pair_path);
+        CHECK(pair_in.has_value());
+        auto loaded = pair_in->load_world_snapshot();
+        CHECK(loaded.has_value() && loaded->Hcal.gas_grids.size() >= mirrored.size());
+        for (const int steps : {1, 40}) {
+            for (int t = 0; t < steps; ++t) {
+                simulation::step_world_tick(*loaded, kEnvStepTicks20Hz);
+            }
+            std::size_t accounts = 0u;
+            std::string wrong;
+            auto compare = [&](const char* what, ChunkCoord3D cc, StableId owner, tx::ConservedQuantity qty,
+                               std::uint32_t subtype, std::int64_t real) {
+                if (!loaded->flux_gate.has_balance(owner, qty, subtype)) return;
+                ++accounts;
+                const std::int64_t booked = loaded->flux_gate.balance(owner, qty, subtype);
+                if (booked == real) return;
+                wrong += std::string(" ") + what + std::to_string(subtype) + " (" + std::to_string(cc.x) + "," +
+                         std::to_string(cc.y) + "," + std::to_string(cc.z) + ") " + std::to_string(booked) + " for " +
+                         std::to_string(real);
+            };
+            for (const auto& [cc, gg] : loaded->Hcal.gas_grids) {
+                const StableId owner = simulation::gas_grid_flux_owner(cc);
+                for (std::size_t s = 0u; s < 8u; ++s) {
+                    std::int64_t umol = 0LL;
+                    for (const auto& cell : gg.gas_umol)
+                        umol += std::max<std::int64_t>(0LL, cell[s]);
+                    compare("gas", cc, owner, tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(s),
+                            umol);
+                }
+                std::int64_t heat = 0LL;
+                for (const std::int64_t q : gg.thermal_mJ)
+                    heat += std::max<std::int64_t>(0LL, q);
+                compare("heat", cc, owner, tx::ConservedQuantity::EnergyMilliJ, simulation::kEnergySubtypeThermal,
+                        heat);
+            }
+            for (const auto& [cc, life] : loaded->Lambda.regions) {
+                for (std::uint32_t s = 0u; s < 12u; ++s) {
+                    compare("life", cc, simulation::chunk_flux_owner(kBiomassAccount ^ s, cc),
+                            tx::ConservedQuantity::BiomassMg, 0u, life.biomass_mg[s]);
+                }
+            }
+            CHECK_MSG(accounts >= 60u && wrong.empty(), "5.18C: after " + std::to_string(steps) + " steps " +
+                                                            std::to_string(accounts) + " accounts, wrong:" + wrong);
+        }
+        std::filesystem::remove(pair_path, pair_ec);
     }
 }
 

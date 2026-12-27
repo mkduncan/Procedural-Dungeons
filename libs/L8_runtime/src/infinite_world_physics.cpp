@@ -921,7 +921,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         return st;
     }
 
-    // Tier-1 Macro Explored-Chunk Connectivity Verification via NavigationRuntime::find_macro_path_3d (§12.3).
+    // Coarse route over the explored chunks (§12.3).
     const ChunkCoord3D start_chunk{floor_div(player_mm.x, kChunkExtentMm), floor_div(player_mm.y, kChunkExtentMm),
                                    floor_div(player_mm.z, kChunkExtentMm)};
     const ChunkCoord3D goal_chunk{floor_div(goal_mm.x, kChunkExtentMm), floor_div(goal_mm.y, kChunkExtentMm),
@@ -938,6 +938,18 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                                                 floor_div(nd.pos_mm.y, kChunkExtentMm),
                                                 floor_div(nd.pos_mm.z, kChunkExtentMm)});
         }
+        // First a way that is open now, without closed gates and cave-ins. If there is none, any explored way: the fine
+        // search below then follows what the player has walked.
+        navigation::HierNavQuery q{};
+        q.start = start_chunk;
+        q.goal = goal_chunk;
+        q.capability_mask = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                            static_cast<std::uint16_t>(world::TraversalCapability::Climb) |
+                            static_cast<std::uint16_t>(world::TraversalCapability::Swim);
+        q.allowed = [&](ChunkCoord3D cc) { return explored_chunks.count(cc) != 0u; };
+        q.unknown_portal = [&](ChunkCoord3D from, int axis, int dir) { return planned_portal_mask(from, axis, dir); };
+        if (attached_world_ != nullptr) refresh_route_graph(*attached_world_);
+        auto macro = route_graph_.find_path(q);
         auto explored_portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
             ChunkCoord3D to = from;
             if (axis == 0)
@@ -961,11 +973,10 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
             if (p->has_water) mask |= static_cast<std::uint16_t>(world::TraversalCapability::Swim);
             return mask;
         };
-        const std::uint16_t player_caps = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
-                                          static_cast<std::uint16_t>(world::TraversalCapability::Climb) |
-                                          static_cast<std::uint16_t>(world::TraversalCapability::Swim);
-        const auto macro = navigation::NavigationRuntime::find_macro_path_3d(start_chunk, goal_chunk, player_caps,
-                                                                             explored_portal_fn, 16);
+        if (!macro.found) {
+            macro = navigation::NavigationRuntime::find_macro_path_3d(start_chunk, goal_chunk, q.capability_mask,
+                                                                      explored_portal_fn, 16);
+        }
         if (!macro.found) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             beacon_path_mm_.clear();

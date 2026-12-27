@@ -147,6 +147,7 @@ struct TopologyNode {
     Vec3Mm pos_mm{};
     std::int32_t radius_mm{2400};
     std::uint8_t kind{0}; // 0=chamber, 1=portal, 2=shaft, 3=junction
+    bool joined{false};   // The chunk has joined the world, so its passages are known
 };
 
 struct TopologyEdge {
@@ -159,6 +160,7 @@ struct TopologyEdge {
     bool blocked{false};
     bool has_door{false};
     bool door_open{true};
+    bool realized{false}; // An open passage between two chunks (Gamma_G), not only an intended route (Gamma_S)
 };
 
 struct TopologyChannel {

@@ -1,6 +1,6 @@
-# Part 10 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`)
+# Part 10 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.10`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`).
 
 ## §10.1 Attributed Architectural Grammars & Bounded Bidirectional Constraint Solver
 
