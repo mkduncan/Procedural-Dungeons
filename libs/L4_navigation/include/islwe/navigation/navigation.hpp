@@ -121,6 +121,9 @@ public:
     // Takes over the passages of w.Gamma. Costs nothing while w.N.version is unchanged.
     void refresh(const world::World& w);
 
+    // How often refresh had to go through all passages
+    [[nodiscard]] std::uint64_t scans() const noexcept { return scans_; }
+
     // Capabilities that can use the passage; empty if neither chunk has joined the world, so nobody knows it yet.
     [[nodiscard]] std::optional<std::uint16_t> portal_mask(ChunkCoord3D from, int axis, int dir) const;
 
@@ -146,6 +149,7 @@ private:
     ChunkCoord3D district_area_of(std::uint16_t caps, ChunkCoord3D chunk, HierNavStats& st);
     ChunkCoord3D region_area_of(std::uint16_t caps, ChunkCoord3D chunk, HierNavStats& st);
 
+    std::uint64_t scans_{0};
     std::uint64_t seen_version_{0};
     bool filled_{false};
     std::map<ChunkCoord3D, ChunkNode> chunks_;

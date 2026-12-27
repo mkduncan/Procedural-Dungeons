@@ -517,6 +517,74 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(!fresh.portal_mask({0, 0, 0}, 2, 1).has_value() && !fresh.portal_mask({9, 9, 9}, 0, 1).has_value());
         }
 
+        // Two rules of one world step can contradict each other at the same passage. The later one holds, and routes
+        // see one change, not one at every step: 0 a shut sluice and a dig, 1 an open door and a collapse, 2 an open
+        // sluice and a shut door.
+        for (int rule = 0; rule < 3; ++rule) {
+            const Seed128 seed_p = seed128_from_u64(42ull, 0ull);
+            const auto rules_p = config::resolve_rule_stack("default", seed_p);
+            CHECK(rules_p.has_value());
+            world::World wp = world::World::create(seed_p, *rules_p);
+            simulation::run_world_genesis(wp, 1u);
+            constexpr std::size_t kSluice = 1; // Of the five conduits that every world begins with
+            CHECK(wp.Hcal.conduits.at(kSluice).model == world::HydraulicEdgeModelId::SluiceGate);
+            const ChunkCoord3D near_c = wp.Hcal.chambers.at(wp.Hcal.conduits[kSluice].node_a).chunk;
+            world::TopologyEdge e{};
+            e.from = static_cast<std::uint32_t>(wp.Gamma.nodes.size());
+            e.to = e.from + 1u;
+            e.capabilities = cap_walk;
+            e.realized = true;
+            const std::size_t passage = wp.Gamma.edges.size();
+            for (const std::uint32_t end : {wp.Hcal.conduits[kSluice].node_a, wp.Hcal.conduits[kSluice].node_b}) {
+                world::TopologyNode n{};
+                n.chunk = wp.Hcal.chambers.at(end).chunk;
+                n.joined = true;
+                wp.Gamma.nodes.push_back(n);
+            }
+            wp.Gamma.edges.push_back(e);
+            wp.Dcal.sluice_apertures[StableId{0x5101CEull, kSluice}] =
+                (rule == 2) ? std::uint16_t{32'768} : std::uint16_t{0};
+            if (rule == 0) {
+                wp.Dcal.sdf_edits[near_c].push_back(geometry::SdfEditDelta{
+                    geometry::SdfEditKind::CarveSphere, Vec3Mm{16'000, 2'000, 16'000}, Vec3Mm{}, 1'500, 0, 0, 1LL});
+            } else {
+                wp.Dcal.door_states[StableId{0xD002ED6Eull, passage}] = rule == 1;
+            }
+            if (rule == 1) {
+                world::StructuralSpan fallen{};
+                fallen.id = StableId{0x59AA0002ull, 1u};
+                fallen.chunk = near_c;
+                fallen.collapsed = true;
+                wp.Rho.spans.push_back(fallen);
+            }
+            navigation::HierNavGraph g{};
+            simulation::step_world_tick(wp, kEnvStepTicks20Hz);
+            g.refresh(wp);
+            const std::uint64_t scans = g.scans();
+            for (int step = 0; step < 10; ++step) {
+                simulation::step_world_tick(wp, kEnvStepTicks20Hz);
+                g.refresh(wp);
+            }
+            CHECK_MSG(scans == 1u && g.scans() == scans, "4.25 HIER: rule " + std::to_string(rule) +
+                                                             ", passages read " + std::to_string(g.scans()) +
+                                                             " times in 11 steps without a change");
+            const world::TopologyEdge& now = wp.Gamma.edges.at(passage);
+            const bool fluid = (now.capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Fluid)) != 0u;
+            const bool walk = (now.capabilities & cap_walk) != 0u;
+            CHECK_MSG(now.blocked == (rule != 0) && fluid == (rule != 2) && walk == (rule == 0),
+                      "4.25 HIER: rule " + std::to_string(rule) + " left the passage in another state");
+            // A real change is still seen, and once
+            if (rule == 0) wp.Dcal.sdf_edits.clear();
+            if (rule == 1) wp.Rho.spans.pop_back();
+            if (rule == 2) wp.Dcal.door_states[StableId{0xD002ED6Eull, passage}] = true;
+            for (int step = 0; step < 5; ++step) {
+                simulation::step_world_tick(wp, kEnvStepTicks20Hz);
+                g.refresh(wp);
+            }
+            CHECK_MSG(g.scans() == scans + 1u, "4.25 HIER: rule " + std::to_string(rule) + ", " +
+                                                   std::to_string(g.scans() - scans) + " reads after one change");
+        }
+
         // A maze of 45 x 6 x 45 chunks around the corner of eight regions: about half of the passages are open
         std::vector<Edge> maze;
         auto maze_open = [](ChunkCoord3D c, int axis) {

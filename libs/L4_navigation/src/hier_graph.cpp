@@ -124,6 +124,7 @@ void HierNavGraph::refresh(const world::World& w) {
     if (filled_ && seen_version_ == w.N.version && node_of_.size() == nodes.size() && seen_edges_ == edges.size()) {
         return;
     }
+    ++scans_;
     // Gamma only grows, except when its caches are dropped.
     bool same = node_of_.size() <= nodes.size();
     for (std::size_t i = 0; same && i < node_of_.size(); ++i)
