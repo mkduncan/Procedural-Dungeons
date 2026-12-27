@@ -687,6 +687,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `fix/3.3.0-commit-barrier-lock-hold` | `179537b` | — | Already in `main`; deleted. |
 | `proof/3.3.2-sideways-push`, `proof/3.3.2-resting-player` | `refs/pull/160/head`, `refs/pull/161/head` | #160, #161 | Closed unmerged after failing as intended; deleted. |
 | `proof/3.4.0-repairs` | `refs/pull/172/head` | #172 | Closed unmerged; counter-tests of #168 and #169. Deleted. |
+| `proof/3.4.0-algorithms` | `refs/pull/173/head` | #173 | Closed unmerged; counter-tests of the routes and senses of 3.4.0. Deleted. |
 ---
 
 ## Architectural Notes & Deferrals
