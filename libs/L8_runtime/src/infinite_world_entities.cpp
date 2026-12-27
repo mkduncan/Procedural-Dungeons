@@ -1154,15 +1154,21 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             bool dazzled_by_flare = false;
             float flare_rx = 0.0f, flare_rz = 0.0f;
             if (!is_blind_stalker) {
+                const Vec3Mm pred_eye = head_of(e);
                 for (const auto& pr : projs_copy) {
                     if (pr.is_flare && pr.life_s > 0.0f) {
                         const float fdx = static_cast<float>(e.pos_mm.x - pr.pos_mm.x) * 0.001f;
+                        const float fdy = static_cast<float>(pred_eye.y - pr.pos_mm.y) * 0.001f;
                         const float fdz = static_cast<float>(e.pos_mm.z - pr.pos_mm.z) * 0.001f;
-                        const float fd = det_hypot_f(fdx, fdz);
-                        if (fd < 6.5f && fd > 1e-3f) {
+                        const float fd_h = det_hypot_f(fdx, fdz);
+                        const float fd = det_hypot_f(fd_h, fdy);
+                        if (fd < 6.5f && fd_h > 1e-3f &&
+                            simulation::clear_line(
+                                pred_eye, pr.pos_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); },
+                                last_perception_.work)) {
                             dazzled_by_flare = true;
-                            flare_rx = fdx / fd;
-                            flare_rz = fdz / fd;
+                            flare_rx = fdx / fd_h;
+                            flare_rz = fdz / fd_h;
                             break;
                         }
                     }
@@ -1228,7 +1234,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         plan_smooth_entity_path(e, e.last_target_mm, *home_p);
                         e.nav_repath_timer_s = 0.45f;
                     }
-                    const float chase_spd = is_blind_stalker ? 4.2f : (ctrl.lantern_lit ? 2.6f : 4.4f);
+                    const bool sees_lit_player =
+                        !is_blind_stalker && ctrl.lantern_lit && found && found->sense == simulation::Sense::Sight;
+                    const float chase_spd = is_blind_stalker ? 4.2f : (sees_lit_player ? 2.6f : 4.4f);
                     // It goes to where it last perceived the player, not to where the player is
                     const float tdx = static_cast<float>(e.last_target_mm.x - e.pos_mm.x) * 0.001f;
                     const float tdz = static_cast<float>(e.last_target_mm.z - e.pos_mm.z) * 0.001f;
@@ -1303,12 +1311,44 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
                 if (is_blind_stalker && dist_m < 24.0f && e.vocal_cooldown_s <= 0.0f && out_events &&
                     out_events->predator_mimic_speech.empty()) {
-                    out_events->predator_mimic_speech = ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u)
-                                                            ? "Over here, hold the light."
-                                                            : "Help, below the stone.";
-                    out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
-                    out_events->predator_pos_mm = e.pos_mm;
-                    e.vocal_cooldown_s = 9.5f;
+                    const Vec3Mm stalker_head = head_of(e);
+                    bool voice_reaches = false;
+                    if (simulation::clear_line(player_mm, stalker_head, rock_mm, last_perception_.work)) {
+                        const std::int32_t gates = simulation::gates_between(player_mm, stalker_head, shut_gates);
+                        const simulation::SoundWay straight_way{
+                            static_cast<std::int64_t>(std::llround(static_cast<double>(dist_m) * 1000.0)), 0, gates};
+                        const std::int32_t player_noise =
+                            noise_db(cur_origin, *ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z));
+                        voice_reaches = simulation::sound_level_ddb(simulation::footstep_bands(60), straight_way) >=
+                                        10 * std::max(22, player_noise);
+                    }
+                    if (!voice_reaches) {
+                        const ChunkCoord3D stalker_room = room_of(stalker_head);
+                        const auto& found_net = sound_net();
+                        static const std::vector<int> kNoVoicePoints;
+                        const auto here = found_net.points.find(stalker_room);
+                        const auto& nearby = (here != found_net.points.end()) ? here->second : kNoVoicePoints;
+                        simulation::HearingQuery vq{};
+                        vq.now = combat_now;
+                        vq.source_id = player_id;
+                        vq.source_mm = player_mm;
+                        vq.source_db = simulation::footstep_bands(60);
+                        vq.ear_mm = stalker_head;
+                        vq.threshold_db = 22;
+                        vq.noise_db = noise_db(cur_origin, *ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z));
+                        vq.shut_gates = shut_gates;
+                        voice_reaches =
+                            simulation::perceive_by_hearing(vq, found_net.field, nearby, rock_mm, last_perception_.work)
+                                .has_value();
+                    }
+                    if (voice_reaches) {
+                        out_events->predator_mimic_speech =
+                            ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u) ? "Over here, hold the light."
+                                                                                          : "Help, below the stone.";
+                        out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
+                        out_events->predator_pos_mm = e.pos_mm;
+                        e.vocal_cooldown_s = 9.5f;
+                    }
                 }
             }
         } else if (e.kind == InteractiveKind::FaunaCreature) {
@@ -1423,11 +1463,6 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 cur_d += step_w;
                 if (out_events && std::llabs(sc.x - cur_origin.x) <= 1 && std::llabs(sc.z - cur_origin.z) <= 1) {
                     out_events->water_surge_active = true;
-                }
-                if (sc == cur_origin && ctrl.in_water && !ctrl.free_fly) {
-                    const float dir_s = (tgt_d > 0.0f) ? 1.0f : -1.0f;
-                    ctrl.vx += 0.85f * dir_s * dt;
-                    ctrl.vz += 0.65f * dir_s * dt;
                 }
                 const float built_d = sluice_built_deltas_.count(sc) ? sluice_built_deltas_[sc] : 0.0f;
                 if (std::fabs(cur_d - built_d) >= 0.06f || std::fabs(tgt_d - cur_d) <= 0.008f) {
@@ -1556,12 +1591,26 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 dispatch_world_command(*attached_world_, std::move(icmd));
             }
             const float bdx = static_cast<float>(player_mm.x - pr.pos_mm.x) * 0.001f;
+            const float bdy = static_cast<float>(player_body_mm.y - pr.pos_mm.y) * 0.001f;
             const float bdz = static_cast<float>(player_mm.z - pr.pos_mm.z) * 0.001f;
-            const float bd = std::max(det_hypot_f(bdx, bdz), 0.5f);
-            if (bd < 10.0f) {
+            const float hbd = det_hypot_f(bdx, bdz);
+            const float bd = std::max(det_hypot_f(hbd, bdy), 0.5f);
+            if (!ctrl.free_fly && !ctrl.is_dead && bd < 10.0f &&
+                simulation::clear_line(
+                    pr.pos_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p); },
+                    last_perception_.work)) {
                 apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration");
-                ctrl.vx += (bdx / bd) * (12.0f / bd);
-                ctrl.vz += (bdz / bd) * (12.0f / bd);
+                if (!ctrl.is_dead && hbd > 1e-3f) {
+                    constexpr double kMaxBlastPushMmS = 6'000.0; // §12.1
+                    const double push_mm_s = std::min(kMaxBlastPushMmS, 12'000.0 / static_cast<double>(bd));
+                    const std::int64_t push_x =
+                        std::llround((static_cast<double>(bdx) / static_cast<double>(hbd)) * push_mm_s);
+                    const std::int64_t push_z =
+                        std::llround((static_cast<double>(bdz) / static_cast<double>(hbd)) * push_mm_s);
+                    physics::PhysicsWorld::push_character(auth_char_body_, push_x, push_z);
+                    ctrl.vx += static_cast<float>(push_x) * 0.001f;
+                    ctrl.vz += static_cast<float>(push_z) * 0.001f;
+                }
                 ctrl.camera_roll_rad = 0.16f;
             }
             {

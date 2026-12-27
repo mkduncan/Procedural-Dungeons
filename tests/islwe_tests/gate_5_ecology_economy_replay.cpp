@@ -507,6 +507,260 @@ void live_creatures() {
         CHECK_MSG(near_web >= 4u && felt == near_web && turns >= 2u, "5.5g: " + webs);
         std::cout << "[INFO] 5.5g " << gates << "; " << webs << "\n";
     }
+
+    // 5.5h Chasing predator reacts to the lamp only when it sees the lit player (2.6 m/s seen+lit, else 4.4 m/s;
+    // blind stalker stays at 4.2 m/s, §11.4).
+    {
+        const Seed128 seed_h = seed128_from_u64(42ull, 0ull);
+        constexpr ChunkCoord3D kLurkerChunk{-1, 0, 0};  // Pinned sighted Abyssal Rock-Lurker (subtype 1, same as 3.32g)
+        constexpr ChunkCoord3D kStalkerChunk{0, 0, -1}; // Pinned blind Echo Stalker (subtype 0, same as 3.16B)
+
+        auto find_pred = [](const runtime::InfiniteWorldStreamer& st, ChunkCoord3D c, std::uint8_t sub,
+                            runtime::WorldInteractiveEntity& out) -> bool {
+            for (const auto& e : st.snapshot_entities()) {
+                if (e.active && e.home_chunk == c && e.kind == runtime::InteractiveKind::HostilePredator &&
+                    e.subtype == sub) {
+                    out = e;
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // Measure peak chase speed of the sighted lurker in three situations:
+        // (0) lamp lit + clear line of sight -> ~2.6 m/s
+        // (1) lamp lit + masonry wall placed after sighting -> does not see light -> ~4.4 m/s
+        // (2) lamp out + alerted by loud sound -> ~4.4 m/s
+        std::array<float, 3> lurker_peak{};
+        for (int mode = 0; mode < 3; ++mode) {
+            runtime::InfiniteWorldStreamer st_h(seed_h, 1u, 16u, 320u);
+            float hlx = 16.384f, hly = 12.4f, hlz = 16.384f;
+            st_h.teleport_to_chunk(kLurkerChunk.x, kLurkerChunk.y, kLurkerChunk.z, hlx, hly, hlz, false);
+            st_h.flush_streaming();
+            runtime::WorldInteractiveEntity lk{};
+            CHECK_MSG(find_pred(st_h, kLurkerChunk, 1u, lk), "5.5h: expected sighted predator in (-1,0,0)");
+            const auto plan = st_h.ensure_plan(kLurkerChunk.x, kLurkerChunk.y, kLurkerChunk.z);
+            const float px = plan->hub_lx - 0.6f;
+            const float py = plan->floor_ly + 1.68f;
+            const float pz = plan->hub_lz - 0.6f;
+            runtime::FpsControllerState ctrl{};
+            ctrl.lantern_lit = (mode != 2);
+            if (mode == 2) {
+                ctrl.footstep_this_frame = true;
+                ctrl.footstep_db = 64;
+            }
+            st_h.step_living_entities(px, py, pz, ctrl, 0.05f);
+            ctrl.footstep_this_frame = false;
+            if (mode == 1) {
+                // Place a masonry wall 1.5 m in front of the player (leaving player in open void while blocking both
+                // head and body from the lurker's sight) so the lurker chases toward last_target_mm without seeing
+                // light.
+                const float lkx = static_cast<float>(lk.pos_mm.x - kLurkerChunk.x * kChunkExtentMm) * 0.001f;
+                const float lkz = static_cast<float>(lk.pos_mm.z - kLurkerChunk.z * kChunkExtentMm) * 0.001f;
+                const float vx = lkx - px, vz = lkz - pz;
+                const float vd = std::max(std::hypot(vx, vz), 1e-3f);
+                const float wx = px + (vx / vd) * 1.5f;
+                const float wz = pz + (vz / vd) * 1.5f;
+                geometry::SdfEditDelta wall{};
+                wall.kind = geometry::SdfEditKind::PlaceMasonry;
+                wall.local_center_mm = Vec3Mm{std::llround(static_cast<double>(wx) * 1000.0),
+                                              std::llround(static_cast<double>(plan->floor_ly + 1.6f) * 1000.0),
+                                              std::llround(static_cast<double>(wz) * 1000.0)};
+                wall.half_extents_mm = Vec3Mm{1'000LL, 2'400LL, 1'000LL};
+                wall.mat_id = 1u;
+                wall.tick = 100LL * kTicksPerMillisecond;
+                st_h.apply_chunk_edit(kLurkerChunk, wall);
+            }
+            float peak = 0.0f;
+            for (int step = 0; step < 12; ++step) {
+                st_h.step_living_entities(px, py, pz, ctrl, 0.05f);
+                runtime::WorldInteractiveEntity cur{};
+                if (find_pred(st_h, kLurkerChunk, 1u, cur) && step >= 4) {
+                    peak = std::max(peak, std::hypot(cur.vx, cur.vz));
+                }
+            }
+            lurker_peak[static_cast<std::size_t>(mode)] = peak;
+        }
+        CHECK_MSG(lurker_peak[0] >= 2.1f && lurker_peak[0] <= 2.9f,
+                  "5.5h: sighted predator seeing lit lamp must chase at ~2.6 m/s (got " +
+                      std::to_string(lurker_peak[0]) + ")");
+        CHECK_MSG(lurker_peak[1] >= 3.7f && lurker_peak[1] >= lurker_peak[0] + 1.0f,
+                  "5.5h: sighted predator not seeing lit lamp behind wall must chase at ~4.4 m/s (got " +
+                      std::to_string(lurker_peak[1]) + " vs seen " + std::to_string(lurker_peak[0]) + ")");
+        CHECK_MSG(lurker_peak[2] >= 3.7f, "5.5h: sighted predator with lamp out must chase at ~4.4 m/s (got " +
+                                              std::to_string(lurker_peak[2]) + ")");
+
+        // Blind echo stalker stays at 4.2 m/s whether lamp is lit or out
+        std::array<float, 2> stalker_peak{};
+        for (int lit = 0; lit < 2; ++lit) {
+            runtime::InfiniteWorldStreamer st_b(seed_h, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_b.teleport_to_chunk(kStalkerChunk.x, kStalkerChunk.y, kStalkerChunk.z, blx, bly, blz, false);
+            st_b.flush_streaming();
+            runtime::WorldInteractiveEntity sk{};
+            CHECK_MSG(find_pred(st_b, kStalkerChunk, 0u, sk), "5.5h: expected blind stalker in (0,0,-1)");
+            const auto plan = st_b.ensure_plan(kStalkerChunk.x, kStalkerChunk.y, kStalkerChunk.z);
+            const float px = plan->hub_lx + 3.8f;
+            const float py = plan->floor_ly + 1.68f;
+            const float pz = plan->hub_lz + 3.8f;
+            runtime::FpsControllerState ctrl{};
+            ctrl.lantern_lit = (lit == 1);
+            ctrl.footstep_this_frame = true;
+            ctrl.footstep_db = 64;
+            st_b.step_living_entities(px, py, pz, ctrl, 0.05f);
+            ctrl.footstep_this_frame = false;
+            float peak = 0.0f;
+            for (int step = 0; step < 12; ++step) {
+                st_b.step_living_entities(px, py, pz, ctrl, 0.05f);
+                runtime::WorldInteractiveEntity cur{};
+                if (find_pred(st_b, kStalkerChunk, 0u, cur) && step >= 4) {
+                    peak = std::max(peak, std::hypot(cur.vx, cur.vz));
+                }
+            }
+            stalker_peak[static_cast<std::size_t>(lit)] = peak;
+        }
+        CHECK_MSG(stalker_peak[0] >= 3.6f && stalker_peak[1] >= 3.6f &&
+                      std::fabs(stalker_peak[0] - stalker_peak[1]) < 0.05f,
+                  "5.5h: blind stalker chase speed must ignore lamp (unlit=" + std::to_string(stalker_peak[0]) +
+                      " lit=" + std::to_string(stalker_peak[1]) + ")");
+        std::cout << "[INFO] 5.5h chase speeds: seen+lit=" << lurker_peak[0] << " wall+lit=" << lurker_peak[1]
+                  << " dark=" << lurker_peak[2] << " stalker=" << stalker_peak[0] << "/" << stalker_peak[1] << "\n";
+    }
+
+    // 5.5i Sighted predator is dazzled by a flare within 6.5 m only when the line to the flare is clear (§11.4).
+    {
+        const Seed128 seed_i = seed128_from_u64(42ull, 0ull);
+        constexpr ChunkCoord3D kLurkerChunk{-1, 0, 0};
+        auto find_lurker = [&](const runtime::InfiniteWorldStreamer& st, runtime::WorldInteractiveEntity& out) -> bool {
+            for (const auto& e : st.snapshot_entities()) {
+                if (e.active && e.home_chunk == kLurkerChunk && e.kind == runtime::InteractiveKind::HostilePredator &&
+                    e.subtype == 1u) {
+                    out = e;
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // Run twice: once with clear line to a flare 2.2 m west of the lurker, once with a masonry wall blocking it.
+        // Place a lit player inside the open hub (hub + (2.0, -1.5)) so the lurker's sightline to the player clears
+        // the wall: when dazzled it flees east (+X) away from the flare instead of chasing; when the flare is behind
+        // the wall it chases the player across the open hub (-X, -Z).
+        std::array<std::int64_t, 2> move_x_mm{};
+        std::array<std::int64_t, 2> approach_mm{};
+        for (int walled = 0; walled < 2; ++walled) {
+            runtime::InfiniteWorldStreamer st_i(seed_i, 1u, 16u, 320u);
+            float ilx = 16.384f, ily = 12.4f, ilz = 16.384f;
+            st_i.teleport_to_chunk(kLurkerChunk.x, kLurkerChunk.y, kLurkerChunk.z, ilx, ily, ilz, false);
+            st_i.flush_streaming();
+            runtime::WorldInteractiveEntity lk0{};
+            CHECK_MSG(find_lurker(st_i, lk0), "5.5i: expected sighted predator in (-1,0,0)");
+            const auto plan = st_i.ensure_plan(kLurkerChunk.x, kLurkerChunk.y, kLurkerChunk.z);
+            const float lkx = static_cast<float>(lk0.pos_mm.x - kLurkerChunk.x * kChunkExtentMm) * 0.001f;
+            const float lky = static_cast<float>(lk0.pos_mm.y - kLurkerChunk.y * kChunkExtentMm) * 0.001f;
+            const float lkz = static_cast<float>(lk0.pos_mm.z - kLurkerChunk.z * kChunkExtentMm) * 0.001f;
+            if (walled == 1) {
+                geometry::SdfEditDelta wall{};
+                wall.kind = geometry::SdfEditKind::PlaceMasonry;
+                wall.local_center_mm = Vec3Mm{std::llround(static_cast<double>(lkx - 1.1f) * 1000.0),
+                                              std::llround(static_cast<double>(lky + 1.5f) * 1000.0),
+                                              std::llround(static_cast<double>(lkz) * 1000.0)};
+                wall.half_extents_mm = Vec3Mm{200LL, 2'400LL, 1'200LL};
+                wall.mat_id = 1u;
+                wall.tick = 100LL * kTicksPerMillisecond;
+                st_i.apply_chunk_edit(kLurkerChunk, wall);
+            }
+            // Drop flare straight down 2.2 m west of lurker (toward hub) so it stays at x = lkx - 2.2 m
+            st_i.throw_flare_or_stone(lkx - 2.2f, lky + 1.1f, lkz, 0.0f, -1.0f, 0.0f, true);
+            const float px = plan->hub_lx + 2.0f;
+            const float py = plan->floor_ly + 1.68f;
+            const float pz = plan->hub_lz - 1.5f;
+            const Vec3Mm player_mm{kLurkerChunk.x * kChunkExtentMm + std::llround(static_cast<double>(px) * 1000.0),
+                                   kLurkerChunk.y * kChunkExtentMm + std::llround(static_cast<double>(py) * 1000.0),
+                                   kLurkerChunk.z * kChunkExtentMm + std::llround(static_cast<double>(pz) * 1000.0)};
+            const auto hdist_mm = [&](Vec3Mm a) -> std::int64_t {
+                const std::int64_t dx = a.x - player_mm.x;
+                const std::int64_t dz = a.z - player_mm.z;
+                return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz)));
+            };
+            const std::int64_t d0 = hdist_mm(lk0.pos_mm);
+            runtime::FpsControllerState ctrl{};
+            ctrl.lantern_lit = true;
+            for (int step = 0; step < 16; ++step) {
+                st_i.step_living_entities(px, py, pz, ctrl, 0.05f);
+            }
+            runtime::WorldInteractiveEntity lk1{};
+            CHECK(find_lurker(st_i, lk1));
+            move_x_mm[static_cast<std::size_t>(walled)] = lk1.pos_mm.x - lk0.pos_mm.x;
+            approach_mm[static_cast<std::size_t>(walled)] = d0 - hdist_mm(lk1.pos_mm);
+        }
+        CHECK_MSG(move_x_mm[0] > 150LL && approach_mm[0] <= 100LL,
+                  "5.5i: clear-line flare within 6.5 m must dazzle predator away from flare (dx=" +
+                      std::to_string(move_x_mm[0]) + " approach=" + std::to_string(approach_mm[0]) + " mm)");
+        CHECK_MSG(approach_mm[1] >= 1'000LL,
+                  "5.5i: flare behind masonry wall must not dazzle predator from chasing player (walled dx=" +
+                      std::to_string(move_x_mm[1]) + " approach=" + std::to_string(approach_mm[1]) + " mm)");
+        std::cout << "[INFO] 5.5i flare dazzle: clear dx=" << move_x_mm[0] << " approach=" << approach_mm[0]
+                  << "; walled dx=" << move_x_mm[1] << " approach=" << approach_mm[1] << " mm\n";
+    }
+
+    // 5.5j Blind echo stalker mimics speech within 24 m only when an open-air sound way reaches the player (§11.4).
+    {
+        const Seed128 seed_j = seed128_from_u64(42ull, 0ull);
+        constexpr ChunkCoord3D kStalkerChunk{0, 0, -1};
+
+        auto run_mimic = [&](bool sealed) -> std::size_t {
+            runtime::InfiniteWorldStreamer st_j(seed_j, 1u, 16u, 320u);
+            float jlx = 16.384f, jly = 12.4f, jlz = 16.384f;
+            st_j.teleport_to_chunk(kStalkerChunk.x, kStalkerChunk.y, kStalkerChunk.z, jlx, jly, jlz, false);
+            st_j.flush_streaming();
+            const auto plan = st_j.ensure_plan(kStalkerChunk.x, kStalkerChunk.y, kStalkerChunk.z);
+            const float px = plan->hub_lx + 3.5f;
+            const float py = plan->floor_ly + 1.68f;
+            const float pz = plan->hub_lz + 3.5f;
+            if (sealed) {
+                // Seal the player inside a 6-sided masonry enclosure so no open-air sound path exists
+                const Vec3Mm c_mm{std::llround(static_cast<double>(px) * 1000.0),
+                                  std::llround(static_cast<double>(py) * 1000.0),
+                                  std::llround(static_cast<double>(pz) * 1000.0)};
+                const std::array<std::pair<Vec3Mm, Vec3Mm>, 6> walls = {{
+                    {{c_mm.x - 900LL, c_mm.y, c_mm.z}, {200LL, 1'200LL, 1'200LL}},
+                    {{c_mm.x + 900LL, c_mm.y, c_mm.z}, {200LL, 1'200LL, 1'200LL}},
+                    {{c_mm.x, c_mm.y, c_mm.z - 900LL}, {1'200LL, 1'200LL, 200LL}},
+                    {{c_mm.x, c_mm.y, c_mm.z + 900LL}, {1'200LL, 1'200LL, 200LL}},
+                    {{c_mm.x, c_mm.y - 900LL, c_mm.z}, {1'200LL, 200LL, 1'200LL}},
+                    {{c_mm.x, c_mm.y + 900LL, c_mm.z}, {1'200LL, 200LL, 1'200LL}},
+                }};
+                std::int64_t t = 100LL * kTicksPerMillisecond;
+                for (const auto& [ctr, he] : walls) {
+                    geometry::SdfEditDelta w{};
+                    w.kind = geometry::SdfEditKind::PlaceMasonry;
+                    w.local_center_mm = ctr;
+                    w.half_extents_mm = he;
+                    w.mat_id = 1u;
+                    w.tick = t;
+                    t += kTicksPerMillisecond;
+                    st_j.apply_chunk_edit(kStalkerChunk, w);
+                }
+            }
+            runtime::FpsControllerState quiet{};
+            quiet.lantern_lit = false;
+            std::size_t spoke = 0u;
+            for (int step = 0; step < 70; ++step) {
+                runtime::LivingWorldAudioEvents ev{};
+                st_j.step_living_entities(px, py, pz, quiet, 0.05f, nullptr, nullptr, &ev);
+                if (!ev.predator_mimic_speech.empty()) ++spoke;
+            }
+            return spoke;
+        };
+
+        const std::size_t spoke_open = run_mimic(false);
+        const std::size_t spoke_sealed = run_mimic(true);
+        CHECK_MSG(spoke_open >= 1u && spoke_sealed == 0u,
+                  "5.5j: blind stalker must speak on open air (" + std::to_string(spoke_open) +
+                      ") and never through sealed rock (" + std::to_string(spoke_sealed) + ")");
+        std::cout << "[INFO] 5.5j blind stalker mimicry: open=" << spoke_open << " sealed=" << spoke_sealed << "\n";
+    }
 }
 
 } // namespace

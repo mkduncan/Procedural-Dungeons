@@ -2,8 +2,8 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.12` (Part 11 Senses of Creatures Amendment)  
-**Date:** `2026-12-26`  
+**Version:** `3.0.13` (Part 11 Predator Lamp/Flare/Mimicry & Part 12 Firedamp Throw Amendment)  
+**Date:** `2026-12-27`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
 **Language Baseline:** ISO C++23 (`-std=c++23` / `/std:c++latest`), optional feature-probed ISO C++26; strict ISO C11 (`-std=c11`) compatibility on external C-ABI headers  
@@ -81,6 +81,9 @@
   2. **§11.4 Hearing:** The contract named bands, a portal graph and a noise floor without saying how many bands there are, how they add up, or where the graph has its nodes. Now stated: four bands of which the loudest decides, points in every room, and which noises mask. Thresholds and loudness are the game's.
   3. **§11.4 Smell:** The scent grid of `Hcal` has one value per room. Now stated, with how a room takes over the scent of the air that flows in, and who smells.
   4. **§11.4 Evidence:** Which part of a perception is kept in `Kappa`. Appendix B remains empty (`0` open items).
+- **`3.0.13` (Work Item 1 of `3.4.1` — Part 11 Predator Lamp/Flare/Mimicry & Part 12 Firedamp Throw Amendment under Decisions 1 & 2):**
+  1. **§11.4 Predator Chase Speed, Flare Dazzle & Mimicry:** States the chasing speed of predators (`2.6 m/s` only in a step in which a sighted predator sees the player with a lit lamp, otherwise `4.4 m/s`; the blind echo stalker stays at `4.2 m/s`), requires a clear line of sight within `6.5 m` for magnesium flare dazzle, and requires an open-air acoustic way within `24 m` for blind echo stalker voice mimicry.
+  2. **§12.1 item 8 Throw by a Firedamp Explosion & Sluice Surge Current:** Caps the horizontal push from a `5%–15% CH4` deflagration within `10 m` at `6,000 mm/s` (`6 m/s`, about `2.6 m` on dry rock), gated strictly on a clear line from the blast to the player and braked/ended by the same rules as a bite; states that an active sluice flash-flood surge acts as a water current inside the character controller rather than a single-step velocity impulse. Appendix B remains empty (`0` open items).
 
 ---
 
@@ -111,7 +114,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.12`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.13`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -1381,12 +1384,13 @@ Every good in `Xi` carries an exact integer `unit_mass_g`, and every production 
      - **Light:** The light on a target is `5,500 mlx` from a lamp it carries itself, plus $I/d^2$ of the four strongest other sources that have a clear line to it, among the twelve strongest (the last `0.6 m` before a source are its housing and block nothing): `150 cd` a flare, `15 cd` a lamp of the room, `10 cd` a companion, a hoist or a hanging lantern, `0.3 cd` a glowing plant.
      - **Reach:** $\min(40\text{ m}, \lfloor\sqrt{E}\rfloor \cdot 120\text{ mm})$ with $E$ in `mlx`. The observer looks at the target's head and at its middle.
      - **Line of sight:** It ends at rock, masonry, shut gates, props and bodies, and `MUST NOT` pass a wall of `2 mm` or more, wherever it begins. One line asks for the distance to the rock at most `160` times; if it needs more, because it runs close along a wall, it counts as blocked.
+     - **Lamp speed & flare dazzle:** A chasing sighted predator moves at `2.6 m/s` only in a step in which it sees the player with a lit lamp, and at `4.4 m/s` otherwise; the blind echo stalker stays at `4.2 m/s`. A magnesium flare within `6.5 m` dazzles a sighted predator only when the line from the predator's eyes to the flare is clear.
    - **3D Portal Hearing:** Propagates source band power across `Psi` portals (attenuated by bends, doors, and rock walls; alerted by `mycelial_cord` floor vibrations).
      - **Loudness:** A source has a level in each of four bands (`125`, `500`, `2,000`, `8,000 Hz`). After a way of `m` whole metres each has lost $6 \lfloor\log_2 m\rfloor$ dB, `4.5 dB` per bend and `18 dB` per closed door, and what lies above the cut-off of the low-pass of §15.2 `12 dB` per octave more. The loudest band decides.
      - **Ways:** The straight line, if no rock is in it. Otherwise from room to room over points in the open air: the mouths of the passages, the middle of the room, the feet of the shafts and the bends of the passages, at most `12` per room. Two points are joined only by a clear line, and each point on a way is a bend. Every line that crosses a shut portcullis, also the first and the last one, passes a closed door; for sound it closes its passage over the whole height and width. Rock lets nothing through. The game searches the `27` rooms around the player; it measures one room per step, and again after an edit.
      - **Threshold:** `14 dB` for blind creatures, `22 dB` for others. In the listener's room running water drowns what is below `24 dB`, and wind of `v m/s` what is below $6 \lfloor\log_2 4v\rfloor$ dB.
      - **Web of cords:** A step on `mycelial_cord` is felt up to `20 m` along the same ways by creatures that walk in a room with such a web, whatever the noise. Animals attend in every fourth step to the loudest sound, and to a step on the web, of the last four; predators attend in every step.
-     - **What is learned:** On the straight line, where the source is. Round a bend, only the last point the sound came from.
+     - **What is learned:** On the straight line, where the source is. Round a bend, only the last point the sound came from. A blind echo stalker mimics speech within `24 m` only when an open-air sound way reaches the player (never through solid rock).
    - **Wind-Advected Olfaction:** Transports chemical scent plumes downwind along `Hcal` barometric/chimney airflow vectors.
      - **Scent grid:** One value from `0` to `65,536` per room. The player leaves `50,000` in its room once a second, but not under water. A room takes over from the air that comes in the share of the difference that the wind carries through its `32.768 m` in the step; so it never smells stronger than its source, and nothing travels against the wind. Scent fades with a time constant of `120 s`.
      - **Who smells:** The blind echo stalker, from `16,384` on, once a second while it neither hears nor feels prey. It walks to the neighbouring room from which the air brings the strongest scent, at most `32.768 m` from where it lives.
@@ -1422,7 +1426,7 @@ Player and `R4` character locomotion integrates at `60 Hz` (`2,000` ticks) in re
    - Traverses 3D underwater siphons (`G_fluid`) tracking `pulmonary_o2_ticks` (`5,400,000` ticks $= 45\text{ s}$ baseline, replenishing immediately upon surfacing inside a sealed **Boyle's-law siphon air-bell** with $X_{\text{O2}} \ge 14.0\%$).
    - **Silt-Out Turbidity Plume:** Rapid kicking/sprinting within `650 mm` of a mud/sediment/ochre floor injects `silt_turbidity_q16` into `Hcal`, driving underwater Mie/Beer-Lambert extinction so visibility drops below `0.6 m` until advected/settled—making taut physical `rope_coil` guidelines indispensable for returning alive!
 7. **Subterranean Thermoregulation (`mK`):** Core `body_temp_mK` (`310,150 mK` $= 37.0^\circ\text{C}$ normothermia; hypothermia shivering/stamina loss $< 308,150\text{ mK}$) and `clothing_wetness_u16` respond dynamically to sub-zero `IceCave` air, `9 °C` (`282,150 mK`) karst sumps, `60 °C+` (`333,150 mK+`) Regime-3/4 geothermal chambers, cave wind chill, and inverse-square radiant heat from braziers, forge hearths, and lanterns.
-8. **Throw by a Bite:** A predator's bite that the player survives `MUST` add a push of `4,800 mm/s`, horizontally away from the predator, to the player's own movement:
+8. **Throw by a Bite or a Firedamp Explosion (and Sluice Surge Current):** A predator's bite that the player survives `MUST` add a push of `4,800 mm/s`, horizontally away from the predator, to the player's own movement. A `5%–15% CH4` firedamp deflagration within `10 m` on a clear line from the blast to the player that the player survives `MUST` add a horizontal push of $\min(6{,}000,\; 12{,}000 / d)\text{ mm/s}$ (at most `6 m/s`, about `2.6 m` on dry rock, where $d = \max(\text{dist}_m, 0.5)$) away from the blast; solid rock, masonry or a shut gate between the blast and the player blocks both blast damage and the throw. An active sluice flash-flood surge wave acts as a water current inside `step_fps_controller` rather than a friction-braked push, carrying a wading or swimming player with the rising or draining wave until the level settles. Both bite and blast pushes obey the same braking and end rules:
    - Kinetic friction of the ground brakes the push by $\mu g$ ($g = 9{,}810\text{ mm/s}^2$; `mu = 0.70` on dry rock, which stops it after about `1.6 m` and `0.7 s`; `mu = 0.08` on ice, where it carries up to `14.8 m` in `6.2 s`). It is braked alike in the air and in water, so every throw ends.
    - A wall ends the push along the horizontal axis on which it blocks the player; a push `MUST NOT` move the player into or through a wall.
    - `Mantle`, free flight, respawning, being placed elsewhere, and loading a save end it at once. A save keeps the total velocity only, which after loading counts as the player's own movement: on ice the player slides on.
@@ -2818,7 +2822,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.12)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.13)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2828,4 +2832,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.12) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.13) -->

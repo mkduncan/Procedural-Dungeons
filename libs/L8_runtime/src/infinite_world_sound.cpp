@@ -21,16 +21,8 @@ std::optional<simulation::ShutGate> gate_for_sound(const ChunkPlan& p) {
     const auto gate = std::find_if(p.prop_colliders.begin(), p.prop_colliders.end(),
                                    [](const SolidColliderMm& c) { return c.is_gate; });
     if (gate == p.prop_colliders.end()) return std::nullopt;
-    // The passage runs from the middle of the room to 3.2 m beyond the border (add_horiz_tunnel)
-    const double gate_lz = static_cast<double>(gate->local_mm.z) * 0.001;
-    const double mouth_lx = static_cast<double>(p.portal_n_u);
-    const double here_lx = static_cast<double>(p.hub_lx) + (mouth_lx - static_cast<double>(p.hub_lx)) *
-                                                               (static_cast<double>(p.hub_lz) - gate_lz) /
-                                                               (static_cast<double>(p.hub_lz) + 3.2);
-    const double wide_m = std::max(3.3, static_cast<double>(p.portal_n_r)) * 1.1 + 0.3; // It crosses at an angle
-    return simulation::ShutGate{{std::llround((mouth_lx + here_lx) * 500.0), kChunkExtentMm / 2, gate->local_mm.z},
-                                {std::llround(std::fabs(mouth_lx - here_lx) * 500.0 + wide_m * 1000.0),
-                                 kChunkExtentMm / 2, gate->half_extents_mm.z}};
+    // The portcullis collider is already sized from the evaluated rock in its plane, covering both passages.
+    return simulation::ShutGate{gate->local_mm, gate->half_extents_mm};
 }
 
 SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn& rock_mm,

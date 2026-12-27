@@ -646,6 +646,49 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         main_thread_plan_stalls_.fetch_add(1u, std::memory_order_relaxed);
     }
 
+    auto plan = build_plan_core(cx, cy, cz, speleo_domain_mm, true);
+
+    {
+        std::shared_ptr<const ChunkPlan> prev_plan;
+        std::vector<std::shared_ptr<ChunkMeshEntry>> evicted_meshes;
+        std::vector<std::shared_ptr<const ChunkPlan>> evicted_plans;
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        const std::uint64_t pub_frame = frame_counter_.load(std::memory_order_relaxed);
+        const std::uint64_t pub_seq = ++plan_access_seq_;
+        auto& slot = plans_[key];
+        if (slot.plan && slot.plan->speleothems_ready && !plan->speleothems_ready) {
+            slot.last_used_frame = pub_frame;
+            slot.last_access_seq = pub_seq;
+            return slot.plan;
+        }
+        slot.last_used_frame = pub_frame;
+        slot.last_access_seq = pub_seq;
+        prev_plan = std::move(slot.plan);
+        slot.plan = plan;
+        const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
+                                         std::llabs(key.z - origin_chunk_.z)});
+        if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&
+            r <= 2LL) {
+            pending_spawn_chunks_.insert(key);
+        }
+        total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
+        if (!detail::g_in_async_job_dispatch) {
+            const world::streaming::StreamItemKey plan_skey{world::streaming::StreamableKind::ChunkPlan, StableId{},
+                                                            key, 0u};
+            const auto pst = director_.state_of(plan_skey);
+            if (pst != world::streaming::StreamState::Loading && pst != world::streaming::StreamState::ReadyToCommit) {
+                director_.mark_resident(plan_skey, sizeof(ChunkPlan), r <= 1);
+            }
+            evict_lru_locked(&evicted_meshes, &evicted_plans);
+        }
+    }
+    return plan;
+}
+
+std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int64_t cx, std::int64_t cy,
+                                                                        std::int64_t cz, const AabbMm* speleo_domain_mm,
+                                                                        bool size_gate) {
+    const ChunkCoord3D key{cx, cy, cz};
     auto plan = std::make_shared<ChunkPlan>();
     plan->coord = key;
     plan->macro_shift = macro_shift_;
@@ -2122,6 +2165,118 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
+    // Size the shut portcullis from the evaluated rock in its plane (z = 3.2 m), including the north neighbour's
+    // south passage that ends in the same plane.
+    if (plan->has_portcullis_gate && size_gate) {
+        std::shared_ptr<const ChunkPlan> north_plan;
+        const ChunkCoord3D north_key{cx, cy, cz - 1};
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            if (const auto it = plans_.find(north_key); it != plans_.end() && it->second.plan) {
+                north_plan = it->second.plan;
+            }
+        }
+        if (!north_plan) {
+            const AabbMm no_speleo{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+            north_plan = build_plan_core(cx, cy, cz - 1, &no_speleo, false);
+        }
+        std::array<std::shared_ptr<const ChunkPlan>, 27> gate_nb{};
+        gate_nb[4] = north_plan;
+        gate_nb[13] = plan;
+        const Vec3Mm gate_orig_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
+        auto rock_open_in_plane = [&](std::int64_t lx_mm, std::int64_t ly_mm) noexcept -> bool {
+            const double d_mid = ChunkEvalAccelerator::eval_plans_mm_d(
+                world_key_, macro_shift_,
+                Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'200LL}, gate_nb, nullptr, {},
+                false);
+            if (d_mid > -200.0) return true;
+            if (d_mid <= -700.0) return false;
+            const double d_n = ChunkEvalAccelerator::eval_plans_mm_d(
+                world_key_, macro_shift_,
+                Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 2'980LL}, gate_nb, nullptr, {},
+                false);
+            if (d_n > -200.0) return true;
+            const double d_s = ChunkEvalAccelerator::eval_plans_mm_d(
+                world_key_, macro_shift_,
+                Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'420LL}, gate_nb, nullptr, {},
+                false);
+            return d_s > -200.0;
+        };
+        constexpr std::int64_t kGateStepMm = 200LL;
+        constexpr int kGateNx = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
+        constexpr int kGateNy = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
+        std::vector<std::uint8_t> gate_seen(static_cast<std::size_t>(kGateNx * kGateNy), 0u);
+        std::vector<std::pair<int, int>> gate_queue;
+        auto push_open_cell = [&](int ix, int iy) {
+            if (ix < 0 || ix >= kGateNx || iy < 0 || iy >= kGateNy) return;
+            const std::size_t idx = static_cast<std::size_t>(iy * kGateNx + ix);
+            if (gate_seen[idx] != 0u) return;
+            if (rock_open_in_plane(static_cast<std::int64_t>(ix) * kGateStepMm,
+                                   static_cast<std::int64_t>(iy) * kGateStepMm)) {
+                gate_seen[idx] = 1u;
+                gate_queue.emplace_back(ix, iy);
+            }
+        };
+        const double here_x = static_cast<double>(plan->hub_lx) +
+                              (static_cast<double>(plan->portal_n_u) - static_cast<double>(plan->hub_lx)) *
+                                  (static_cast<double>(plan->hub_lz) - 3.2) / (static_cast<double>(plan->hub_lz) + 3.2);
+        const double min_sx = std::max(0.0, std::min(here_x, static_cast<double>(plan->portal_n_u)) - 5.0);
+        const double max_sx =
+            std::min(static_cast<double>(kChunkM), std::max(here_x, static_cast<double>(plan->portal_n_u)) + 5.0);
+        const double max_sy =
+            std::min(static_cast<double>(kChunkM),
+                     std::max({static_cast<double>(plan->floor_ly + 2.4f), static_cast<double>(plan->portal_n_v),
+                               static_cast<double>(north_plan->floor_ly + 2.4f)}) +
+                         static_cast<double>(std::max(3.3f, plan->portal_n_r)) * 1.3 + 2.0);
+        const double min_sy = std::max(0.0, static_cast<double>(std::min(plan->floor_ly, north_plan->floor_ly)) - 1.5);
+        const int ix0 =
+            std::clamp(static_cast<int>(min_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
+        const int ix1 =
+            std::clamp(static_cast<int>(max_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
+        const int iy0 =
+            std::clamp(static_cast<int>(min_sy * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNy - 1);
+        const int iy1 =
+            std::clamp(static_cast<int>(max_sy * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNy - 1);
+        for (int iy = iy0; iy <= iy1; iy += 2) {
+            for (int ix = ix0; ix <= ix1; ix += 2) {
+                push_open_cell(ix, iy);
+            }
+        }
+        std::int64_t g_min_x_mm = kChunkExtentMm;
+        std::int64_t g_max_x_mm = 0LL;
+        std::int64_t g_min_y_mm = kChunkExtentMm;
+        std::int64_t g_max_y_mm = 0LL;
+        for (std::size_t qi = 0; qi < gate_queue.size(); ++qi) {
+            const auto [gix, giy] = gate_queue[qi];
+            const std::int64_t lx_mm = static_cast<std::int64_t>(gix) * kGateStepMm;
+            const std::int64_t ly_mm = static_cast<std::int64_t>(giy) * kGateStepMm;
+            g_min_x_mm = std::min(g_min_x_mm, lx_mm);
+            g_max_x_mm = std::max(g_max_x_mm, lx_mm);
+            g_min_y_mm = std::min(g_min_y_mm, ly_mm);
+            g_max_y_mm = std::max(g_max_y_mm, ly_mm);
+            static constexpr std::array<std::pair<int, int>, 4> kGateDirs = {{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+            for (const auto& [gd_x, gd_y] : kGateDirs) {
+                push_open_cell(gix + gd_x, giy + gd_y);
+            }
+        }
+        if (!gate_queue.empty()) {
+            constexpr std::int64_t kGatePadMm = 400LL;
+            const std::int64_t gx_mm = (g_min_x_mm + g_max_x_mm) / 2LL;
+            const std::int64_t gy_mm = (g_min_y_mm + g_max_y_mm) / 2LL;
+            const std::int64_t hx_mm =
+                std::max<std::int64_t>(3'200LL, (g_max_x_mm - g_min_x_mm + 1LL) / 2LL + kGatePadMm);
+            const std::int64_t hy_mm =
+                std::max<std::int64_t>(2'400LL, (g_max_y_mm - g_min_y_mm + 1LL) / 2LL + kGatePadMm);
+            for (auto& col : plan->prop_colliders) {
+                if (col.is_gate) {
+                    col.local_mm = Vec3Mm{gx_mm, gy_mm, 3'200LL};
+                    col.half_extents_mm = Vec3Mm{hx_mm, hy_mm, 220LL};
+                    break;
+                }
+            }
+        }
+    }
+
     plan->speleothem_bounds_mm = compute_conservative_speleothem_bounds_mm(*plan);
     const bool has_speleo_env = (plan->speleothem_bounds_mm.min.x <= plan->speleothem_bounds_mm.max.x &&
                                  plan->speleothem_bounds_mm.min.y <= plan->speleothem_bounds_mm.max.y &&
@@ -2164,40 +2319,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             {plan->hub_lx + 3.2f, plan->floor_ly + 2.0f, plan->hub_lz + 2.4f, 16.0f, 0.18f, 0.94f, 0.76f, 2.0f});
     }
 
-    {
-        std::shared_ptr<const ChunkPlan> prev_plan;
-        std::vector<std::shared_ptr<ChunkMeshEntry>> evicted_meshes;
-        std::vector<std::shared_ptr<const ChunkPlan>> evicted_plans;
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        const std::uint64_t pub_frame = frame_counter_.load(std::memory_order_relaxed);
-        const std::uint64_t pub_seq = ++plan_access_seq_;
-        auto& slot = plans_[key];
-        if (slot.plan && slot.plan->speleothems_ready && !plan->speleothems_ready) {
-            slot.last_used_frame = pub_frame;
-            slot.last_access_seq = pub_seq;
-            return slot.plan;
-        }
-        slot.last_used_frame = pub_frame;
-        slot.last_access_seq = pub_seq;
-        prev_plan = std::move(slot.plan);
-        slot.plan = plan;
-        const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
-                                         std::llabs(key.z - origin_chunk_.z)});
-        if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&
-            r <= 2LL) {
-            pending_spawn_chunks_.insert(key);
-        }
-        total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
-        if (!detail::g_in_async_job_dispatch) {
-            const world::streaming::StreamItemKey plan_skey{world::streaming::StreamableKind::ChunkPlan, StableId{},
-                                                            key, 0u};
-            const auto pst = director_.state_of(plan_skey);
-            if (pst != world::streaming::StreamState::Loading && pst != world::streaming::StreamState::ReadyToCommit) {
-                director_.mark_resident(plan_skey, sizeof(ChunkPlan), r <= 1);
-            }
-            evict_lru_locked(&evicted_meshes, &evicted_plans);
-        }
-    }
     return plan;
 }
 

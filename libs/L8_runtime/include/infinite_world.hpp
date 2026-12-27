@@ -761,7 +761,21 @@ public:
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
     [[nodiscard]] std::array<float, 3> eval_local_sdf_grad(float lx_m, float ly_m, float lz_m);
 
+    // What the rock distance needs to know around one chunk. Queries that follow each other while nothing changes in
+    // the world, like those of one movement step, share it instead of looking up 27 chunks each.
+    struct CollisionSurroundings {
+        ChunkCoord3D chunk{};
+        std::array<std::shared_ptr<const ChunkPlan>, 27> plans{};
+        std::shared_ptr<const geometry::SparseChunkVolume> edit;
+        std::shared_ptr<const detail::ChunkEvalAccelerator> prepared; // Same distances as the plans, but faster
+        bool serves_whole_chunk{false}; // Otherwise a plan still lacks speleothems that another point may need
+        bool may_use_prepared{false};   // Only on the thread that moves the creatures: it fills itself on use
+    };
+
     // Evaluates authoritative unified collision SDF in exact integer millimetres + binary64 math (§1.2, 1.6)
+    [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, CollisionSurroundings& around,
+                                                     std::uint16_t* hit_mat_out = nullptr,
+                                                     bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
@@ -1082,6 +1096,8 @@ private:
     void release_in_flight_mesh_locked(const MeshKey& mk);
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
+    std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                                                     const AabbMm* speleo_domain_mm, bool size_gate);
     std::shared_ptr<const ChunkPlan> ensure_plan_impl(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                       const AabbMm* speleo_domain_mm,
                                                       bool register_pending_spawn = true);
@@ -1093,18 +1109,6 @@ private:
                                                                                        std::int64_t cz,
                                                                                        const AabbMm* speleo_domain_mm,
                                                                                        bool require_self_speleothems);
-    // What the rock distance needs to know around one chunk. Queries that follow each other while nothing changes in
-    // the world, like those of one movement step, share it instead of looking up 27 chunks each.
-    struct CollisionSurroundings {
-        ChunkCoord3D chunk{};
-        std::array<std::shared_ptr<const ChunkPlan>, 27> plans{};
-        std::shared_ptr<const geometry::SparseChunkVolume> edit;
-        std::shared_ptr<const detail::ChunkEvalAccelerator> prepared; // Same distances as the plans, but faster
-        bool serves_whole_chunk{false}; // Otherwise a plan still lacks speleothems that another point may need
-        bool may_use_prepared{false};   // Only on the thread that moves the creatures: it fills itself on use
-    };
-    std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, CollisionSurroundings& around, std::uint16_t* hit_mat_out,
-                                       bool* near_climbable_out, StableId ignore_entity);
 
     struct PrebakedDcalBatch {
         MacroCoord macro_shift{};

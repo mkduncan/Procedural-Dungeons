@@ -568,6 +568,9 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `FUZZ-14` | 2026-12-27 | `5d5797d` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52102819112 | Pre-tag fuzz check on `v3.4.0`. |
 | `REL-3.4.0-DRY` | 2026-12-27 | `5d5797d` | `release.yml` dry run | Win + Linux | PASS 3/3 runnable (`publish` skipped) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52102928147 | Pre-tag release gate dry run for `v3.4.0`. |
 | `REL-3.4.0` | 2026-12-27 | `5d5797d` | `release.yml` tag `v3.4.0` | Win + Linux | PASS 4/4; Win `13,780,744 B` (`a20c4065`), Linux `25,985,410 B` (`14082a7c`) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52105310628 | Published release. |
+| `CI-174t` | 2026-12-27 | `5d5797d` | `ci.yml` tag `v3.4.0` | plan job | PASS: the tree was already tested in `CI-174`, so the other 12 jobs were skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52105310466 | Tag push dedup of `CI-174`. |
+| `CI-175` | 2026-12-27 | `f8249f2` | `ci.yml` PR #175 | Linux | PASS 2/2 runnable (docs-only) | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52107845609 | Records of `v3.4.0`. |
+| `CI-175m` | 2026-12-27 | `7073061` | `ci.yml` push to `main` | plan job | PASS: the tree was already tested in `CI-175`, so the other 12 jobs were skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52108676673 | Merge of PR #175. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -698,6 +701,8 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `proof/3.3.2-sideways-push`, `proof/3.3.2-resting-player` | `refs/pull/160/head`, `refs/pull/161/head` | #160, #161 | Closed unmerged after failing as intended; deleted. |
 | `proof/3.4.0-repairs` | `refs/pull/172/head` | #172 | Closed unmerged; counter-tests of #168 and #169. Deleted. |
 | `proof/3.4.0-algorithms` | `refs/pull/173/head` | #173 | Closed unmerged; counter-tests of the routes and senses of 3.4.0. Deleted. |
+| `docs/3.4.0-benchmarks` | `3085ede` | #174 | Merged into `main` as `5d5797d` (`v3.4.0`, `CI-174` `52098269157`); deleted. |
+| `docs/3.4.0-records` | `f8249f2` | #175 | Merged into `main` as `7073061` (`CI-175` `52107845609`, `CI-175m` `52108676673`); deleted. |
 ---
 
 ## Architectural Notes & Deferrals

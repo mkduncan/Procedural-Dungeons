@@ -366,6 +366,19 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         eprobe.water_current_mm_s.x = cp->portal_e ? 380 : 0;
         eprobe.water_current_mm_s.z = cp->portal_s ? 320 : 0;
     }
+    if (cp->has_water) {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (const auto tit = sluice_target_deltas_.find(phys_chunk); tit != sluice_target_deltas_.end()) {
+            const auto wit = sluice_water_deltas_.find(phys_chunk);
+            const float cur_d = (wit != sluice_water_deltas_.end()) ? wit->second : 0.0f;
+            const float err = tit->second - cur_d;
+            if (std::fabs(err) > 0.004f) {
+                const std::int64_t dir_s = (err > 0.0f) ? 1LL : -1LL;
+                eprobe.water_current_mm_s.x += dir_s * 850LL;
+                eprobe.water_current_mm_s.z += dir_s * 650LL;
+            }
+        }
+    }
     if (surge_drag_mN.x != 0 || surge_drag_mN.z != 0) {
         eprobe.water_current_mm_s.x += std::clamp<std::int64_t>((surge_drag_mN.x * dt_ms) / 78'000LL, -6000LL, 6000LL);
         eprobe.water_current_mm_s.z += std::clamp<std::int64_t>((surge_drag_mN.z * dt_ms) / 78'000LL, -6000LL, 6000LL);

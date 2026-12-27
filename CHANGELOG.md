@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **Shut portcullis gates are really shut:** every portcullis gate's collider, iron grille and sound blocker are now sized from the evaluated rock in its plane (`z = 3.2 m`), including the north neighbour's south passage that ends in the same plane. Before, a fixed `6.4 m × 4.8 m` gate left gaps above and beside wider or higher passages that a player could walk or climb through. *What you must do:* nothing. Pull the lever to open a shut portcullis.
+- **The surge of a flash-flood sluice carries you:** while a sluice surge wave is rising (`+0.46 m`) or draining (`-0.34 m`), it now adds a real water current (`±850 mm/s` X, `±650 mm/s` Z) inside `step_fps_controller` so a player standing or swimming in water drifts with the wave until it settles. Before, the surge wrote to velocity outside the controller and was lost in the next movement step. *What you must do:* nothing.
+- **An explosion of firedamp throws you:** a `5%–15% CH4` deflagration within `10 m` on a clear line now pushes a surviving player away via `PhysicsWorld::push_character`, capped at `6 m/s` (`6,000 mm/s`, about `2.6 m` on dry rock), and stops at walls and ledges by the same rules as a bite. A solid wall or shut gate between the blast and the player now blocks both blast damage and the throw. Before, the blast's push was lost in the next movement step and ignored walls. *What you must do:* nothing.
+- **A chasing predator reacts to your lamp only when it sees it:** a sighted predator chases at `2.6 m/s` only in a step in which it sees the player with a lit lamp, and at `4.4 m/s` otherwise (for instance when the lamp is out or behind a wall); the blind echo stalker stays at `4.2 m/s`. *What you must do:* nothing.
+- **Flare dazzle and blind stalker speech no longer go through rock:** a sighted predator is dazzled by a magnesium flare within `6.5 m` only when the line to the flare is clear, and a blind echo stalker mimics speech within `24 m` only when an open-air sound way reaches the player. *What you must do:* nothing.
+
+### Changed (specification)
+- **`SPECIFICATION.md` 3.0.13** adds the chasing predator lamp-speed rule, clear-line flare dazzle and acoustic mimicry reach to §11.4, and adds the `6,000 mm/s` capped clear-line firedamp blast throw and sluice surge current to §12.1 item 8.
+
+### Changed (development)
+- **`scripts/prepush.py --push`** auto-selects the `clang-format-18` venv on Windows, sequentially syntax-checks changed C++ translation units with a second compiler (WSL `g++ -std=c++23 -fsyntax-only -Wall -Wextra -Werror` or `clang-cl /Zs`), and pushes only if all checks pass.
+
 ## [3.4.0] - 2026-12-27
 
 *(Creatures that see, hear, smell and find their way, and a bite that throws you back. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.12`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `253/464` requirement lines `verified`, after `6/121` and `243/452` in `v3.3.3`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
@@ -47,7 +60,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Coverage** (same two runs): lines `90.10%` -> `90.49%`, functions `92.31%` -> `92.49%`, branches `76.03%` -> `76.66%`, regions `86.93%` -> `87.42%`.
 - **Tests:** `244,412` checks at `3,822` places -> `244,652` at `4,003`. The check of the crawl tube asks for `680 mm` instead of `600 mm`, as §12.3.1 names it. The test of the old single rule for all senses is replaced by tests of the three new ones.
 - **After arriving somewhere or loading**, sound goes only straight for up to 1.4 seconds, until the 27 rooms around are measured.
-- **A chasing predator** still runs faster when your lamp is lit, also when it does not see the light.
+- **A chasing predator** still runs slower (`2.6 m/s` instead of `4.4 m/s`) when your lamp is lit, also when it does not see the light *(corrected 2026-12-27: earlier wording said "faster")*.
 - **A push is not part of a save.** The surge of a flash flood and the explosion of firedamp are meant to push you too, but that push is still lost.
 - **Ledger rows of §11.4 and §12.3 that stay open:** maps that know nothing of a collapse (`11.4-R1d`), rescue parties and caravans that follow real ways (`11.4-R1e`, `12.3-R2b`, `ALG-26`), one owner for all creatures (`11.4-R2a`, `ALG-25`), clock drivers (`11.4-R2b`), walking on Recast tiles (`12.3-R2c`, `ALG-27`), divers in siphons (`12.3-R2d`) and creatures that avoid each other (`12.3-R2e`).
 - **Not tested:** the game on a hardware graphics card in CI, and replays of 3.3.3 in which a predator bites.
