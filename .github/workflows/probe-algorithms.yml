@@ -21,12 +21,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "3 5 4", ref: 0e602982ad509dca3cf64fc198442ebbf08699da }
-          - { repair: way-round, gate: "3", ref: 0e602982ad509dca3cf64fc198442ebbf08699da }
-          - { repair: smell-unused, gate: "3", ref: 0e602982ad509dca3cf64fc198442ebbf08699da }
-          - { repair: bite-through-wall, gate: "3", ref: 0e602982ad509dca3cf64fc198442ebbf08699da }
-          - { repair: hear-through-rock, gate: "3", ref: 0e602982ad509dca3cf64fc198442ebbf08699da }
-          - { repair: rooms-apart, gate: "3", ref: 0e602982ad509dca3cf64fc198442ebbf08699da }
+          - { repair: control, gate: "3 5 4", ref: ea65907a5e8a034f3bb4a34bc42742cc424ec24c }
+          - { repair: way-round, gate: "3", ref: ea65907a5e8a034f3bb4a34bc42742cc424ec24c }
+          - { repair: smell-unused, gate: "3", ref: ea65907a5e8a034f3bb4a34bc42742cc424ec24c }
+          - { repair: bite-through-wall, gate: "3", ref: ea65907a5e8a034f3bb4a34bc42742cc424ec24c }
+          - { repair: hear-through-rock, gate: "3", ref: ea65907a5e8a034f3bb4a34bc42742cc424ec24c }
+          - { repair: rooms-apart, gate: "3", ref: ea65907a5e8a034f3bb4a34bc42742cc424ec24c }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
