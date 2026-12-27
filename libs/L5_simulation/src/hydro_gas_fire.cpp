@@ -497,17 +497,11 @@ StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexc
 }
 
 StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept {
-    const std::uint64_t h = (static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^
-                            (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
-                            (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
-    return StableId{0x53475244ull, h | 1ull};
+    return chunk_flux_owner(0x53475244ull, cc);
 }
 
 StableId gas_grid_flux_owner(ChunkCoord3D cc) noexcept {
-    const std::uint64_t h = (static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^
-                            (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
-                            (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
-    return StableId{0x47475244ull, h | 1ull};
+    return chunk_flux_owner(0x47475244ull, cc);
 }
 
 StableId chamber_wall_flux_owner(const world::World& w, std::uint32_t ci) noexcept {

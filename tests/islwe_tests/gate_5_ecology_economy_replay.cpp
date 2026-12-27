@@ -8,6 +8,7 @@
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/geometry/manifold_adapter.hpp"
+#include "islwe/persistence/container_v2.hpp"
 #include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
@@ -22,11 +23,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <span>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -2832,6 +2835,7 @@ void gate_5_ecology_economy_epistemic_realization() {
     {
         const Seed128 seed_w = seed128_from_u64(42ull, 0u);
         const auto rules_w = *config::resolve_rule_stack("default", seed_w);
+        constexpr std::uint64_t kBiomassAccount = 0x45434F3000000000ull;
 
         // Sub-case A: exact 0 umol gas & 0 mJ thermal conservation across shared-parent demotion + re-promotion
         world::World w_cons = world::World::create(seed_w, rules_w);
@@ -2988,6 +2992,89 @@ void gate_5_ecology_economy_epistemic_realization() {
         const Blake3Hash h1 = run_walk_loop();
         const Blake3Hash h2 = run_walk_loop();
         CHECK_MSG(h1 == h2, "5.18B: walk/revisit loop must be bit-identical across runs");
+
+        // Sub-case C: every chunk has accounts of its own, so they fit the world after a save is loaded. A save holds
+        // no balances: the first step afterwards takes them from the world, chunk by chunk.
+        std::vector<StableId> owners;
+        for (std::int64_t x = -6; x <= 6; ++x) {
+            for (std::int64_t y = -3; y <= 3; ++y) {
+                for (std::int64_t z = -6; z <= 6; ++z) {
+                    owners.push_back(simulation::gas_grid_flux_owner(ChunkCoord3D{x, y, z}));
+                    owners.push_back(simulation::surge_grid_flux_owner(ChunkCoord3D{x, y, z}));
+                    owners.push_back(simulation::chunk_flux_owner(kBiomassAccount, ChunkCoord3D{x, y, z}));
+                }
+            }
+        }
+        const std::size_t n_owners = owners.size();
+        std::sort(owners.begin(), owners.end());
+        owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+        CHECK_MSG(owners.size() == n_owners, "5.18C: " + std::to_string(n_owners) + " accounts have only " +
+                                                 std::to_string(owners.size()) + " owners");
+
+        world::World w_pair = world::World::create(seed_w, rules_w);
+        simulation::run_world_genesis(w_pair, 120u);
+        CHECK(w_pair.Hcal.chambers.size() >= 2u);
+        const std::array<ChunkCoord3D, 4> mirrored = {{{-1, 0, 1}, {0, 0, 1}, {1, 0, -1}, {0, 0, -1}}};
+        for (std::size_t i = 0u; i < mirrored.size(); ++i) {
+            (void)simulation::enable_spatial_gas_grid(w_pair, mirrored[i], i < 2u ? 0u : 1u, 300, 0);
+            auto& life = w_pair.Lambda.regions[mirrored[i]];
+            life.region_chunk = mirrored[i];
+            life.e_detritus = 40'000'000LL;
+            life.biomass_mg.fill(1'000'000LL * static_cast<std::int64_t>(i + 1u));
+        }
+        for (int t = 0; t < 6; ++t) {
+            simulation::step_world_tick(w_pair, kEnvStepTicks20Hz);
+        }
+        const auto pair_path = std::filesystem::temp_directory_path() / "islwe_gate5_accounts.islwe";
+        std::error_code pair_ec;
+        std::filesystem::remove(pair_path, pair_ec);
+        auto pair_out = persistence::SaveContainer::create_new(pair_path, w_pair.Omega.world_id, seed_w);
+        CHECK(pair_out.has_value() && pair_out->save_world_snapshot(w_pair, true).has_value());
+        auto pair_in = persistence::SaveContainer::open_existing(pair_path);
+        CHECK(pair_in.has_value());
+        auto loaded = pair_in->load_world_snapshot();
+        CHECK(loaded.has_value() && loaded->Hcal.gas_grids.size() >= mirrored.size());
+        for (const int steps : {1, 40}) {
+            for (int t = 0; t < steps; ++t) {
+                simulation::step_world_tick(*loaded, kEnvStepTicks20Hz);
+            }
+            std::size_t accounts = 0u;
+            std::string wrong;
+            auto compare = [&](const char* what, ChunkCoord3D cc, StableId owner, tx::ConservedQuantity qty,
+                               std::uint32_t subtype, std::int64_t real) {
+                if (!loaded->flux_gate.has_balance(owner, qty, subtype)) return;
+                ++accounts;
+                const std::int64_t booked = loaded->flux_gate.balance(owner, qty, subtype);
+                if (booked == real) return;
+                wrong += std::string(" ") + what + std::to_string(subtype) + " (" + std::to_string(cc.x) + "," +
+                         std::to_string(cc.y) + "," + std::to_string(cc.z) + ") " + std::to_string(booked) + " for " +
+                         std::to_string(real);
+            };
+            for (const auto& [cc, gg] : loaded->Hcal.gas_grids) {
+                const StableId owner = simulation::gas_grid_flux_owner(cc);
+                for (std::size_t s = 0u; s < 8u; ++s) {
+                    std::int64_t umol = 0LL;
+                    for (const auto& cell : gg.gas_umol)
+                        umol += std::max<std::int64_t>(0LL, cell[s]);
+                    compare("gas", cc, owner, tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(s),
+                            umol);
+                }
+                std::int64_t heat = 0LL;
+                for (const std::int64_t q : gg.thermal_mJ)
+                    heat += std::max<std::int64_t>(0LL, q);
+                compare("heat", cc, owner, tx::ConservedQuantity::EnergyMilliJ, simulation::kEnergySubtypeThermal,
+                        heat);
+            }
+            for (const auto& [cc, life] : loaded->Lambda.regions) {
+                for (std::uint32_t s = 0u; s < 12u; ++s) {
+                    compare("life", cc, simulation::chunk_flux_owner(kBiomassAccount ^ s, cc),
+                            tx::ConservedQuantity::BiomassMg, 0u, life.biomass_mg[s]);
+                }
+            }
+            CHECK_MSG(accounts >= 60u && wrong.empty(), "5.18C: after " + std::to_string(steps) + " steps " +
+                                                            std::to_string(accounts) + " accounts, wrong:" + wrong);
+        }
+        std::filesystem::remove(pair_path, pair_ec);
     }
 }
 

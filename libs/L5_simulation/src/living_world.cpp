@@ -105,10 +105,7 @@ inline StableId hold_vapor_sink_id() noexcept {
 }
 
 inline StableId eco_biomass_owner(ChunkCoord3D cc, std::uint32_t slot) noexcept {
-    const std::uint64_t h = (static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^
-                            (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
-                            (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
-    return StableId{0x45434F3000000000ull ^ static_cast<std::uint64_t>(slot), h | 1ull};
+    return chunk_flux_owner(0x45434F3000000000ull ^ static_cast<std::uint64_t>(slot), cc);
 }
 
 inline StableId chunk_lock_scope_id(ChunkCoord3D cc) noexcept {
