@@ -30,7 +30,7 @@ struct SoundNet {
 };
 
 // The portcullis of a room as sound meets it: it closes its passage over the whole height and width, though the passage
-// climbs to its mouth and its ceiling can lie above the gate. In the chunk.
+// climbs to its mouth, turns aside, and can be wider than the gate. In the chunk.
 [[nodiscard]] std::optional<SolidColliderMm> gate_for_sound(const ChunkPlan& p);
 [[nodiscard]] SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn& rock_mm,
                                            simulation::PerceptionWork& work);
