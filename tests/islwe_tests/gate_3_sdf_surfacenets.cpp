@@ -6075,7 +6075,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             if (step % 5 != 0) continue;
                             for (const auto& a : st_one.snapshot_entities())
                                 if (a.id == pred.id) walks = a.pos_mm;
-                            nearest = std::min(nearest, to_door(walks));
+                            nearest = std::min<std::int64_t>(nearest, to_door(walks));
                             arrives = ChunkCoord3D{floor_div(walks.x, kChunkExtentMm), s_c.y,
                                                    floor_div(walks.z, kChunkExtentMm)} == way.chunks[1];
                         }
