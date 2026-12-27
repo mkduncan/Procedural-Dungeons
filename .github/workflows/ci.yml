@@ -1944,7 +1944,7 @@ jobs:
             echo "ERROR: Expected exit 2 for --play-loop-bench --frames 0, got $NEG_RC" >&2
             exit 1
           fi
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git show "${BASE_SHA}:apps/islwe_game/main.cpp" | grep -q -- '--play-loop-bench'; then
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git grep -q -e '--play-loop-bench' "$BASE_SHA" -- apps/islwe_game/main.cpp; then
             BASE_SRC="$RUNNER_TEMP/base-src"
             rm -rf "$BASE_SRC"
             mkdir -p "$BASE_SRC"
