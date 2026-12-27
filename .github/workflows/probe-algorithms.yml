@@ -21,8 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "4 5", ref: 4cd1576dcc1c7a046bb101d16be9201b9b201e8e }
-          - { repair: smell-unused, gate: "4", ref: 4cd1576dcc1c7a046bb101d16be9201b9b201e8e }
+          - { repair: shared-accounts, gate: "5", ref: 4cd1576dcc1c7a046bb101d16be9201b9b201e8e }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

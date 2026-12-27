@@ -47,7 +47,7 @@ UNDO = {
     "smell-unused": (ENTITIES, "(e.scent_hold_s > 0.0f) ? e.scent_goal_mm : patrol_mm", "(e.scent_hold_s > 99.0f) ? e.scent_goal_mm : patrol_mm"),
     "as-before": ("libs/L5_simulation/src/living_world.cpp", "        bool passages_changed = false;", "        bool passages_changed = false; // As before"),
     "animals-early": (ENTITIES, "&& !volume_route_used && room_joined) {", "&& !volume_route_used && (room_joined || dt > 0.0f)) {"),
-    "shared-accounts": ("libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp", 'cc.x) * 0x9E3779B97F4A7C15ull +\n                              static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull +\n                              static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull};', 'cc.x) * 0x9E3779B97F4A7C15ull ^\n                              static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull ^\n                              static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull | 1ull};'),
+    "shared-accounts": ('libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp', 'static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull +\n                              static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull +\n                              static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull};', '((static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^\n                              (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^\n                              (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull)) | 1ull};'),
     "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 
