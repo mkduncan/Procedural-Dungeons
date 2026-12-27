@@ -698,7 +698,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             return true;
         };
         e.nav_repath_timer_s = std::max(0.0f, e.nav_repath_timer_s - dt);
-        if (e.nav_repath_timer_s <= 0.0f && !volume_route_used) {
+        const bool room_joined =
+            std::binary_search(resident_chunks_snap.begin(), resident_chunks_snap.end(), e.home_chunk);
+        if (e.nav_repath_timer_s <= 0.0f && !volume_route_used && room_joined) {
             e.nav_waypoints_mm.clear();
             e.nav_wp_idx = 0;
             e.nav_repath_timer_s = 1.0f;
