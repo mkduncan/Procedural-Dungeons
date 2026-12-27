@@ -911,18 +911,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return ChunkCoord3D{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
                             floor_div(p.z, kChunkExtentMm)};
     };
-    std::vector<std::pair<Vec3Mm, SolidColliderMm>> shut_gates;
+    std::vector<simulation::ShutGate> shut_gates;
     for (const ChunkCoord3D rc : rooms_near) {
         if (!gate_shut(rc)) continue;
-        if (const auto gate = gate_for_sound(*ensure_plan(rc.x, rc.y, rc.z)))
-            shut_gates.emplace_back(chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f), *gate);
+        auto gate = gate_for_sound(*ensure_plan(rc.x, rc.y, rc.z));
+        if (!gate) continue;
+        const Vec3Mm room_mm = chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f);
+        gate->at_mm = {gate->at_mm.x + room_mm.x, gate->at_mm.y + room_mm.y, gate->at_mm.z + room_mm.z};
+        shut_gates.push_back(*gate);
     }
-    const simulation::DistanceMmFn shut_gate_mm = [&](Vec3Mm p) -> std::int64_t {
-        double d = 5'000.0;
-        for (const auto& [at, col] : shut_gates)
-            d = std::min(d, eval_collider_mm_d(col, Vec3Mm{p.x - at.x, p.y - at.y, p.z - at.z}));
-        return std::llround(d);
-    };
     // How the sound of this step spreads, worked out when the first creature could hear it
     std::optional<SoundNet> net;
     auto sound_net = [&]() -> const SoundNet& {
@@ -935,12 +932,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
         net = join_sound_rooms(rooms, gate_shut);
         std::vector<simulation::SoundReach> around;
-        const bool behind_gate = gate_shut(room_of(player_mm));
         for (const int i : net->points[room_of(player_mm)]) {
             const Vec3Mm at = net->field.point(i);
-            if (!simulation::clear_line(player_mm, at, rock_mm, last_perception_.work)) continue;
-            around.push_back(
-                {i, behind_gate && !simulation::clear_line(player_mm, at, shut_gate_mm, last_perception_.work)});
+            if (simulation::clear_line(player_mm, at, rock_mm, last_perception_.work))
+                around.push_back({i, simulation::gates_between(player_mm, at, shut_gates) > 0});
         }
         net->field.spread(player_mm, around, last_perception_.work);
         return *net;
@@ -980,7 +975,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const auto& nearby = (here != found_net.points.end()) ? here->second : kNoPoints;
         if (loud) {
             q.noise_db = noise_db(ear_room, *room);
-            if (!shut_gates.empty()) q.shut_gates_mm = &shut_gate_mm;
+            q.shut_gates = shut_gates;
             if (auto heard =
                     simulation::perceive_by_hearing(q, found_net.field, nearby, rock_mm, last_perception_.work))
                 return heard;

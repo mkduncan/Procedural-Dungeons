@@ -95,6 +95,13 @@ struct SoundWay {
 // 18,000 Hz * 2^(-0.65 (bends + 2 doors)) loses another 12 dB per octave.
 [[nodiscard]] std::int32_t sound_level_ddb(const SoundBandsDb& source, const SoundWay& way) noexcept;
 
+// A shut gate as sound meets it: a box. Each one that a line crosses is a closed door.
+struct ShutGate {
+    Vec3Mm at_mm{};
+    Vec3Mm half_mm{};
+};
+[[nodiscard]] std::int32_t gates_between(Vec3Mm a, Vec3Mm b, const std::vector<ShutGate>& gates) noexcept;
+
 // A point that a place has a clear line to, and whether a closed door stands on that line
 struct SoundReach {
     int point{0};
@@ -144,8 +151,8 @@ struct HearingQuery {
     SoundBandsDb source_db{};
     Vec3Mm ear_mm{};
     std::int32_t threshold_db{22};
-    std::int32_t noise_db{0};                   // What the listener's own room drowns
-    const DistanceMmFn* shut_gates_mm{nullptr}; // Distance to the shut gates nearby, if there are any
+    std::int32_t noise_db{0}; // What the listener's own room drowns
+    std::vector<ShutGate> shut_gates;
 };
 
 // `mycelial_cord` (§11.2): a step on the web is felt up to 20 m along the ways through the cave, however quiet it is
@@ -157,7 +164,6 @@ inline constexpr std::int64_t kWebReachMm = 20'000;
                                                                  const DistanceMmFn& distance_mm, PerceptionWork& work);
 
 // By the straight line if it is clear, otherwise by the loudest way whose last point the listener has a clear line to.
-// A shut gate on a line is a closed door.
 // `nearby` are the points of the listener's room.
 [[nodiscard]] std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, const SoundField& field,
                                                                      const std::vector<int>& nearby,
