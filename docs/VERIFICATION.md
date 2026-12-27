@@ -677,6 +677,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `feat/3.3.1-frametime-display`, `feat/3.3.1-guided-first-session`, `feat/3.3.2-expedition-saves`, `fix/3.3.2-sideways-push-test`, `chore/3.3.2-prepush` | `5298e86`, `add76f6`, `9a770e9`, `6ce35e3`, `ce01f3f` | — | Contained in #155; deleted. |
 | `fix/3.3.0-commit-barrier-lock-hold` | `179537b` | — | Already in `main`; deleted. |
 | `proof/3.3.2-sideways-push`, `proof/3.3.2-resting-player` | `refs/pull/160/head`, `refs/pull/161/head` | #160, #161 | Closed unmerged after failing as intended; deleted. |
+| `proof/3.4.0-repairs` | `refs/pull/172/head` | #172 | Closed unmerged; counter-tests of #168 and #169. Deleted. |
 ---
 
 ## Architectural Notes & Deferrals
