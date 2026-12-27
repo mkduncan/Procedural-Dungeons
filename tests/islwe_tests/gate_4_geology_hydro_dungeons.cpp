@@ -180,9 +180,9 @@ void shut_gates_are_shut_200_seeds() {
     constexpr std::array<ChunkCoord3D, 4> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
                                                           ChunkCoord3D{0, 0, 1}, ChunkCoord3D{0, 0, 2}};
     constexpr std::int64_t kCellMm = 250LL;
-    constexpr std::int64_t kZMinMm = 2'450LL;
-    constexpr std::int64_t kZMaxMm = 3'950LL;
-    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 7 slices straddling z=3.2 m
+    constexpr std::int64_t kZMinMm = 0LL;
+    constexpr std::int64_t kZMaxMm = 4'250LL;
+    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 18 slices from north face past z=3.2 m
 
     std::size_t gated_rooms = 0u;
     std::size_t shut_breached = 0u;
@@ -228,6 +228,7 @@ void shut_gates_are_shut_200_seeds() {
                 AabbMm{Vec3Mm{orig_mm.x + x_min_mm, orig_mm.y + y_min_mm, orig_mm.z + kZMinMm},
                        Vec3Mm{orig_mm.x + x_max_mm, orig_mm.y + y_max_mm + 600LL, orig_mm.z + kZMaxMm}};
 
+            Vec3Mm last_breach_loc{};
             auto box_bfs_crosses = [&](bool gate_open) -> bool {
                 st.set_portcullis_open_state(cc, gate_open);
                 // 0 = unknown, 1 = solid, 2 = crawl-passable, 3 = visited
@@ -267,7 +268,12 @@ void shut_gates_are_shut_200_seeds() {
                     {{{1, 0, 0}}, {{-1, 0, 0}}, {{0, 1, 0}}, {{0, -1, 0}}, {{0, 0, 1}}, {{0, 0, -1}}}};
                 for (std::size_t qi = 0; qi < q.size(); ++qi) {
                     const auto cur = q[qi];
-                    if (cur[2] == kNz - 1) return true;
+                    if (cur[2] == kNz - 1) {
+                        last_breach_loc = Vec3Mm{x_min_mm + static_cast<std::int64_t>(cur[0]) * kCellMm,
+                                                 y_min_mm + static_cast<std::int64_t>(cur[1]) * kCellMm,
+                                                 kZMinMm + static_cast<std::int64_t>(cur[2]) * kCellMm};
+                        return true;
+                    }
                     for (const auto& d : kDirs) {
                         const int nx = cur[0] + d[0];
                         const int ny = cur[1] + d[1];
@@ -288,7 +294,9 @@ void shut_gates_are_shut_200_seeds() {
                 ++shut_breached;
                 if (shut_breached <= 5u) {
                     breach_info += " [seed=" + std::to_string(s) + " chunk=(" + std::to_string(cc.x) + "," +
-                                   std::to_string(cc.y) + "," + std::to_string(cc.z) + ")]";
+                                   std::to_string(cc.y) + "," + std::to_string(cc.z) + ") at=(" +
+                                   std::to_string(last_breach_loc.x) + "," + std::to_string(last_breach_loc.y) + "," +
+                                   std::to_string(last_breach_loc.z) + ")]";
                 }
             }
             if (open_tested < 5u) {
@@ -305,13 +313,14 @@ void shut_gates_are_shut_200_seeds() {
     CHECK_MSG(gated_rooms >= 40u && shut_breached == 0u && open_passed == open_tested && open_tested >= 5u,
               "4.40: " + summary);
 
-    // Direct controller check on seed 42 chunk (0, 0, 2): walking, crawling, and climbing against the shut gate
-    // cannot cross z = 3.2 m; opening the gate lets the player walk straight through.
+    // Direct controller check on pinned chunk (0, 0, 2) (same seed as 3.32h): walking, crawling, and climbing
+    // against the shut gate cannot cross z = 3.2 m; opening the gate lets the player walk straight through.
     {
         constexpr ChunkCoord3D kGateChunk{0, 0, 2};
-        runtime::InfiniteWorldStreamer st_ctrl(seed128_from_u64(42ull, 0ull), 1u, 16u, 320u);
+        runtime::InfiniteWorldStreamer st_ctrl(seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull), 1u, 16u,
+                                               320u);
         const auto gp = st_ctrl.ensure_plan(kGateChunk.x, kGateChunk.y, kGateChunk.z);
-        CHECK_MSG(gp && gp->has_portcullis_gate, "4.40: expected portcullis in seed 42 chunk (0,0,2)");
+        CHECK_MSG(gp && gp->has_portcullis_gate, "4.40: expected portcullis in chunk (0,0,2)");
         if (gp && gp->has_portcullis_gate) {
             float lx = gp->portal_n_u, ly = gp->floor_ly + 1.68f, lz = 6.0f;
             st_ctrl.teleport_to_chunk(kGateChunk.x, kGateChunk.y, kGateChunk.z, lx, ly, lz, false);
@@ -351,8 +360,8 @@ void shut_gates_are_shut_200_seeds() {
 // 4.41 Flash-flood sluice surge is a water current in step_fps_controller: a standing player in water drifts with the
 // rising (+X/+Z) and draining (-X/-Z) wave, stops drifting extra once settled, and dry rock is unaffected.
 void flash_flood_surge_carries_player() {
-    const Seed128 seed = seed128_from_u64(42ull, 0ull);
-    constexpr ChunkCoord3D kWaterChunk{1, 0, -1}; // Pinned settlement river channel (same as 2.4)
+    const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+    constexpr ChunkCoord3D kWaterChunk{1, 0, -1}; // Pinned settlement river channel (same as 3.14)
 
     auto run_water_case = [&](int mode) -> std::pair<float, float> {
         // mode 0 = calm, 1 = rising surge (+0.46 m), 2 = draining surge (-0.34 m after rise), 3 = dry rock + surge
@@ -362,13 +371,13 @@ void flash_flood_surge_carries_player() {
         const auto plan = st.ensure_plan(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z);
         CHECK(plan && plan->has_water);
         if (mode == 3) {
-            lx = plan->hub_lx + 4.5f;
-            lz = plan->hub_lz + 4.2f; // Dry settlement apron above water
+            lx = plan->hub_lx - 4.8f;
+            lz = plan->hub_lz + 4.8f; // Dry settlement embankment above millrace
             ly = plan->floor_ly + 1.68f;
         } else {
-            lx = plan->hub_lx + 4.5f;
+            lx = plan->hub_lx - 4.8f;
             lz = plan->hub_lz;
-            ly = plan->water_ly + 1.05f;
+            ly = (plan->water_ly - 0.65f) + 1.68f;
         }
         runtime::FpsControllerState ctrl{};
         ctrl.lantern_lit = false;
@@ -394,8 +403,8 @@ void flash_flood_surge_carries_player() {
     const auto [x_dry, z_dry] = run_water_case(3);
     runtime::InfiniteWorldStreamer st_ref(seed, 1u, 16u, 320u);
     const auto p_ref = st_ref.ensure_plan(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z);
-    const float dry_start_x = p_ref->hub_lx + 4.5f;
-    const float dry_start_z = p_ref->hub_lz + 4.2f;
+    const float dry_start_x = p_ref->hub_lx - 4.8f;
+    const float dry_start_z = p_ref->hub_lz + 4.8f;
 
     CHECK_MSG(x_rise > x_calm + 0.15f && z_rise > z_calm + 0.12f,
               "4.41: rising sluice surge must carry standing player in +X/+Z (calm=" + std::to_string(x_calm) + "," +
@@ -423,15 +432,19 @@ void firedamp_explosion_throws_player() {
         st.teleport_to_chunk(kChunk.x, kChunk.y, kChunk.z, lx, ly, lz, false);
         st.flush_streaming();
         st.sync_chunk_to_world(w, kChunk);
+        bool patched_ch = false;
         for (auto& ch : w.Hcal.chambers) {
             if (ch.chunk == kChunk) {
                 for (std::size_t z = 0; z < 3u; ++z) {
+                    ch.gas_umol[z].fill(0LL);
                     ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::N2)] = 710'000'000LL;
                     ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] = 200'000'000LL;
                     ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] = 90'000'000LL; // 9% CH4 explosive
                 }
+                patched_ch = true;
             }
         }
+        CHECK_MSG(patched_ch, "4.42: expected synced Hcal chamber for chunk (0,0,0)");
         const auto plan = st.ensure_plan(kChunk.x, kChunk.y, kChunk.z);
         lx = plan->hub_lx;
         ly = plan->floor_ly + 1.68f;

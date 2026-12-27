@@ -2191,7 +2191,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                 false);
             if (d_mid > -200.0) return true;
             if (d_mid <= -650.0) return false;
-            if (d_mid <= -700.0) return false;
             const double d_n = ChunkEvalAccelerator::eval_plans_mm_d(
                 world_key_, macro_shift_,
                 Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 2'980LL}, gate_nb, nullptr, {},
@@ -2222,14 +2221,14 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         const double here_x = static_cast<double>(plan->hub_lx) +
                               (static_cast<double>(plan->portal_n_u) - static_cast<double>(plan->hub_lx)) *
                                   (static_cast<double>(plan->hub_lz) - 3.2) / (static_cast<double>(plan->hub_lz) + 3.2);
-        const double min_sx = std::max(0.0, std::min(here_x, static_cast<double>(plan->portal_n_u)) - 5.0);
+        const double min_sx = std::max(0.0, std::min(here_x, static_cast<double>(plan->portal_n_u)) - 6.0);
         const double max_sx =
-            std::min(static_cast<double>(kChunkM), std::max(here_x, static_cast<double>(plan->portal_n_u)) + 5.0);
-        const double max_sy =
-            std::min(static_cast<double>(kChunkM),
-                     std::max({static_cast<double>(plan->floor_ly + 2.4f), static_cast<double>(plan->portal_n_v),
-                               static_cast<double>(north_plan->floor_ly + 2.4f)}) +
-                         static_cast<double>(std::max(3.3f, plan->portal_n_r)) * 1.3 + 2.0);
+            std::min(static_cast<double>(kChunkM), std::max(here_x, static_cast<double>(plan->portal_n_u)) + 6.0);
+        const double max_sy = std::min(
+            static_cast<double>(kChunkM),
+            std::max({static_cast<double>(plan->floor_ly + 10.5f), static_cast<double>(north_plan->floor_ly + 10.5f),
+                      static_cast<double>(plan->portal_n_v) +
+                          static_cast<double>(std::max(3.3f, plan->portal_n_r)) * 1.3 + 2.0}));
         const double min_sy = std::max(0.0, static_cast<double>(std::min(plan->floor_ly, north_plan->floor_ly)) - 1.5);
         const int ix0 =
             std::clamp(static_cast<int>(min_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
