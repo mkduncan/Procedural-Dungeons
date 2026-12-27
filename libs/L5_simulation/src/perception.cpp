@@ -222,19 +222,17 @@ std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, co
         return (a.level != b.level) ? (a.level > b.level) : (a.point < b.point);
     });
     // A gate before the listener can make a way quieter than the next one
-    std::optional<Candidate> loudest;
-    for (auto c : candidates) {
-        if (loudest && loudest->level >= c.level) break;
+    Candidate loudest{needed - 1, -1};
+    for (const auto& c : candidates) {
+        if (loudest.level >= c.level) break;
         const Vec3Mm at = field.point(c.point);
         if (!clear_line(q.ear_mm, at, distance_mm, work)) continue;
-        if (gate_between(q.ear_mm, at)) {
-            c.level = sound_level_ddb(q.source_db, *field.way_through({c.point, true}, q.ear_mm, q.source_db));
-            if (c.level < needed || (loudest && loudest->level >= c.level)) continue;
-        }
-        loudest = c;
+        const auto way = field.way_through({c.point, gate_between(q.ear_mm, at)}, q.ear_mm, q.source_db);
+        const std::int32_t level = way ? sound_level_ddb(q.source_db, *way) : loudest.level;
+        if (level > loudest.level) loudest = {level, c.point};
     }
-    if (!loudest) return std::nullopt;
-    return evidence(loudest->level, field.point(loudest->point), false);
+    if (loudest.point < 0) return std::nullopt;
+    return evidence(loudest.level, field.point(loudest.point), false);
 }
 
 std::optional<ObservationEvidence> perceive_by_web(const HearingQuery& q, const SoundField& field,
