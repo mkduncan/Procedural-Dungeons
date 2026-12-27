@@ -269,7 +269,7 @@ std::optional<ScentTrace> trace_scent(const world::World& w, ChunkCoord3D room) 
         const auto& up = chambers[other];
         const std::int64_t steps =
             std::llabs(up.chunk.x - room.x) + std::llabs(up.chunk.y - room.y) + std::llabs(up.chunk.z - room.z);
-        if (steps != 1) continue; // A creature can follow only what comes through a passage of its room
+        if (steps != 1) continue; // Only a neighbouring room; how to get there is for the route to find
         if (up.scent_intensity_q16 > strongest ||
             (up.scent_intensity_q16 == strongest && strongest > 0 && up.chunk < trace.upwind)) {
             strongest = up.scent_intensity_q16;
