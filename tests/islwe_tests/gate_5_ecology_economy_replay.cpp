@@ -412,7 +412,7 @@ void live_creatures() {
                 local_step(st_g, c, eye, quiet);
             std::vector<StableId> listeners;
             for (const auto& e : st_g.snapshot_entities()) {
-                if (!e.active || !(e.home_chunk == c) || e.pos_mm.z < c.z * kChunkExtentMm + 4'000) continue;
+                if (!e.active || !(e.home_chunk == c)) continue;
                 if (e.kind == runtime::InteractiveKind::HostilePredator ||
                     e.kind == runtime::InteractiveKind::FaunaCreature) {
                     listeners.push_back(e.id);
@@ -427,6 +427,7 @@ void live_creatures() {
                     const auto away_mm =
                         static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(x * x + y * y + z * z)));
                     if (before.alert_hold_s > 0.0f || away_mm > 17'000 || std::llabs(y) > 4'000) continue;
+                    if (before.pos_mm.z < c.z * kChunkExtentMm + 4'000) continue; // Some fly out of their room
                     const bool blind = before.kind == runtime::InteractiveKind::HostilePredator ? before.subtype == 0u
                                                                                                 : before.subtype <= 2u;
                     if (!open) ++behind;
