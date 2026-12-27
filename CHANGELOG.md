@@ -38,7 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Regressions and known limitations (compared with 3.3.3)
 - **A step of the world takes longer.** On one Linux machine (Xeon 6975P-C, five turns each, [`52045293482`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52045293482)), the median step of the scripted walk takes 5.22 ms instead of 4.81 ms with the code of PR #168: 8.4% more, of a limit of 25%. The creatures take 1.84 ms of it instead of 0.99 ms. The slowest 1% of the steps start at 13.4 ms instead of 13.2 ms. A step has 50 ms.
 - **Fights take 14% to 39% longer per median step** in the same run (4.0 to 4.9 ms before, 4.8 to 5.9 ms now, five seeds). These are not equal routes: more creatures hunt, dig and fight at other moments than before. For seed 108 the slowest 1% start at 35 ms instead of 17 ms.
-- **Tests:** `244,412` checks at `3,822` places -> `244,643` at `3,994`. The check of the crawl tube asks for `680 mm` instead of `600 mm`, as §12.3.1 names it. The test of the old single rule for all senses is replaced by tests of the three new ones.
+- **Tests:** `244,412` checks at `3,822` places -> `244,651` at `4,002`. The check of the crawl tube asks for `680 mm` instead of `600 mm`, as §12.3.1 names it. The test of the old single rule for all senses is replaced by tests of the three new ones.
 - **After arriving somewhere or loading**, sound goes only straight for up to 1.4 seconds, until the 27 rooms around are measured.
 - **A chasing predator** still runs faster when your lamp is lit, also when it does not see the light.
 - **A push is not part of a save.** The surge of a flash flood and the explosion of firedamp are meant to push you too, but that push is still lost.
