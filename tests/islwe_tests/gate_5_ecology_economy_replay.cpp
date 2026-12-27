@@ -279,7 +279,7 @@ void live_creatures() {
             " watchers, at most " + std::to_string(most_lines) + " lines and " + std::to_string(most_samples) +
             " questions in a step";
         CHECK_MSG(missed == 0u && wrongly_seen == 0u && lit_missed == 0u && seen_in_dark == 0u, "5.5e: " + seen_l);
-        CHECK_MSG(seen >= 20u && hidden >= 5u && lit >= 5u && too_dark >= 5u, "5.5e: " + seen_l);
+        CHECK_MSG(seen >= 20u && hidden >= 5u && lit >= 20u && too_dark >= 20u, "5.5e: " + seen_l);
         CHECK_MSG(most_lines <= 80u, "5.5e: " + seen_l);
         std::cout << "[INFO] 5.5e " << seen_l << "\n";
     }
