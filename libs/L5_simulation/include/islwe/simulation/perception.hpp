@@ -51,9 +51,10 @@ struct PointLight {
 };
 
 // Illuminance at a point in millilux: the inverse square law over the kMaxLitBy strongest lights that reach it on a
-// clear line. Lights that add less than 1 millilux are left out. The lamp's own housing, kLampMm around it, does not
-// count as an obstacle.
+// clear line, of the kMaxLightsTried strongest. Lights that add less than 1 millilux are left out. The lamp's own
+// housing, kLampMm around it, does not count as an obstacle.
 inline constexpr std::size_t kMaxLitBy = 4;
+inline constexpr std::size_t kMaxLightsTried = 12;
 inline constexpr std::int64_t kLampMm = 600;
 inline constexpr std::int64_t kOwnLampMlx = 5'500; // On the one who carries it
 [[nodiscard]] std::int64_t illuminance_mlx(Vec3Mm at_mm, const std::vector<PointLight>& lights,

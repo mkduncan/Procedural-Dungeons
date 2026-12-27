@@ -56,10 +56,13 @@ std::int64_t illuminance_mlx(Vec3Mm at_mm, const std::vector<PointLight>& lights
         if (mlx >= 1) parts.push_back({mlx, &l});
     }
     std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) {
-        return (a.mlx != b.mlx) ? (a.mlx > b.mlx) : (a.light->id < b.light->id);
+        // By place too: lamps of different rooms can have the same id
+        return (a.mlx != b.mlx) ? (a.mlx > b.mlx)
+                                : (std::tie(a.light->id, a.light->at_mm) < std::tie(b.light->id, b.light->at_mm));
     });
     std::int64_t sum = 0;
-    for (std::size_t i = 0; i < std::min(parts.size(), kMaxLitBy); ++i) {
+    std::size_t lit_by = 0;
+    for (std::size_t i = 0; i < std::min(parts.size(), kMaxLightsTried) && lit_by < kMaxLitBy; ++i) {
         const Vec3Mm lamp = parts[i].light->at_mm;
         const std::int64_t d = length_mm(at_mm, lamp);
         const std::int64_t part = std::max<std::int64_t>(0, d - kLampMm);
@@ -67,7 +70,9 @@ std::int64_t illuminance_mlx(Vec3Mm at_mm, const std::vector<PointLight>& lights
             (d == 0) ? at_mm
                      : Vec3Mm{at_mm.x + (lamp.x - at_mm.x) * part / d, at_mm.y + (lamp.y - at_mm.y) * part / d,
                               at_mm.z + (lamp.z - at_mm.z) * part / d};
-        if (clear_line(at_mm, edge, distance_mm, work)) sum += parts[i].mlx;
+        if (!clear_line(at_mm, edge, distance_mm, work)) continue;
+        sum += parts[i].mlx;
+        ++lit_by;
     }
     return sum;
 }

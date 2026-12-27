@@ -48,6 +48,8 @@ UNDO = {
     "as-before": ("libs/L5_simulation/src/living_world.cpp", "        bool passages_changed = false;", "        bool passages_changed = false; // As before"),
     "animals-early": (ENTITIES, "&& !volume_route_used && room_joined) {", "&& !volume_route_used && (room_joined || dt > 0.0f)) {"),
     "shared-accounts": ('libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp', 'static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull +\n                              static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull +\n                              static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull};', '((static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^\n                              (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^\n                              (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull)) | 1ull};'),
+    "lamp-order": ('libs/L5_simulation/src/perception.cpp', 'std::tie(a.light->id, a.light->at_mm) < std::tie(b.light->id, b.light->at_mm)', 'a.light->id < b.light->id'),
+    "lamps-behind": ('libs/L5_simulation/src/perception.cpp', '        if (!clear_line(at_mm, edge, distance_mm, work)) continue;', '        if (!clear_line(at_mm, edge, distance_mm, work)) { ++lit_by; continue; }'),
     "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 
