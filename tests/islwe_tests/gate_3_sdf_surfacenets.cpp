@@ -6036,7 +6036,6 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         for (const auto& a : st_one.snapshot_entities())
                             if (a.id == pred.id) after = a;
                     }
-                    wi.Hcal.conduits.pop_back();
                     if (after.scent_hold_s > 0.0f && !after.nav_waypoints_mm.empty()) {
                         const Vec3Mm last = after.nav_waypoints_mm.back();
                         const ChunkCoord3D last_c{floor_div(last.x, kChunkExtentMm), floor_div(last.y, kChunkExtentMm),
@@ -6067,15 +6066,29 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             }
                             at = wp;
                         }
-                        if (last_c == way.chunks[1]) ++through_passage;
+                        // It gets there: within 45 s it stands in the next room of the route
+                        Vec3Mm walks = after.pos_mm;
+                        std::int64_t nearest = to_door(walks);
+                        bool arrives = false;
+                        for (int step = 0; step < 900 && !arrives; ++step) {
+                            st_one.step_living_entities(olx, oly, olz, still, 0.05f);
+                            if (step % 5 != 0) continue;
+                            for (const auto& a : st_one.snapshot_entities())
+                                if (a.id == pred.id) walks = a.pos_mm;
+                            nearest = std::min(nearest, to_door(walks));
+                            arrives = ChunkCoord3D{floor_div(walks.x, kChunkExtentMm), s_c.y,
+                                                   floor_div(walks.z, kChunkExtentMm)} == way.chunks[1];
+                        }
+                        if (arrives) ++through_passage;
                         if (rock_mm == 0 && (at_goal || last_c == way.chunks[1] || to_door(last) < to_door(from))) {
                             ++went_round;
                         }
                         seen += " [" + std::to_string(after.nav_waypoints_mm.size()) + " points, " +
                                 std::to_string(rock_mm) + " mm in rock, " + (at_goal ? "to the room, " : "") +
                                 std::to_string(to_door(from)) + " to " + std::to_string(to_door(last)) +
-                                " mm from the passage]";
+                                " mm from the passage, walked to " + std::to_string(nearest) + "]";
                     }
+                    wi.Hcal.conduits.pop_back();
                 }
                 if (tried >= 3u) break;
             }
