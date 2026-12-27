@@ -118,6 +118,40 @@ std::int32_t sound_level_ddb(const SoundBandsDb& source, const SoundWay& way) no
     return best - 60 * doublings - 45 * way.bends - 180 * way.closed_doors;
 }
 
+std::int32_t gates_between(Vec3Mm a, Vec3Mm b, const std::vector<ShutGate>& gates) noexcept {
+    std::int32_t crossed = 0;
+    for (const auto& gate : gates) {
+        // The line is inside the box from the share enter / enter_of of its length to the share leave / leave_of
+        std::int64_t enter = 0, enter_of = 1, leave = 1, leave_of = 1;
+        bool meets = true;
+        for (const auto axis : {&Vec3Mm::x, &Vec3Mm::y, &Vec3Mm::z}) {
+            std::int64_t way = b.*axis - a.*axis;
+            std::int64_t low = gate.at_mm.*axis - gate.half_mm.*axis - a.*axis;
+            std::int64_t high = gate.at_mm.*axis + gate.half_mm.*axis - a.*axis;
+            if (way == 0) {
+                meets = meets && low <= 0 && high >= 0;
+                continue;
+            }
+            if (way < 0) {
+                way = -way;
+                std::swap(low, high);
+                low = -low;
+                high = -high;
+            }
+            if (low * enter_of > enter * way) {
+                enter = low;
+                enter_of = way;
+            }
+            if (high * leave_of < leave * way) {
+                leave = high;
+                leave_of = way;
+            }
+        }
+        if (meets && enter * leave_of <= leave * enter_of) ++crossed;
+    }
+    return crossed;
+}
+
 int SoundField::add_point(Vec3Mm at_mm) {
     Point p{};
     p.at_mm = at_mm;
@@ -197,12 +231,9 @@ std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, co
         return ObservationEvidence{q.now, q.source_id, Sense::Hearing,
                                    place, exact,       std::clamp((level - needed) * 65'536 / 300, 1, 65'536)};
     };
-    auto gate_between = [&](Vec3Mm a, Vec3Mm b) {
-        return q.shut_gates_mm != nullptr && !clear_line(a, b, *q.shut_gates_mm, work);
-    };
     SoundWay straight{length_mm(q.source_mm, q.ear_mm), 0, 0};
     if (sound_level_ddb(q.source_db, straight) < needed) return std::nullopt; // No way is louder than the straight line
-    if (gate_between(q.source_mm, q.ear_mm)) straight.closed_doors = 1;
+    straight.closed_doors = gates_between(q.source_mm, q.ear_mm, q.shut_gates);
     const std::int32_t direct = sound_level_ddb(q.source_db, straight);
     if (direct >= needed && clear_line(q.source_mm, q.ear_mm, distance_mm, work))
         return evidence(direct, q.source_mm, true);
@@ -227,7 +258,8 @@ std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, co
         if (loudest.level >= c.level) break;
         const Vec3Mm at = field.point(c.point);
         if (!clear_line(q.ear_mm, at, distance_mm, work)) continue;
-        const auto way = field.way_through({c.point, gate_between(q.ear_mm, at)}, q.ear_mm, q.source_db);
+        const auto way =
+            field.way_through({c.point, gates_between(q.ear_mm, at, q.shut_gates) > 0}, q.ear_mm, q.source_db);
         const std::int32_t level = way ? sound_level_ddb(q.source_db, *way) : loudest.level;
         if (level > loudest.level) loudest = {level, c.point};
     }

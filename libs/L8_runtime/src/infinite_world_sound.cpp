@@ -17,7 +17,7 @@ bool within(Vec3Mm a, Vec3Mm b, std::int64_t mm) noexcept {
 
 } // namespace
 
-std::optional<SolidColliderMm> gate_for_sound(const ChunkPlan& p) {
+std::optional<simulation::ShutGate> gate_for_sound(const ChunkPlan& p) {
     const auto gate = std::find_if(p.prop_colliders.begin(), p.prop_colliders.end(),
                                    [](const SolidColliderMm& c) { return c.is_gate; });
     if (gate == p.prop_colliders.end()) return std::nullopt;
@@ -28,11 +28,9 @@ std::optional<SolidColliderMm> gate_for_sound(const ChunkPlan& p) {
                                                                (static_cast<double>(p.hub_lz) - gate_lz) /
                                                                (static_cast<double>(p.hub_lz) + 3.2);
     const double wide_m = std::max(3.3, static_cast<double>(p.portal_n_r)) * 1.1 + 0.3; // It crosses at an angle
-    SolidColliderMm whole = *gate;
-    whole.local_mm = {std::llround((mouth_lx + here_lx) * 500.0), kChunkExtentMm / 2, gate->local_mm.z};
-    whole.half_extents_mm = {std::llround(std::fabs(mouth_lx - here_lx) * 500.0 + wide_m * 1000.0), kChunkExtentMm / 2,
-                             gate->half_extents_mm.z};
-    return whole;
+    return simulation::ShutGate{{std::llround((mouth_lx + here_lx) * 500.0), kChunkExtentMm / 2, gate->local_mm.z},
+                                {std::llround(std::fabs(mouth_lx - here_lx) * 500.0 + wide_m * 1000.0),
+                                 kChunkExtentMm / 2, gate->half_extents_mm.z}};
 }
 
 SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn& rock_mm,
@@ -66,20 +64,14 @@ SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn&
         add(way.bx, way.by, way.bz, 2'000);
     }
     // The portcullis stands inside its room, a few metres behind the mouth of the passage
-    const auto gate = gate_for_sound(p);
-    auto passes_gate = [&](Vec3Mm a, Vec3Mm b) {
-        if (!gate) return false;
-        const std::int64_t north_z = gate->local_mm.z - gate->half_extents_mm.z;
-        const std::int64_t south_z = gate->local_mm.z + gate->half_extents_mm.z;
-        if (std::max(a.z, b.z) < north_z || std::min(a.z, b.z) > south_z) return false;
-        return !simulation::clear_line(
-            a, b, [&](Vec3Mm at) { return std::llround(eval_collider_mm_d(*gate, at)); }, work);
-    };
+    std::vector<simulation::ShutGate> gate;
+    if (const auto its_gate = gate_for_sound(p)) gate.push_back(*its_gate);
     for (std::size_t i = 0; i < room.points_mm.size(); ++i) {
         for (std::size_t j = i + 1; j < room.points_mm.size(); ++j) {
             const Vec3Mm a = room.points_mm[i], b = room.points_mm[j];
             if (simulation::clear_line(in_world(p.coord, a), in_world(p.coord, b), rock_mm, work)) {
-                room.legs.push_back({static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(j), passes_gate(a, b)});
+                room.legs.push_back({static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(j),
+                                     simulation::gates_between(a, b, gate) > 0});
             }
         }
     }
