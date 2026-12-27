@@ -1518,6 +1518,41 @@ void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxRe
     commit_or_append_flux(w, delivery_receipts, out_flux);
 }
 
+SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
+    SensoryResult r{};
+
+    // 1. Photonic Sight (§11.4):
+    // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for
+    // sighted agents. Blind troglomorphic predators never use sight (unaffected by lantern dousing).
+    if (!q.observer_is_blind_troglomorph && q.target_illuminance_millilux > 0) {
+        // Range ~ 2.5m * sqrt(lux) capped at 40m
+        const std::int64_t sq =
+            static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(q.target_illuminance_millilux)));
+        r.max_sight_range_mm = static_cast<std::int32_t>(std::min<std::int64_t>(40'000LL, sq * 120LL));
+        r.detected_by_sight = (q.distance_mm <= r.max_sight_range_mm) && (q.closed_doors == 0);
+    } else {
+        r.max_sight_range_mm = 0;
+        r.detected_by_sight = false;
+    }
+
+    // 2. Topological Hearing (§11.4 & §15.2):
+    // L_dB = L0 - 20*log10(max(1m, d)) - 4.5*bends - 18.0*closed_doors (exact integer approx)
+    const std::int32_t dist_m = std::max<std::int32_t>(1, q.distance_mm / 1000);
+    // Integer 20*log10(d): log2(d) * 6 dB
+    std::int32_t log2_d = 0;
+    for (std::int32_t v = dist_m; v > 1; v >>= 1)
+        ++log2_d;
+    const std::int32_t atten_db = log2_d * 6 + (q.portal_bends * 9) / 2 + q.closed_doors * 18;
+    r.received_sound_db = q.emitted_sound_db - atten_db;
+    const std::int32_t hearing_threshold = q.observer_is_blind_troglomorph ? 14 : 22;
+    r.detected_by_hearing = (r.received_sound_db >= hearing_threshold);
+
+    // 3. Advected Olfaction along Hcal barometric/chimney wind edges
+    r.detected_by_scent =
+        q.downwind_from_target && (q.wind_flux_mL > 10 || q.wind_flux_mL < -10) && (q.distance_mm <= 24'000);
+    return r;
+}
+
 namespace {
 
 std::uint32_t step_expeditions_and_rescues_at(world::World& w, WorldTime eval_now) {
@@ -2019,13 +2054,14 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
         const std::size_t n_ch = w.Hcal.chambers.size();
         const std::size_t n_gn = w.Gamma.nodes.size();
 
-        // Every change of a passage gives Gamma_N a new version, so that routes see it (§12.3).
-        bool passages_changed = false;
-        auto set_passage = [&](world::TopologyEdge& ge, bool blocked, std::uint16_t capabilities) noexcept {
-            passages_changed = passages_changed || ge.blocked != blocked || ge.capabilities != capabilities;
-            ge.blocked = blocked;
-            ge.capabilities = capabilities;
+        // A passage that this stage leaves in another state than it found gives Gamma_N a new version, so that routes
+        // see it (§12.3). The parts below can undo each other, so what happens in between does not count.
+        auto passage_state = [](const world::TopologyEdge& ge) noexcept -> std::uint32_t {
+            return static_cast<std::uint32_t>(ge.capabilities) | (ge.blocked ? 0x10000u : 0u) |
+                   (ge.has_door ? 0x20000u : 0u) | (ge.door_open ? 0x40000u : 0u);
         };
+        std::vector<std::uint32_t> passages_before(w.Gamma.edges.size());
+        std::transform(w.Gamma.edges.begin(), w.Gamma.edges.end(), passages_before.begin(), passage_state);
         auto edge_touches_chunk = [&](const world::TopologyEdge& ge, ChunkCoord3D cc) noexcept -> bool {
             return (ge.from < n_gn && w.Gamma.nodes[ge.from].chunk == cc) ||
                    (ge.to < n_gn && w.Gamma.nodes[ge.to].chunk == cc);
@@ -2055,9 +2091,9 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
                 for (auto& ge : w.Gamma.edges) {
                     if (!conduit_matches_gamma(edge, ge)) continue;
                     if (edge.aperture_u16 > 0u) {
-                        set_passage(ge, ge.blocked, static_cast<std::uint16_t>(ge.capabilities | kCapFluid));
+                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
                     } else {
-                        set_passage(ge, ge.blocked, static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid));
+                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid);
                     }
                 }
             }
@@ -2101,13 +2137,13 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
                     }
                 }
                 if (!matched) continue;
-                passages_changed = passages_changed || !ge.has_door || ge.door_open != open_val;
                 ge.has_door = true;
                 ge.door_open = open_val;
+                ge.blocked = !open_val;
                 if (open_val) {
-                    set_passage(ge, false, static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid));
+                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid);
                 } else {
-                    set_passage(ge, true, static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid)));
+                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid));
                 }
                 for (auto& cd : w.Hcal.conduits) {
                     if (cd.model == world::HydraulicEdgeModelId::SluiceGate ||
@@ -2126,7 +2162,8 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
             if (!sp.collapsed) continue;
             for (auto& ge : w.Gamma.edges) {
                 if (!edge_touches_chunk(ge, sp.chunk)) continue;
-                set_passage(ge, true, static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart)));
+                ge.blocked = true;
+                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart));
             }
             for (auto& cd : w.Hcal.conduits) {
                 if (cd.model == world::HydraulicEdgeModelId::DarcySeepage) continue;
@@ -2166,10 +2203,15 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
                     }
                 }
                 if (chunk_collapsed) continue;
-                set_passage(ge, false, static_cast<std::uint16_t>(ge.capabilities | kCapFluid));
+                ge.blocked = false;
+                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
             }
         }
-        if (passages_changed) ++w.N.version;
+        if (!std::equal(
+                passages_before.begin(), passages_before.end(), w.Gamma.edges.begin(), w.Gamma.edges.end(),
+                [&](std::uint32_t before, const world::TopologyEdge& ge) { return before == passage_state(ge); })) {
+            ++w.N.version;
+        }
     }
     st_t0 = st_t1;
     st_t1 = stamp();
@@ -2732,30 +2774,6 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             lf->shielded_safety_lamp = (cmd.arg2 != 0);
             lf->active = (cmd.arg3 != 0);
         }
-    } else if (cmd.command_type == "player_scent") {
-        inject_chamber_scent(w, cmd.chunk,
-                             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 65'536LL)));
-    } else if (cmd.command_type == "creature_belief") {
-        // Where a creature believes the player to be after its senses found something (§11.4): one record per creature
-        ObjectId player_id{1ull, 1ull};
-        for (const auto& ent : w.E.entities) {
-            if (ent.kind == world::EntityKind::Player) {
-                player_id = ent.id;
-                break;
-            }
-        }
-        const ObjectId who{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
-        auto& ak = w.Kappa.agent_knowledge[who];
-        ak.agent_id = who;
-        auto it = std::find_if(ak.beliefs.begin(), ak.beliefs.end(),
-                               [&](const world::BeliefRecord& b) { return b.subject_id == player_id; });
-        if (it == ak.beliefs.end()) it = ak.beliefs.insert(ak.beliefs.end(), world::BeliefRecord{});
-        it->subject_id = player_id;
-        it->believed_chunk = cmd.chunk;
-        it->claim = cmd.tag;
-        it->confidence_q16 = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg2, 0LL, 65'536LL));
-        it->last_updated = w.Omega.now;
-        it->stale_or_distorted = false;
     } else if (cmd.command_type == "silt_disturb") {
         const std::int32_t target_q16 = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 121'242LL));
         if (target_q16 > 0) {

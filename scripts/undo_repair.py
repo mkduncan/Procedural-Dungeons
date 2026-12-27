@@ -45,6 +45,8 @@ UNDO = {
     "smell-adds-up": (GAS, "recv.scent_intensity_q16 += static_cast<std::int32_t>(came);", "recv.scent_intensity_q16 = std::min<std::int32_t>(65536, recv.scent_intensity_q16 + donor.scent_intensity_q16 / 8 + static_cast<std::int32_t>(0 * came));"),
     "smell-upwind": (PERC, "const bool into_b = c.last_air_flux_mL > 0;", "const bool into_b = c.last_air_flux_mL < 0;"),
     "smell-unused": (ENTITIES, "(e.scent_hold_s > 0.0f) ? e.scent_goal_mm : patrol_mm", "(e.scent_hold_s > 99.0f) ? e.scent_goal_mm : patrol_mm"),
+    "as-before": ("libs/L5_simulation/src/living_world.cpp", "        bool passages_changed = false;", "        bool passages_changed = false; // As before"),
+    "animals-early": (ENTITIES, "&& !volume_route_used && room_joined) {", "&& !volume_route_used && (room_joined || dt > 0.0f)) {"),
     "through-rock": (ENTITIES, "if (fits && stays) {", "if (fits || stays || !fits) {"),
 }
 

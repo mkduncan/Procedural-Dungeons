@@ -466,9 +466,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                   {{0, 0, 1}, {1, 0, 1}},
                                   {{1, 0, 1}, {1, 1, 1}}};
         for (int order = 0; order < 2; ++order) {
-            const world::World w = world_of(ring);
+            const world::World ring_world = world_of(ring);
             navigation::HierNavGraph g{};
-            g.refresh(w);
+            g.refresh(ring_world);
             const auto up = g.find_path(query({0, 0, 0}, {1, 1, 1}, both, 4));
             CHECK(up.found && up.total_cost == 34 &&
                   up.chunks == (std::vector<ChunkCoord3D>{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}}));
@@ -480,41 +480,108 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // A closed gate means a detour, or no way. An intended route is no passage. Nobody knows unjoined chunks.
         {
-            world::World w = world_of(ring);
+            world::World ring_world = world_of(ring);
             navigation::HierNavGraph g{};
             auto edge_between = [&](ChunkCoord3D a, ChunkCoord3D b) -> world::TopologyEdge& {
-                return *std::find_if(w.Gamma.edges.begin(), w.Gamma.edges.end(), [&](const auto& e) {
-                    const ChunkCoord3D ea = w.Gamma.nodes[e.from].chunk;
-                    const ChunkCoord3D eb = w.Gamma.nodes[e.to].chunk;
+                return *std::find_if(ring_world.Gamma.edges.begin(), ring_world.Gamma.edges.end(), [&](const auto& e) {
+                    const ChunkCoord3D ea = ring_world.Gamma.nodes[e.from].chunk;
+                    const ChunkCoord3D eb = ring_world.Gamma.nodes[e.to].chunk;
                     return (ea == a && eb == b) || (ea == b && eb == a);
                 });
             };
             const auto q = query({0, 0, 0}, {0, 0, 1}, both, 4);
-            g.refresh(w);
+            g.refresh(ring_world);
             CHECK(g.find_path(q).total_cost == 10);
             auto& gate = edge_between({0, 0, 0}, {0, 0, 1});
             gate.has_door = true;
             gate.door_open = false;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(g.find_path(q).total_cost == 30 && g.find_path(q).chunks.size() == 4u);
             edge_between({0, 0, 0}, {1, 0, 0}).blocked = true;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(!g.find_path(q).found);
             gate.door_open = true;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(g.find_path(q).total_cost == 10);
             gate.realized = false;
-            ++w.N.version;
-            g.refresh(w);
+            ++ring_world.N.version;
+            g.refresh(ring_world);
             CHECK(!g.find_path(q).found && g.portal_mask({0, 0, 0}, 2, 1) == std::uint16_t{0});
-            w.Gamma.nodes[gate.from].joined = false;
-            w.Gamma.nodes[gate.to].joined = false;
+            ring_world.Gamma.nodes[gate.from].joined = false;
+            ring_world.Gamma.nodes[gate.to].joined = false;
             navigation::HierNavGraph fresh{};
-            fresh.refresh(w);
+            fresh.refresh(ring_world);
             CHECK(!fresh.portal_mask({0, 0, 0}, 2, 1).has_value() && !fresh.portal_mask({9, 9, 9}, 0, 1).has_value());
+        }
+
+        // Two rules of one world step can contradict each other at the same passage. The later one holds, and routes
+        // see one change, not one at every step: 0 a shut sluice and a dig, 1 an open door and a collapse, 2 an open
+        // sluice and a shut door.
+        for (int rule = 0; rule < 3; ++rule) {
+            const Seed128 seed_p = seed128_from_u64(42ull, 0ull);
+            const auto rules_p = config::resolve_rule_stack("default", seed_p);
+            CHECK(rules_p.has_value());
+            world::World wp = world::World::create(seed_p, *rules_p);
+            constexpr std::size_t kSluice = 1; // Of the five conduits that every world begins with
+            CHECK(wp.Hcal.conduits.at(kSluice).model == world::HydraulicEdgeModelId::SluiceGate);
+            const ChunkCoord3D near_c = wp.Hcal.chambers.at(wp.Hcal.conduits[kSluice].node_a).chunk;
+            world::TopologyEdge e{};
+            e.from = static_cast<std::uint32_t>(wp.Gamma.nodes.size());
+            e.to = e.from + 1u;
+            e.capabilities = cap_walk;
+            e.realized = true;
+            const std::size_t passage = wp.Gamma.edges.size();
+            for (const std::uint32_t end : {wp.Hcal.conduits[kSluice].node_a, wp.Hcal.conduits[kSluice].node_b}) {
+                world::TopologyNode n{};
+                n.chunk = wp.Hcal.chambers.at(end).chunk;
+                n.joined = true;
+                wp.Gamma.nodes.push_back(n);
+            }
+            wp.Gamma.edges.push_back(e);
+            wp.Dcal.sluice_apertures[StableId{0x5101CEull, kSluice}] =
+                (rule == 2) ? std::uint16_t{32'768} : std::uint16_t{0};
+            if (rule == 0) {
+                wp.Dcal.sdf_edits[near_c].push_back(geometry::SdfEditDelta{
+                    geometry::SdfEditKind::CarveSphere, Vec3Mm{16'000, 2'000, 16'000}, Vec3Mm{}, 1'500, 0, 0, 1LL});
+            } else {
+                wp.Dcal.door_states[StableId{0xD002ED6Eull, passage}] = rule == 1;
+            }
+            if (rule == 1) {
+                world::StructuralSpan fallen{};
+                fallen.id = StableId{0x59AA0002ull, 1u};
+                fallen.chunk = near_c;
+                fallen.collapsed = true;
+                wp.Rho.spans.push_back(fallen);
+            }
+            navigation::HierNavGraph g{};
+            simulation::step_world_tick(wp, kEnvStepTicks20Hz);
+            g.refresh(wp);
+            const std::uint64_t scans = g.scans();
+            for (int step = 0; step < 10; ++step) {
+                simulation::step_world_tick(wp, kEnvStepTicks20Hz);
+                g.refresh(wp);
+            }
+            CHECK_MSG(scans == 1u && g.scans() == scans, "4.25 HIER: rule " + std::to_string(rule) +
+                                                             ", passages read " + std::to_string(g.scans()) +
+                                                             " times in 11 steps without a change");
+            const world::TopologyEdge& now = wp.Gamma.edges.at(passage);
+            const bool fluid = (now.capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Fluid)) != 0u;
+            const bool walk = (now.capabilities & cap_walk) != 0u;
+            CHECK_MSG(now.blocked == (rule != 0) && fluid == (rule != 2) && walk == (rule == 0),
+                      "4.25 HIER: rule " + std::to_string(rule) + " left the passage in another state");
+            // A real change is still seen, and once
+            if (rule == 0) wp.Dcal.sdf_edits.clear();
+            if (rule == 1) wp.Rho.spans.back().collapsed = false;
+            if (rule == 2) wp.Dcal.door_states[StableId{0xD002ED6Eull, passage}] = true;
+            for (int step = 0; step < 5; ++step) {
+                simulation::step_world_tick(wp, kEnvStepTicks20Hz);
+                g.refresh(wp);
+            }
+            CHECK_MSG(g.scans() == scans + 1u, "4.25 HIER: rule " + std::to_string(rule) + ", " +
+                                                   std::to_string(g.scans() - scans) + " reads after one change");
         }
 
         // A maze of 45 x 6 x 45 chunks around the corner of eight regions: about half of the passages are open
@@ -538,7 +605,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     const ChunkCoord3D c{x, y, z};
                     const ChunkCoord3D nbs[3] = {{x + 1, y, z}, {x, y + 1, z}, {x, y, z + 1}};
                     for (int axis = 0; axis < 3; ++axis) {
-                        if (in_maze(nbs[axis]) && maze_open(c, axis)) maze.push_back({c, nbs[axis]});
+                        if (in_maze(nbs[axis]) && maze_open(c, axis)) maze.emplace_back(c, nbs[axis]);
                     }
                 }
             }
@@ -554,8 +621,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         std::map<ChunkCoord3D, std::vector<std::pair<ChunkCoord3D, std::int64_t>>> links;
         for (const auto& [a, b] : maze) {
             const std::int64_t cost = (a.y != b.y) ? 14 : 10;
-            links[a].push_back({b, cost});
-            links[b].push_back({a, cost});
+            links[a].emplace_back(b, cost);
+            links[b].emplace_back(a, cost);
         }
         auto cheapest = [&](ChunkCoord3D from) { // Plain Dijkstra, without levels, heuristic or radius
             std::map<ChunkCoord3D, std::int64_t> cost{{from, 0}};
@@ -735,10 +802,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             return Vec3Mm{x * kCell + 256, y * kCell + 256, z * kCell + 256};
         };
         // Distance to the walls of open boxes: at least the true one inside their union
-        auto open_boxes = [](std::vector<AabbMm> boxes) {
-            return [boxes](Vec3Mm p) -> std::int64_t {
+        auto open_boxes = [](const std::vector<AabbMm>& boxes) {
+            return [open = boxes](Vec3Mm p) -> std::int64_t {
                 std::int64_t d = -20'000;
-                for (const auto& b : boxes) {
+                for (const auto& b : open) {
                     d = std::max(d, std::min({p.x - b.min.x, b.max.x - p.x, p.y - b.min.y, b.max.y - p.y, p.z - b.min.z,
                                               b.max.z - p.z}));
                 }
