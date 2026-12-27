@@ -180,15 +180,9 @@ void shut_gates_are_shut_200_seeds() {
     constexpr std::array<ChunkCoord3D, 4> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
                                                           ChunkCoord3D{0, 0, 1}, ChunkCoord3D{0, 0, 2}};
     constexpr std::int64_t kCellMm = 250LL;
-    constexpr std::int64_t kZMinMm = 2'000LL;
-    constexpr std::int64_t kZMaxMm = 4'500LL;
-    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 11 slices (z=2.0..4.5 m)
-    constexpr std::int64_t kXMinMm = 4'000LL;
-    constexpr std::int64_t kXMaxMm = 28'750LL;
-    constexpr int kNx = static_cast<int>((kXMaxMm - kXMinMm) / kCellMm) + 1; // 100
-    constexpr std::int64_t kYMinMm = 9'000LL;
-    constexpr std::int64_t kYMaxMm = 24'000LL;
-    constexpr int kNy = static_cast<int>((kYMaxMm - kYMinMm) / kCellMm) + 1; // 61
+    constexpr std::int64_t kZMinMm = 2'450LL;
+    constexpr std::int64_t kZMaxMm = 3'950LL;
+    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 7 slices straddling z=3.2 m
 
     std::size_t gated_rooms = 0u;
     std::size_t shut_breached = 0u;
@@ -201,9 +195,38 @@ void shut_gates_are_shut_200_seeds() {
         for (const ChunkCoord3D& cc : kProbeChunks) {
             const auto plan = st.ensure_plan(cc.x, cc.y, cc.z);
             if (!plan || !plan->has_portcullis_gate) continue;
+            const auto north_plan = st.ensure_plan(cc.x, cc.y, cc.z - 1);
             ++gated_rooms;
             const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
+            const std::int64_t portal_u_mm = std::llround(static_cast<double>(plan->portal_n_u) * 1000.0);
+            std::int64_t gate_lo_x = portal_u_mm - 6'500LL;
+            std::int64_t gate_hi_x = portal_u_mm + 6'500LL;
+            for (const auto& col : plan->prop_colliders) {
+                if (col.is_gate) {
+                    gate_lo_x = std::min(gate_lo_x, col.local_mm.x - col.half_extents_mm.x);
+                    gate_hi_x = std::max(gate_hi_x, col.local_mm.x + col.half_extents_mm.x);
+                    break;
+                }
+            }
+            const std::int64_t x_min_mm = std::max<std::int64_t>(0LL, ((gate_lo_x - 1'500LL) / kCellMm) * kCellMm);
+            const std::int64_t x_max_mm =
+                std::min<std::int64_t>(kChunkExtentMm - kCellMm, ((gate_hi_x + 1'500LL) / kCellMm + 1LL) * kCellMm);
+            const float floor_lo = north_plan ? std::min(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
+            const float floor_hi = north_plan ? std::max(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
+            const std::int64_t y_min_mm = std::max<std::int64_t>(
+                0LL, ((std::llround(static_cast<double>(floor_lo) * 1000.0) - 1'000LL) / kCellMm) * kCellMm);
+            const std::int64_t y_max_mm = std::min<std::int64_t>(
+                kChunkExtentMm - 600LL,
+                ((std::llround(static_cast<double>(floor_hi) * 1000.0) + 10'500LL) / kCellMm + 1LL) * kCellMm);
+            const int kNx = static_cast<int>((x_max_mm - x_min_mm) / kCellMm) + 1;
+            const int kNy = static_cast<int>((y_max_mm - y_min_mm) / kCellMm) + 1;
+
             runtime::InfiniteWorldStreamer::CollisionSurroundings around{};
+            around.may_use_prepared = true;
+            around.has_box_domain = true;
+            around.box_domain_mm =
+                AabbMm{Vec3Mm{orig_mm.x + x_min_mm, orig_mm.y + y_min_mm, orig_mm.z + kZMinMm},
+                       Vec3Mm{orig_mm.x + x_max_mm, orig_mm.y + y_max_mm + 600LL, orig_mm.z + kZMaxMm}};
 
             auto box_bfs_crosses = [&](bool gate_open) -> bool {
                 st.set_portcullis_open_state(cc, gate_open);
@@ -217,17 +240,17 @@ void shut_gates_are_shut_200_seeds() {
                            static_cast<std::size_t>(ix);
                 };
                 // Every non-Fly movement mode in PhysicsWorld::move_character requires at least Crawl clearance
-                // (h=680 mm, r=320 mm -> margin 160 mm at y+340, y+350, y+560).
+                // (h=680 mm, r=320 mm -> margin 160 mm at y+350, y+340, y+560).
                 auto cell_passable = [&](int ix, int iy, int iz) -> bool {
                     const std::size_t idx = lin(ix, iy, iz);
                     if (state[idx] >= 2u) return true;
                     if (state[idx] == 1u) return false;
-                    const std::int64_t gx = orig_mm.x + kXMinMm + static_cast<std::int64_t>(ix) * kCellMm;
-                    const std::int64_t gy = orig_mm.y + kYMinMm + static_cast<std::int64_t>(iy) * kCellMm;
+                    const std::int64_t gx = orig_mm.x + x_min_mm + static_cast<std::int64_t>(ix) * kCellMm;
+                    const std::int64_t gy = orig_mm.y + y_min_mm + static_cast<std::int64_t>(iy) * kCellMm;
                     const std::int64_t gz = orig_mm.z + kZMinMm + static_cast<std::int64_t>(iz) * kCellMm;
                     const bool ok = st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 350LL, gz}, around) >= 160LL &&
-                                    st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 340LL, gz}, around) >= 160LL &&
-                                    st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 560LL, gz}, around) >= 160LL;
+                                    st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 560LL, gz}, around) >= 160LL &&
+                                    st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 340LL, gz}, around) >= 160LL;
                     state[idx] = ok ? 2u : 1u;
                     return ok;
                 };

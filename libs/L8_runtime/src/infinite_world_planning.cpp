@@ -2190,6 +2190,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                 Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'200LL}, gate_nb, nullptr, {},
                 false);
             if (d_mid > -200.0) return true;
+            if (d_mid <= -650.0) return false;
             if (d_mid <= -700.0) return false;
             const double d_n = ChunkEvalAccelerator::eval_plans_mm_d(
                 world_key_, macro_shift_,

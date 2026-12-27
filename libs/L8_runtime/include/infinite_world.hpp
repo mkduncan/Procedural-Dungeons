@@ -770,6 +770,8 @@ public:
         std::shared_ptr<const detail::ChunkEvalAccelerator> prepared; // Same distances as the plans, but faster
         bool serves_whole_chunk{false}; // Otherwise a plan still lacks speleothems that another point may need
         bool may_use_prepared{false};   // Only on the thread that moves the creatures: it fills itself on use
+        bool has_box_domain{false};     // Optional caller-supplied box within chunk: gather once and reuse inside box
+        AabbMm box_domain_mm{};
     };
 
     // Evaluates authoritative unified collision SDF in exact integer millimetres + binary64 math (§1.2, 1.6)
