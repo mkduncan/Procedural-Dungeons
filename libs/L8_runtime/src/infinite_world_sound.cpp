@@ -47,11 +47,22 @@ SoundRoom measure_sound_room(const ChunkPlan& p, const simulation::DistanceMmFn&
         add(way.ax, way.ay, way.az, 2'000);
         add(way.bx, way.by, way.bz, 2'000);
     }
+    // The portcullis stands inside its room, a few metres behind the mouth of the passage
+    const auto gate = std::find_if(p.prop_colliders.begin(), p.prop_colliders.end(),
+                                   [](const SolidColliderMm& c) { return c.is_gate; });
+    auto passes_gate = [&](Vec3Mm a, Vec3Mm b) {
+        if (gate == p.prop_colliders.end()) return false;
+        const std::int64_t north_z = gate->local_mm.z - gate->half_extents_mm.z;
+        const std::int64_t south_z = gate->local_mm.z + gate->half_extents_mm.z;
+        if (std::max(a.z, b.z) < north_z || std::min(a.z, b.z) > south_z) return false;
+        return !simulation::clear_line(
+            a, b, [&](Vec3Mm at) { return std::llround(eval_collider_mm_d(*gate, at)); }, work);
+    };
     for (std::size_t i = 0; i < room.points_mm.size(); ++i) {
         for (std::size_t j = i + 1; j < room.points_mm.size(); ++j) {
-            if (simulation::clear_line(in_world(p.coord, room.points_mm[i]), in_world(p.coord, room.points_mm[j]),
-                                       rock_mm, work)) {
-                room.legs.push_back({static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(j)});
+            const Vec3Mm a = room.points_mm[i], b = room.points_mm[j];
+            if (simulation::clear_line(in_world(p.coord, a), in_world(p.coord, b), rock_mm, work)) {
+                room.legs.push_back({static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(j), passes_gate(a, b)});
             }
         }
     }
@@ -80,19 +91,11 @@ SoundNet join_sound_rooms(const std::map<ChunkCoord3D, SoundRoom>& rooms,
                     }
                 }
             }
-            if (point < 0) {
-                // A portcullis stands in the north passage of its room
-                bool shut = m != room.mouth.end() && side == 4u && gate_shut(c);
-                if (m != room.mouth.end() && side == 5u) {
-                    const ChunkCoord3D south{c.x, c.y, c.z + 1};
-                    shut = rooms.count(south) != 0u && gate_shut(south);
-                }
-                point = net.field.add_point(at, shut);
-            }
+            if (point < 0) point = net.field.add_point(at);
             mine.push_back(point);
         }
         for (const auto& leg : room.legs)
-            net.field.add_leg(mine[leg[0]], mine[leg[1]]);
+            net.field.add_leg(mine[leg.a], mine[leg.b], leg.through_gate && gate_shut(c));
     }
     return net;
 }

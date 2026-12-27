@@ -95,30 +95,44 @@ struct SoundWay {
 // 18,000 Hz * 2^(-0.65 (bends + 2 doors)) loses another 12 dB per octave.
 [[nodiscard]] std::int32_t sound_level_ddb(const SoundBandsDb& source, const SoundWay& way) noexcept;
 
+// A point that a place has a clear line to, and whether a closed door stands on that line
+struct SoundReach {
+    int point{0};
+    bool closed_door{false};
+};
+
 // The ways of sound through a cave. Points are places in rooms and passages; a leg joins two of them that have a clear
-// line. A way bends at every point that it passes. Spreading starts at the source, once for all listeners.
+// line, and can pass a closed door. A way bends at every point that it passes. Spreading starts at the source, once
+// for all listeners.
 class SoundField {
 public:
     static constexpr int kDoorUnits = 4; // 18 dB in bends of 4.5 dB
     static constexpr int kMaxUnits = 9;  // 40.5 dB
     static constexpr std::int64_t kMaxWayMm = 128'000;
 
-    int add_point(Vec3Mm at_mm, bool closed_door);
-    void add_leg(int a, int b);
+    int add_point(Vec3Mm at_mm);
+    void add_leg(int a, int b, bool closed_door);
     [[nodiscard]] Vec3Mm point(int i) const { return points_[static_cast<std::size_t>(i)].at_mm; }
 
-    void spread(Vec3Mm source_mm, const std::vector<int>& seen_from_source, PerceptionWork& work);
+    void spread(Vec3Mm source_mm, const std::vector<SoundReach>& from_source, PerceptionWork& work);
 
     // The loudest way that ends with the straight line from the point to the listener; empty if no sound reaches it
-    [[nodiscard]] std::optional<SoundWay> way_through(int point, Vec3Mm listener_mm, const SoundBandsDb& source) const;
+    [[nodiscard]] std::optional<SoundWay> way_through(SoundReach last, Vec3Mm listener_mm,
+                                                      const SoundBandsDb& source) const;
     [[nodiscard]] std::int64_t shortest_mm(int point) const; // Of all ways to the point; -1 if there is none
 
 private:
+    struct Leg {
+        int to{0};
+        std::int64_t length_mm{0};
+        bool closed_door{false};
+    };
+    static constexpr int kMaxDoors = kMaxUnits / kDoorUnits;
     struct Point {
         Vec3Mm at_mm{};
-        bool closed_door{false};
-        std::vector<std::pair<int, std::int64_t>> legs;
-        std::array<std::array<std::int64_t, 2>, kMaxUnits + 1> length_mm{}; // By units, and by closed doors passed
+        std::vector<Leg> legs;
+        // By units, and by closed doors passed
+        std::array<std::array<std::int64_t, kMaxDoors + 1>, kMaxUnits + 1> length_mm{};
     };
     std::vector<Point> points_;
 };
@@ -130,8 +144,8 @@ struct HearingQuery {
     SoundBandsDb source_db{};
     Vec3Mm ear_mm{};
     std::int32_t threshold_db{22};
-    std::int32_t noise_db{0};      // What the listener's own room drowns
-    std::int32_t doors_between{0}; // Closed doors on the straight line
+    std::int32_t noise_db{0};                   // What the listener's own room drowns
+    const DistanceMmFn* shut_gates_mm{nullptr}; // Distance to the shut gates nearby, if there are any
 };
 
 // `mycelial_cord` (§11.2): a step on the web is felt up to 20 m along the ways through the cave, however quiet it is
@@ -143,6 +157,7 @@ inline constexpr std::int64_t kWebReachMm = 20'000;
                                                                  const DistanceMmFn& distance_mm, PerceptionWork& work);
 
 // By the straight line if it is clear, otherwise by the loudest way whose last point the listener has a clear line to.
+// A shut gate on a line is a closed door.
 // `nearby` are the points of the listener's room.
 [[nodiscard]] std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, const SoundField& field,
                                                                      const std::vector<int>& nearby,

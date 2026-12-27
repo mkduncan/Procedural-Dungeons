@@ -94,10 +94,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     if (ctrl.hammer_swing_phase > 0.85f) player_sound = louder(player_sound, simulation::hammer_bands(72));
     // Animals listen in every fourth step, to the loudest of the last four
     recent_sounds_[senses_step_ % recent_sounds_.size()] = player_sound;
+    recent_web_steps_[senses_step_ % recent_web_steps_.size()] = ctrl.stepped_mycelium_this_frame;
     ++senses_step_;
     simulation::SoundBandsDb recent_sound = player_sound;
     for (const auto& s : recent_sounds_)
         recent_sound = louder(recent_sound, s);
+    const bool recent_web_step =
+        std::any_of(recent_web_steps_.begin(), recent_web_steps_.end(), [](bool stepped) { return stepped; });
 
     const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
                                                : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
@@ -908,6 +911,19 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return ChunkCoord3D{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
                             floor_div(p.z, kChunkExtentMm)};
     };
+    std::vector<std::pair<Vec3Mm, SolidColliderMm>> shut_gates;
+    for (const ChunkCoord3D rc : rooms_near) {
+        if (!gate_shut(rc)) continue;
+        const auto room = ensure_plan(rc.x, rc.y, rc.z);
+        for (const auto& col : room->prop_colliders)
+            if (col.is_gate) shut_gates.emplace_back(chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f), col);
+    }
+    const simulation::DistanceMmFn shut_gate_mm = [&](Vec3Mm p) -> std::int64_t {
+        double d = 5'000.0;
+        for (const auto& [at, col] : shut_gates)
+            d = std::min(d, eval_collider_mm_d(col, Vec3Mm{p.x - at.x, p.y - at.y, p.z - at.z}));
+        return std::llround(d);
+    };
     // How the sound of this step spreads, worked out when the first creature could hear it
     std::optional<SoundNet> net;
     auto sound_net = [&]() -> const SoundNet& {
@@ -919,25 +935,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (const auto it = sound_rooms_.find(rc); it != sound_rooms_.end()) rooms.insert(*it);
         }
         net = join_sound_rooms(rooms, gate_shut);
-        std::vector<int> around;
-        for (const int i : net->points[room_of(player_mm)])
-            if (simulation::clear_line(player_mm, net->field.point(i), rock_mm, last_perception_.work))
-                around.push_back(i);
+        std::vector<simulation::SoundReach> around;
+        const bool behind_gate = gate_shut(room_of(player_mm));
+        for (const int i : net->points[room_of(player_mm)]) {
+            const Vec3Mm at = net->field.point(i);
+            if (!simulation::clear_line(player_mm, at, rock_mm, last_perception_.work)) continue;
+            around.push_back(
+                {i, behind_gate && !simulation::clear_line(player_mm, at, shut_gate_mm, last_perception_.work)});
+        }
         net->field.spread(player_mm, around, last_perception_.work);
         return *net;
-    };
-    std::vector<std::pair<Vec3Mm, SolidColliderMm>> shut_gates;
-    for (const ChunkCoord3D rc : rooms_near) {
-        if (!gate_shut(rc)) continue;
-        const auto room = ensure_plan(rc.x, rc.y, rc.z);
-        for (const auto& col : room->prop_colliders)
-            if (col.is_gate) shut_gates.emplace_back(chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f), col);
-    }
-    auto shut_gate_mm = [&](Vec3Mm p) -> std::int64_t {
-        double d = 5'000.0;
-        for (const auto& [at, col] : shut_gates)
-            d = std::min(d, eval_collider_mm_d(col, Vec3Mm{p.x - at.x, p.y - at.y, p.z - at.z}));
-        return std::llround(d);
     };
     // Running water and wind in the room of the listener drown what is quieter
     auto noise_db = [&](ChunkCoord3D c, const ChunkPlan& room) {
@@ -952,8 +959,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return db;
     };
     auto hear_player = [&](const WorldInteractiveEntity& e, const simulation::SoundBandsDb& sound,
-                           std::int32_t threshold_db,
-                           bool feels_web) -> std::optional<simulation::ObservationEvidence> {
+                           std::int32_t threshold_db, bool web_step) -> std::optional<simulation::ObservationEvidence> {
         simulation::HearingQuery q{};
         q.now = combat_now;
         q.source_id = player_id;
@@ -964,7 +970,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const Vec3Mm way{q.source_mm.x - q.ear_mm.x, q.source_mm.y - q.ear_mm.y, q.source_mm.z - q.ear_mm.z};
         const auto away_mm = static_cast<std::int64_t>(
             isqrt64(static_cast<std::uint64_t>(way.x * way.x + way.y * way.y + way.z * way.z)));
-        const bool on_web = feels_web && ctrl.stepped_mycelium_this_frame && away_mm <= simulation::kWebReachMm;
+        const bool on_web = web_step && away_mm <= simulation::kWebReachMm;
         const bool loud = simulation::sound_level_ddb(sound, {away_mm, 0, 0}) >= 10 * threshold_db;
         if (!on_web && !loud) return std::nullopt; // Too far even without anything in the way
         const ChunkCoord3D ear_room = room_of(q.ear_mm);
@@ -975,10 +981,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const auto& nearby = (here != found_net.points.end()) ? here->second : kNoPoints;
         if (loud) {
             q.noise_db = noise_db(ear_room, *room);
-            if (!shut_gates.empty() &&
-                !simulation::clear_line(q.source_mm, q.ear_mm, shut_gate_mm, last_perception_.work)) {
-                q.doors_between = 1;
-            }
+            if (!shut_gates.empty()) q.shut_gates_mm = &shut_gate_mm;
             if (auto heard =
                     simulation::perceive_by_hearing(q, found_net.field, nearby, rock_mm, last_perception_.work))
                 return heard;
@@ -1130,7 +1133,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             std::optional<simulation::ObservationEvidence> found;
             if (!ctrl.free_fly && !ctrl.is_dead && dist_m < 17.5f && std::fabs(dy) < 5.0f) {
                 found = see_player(e, is_blind_stalker);
-                if (!found) found = hear_player(e, player_sound, is_blind_stalker ? 14 : 22, true);
+                if (!found)
+                    found = hear_player(e, player_sound, is_blind_stalker ? 14 : 22, ctrl.stepped_mycelium_this_frame);
             }
             if (found) {
                 if (e.alert_hold_s <= 0.0f && e.vocal_cooldown_s <= 0.0f && out_events) {
@@ -1318,7 +1322,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             e.vocal_cooldown_s = std::max(0.0f, e.vocal_cooldown_s - dt);
             e.alert_hold_s = std::max(0.0f, e.alert_hold_s - dt);
             if ((senses_step_ + e.id.lo) % recent_sounds_.size() == 0u &&
-                hear_player(e, recent_sound, (e.subtype <= 2u) ? 14 : 22, e.subtype == 2u || e.subtype == 3u)) {
+                hear_player(e, recent_sound, (e.subtype <= 2u) ? 14 : 22,
+                            recent_web_step && (e.subtype == 2u || e.subtype == 3u))) {
                 e.alert_hold_s = 1.6f;
             }
             e.alerted_sound = (e.alert_hold_s > 0.0f);

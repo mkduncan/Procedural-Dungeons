@@ -1,4 +1,4 @@
-name: ARM64 Gates 3.4.0
+name: Probe 3.4.0 Algorithms
 
 # Never merged: every job but the control undoes one part of a pull request. Its test must then fail.
 on:
@@ -15,19 +15,23 @@ env:
 jobs:
   undo:
     name: Undo ${{ matrix.repair }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { repair: control, gate: "3 4 5", ref: 8f01feb31b759fbf1b3136425e04ce2fc2d1e407 }
+          - { repair: control, gate: "3 5", ref: 8a50f481e4039cf8baa0a158a67e0426473861b7 }
+          - { repair: gate-in-room, gate: "3", ref: 8a50f481e4039cf8baa0a158a67e0426473861b7 }
+          - { repair: gate-at-source, gate: "5", ref: 8a50f481e4039cf8baa0a158a67e0426473861b7 }
+          - { repair: gate-at-listener, gate: "5", ref: 8a50f481e4039cf8baa0a158a67e0426473861b7 }
+          - { repair: web-forgotten, gate: "5", ref: 8a50f481e4039cf8baa0a158a67e0426473861b7 }
     steps:
       - name: Checkout this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Keep the script that undoes a repair
-        run: "true"
+        run: cp scripts/undo_repair.py "$RUNNER_TEMP/undo_repair.py"
 
       - name: Checkout the pull request
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
