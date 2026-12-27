@@ -800,7 +800,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         // A shut gate in one room, and a place that both sides see: the way over it passes the gate all the same,
         // wherever the gate stands on it
         const simulation::DistanceMmFn room_air = [](Vec3Mm) { return 5'000LL; };
-        const simulation::DistanceMmFn gate = [](Vec3Mm p) -> std::int64_t { return std::llabs(p.x - 4'000) - 200; };
+        const std::vector<simulation::ShutGate> gate = {{Vec3Mm{4'000, 0, 0}, Vec3Mm{200, 9'000, 9'000}}};
         q.source_mm = Vec3Mm{0, 0, 0};
         q.ear_mm = Vec3Mm{8'000, 0, 0};
         for (const std::int64_t middle_x : {2'000LL, 6'000LL}) {
@@ -808,9 +808,9 @@ void gate_5_ecology_economy_epistemic_realization() {
             const int middle = hall.add_point(Vec3Mm{middle_x, 0, 2'000});
             hall.spread(q.source_mm, {{middle, middle_x > 4'000}}, work);
             q.source_db = simulation::footstep_bands(44);
-            q.shut_gates_mm = nullptr;
+            q.shut_gates.clear();
             CHECK((simulation::perceive_by_hearing(q, hall, {middle}, room_air, work).has_value()));
-            q.shut_gates_mm = &gate;
+            q.shut_gates = gate;
             CHECK((!simulation::perceive_by_hearing(q, hall, {middle}, room_air, work)));
             q.source_db = simulation::hammer_bands(72);
             CHECK((simulation::perceive_by_hearing(q, hall, {middle}, room_air, work).has_value()));
@@ -819,19 +819,39 @@ void gate_5_ecology_economy_epistemic_realization() {
         const simulation::DistanceMmFn pillar = [](Vec3Mm p) -> std::int64_t {
             return std::max(std::llabs(p.x - 4'000) - 200, std::llabs(p.z) - 500);
         };
-        const simulation::DistanceMmFn side_gate = [](Vec3Mm p) -> std::int64_t {
-            return std::max(std::llabs(p.x - 6'000) - 200, std::llabs(p.z - 500) - 1'000);
-        };
+        const simulation::ShutGate side_gate{Vec3Mm{6'000, 0, 500}, Vec3Mm{200, 9'000, 1'000}};
         SoundField fork;
         const int nearer = fork.add_point(Vec3Mm{4'000, 0, 1'000});
         const int farther = fork.add_point(Vec3Mm{4'000, 0, -8'000});
         fork.spread(q.source_mm, {{nearer, false}, {farther, false}}, work);
         q.source_db = simulation::footstep_bands(60);
         for (const bool shut_side : {false, true}) {
-            q.shut_gates_mm = shut_side ? &side_gate : nullptr;
+            q.shut_gates.clear();
+            if (shut_side) q.shut_gates.push_back(side_gate);
             const auto found = simulation::perceive_by_hearing(q, fork, {nearer, farther}, pillar, work);
             CHECK(found && found->place_mm == fork.point(shut_side ? farther : nearer));
         }
+        // Each gate on a straight line counts: a blow is heard 33 m through one, not through two
+        const simulation::ShutGate first{Vec3Mm{2'000, 0, 0}, Vec3Mm{200, 9'000, 3'000}};
+        const simulation::ShutGate second{Vec3Mm{34'000, 0, 0}, Vec3Mm{200, 9'000, 3'000}};
+        q.source_db = simulation::hammer_bands(72);
+        q.ear_mm = Vec3Mm{35'000, 0, 0};
+        q.shut_gates = {first};
+        CHECK((simulation::perceive_by_hearing(q, {}, {}, room_air, work).has_value()));
+        q.shut_gates = {first, second};
+        CHECK((!simulation::perceive_by_hearing(q, {}, {}, room_air, work)));
+        // Past the side of a gate, before it, along it and against it
+        auto crossed = [&](Vec3Mm a, Vec3Mm b) {
+            const auto there = simulation::gates_between(a, b, q.shut_gates);
+            return there == simulation::gates_between(b, a, q.shut_gates) ? there : -1;
+        };
+        CHECK((crossed(Vec3Mm{0, 0, 0}, Vec3Mm{4'000, 0, 5'900}) == 1));
+        CHECK((crossed(Vec3Mm{0, 0, 0}, Vec3Mm{4'000, 0, 7'000}) == 0));
+        CHECK(
+            (crossed(Vec3Mm{0, 0, 0}, Vec3Mm{1'799, 0, 0}) == 0 && crossed(Vec3Mm{0, 0, 0}, Vec3Mm{1'800, 0, 0}) == 1));
+        CHECK((crossed(Vec3Mm{2'000, 0, -5'000}, Vec3Mm{2'000, 0, 5'000}) == 1));
+        CHECK((crossed(Vec3Mm{1'000, 0, -5'000}, Vec3Mm{1'000, 0, 5'000}) == 0));
+        CHECK((crossed(Vec3Mm{0, 20'000, 0}, Vec3Mm{40'000, 20'000, 0}) == 0));
 
         // Against every way without a repeated point, in 40 random caves of nine points
         std::uint64_t state = 0x1234'5678'9ABC'DEF1ull;
