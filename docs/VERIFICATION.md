@@ -558,6 +558,10 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROOF-ACa` | 2026-12-27 | `proof/3.4.0-algorithms` | `audit-expeditions.yml` | Linux | Accounts against the world: after loading, shared ones are short; main 8 of 8 PASS, senses 2 jobs FAIL | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52049445293 | The shared accounts are the same on main. |
 | `PROOF-ACb` | 2026-12-27 | `proof/3.4.0-algorithms` | `audit-expeditions.yml` | Linux | One account per chunk: 10 of 10 PASS, no account of gas is short | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52050727256 | The expeditions check of the packages, with the audit. |
 | `PROOF-ACc` | 2026-12-27 | `proof/3.4.0-algorithms` | `probe-340.yml` | Linux | Shared accounts, undone: 3,549 accounts have 2,109 owners, and the gate stops: FAIL as intended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52051696285 | Gate 5, 5.18C. |
+| `CI-170` | 2026-12-27 | `ce58642` | `ci.yml` PR #170 | CI 3-OS | PASS 13/13: 244,652 checks; `ALL_FOUR_TARGETS_BIT_IDENTICAL` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52086103299 | Same tree as `main` at `2617765`. Source of `ci_benchmarks.json`. |
+| `CI-170m` | 2026-12-27 | `2617765` | `ci.yml` push to `main` | plan job | PASS: the tree was already tested in `CI-170`, so the other 12 jobs were skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52089931028 | Not a test run of its own. |
+| `FUZZ-12` | 2026-12-27 | `2617765` | `fuzz.yml` manual | Clang 18 | PASS 7/7 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52089964222 | All the code of `v3.4.0`. |
+| `REL-3.4.0-DRY-FAIL` | 2026-12-27 | `2617765` | `release.yml` dry run | Win + Linux | FAIL: `ci_benchmarks.json` still named version 3.3.3 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52091975848 | Refreshed from `CI-170` in the next pull request. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)

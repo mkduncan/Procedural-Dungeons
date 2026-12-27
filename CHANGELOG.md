@@ -38,6 +38,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Regressions and known limitations (compared with 3.3.3)
 - **A step of the world takes longer.** On one Linux machine (EPYC 9V74, five turns each, [`52078297852`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52078297852)), the median step of the scripted walk takes 5.52 ms instead of 4.95 ms with the code of PR #168: 11.6% more, of a limit of 25%. The creatures take 2.18 ms of it instead of 1.19 ms. The slowest 1% of the steps start at 15.9 ms instead of 15.3 ms. A step has 50 ms.
 - **Fights take 16% to 47% longer per median step** in the same run (4.3 to 5.3 ms before, 5.4 to 6.4 ms now, five seeds). These are not equal routes: more creatures hunt, dig and fight at other moments than before. The largest rise is that of seed 108, whose slowest 1% start at 30 ms instead of 21 ms. No limit applies to fights.
+- **CI timings per target** ([`51856556410`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51856556410) on `a794abd`, the same files as version 3.3.3, against [`52086103299`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52086103299) on `ce58642`, the code of version 3.4.0; finest chunk mesh / world tick on one thread / tick in the budget check / audio block):
+  - *Windows MSVC:* `52.89` -> `46.11` ms / `125` -> `111` µs / `404` -> `323` µs / `16` -> `15` µs.
+  - *Linux GCC:* `48.20` -> `51.17` ms / `99` -> `101` µs / `380` -> `368` µs / `14` -> `15` µs.
+  - *Linux Clang:* `47.90` -> `39.89` ms / `95` -> `80` µs / `317` -> `259` µs / `13` -> `9` µs.
+  - *Linux ARM64:* `38.36` -> `33.06` ms / `83` -> `67` µs / `212` -> `152` µs / `13` -> `14` µs.
+  - These figures show neither a gain nor a loss: each of the four jobs ran on another processor than for 3.3.3. What the creatures cost, measured on one machine, is in the first two points.
+- **Coverage** (same two runs): lines `90.10%` -> `90.49%`, functions `92.31%` -> `92.49%`, branches `76.03%` -> `76.66%`, regions `86.93%` -> `87.42%`.
 - **Tests:** `244,412` checks at `3,822` places -> `244,652` at `4,003`. The check of the crawl tube asks for `680 mm` instead of `600 mm`, as §12.3.1 names it. The test of the old single rule for all senses is replaced by tests of the three new ones.
 - **After arriving somewhere or loading**, sound goes only straight for up to 1.4 seconds, until the 27 rooms around are measured.
 - **A chasing predator** still runs faster when your lamp is lit, also when it does not see the light.
