@@ -47,6 +47,122 @@
 
 namespace islwe::tests {
 
+namespace {
+
+// 4.39 A blind stalker follows the smell the wind brings into its room, and none that blows away from it. The
+// player stands still in the dark and leaves no smell of its own.
+void smell_on_the_wind() {
+    std::size_t stalkers = 0, followed = 0, recorded_o = 0, astray = 0;
+    std::string log_o;
+    for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull}) {
+        const Seed128 seed_o = seed128_from_u64(world_seed, 0ull);
+        auto rules_o = config::resolve_rule_stack("default", seed_o);
+        CHECK(rules_o.has_value());
+        for (const bool towards : {true, false}) {
+            world::World wo = world::World::create(seed_o, *rules_o);
+            runtime::InfiniteWorldStreamer st_o(seed_o, 1u, 16u, 320u);
+            st_o.set_attached_world(&wo);
+            float olx = 16.384f, oly = 12.4f, olz = 16.384f;
+            st_o.teleport_to_chunk(0, 0, 0, olx, oly, olz, false);
+            st_o.flush_streaming();
+            for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dz = -1; dz <= 1; ++dz)
+                        st_o.sync_chunk_to_world(wo, ChunkCoord3D{dx, dy, dz});
+                }
+            }
+            std::vector<runtime::WorldInteractiveEntity> blind;
+            for (const auto& e : st_o.snapshot_entities()) {
+                if (e.active && e.kind == runtime::InteractiveKind::HostilePredator && e.subtype == 0u &&
+                    std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y), std::llabs(e.home_chunk.z)}) <=
+                        1) {
+                    blind.push_back(e);
+                }
+            }
+            auto index_of = [&](ChunkCoord3D c) {
+                std::size_t i = 0;
+                while (i < wo.Hcal.chambers.size() && !(wo.Hcal.chambers[i].chunk == c))
+                    ++i;
+                return static_cast<std::uint32_t>(i);
+            };
+            std::size_t cases = 0;
+            for (const auto& e : blind) {
+                // Air from the first neighbouring room that has a passage, or into it
+                const std::uint32_t own = index_of(e.home_chunk);
+                if (own >= wo.Hcal.chambers.size() || cases == 1u) continue;
+                auto within_reach = [&](ChunkCoord3D c) {
+                    const auto there = st_o.ensure_plan(c.x, c.y, c.z);
+                    const double x = static_cast<double>(c.x * kChunkExtentMm - e.base_mm.x) +
+                                     static_cast<double>(there->hub_lx) * 1000.0;
+                    const double z = static_cast<double>(c.z * kChunkExtentMm - e.base_mm.z) +
+                                     static_cast<double>(there->hub_lz) * 1000.0;
+                    return std::max(std::abs(x), std::abs(z)) < 32'700.0;
+                };
+                const auto door = std::find_if(wo.Hcal.conduits.begin(), wo.Hcal.conduits.end(), [&](const auto& c) {
+                    const std::uint32_t other = (c.node_a == own) ? c.node_b : c.node_a;
+                    if ((c.node_a != own && c.node_b != own) || other >= wo.Hcal.chambers.size()) return false;
+                    const ChunkCoord3D o = wo.Hcal.chambers[other].chunk;
+                    return o.y == e.home_chunk.y && std::max(std::llabs(o.x), std::llabs(o.z)) <= 1 &&
+                           std::llabs(o.x - e.home_chunk.x) + std::llabs(o.z - e.home_chunk.z) == 1 && within_reach(o);
+                });
+                if (door == wo.Hcal.conduits.end()) continue;
+                ++cases;
+                const std::uint32_t far = (door->node_a == own) ? door->node_b : door->node_a;
+                const std::int64_t inwards = (door->node_b == own) ? 5'000 : -5'000;
+                for (auto& c : wo.Hcal.conduits)
+                    c.last_air_flux_mL = 0;
+                door->last_air_flux_mL = towards ? inwards : -inwards;
+                for (auto& ch : wo.Hcal.chambers)
+                    ch.scent_intensity_q16 = 0;
+                wo.Hcal.chambers[far].scent_intensity_q16 = 50'000;
+                wo.Hcal.chambers[own].scent_intensity_q16 = towards ? 30'000 : 0;
+                wo.Hcal.chambers[own].scent_source_chunk = wo.Hcal.chambers[far].chunk;
+                wo.Hcal.chambers[far].scent_source_chunk = wo.Hcal.chambers[far].chunk;
+                ++stalkers;
+                const ChunkCoord3D upwind = wo.Hcal.chambers[far].chunk;
+                auto from_there = [&](Vec3Mm p) {
+                    const auto there = st_o.ensure_plan(upwind.x, upwind.y, upwind.z);
+                    const double x = static_cast<double>(upwind.x * kChunkExtentMm - p.x) +
+                                     static_cast<double>(there->hub_lx) * 1000.0;
+                    const double z = static_cast<double>(upwind.z * kChunkExtentMm - p.z) +
+                                     static_cast<double>(there->hub_lz) * 1000.0;
+                    return std::llround(std::hypot(x, z));
+                };
+                runtime::WorldInteractiveEntity now = e;
+                float held = 0.0f;
+                for (int step = 0; step < (towards ? 200 : 60); ++step) {
+                    runtime::FpsControllerState ctrl{};
+                    ctrl.lantern_lit = false;
+                    ctrl.diving = true; // Leaves no smell of its own here
+                    st_o.step_living_entities(16.384f, 12.4f, 16.384f, ctrl, 0.05f);
+                    for (const auto& a : st_o.snapshot_entities())
+                        if (a.id == e.id) now = a;
+                    held = std::max(held, now.scent_hold_s);
+                }
+                const std::int64_t nearer = from_there(e.pos_mm) - from_there(now.pos_mm);
+                const auto& known = wo.Kappa.agent_knowledge[e.id].beliefs;
+                const bool believes =
+                    !known.empty() && known[0].claim == "player_smelled" && known[0].believed_chunk == upwind;
+                if (towards) {
+                    log_o += " " + std::to_string(nearer);
+                    if (held > 0.0f && nearer > 1'000LL) ++followed;
+                    if (believes) ++recorded_o;
+                } else if (held > 0.0f || believes) {
+                    ++astray;
+                }
+            }
+        }
+    }
+    const std::string smell_o = std::to_string(stalkers) + " cases, " + std::to_string(followed) +
+                                " followed the wind, " + std::to_string(recorded_o) + " believe it, " +
+                                std::to_string(astray) + " smelled against the wind; nearer by" + log_o;
+    CHECK_MSG(stalkers >= 4u && followed * 4u >= stalkers && recorded_o * 2u == stalkers && astray == 0u,
+              "4.39: " + smell_o);
+    std::cout << "[INFO] 4.39 " << smell_o << "\n";
+}
+
+} // namespace
+
 // =============================================================================
 // GATE 4: Geology, Speleogenesis, Hydrology, 3-Zone Gas, Hoek-Brown, Dungeons, Physics, Nav
 // =============================================================================
@@ -10111,6 +10227,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "4.38(d) S09 ICE: geothermal thaw/refreeze must conserve exact mass and drop GSI 58->56");
         }
     }
+
+    smell_on_the_wind();
 }
 
 } // namespace islwe::tests

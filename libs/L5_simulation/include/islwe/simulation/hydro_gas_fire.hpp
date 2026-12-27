@@ -60,6 +60,13 @@ inline constexpr std::uint32_t kEnergySubtypeThermal = 3u;
 // 1,000 mg)
 [[nodiscard]] std::int64_t total_hydro_water_and_ice_mass_mg(const world::World& w) noexcept;
 [[nodiscard]] StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexcept;
+// The account of one chunk in the ConservationGate. The products are added: joined with XOR, chunks that mirror each
+// other, such as (-1, 0, 1) and (1, 0, -1), would share one account, because -x and x differ in nearly every bit.
+[[nodiscard]] constexpr StableId chunk_flux_owner(std::uint64_t kind, ChunkCoord3D cc) noexcept {
+    return StableId{kind, static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull +
+                              static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull +
+                              static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull};
+}
 [[nodiscard]] StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept;
 [[nodiscard]] StableId gas_grid_flux_owner(ChunkCoord3D cc) noexcept;
 [[nodiscard]] StableId chamber_wall_flux_owner(const world::World& w, std::uint32_t ci) noexcept;

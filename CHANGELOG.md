@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.11`.)*
+*(Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.12`.)*
 
 ### Changed behaviour
 - **A predator's bite throws you back:** a bite now pushes the player away from the creature at 4.8 m/s, on top of the player's own movement. On rock you come to rest after about 1.6 m and 0.7 seconds; on ice you slide much farther, up to about 15 m in 6 seconds if nothing is in the way, and the creature can follow and bite again. A wall stops you; a ledge does not, so a bite can throw you off one. Before, the push was meant to be there, but it was lost in the next movement step. The push is not part of a save: one made while you are thrown goes on without the rest of it on rock, and slides on over ice. Walks and fights with a bite end elsewhere than in 3.3.3. *What you must do:* nothing.
@@ -15,11 +15,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Creatures go round instead of into the wall:** a creature whose goal lies behind rock now walks to the passage from which a way leads there. Before, it went straight at the goal when that was too far for its short search, and stood at the wall. Its way takes shut gates and caved-in passages into account, and a gate counts as it stands, also right after a lever was pulled. *What you must do:* nothing. A predator can now reach you by a detour where a wall used to hold it off.
 - **Fish, salamanders and bats travel:** they now swim and fly from place to place around their home by ways through water and air, and rest in between. Before, each circled on a fixed curve that nothing checked against the rock. They never enter rock; fish and salamanders stay in the water, bats out of it. About one in twelve stood inside the rock, where nobody could see it; these now start at the nearest free place. They set out once their room has joined the world, within a few seconds of your coming near. *What you must do:* nothing.
 - **The beacon avoids shut gates and cave-ins:** the lit way back leads round them when you have explored another way. If there is none, it shows the explored way as before. *What you must do:* nothing.
+- **Creatures know only what they see, hear or smell:** a predator or companion needs a clear line to see you, and a way through the passages to hear you. It goes to the place where it noticed you, not to where you are. Before, rock was no obstacle: a predator noticed you through a wall as soon as you were near enough. The distances on a clear line are the old ones. *What you must do:* nothing. Staying out of sight, moving quietly and putting out the lamp now help.
+  - **Sight** follows the light that falls on you: your lamp, a flare, the lamps of a room. In the dark, creatures with eyes do not see you.
+  - **Sound** goes round bends and through shut gates, and gets weaker at each. Running water and wind drown quiet steps. A step on the glowing cords (mycelium) of a cave floor is felt by predators and some animals up to 20 m along the passages.
+  - **Smell** is new: the wind in the passages carries your scent from room to room, and a blind echo stalker that neither hears nor feels you walks to the room it comes from. You leave no scent under water.
+- **A predator no longer bites through a wall:** it needs a clear line to you. *What you must do:* nothing.
 - **Walks and fights end elsewhere than in 3.3.3**, because creatures move differently. Saves load as before.
 
 ### Changed (specification)
+- **`SPECIFICATION.md` 3.0.12** states what §11.4 left open about the senses of creatures (`ALG-PERCEPTION-VISION-v3`, `-HEARING-v3`, `-CHEMICAL-v3`): strength of lamps and reach, bands and thresholds, ways of sound from room to room, and what the scent grid of a room means. The six ledger lines `11.4-R1a` to `11.4-R1c` and `ALG-22` to `ALG-24` are now `verified`: `253/464` lines and `10/121` parent units.
 - **`SPECIFICATION.md` 3.0.11** states what §12.3 left open about ways over passages (`ALG-NAV-HIER-ASTAR-v3`: size of districts and regions, cost of a step on each level, which passages count) and through water and air (`ALG-NAV-VOLUME-SPARSE3D-v3`: cost of the 26 neighbours, no corners cut, no flight under water). The ledger line `ALG-28` is now `verified`: `247/464` lines and `7/121` parent units.
 - **`SPECIFICATION.md` 3.0.10** adds the throw by a bite (§12.1, item 8), which the text did not mention. The conformance ledger gains its three requirement lines (`12.1-R2a` to `12.1-R2c`), all `verified`. Three lines of §11.4 and §12.3 that held several requirements each are now twelve (`11.4-R1a` to `11.4-R2b`, `12.3-R2a` to `12.3-R2e`), all `open`: `246/464` lines, still `6/121` parent units.
+
+### Fixed
+- **Every block of the world has its own accounts:** the game keeps books on gas, flood water and living mass for each block of 32 m. Two or four blocks that mirror each other around the start, such as (-1, 0, 1) and (1, 0, -1), shared one account. After a save was loaded, that account held the amount of only one of them, and a later booking could be refused: a determinism build stopped with an error, and the released game went on without the bookings of that step. The amounts in the world itself were right. The accounts of flood water and living mass have been shared since 3.2.1, those of gas since 3.3.0. The check of the packages found this. The accounts are not part of the world hash.
 
 ## [3.3.3] - 2026-12-26
 

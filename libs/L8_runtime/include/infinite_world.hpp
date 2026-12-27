@@ -16,6 +16,7 @@
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/stream_director.hpp"
 
@@ -176,6 +177,8 @@ struct WorldInteractiveEntity {
     bool toggled{false}; // Lever/gate open, sluice open, brazier lit
     bool alerted_sight{false};
     bool alerted_sound{false};
+    float scent_hold_s{0.0f}; // An echo stalker follows a smell for so long,
+    Vec3Mm scent_goal_mm{};   // to here
     physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 66'000, 16'800, 103'200};
     bool hit_delivered_this_arc{false};
 };
@@ -313,6 +316,25 @@ struct LiveStateHashes {
     std::uint32_t creatures{0};
     std::uint32_t props{0};
     std::uint32_t edits{0}; // Rock edits of the World that the terrain already shows
+};
+
+// Work of the creatures' senses in the last step (§11.4), and the light that fell on the player if any of them looked
+struct PerceptionStats {
+    simulation::PerceptionWork work{};
+    std::int64_t player_mlx{-1};
+};
+
+// A room as sound sees it: places from which its parts are heard, and which of them have a clear line to each other
+struct SoundRoom {
+    static constexpr std::size_t kMaxPoints = 12;
+    std::uint64_t edit_epoch{0};
+    std::vector<Vec3Mm> points_mm;                    // In the chunk
+    std::array<int, 6> mouth{-1, -1, -1, -1, -1, -1}; // Point on the border: west, east, down, up, north, south
+    struct Leg {
+        std::uint8_t a{0}, b{0};
+        bool through_gate{false}; // Its portcullis stands between them
+    };
+    std::vector<Leg> legs;
 };
 
 struct ThrownProjectile {
@@ -955,6 +977,7 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    [[nodiscard]] const PerceptionStats& last_perception() const noexcept { return last_perception_; }
     [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
     [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
@@ -1193,6 +1216,11 @@ private:
     std::map<ChunkCoord3D, bool> gate_open_states_;
     std::map<ChunkCoord3D, bool> gates_in_gamma_;
     navigation::HierNavGraph route_graph_;
+    PerceptionStats last_perception_{};
+    std::map<ChunkCoord3D, SoundRoom> sound_rooms_;
+    std::array<simulation::SoundBandsDb, 4> recent_sounds_{}; // Of the player, in the last four steps,
+    std::array<bool, 4> recent_web_steps_{};                  // and whether it stepped on a web of cords
+    std::uint64_t senses_step_{0};
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
