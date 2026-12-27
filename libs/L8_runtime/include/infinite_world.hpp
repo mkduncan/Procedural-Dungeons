@@ -330,7 +330,11 @@ struct SoundRoom {
     std::uint64_t edit_epoch{0};
     std::vector<Vec3Mm> points_mm;                    // In the chunk
     std::array<int, 6> mouth{-1, -1, -1, -1, -1, -1}; // Point on the border: west, east, down, up, north, south
-    std::vector<std::array<std::uint8_t, 2>> legs;
+    struct Leg {
+        std::uint8_t a{0}, b{0};
+        bool through_gate{false}; // Its portcullis stands between them
+    };
+    std::vector<Leg> legs;
 };
 
 struct ThrownProjectile {
@@ -1214,7 +1218,8 @@ private:
     navigation::HierNavGraph route_graph_;
     PerceptionStats last_perception_{};
     std::map<ChunkCoord3D, SoundRoom> sound_rooms_;
-    std::array<simulation::SoundBandsDb, 4> recent_sounds_{}; // Of the player, in the last four steps
+    std::array<simulation::SoundBandsDb, 4> recent_sounds_{}; // Of the player, in the last four steps,
+    std::array<bool, 4> recent_web_steps_{};                  // and whether it stepped on a web of cords
     std::uint64_t senses_step_{0};
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;

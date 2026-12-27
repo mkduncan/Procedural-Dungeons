@@ -118,63 +118,62 @@ std::int32_t sound_level_ddb(const SoundBandsDb& source, const SoundWay& way) no
     return best - 60 * doublings - 45 * way.bends - 180 * way.closed_doors;
 }
 
-int SoundField::add_point(Vec3Mm at_mm, bool closed_door) {
+int SoundField::add_point(Vec3Mm at_mm) {
     Point p{};
     p.at_mm = at_mm;
-    p.closed_door = closed_door;
     for (auto& level : p.length_mm)
         level.fill(-1);
     points_.push_back(std::move(p));
     return static_cast<int>(points_.size()) - 1;
 }
 
-void SoundField::add_leg(int a, int b) {
+void SoundField::add_leg(int a, int b, bool closed_door) {
     auto& pa = points_[static_cast<std::size_t>(a)];
     auto& pb = points_[static_cast<std::size_t>(b)];
     const std::int64_t len = length_mm(pa.at_mm, pb.at_mm);
-    pa.legs.emplace_back(b, len);
-    pb.legs.emplace_back(a, len);
+    pa.legs.push_back({b, len, closed_door});
+    pb.legs.push_back({a, len, closed_door});
 }
 
-void SoundField::spread(Vec3Mm source_mm, const std::vector<int>& seen_from_source, PerceptionWork& work) {
+void SoundField::spread(Vec3Mm source_mm, const std::vector<SoundReach>& from_source, PerceptionWork& work) {
     for (auto& p : points_) {
         for (auto& level : p.length_mm)
             level.fill(-1);
     }
-    for (const int i : seen_from_source) {
-        auto& p = points_[static_cast<std::size_t>(i)];
-        p.length_mm[0][0] = length_mm(source_mm, p.at_mm);
+    for (const auto& first : from_source) {
+        auto& p = points_[static_cast<std::size_t>(first.point)];
+        p.length_mm[first.closed_door ? kDoorUnits : 0][first.closed_door ? 1 : 0] = length_mm(source_mm, p.at_mm);
     }
-    // By units of loss: passing a point costs one unit or, with a closed door, five, so each level is final when it is
-    // its turn. The shortest way of each level is kept, apart for ways with and without a door: at the same loss they
-    // weaken high tones differently. Two doors cost more than kMaxUnits.
-    for (std::size_t u = 0; u <= kMaxUnits; ++u) {
+    // By units of loss: passing a point costs one unit and a closed door four, so each level is final when it is its
+    // turn. The shortest way of each level is kept, apart for each number of doors: at the same loss they weaken high
+    // tones differently.
+    for (std::size_t u = 0; u < kMaxUnits; ++u) {
         for (auto& p : points_) {
-            const std::size_t next = u + 1 + (p.closed_door ? kDoorUnits : 0);
-            if (next > kMaxUnits) continue;
-            for (std::size_t doors = 0; doors < 2; ++doors) {
+            for (std::size_t doors = 0; doors <= kMaxDoors; ++doors) {
                 const std::int64_t here = p.length_mm[u][doors];
                 if (here < 0) continue;
-                const std::size_t after = doors + (p.closed_door ? 1 : 0);
-                for (const auto& [to, leg] : p.legs) {
+                for (const auto& leg : p.legs) {
                     ++work.path_steps;
-                    auto& best = points_[static_cast<std::size_t>(to)].length_mm[next][after];
-                    if (here + leg <= kMaxWayMm && (best < 0 || here + leg < best)) best = here + leg;
+                    const std::size_t next = u + 1 + (leg.closed_door ? kDoorUnits : 0);
+                    const std::int64_t len = here + leg.length_mm;
+                    if (next > kMaxUnits || len > kMaxWayMm) continue;
+                    auto& best = points_[static_cast<std::size_t>(leg.to)].length_mm[next][doors + leg.closed_door];
+                    if (best < 0 || len < best) best = len;
                 }
             }
         }
     }
 }
 
-std::optional<SoundWay> SoundField::way_through(int point, Vec3Mm listener_mm, const SoundBandsDb& source) const {
-    const auto& p = points_[static_cast<std::size_t>(point)];
-    const std::int64_t last = length_mm(p.at_mm, listener_mm);
+std::optional<SoundWay> SoundField::way_through(SoundReach last, Vec3Mm listener_mm, const SoundBandsDb& source) const {
+    const auto& p = points_[static_cast<std::size_t>(last.point)];
+    const std::int64_t last_mm = length_mm(p.at_mm, listener_mm);
     std::optional<SoundWay> best;
     for (int u = 0; u <= kMaxUnits; ++u) {
-        for (int doors = 0; doors < 2; ++doors) {
+        for (int doors = 0; doors <= kMaxDoors; ++doors) {
             const std::int64_t len = p.length_mm[static_cast<std::size_t>(u)][static_cast<std::size_t>(doors)];
             if (len < 0) continue;
-            const SoundWay way{len + last, u - kDoorUnits * doors + 1, doors + (p.closed_door ? 1 : 0)};
+            const SoundWay way{len + last_mm, u - kDoorUnits * doors + 1, doors + (last.closed_door ? 1 : 0)};
             if (!best || sound_level_ddb(source, way) > sound_level_ddb(source, *best)) best = way;
         }
     }
@@ -198,9 +197,13 @@ std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, co
         return ObservationEvidence{q.now, q.source_id, Sense::Hearing,
                                    place, exact,       std::clamp((level - needed) * 65'536 / 300, 1, 65'536)};
     };
-    const std::int32_t direct =
-        sound_level_ddb(q.source_db, SoundWay{length_mm(q.source_mm, q.ear_mm), 0, q.doors_between});
-    if (direct < needed && q.doors_between == 0) return std::nullopt; // No way is louder than the straight line
+    auto gate_between = [&](Vec3Mm a, Vec3Mm b) {
+        return q.shut_gates_mm != nullptr && !clear_line(a, b, *q.shut_gates_mm, work);
+    };
+    SoundWay straight{length_mm(q.source_mm, q.ear_mm), 0, 0};
+    if (sound_level_ddb(q.source_db, straight) < needed) return std::nullopt; // No way is louder than the straight line
+    if (gate_between(q.source_mm, q.ear_mm)) straight.closed_doors = 1;
+    const std::int32_t direct = sound_level_ddb(q.source_db, straight);
     if (direct >= needed && clear_line(q.source_mm, q.ear_mm, distance_mm, work))
         return evidence(direct, q.source_mm, true);
 
@@ -210,7 +213,7 @@ std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, co
     };
     std::vector<Candidate> candidates;
     for (const int i : nearby) {
-        const auto way = field.way_through(i, q.ear_mm, q.source_db);
+        const auto way = field.way_through({i, false}, q.ear_mm, q.source_db);
         if (!way) continue;
         const std::int32_t level = sound_level_ddb(q.source_db, *way);
         if (level >= needed) candidates.push_back({level, i});
@@ -218,10 +221,20 @@ std::optional<ObservationEvidence> perceive_by_hearing(const HearingQuery& q, co
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
         return (a.level != b.level) ? (a.level > b.level) : (a.point < b.point);
     });
-    for (const auto& c : candidates)
-        if (clear_line(q.ear_mm, field.point(c.point), distance_mm, work))
-            return evidence(c.level, field.point(c.point), false);
-    return std::nullopt;
+    // A gate before the listener can make a way quieter than the next one
+    std::optional<Candidate> loudest;
+    for (auto c : candidates) {
+        if (loudest && loudest->level >= c.level) break;
+        const Vec3Mm at = field.point(c.point);
+        if (!clear_line(q.ear_mm, at, distance_mm, work)) continue;
+        if (gate_between(q.ear_mm, at)) {
+            c.level = sound_level_ddb(q.source_db, *field.way_through({c.point, true}, q.ear_mm, q.source_db));
+            if (c.level < needed || (loudest && loudest->level >= c.level)) continue;
+        }
+        loudest = c;
+    }
+    if (!loudest) return std::nullopt;
+    return evidence(loudest->level, field.point(loudest->point), false);
 }
 
 std::optional<ObservationEvidence> perceive_by_web(const HearingQuery& q, const SoundField& field,

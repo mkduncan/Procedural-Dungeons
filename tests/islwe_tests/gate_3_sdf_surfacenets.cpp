@@ -6260,7 +6260,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         if (m < 0) continue;
                         ++mouths;
                         const bool led_on = std::any_of(room.legs.begin(), room.legs.end(), [&](const auto& leg) {
-                            return static_cast<int>(leg[0]) == m || static_cast<int>(leg[1]) == m;
+                            return static_cast<int>(leg.a) == m || static_cast<int>(leg.b) == m;
                         });
                         if (!led_on) ++cut_off;
                     }
@@ -6306,18 +6306,32 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 for (const ChunkCoord3D c : {kNorth, kGate})
                     both[c] = runtime::detail::measure_sound_room(*st_n.ensure_plan(c.x, c.y, c.z), rock, work);
                 CHECK(both[kGate].mouth[4] >= 0 && both[kNorth].mouth[5] >= 0);
-                std::array<int, 2> doors{-1, -1};
+                // From the mouth of the passage to every place behind the gate, which stands 3.2 m inside the room, and
+                // to every place on this side of it
+                std::array<std::size_t, 2> through_door{}, behind_gate{}, this_side{};
                 for (const bool shut : {false, true}) {
                     auto net =
                         runtime::detail::join_sound_rooms(both, [&](ChunkCoord3D c) { return shut && c == kGate; });
                     const int mouth = net.points[kGate][static_cast<std::size_t>(both[kGate].mouth[4])];
-                    net.field.spread(net.field.point(mouth), {mouth}, work);
-                    const auto way =
-                        net.field.way_through(mouth, net.field.point(mouth), simulation::footstep_bands(60));
-                    if (way) doors[shut ? 1u : 0u] = way->closed_doors;
+                    net.field.spread(net.field.point(mouth), {{mouth, false}}, work);
+                    for (const auto& [c, its_points] : net.points) {
+                        for (const int p : its_points) {
+                            const Vec3Mm at = net.field.point(p);
+                            const auto way = net.field.way_through({p, false}, at, simulation::footstep_bands(60));
+                            if (!way) continue;
+                            const bool behind = at.z > kGate.z * kChunkExtentMm + 3'500;
+                            ++(behind ? behind_gate : this_side)[shut ? 1u : 0u];
+                            if ((way->closed_doors == 1) == behind) ++through_door[shut ? 1u : 0u];
+                        }
+                    }
                 }
-                CHECK_MSG(doors[0] == 0 && doors[1] == 1, "3.32n: doors on the way: open " + std::to_string(doors[0]) +
-                                                              ", shut " + std::to_string(doors[1]));
+                const std::string gate_n = std::to_string(behind_gate[1]) + " places behind the gate, " +
+                                           std::to_string(this_side[1]) + " on this side; as they should be: open " +
+                                           std::to_string(through_door[0]) + ", shut " +
+                                           std::to_string(through_door[1]);
+                CHECK_MSG(behind_gate[1] >= 2u && this_side[1] >= 2u && through_door[0] == this_side[0] &&
+                              through_door[1] == this_side[1] + behind_gate[1],
+                          "3.32n: " + gate_n);
             }
 
             // In the dark, walled in with masonry on all sides, the player is not heard; without the walls he is
