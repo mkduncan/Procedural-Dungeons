@@ -2751,10 +2751,21 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                     AabbMm{Vec3Mm{origin_mm.x - 256LL, origin_mm.y - 256LL, origin_mm.z - 256LL},
                            Vec3Mm{origin_mm.x + kChunkExtentMm + 256LL, origin_mm.y + kChunkExtentMm + 256LL,
                                   origin_mm.z + kChunkExtentMm + 256LL}});
-                next_vol->apply_edit(translated, [&](Vec3Mm local_mm) -> std::int64_t {
-                    const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
-                    return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d_impl<false>(g_mm)));
-                });
+                // The bricks that the edit touches
+                const std::int64_t reach = std::max({ex, ey, ez}) + kEditPadMm + kBrickExtentMm;
+                const auto from = [&](std::int64_t mid) { return std::clamp(mid - reach, 0LL, kChunkExtentMm - 1LL); };
+                const auto to = [&](std::int64_t mid) { return std::clamp(mid + reach, 0LL, kChunkExtentMm - 1LL); };
+                const Vec3Mm& mid = translated.local_center_mm;
+                edit_accel.prune_cells_in(
+                    AabbMm{Vec3Mm{origin_mm.x + from(mid.x), origin_mm.y + from(mid.y), origin_mm.z + from(mid.z)},
+                           Vec3Mm{origin_mm.x + to(mid.x), origin_mm.y + to(mid.y), origin_mm.z + to(mid.z)}});
+                next_vol->apply_edit(
+                    translated,
+                    [&](Vec3Mm local_mm) -> std::int64_t {
+                        const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
+                        return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d_impl<false>(g_mm)));
+                    },
+                    &jobs_);
                 staged_edits.emplace_back(ec, std::move(next_vol));
             }
         }

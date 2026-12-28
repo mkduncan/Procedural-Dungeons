@@ -1,6 +1,8 @@
 #include "islwe/geometry/sparse_volume.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <functional>
 #include <limits>
 #include <string>
 
@@ -298,7 +300,7 @@ BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
     return tags_[brick_index(bx, by, bz)];
 }
 
-void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval) {
+void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval, JobSystem* jobs) {
     edit_log_.push_back(delta);
 
     const std::int64_t pad =
@@ -319,89 +321,106 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
     const int bz1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.z + pad, kBrickExtentMm),
                                                               0LL, kBricksPerChunkAxis - 1LL));
 
+    struct TouchedBrick {
+        std::size_t bi{0};
+        Vec3Mm first_voxel_mm{};
+        bool from_base{false};
+    };
+    std::vector<TouchedBrick> touched;
     for (int bz = bz0; bz <= bz1; ++bz) {
         for (int by = by0; by <= by1; ++by) {
             for (int bx = bx0; bx <= bx1; ++bx) {
                 const std::size_t bi = brick_index(bx, by, bz);
+                TouchedBrick brick{bi, Vec3Mm{bx * kBrickExtentMm + kBrickVoxelMm / 2,
+                                              by * kBrickExtentMm + kBrickVoxelMm / 2,
+                                              bz * kBrickExtentMm + kBrickVoxelMm / 2}};
                 if (tags_[bi] != BrickTag::Materialized) {
                     const BrickTag prev_tag = tags_[bi];
                     const bool prev_from_edit = (edit_touched_[bi] != 0u);
                     bricks_[bi] = std::make_unique<VoxelBrick>();
-                    VoxelBrick& br = *bricks_[bi];
                     if ((prev_tag == BrickTag::HomogeneousSolid || prev_tag == BrickTag::HomogeneousVoid) &&
                         (prev_from_edit || !base_eval)) {
-                        const std::int16_t fill_d = (prev_tag == BrickTag::HomogeneousSolid) ? -16384 : 16384;
-                        br.dist_mm.fill(fill_d);
-                        br.mat_id.fill(0);
+                        bricks_[bi]->dist_mm.fill((prev_tag == BrickTag::HomogeneousSolid) ? -16384 : 16384);
                     } else {
-                        for (int vz = 0; vz < kVoxelsPerBrickAxis; ++vz) {
-                            for (int vy = 0; vy < kVoxelsPerBrickAxis; ++vy) {
-                                for (int vx = 0; vx < kVoxelsPerBrickAxis; ++vx) {
-                                    const Vec3Mm vp{static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm +
-                                                                              kBrickVoxelMm / 2),
-                                                    static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm +
-                                                                              kBrickVoxelMm / 2),
-                                                    static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
-                                                                              kBrickVoxelMm / 2)};
-                                    const std::size_t vi = voxel_index(vx, vy, vz);
-                                    br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : -16384LL);
-                                    br.mat_id[vi] = 0;
-                                }
-                            }
-                        }
+                        brick.from_base = true;
                     }
                     tags_[bi] = BrickTag::Materialized;
                     ++materialized_count_;
                 }
                 edit_touched_[bi] = 1u;
-
-                VoxelBrick& br = *bricks_[bi];
-                for (int vz = 0; vz < kVoxelsPerBrickAxis; ++vz) {
-                    for (int vy = 0; vy < kVoxelsPerBrickAxis; ++vy) {
-                        for (int vx = 0; vx < kVoxelsPerBrickAxis; ++vx) {
-                            const Vec3Mm vp{
-                                static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),
-                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),
-                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
-                                                          kBrickVoxelMm / 2)};
-                            const std::int64_t d_prim = eval_edit_primitive_mm(delta, vp);
-                            const std::size_t vi = voxel_index(vx, vy, vz);
-                            const std::int64_t d_cur = br.dist_mm[vi];
-                            switch (delta.kind) {
-                            case SdfEditKind::CarveSphere:
-                            case SdfEditKind::CarveBox:
-                                // Carve void (d > 0): max(d_cur, d_prim)
-                                if (d_prim > d_cur) {
-                                    br.dist_mm[vi] = clamp_dist16(d_prim);
-                                    if (delta.mat_id != 0) br.mat_id[vi] = delta.mat_id;
-                                }
-                                break;
-                            case SdfEditKind::DepositTalus:
-                            case SdfEditKind::PlaceMasonry: {
-                                // Deposit solid (d < 0): min(d_cur, -d_prim) turns void (d>0) into solid (d<0) inside
-                                // prim
-                                const std::int64_t d_solid = -d_prim;
-                                if (d_solid < d_cur) {
-                                    br.dist_mm[vi] = clamp_dist16(d_solid);
-                                    br.mat_id[vi] = delta.mat_id;
-                                }
-                                break;
-                            }
-                            case SdfEditKind::ChalkBlaze:
-                                if (d_prim >= 0) {
-                                    br.mat_id[vi] = delta.mat_id;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                // Collapse uniform far-solid (<= -16384) / far-void (>= +16384) bricks and free RAM (§7.1)
-                try_collapse_brick(bi);
+                touched.push_back(brick);
             }
         }
     }
+
+    // A ball changes a voxel only within some distance of its middle, which shows without a square root.
+    constexpr std::int64_t kFarMm = 1'000'000'000LL;
+    const bool is_ball = delta.kind != SdfEditKind::CarveBox && delta.kind != SdfEditKind::PlaceMasonry &&
+                         std::max({std::abs(delta.local_center_mm.x), std::abs(delta.local_center_mm.y),
+                                   std::abs(delta.local_center_mm.z)}) < kFarMm;
+    const auto out_of_reach = [&](Vec3Mm vp, std::int64_t d_cur) {
+        const std::int64_t dx = vp.x - delta.local_center_mm.x;
+        const std::int64_t dy = vp.y - delta.local_center_mm.y;
+        const std::int64_t dz = vp.z - delta.local_center_mm.z;
+        const std::int64_t reach = delta.radius_mm + ((delta.kind == SdfEditKind::CarveSphere)    ? -d_cur
+                                                      : (delta.kind == SdfEditKind::DepositTalus) ? d_cur
+                                                                                                  : 1LL);
+        return reach <= 0LL || dx * dx + dy * dy + dz * dz >= reach * reach;
+    };
+    // No voxel depends on another one.
+    const std::function<void(std::size_t)> edit_layer = [&](std::size_t layer) {
+        const TouchedBrick& brick = touched[layer / kVoxelsPerBrickAxis];
+        const int vz = static_cast<int>(layer % kVoxelsPerBrickAxis);
+        VoxelBrick& br = *bricks_[brick.bi];
+        for (int vy = 0; vy < kVoxelsPerBrickAxis; ++vy) {
+            for (int vx = 0; vx < kVoxelsPerBrickAxis; ++vx) {
+                const Vec3Mm vp{brick.first_voxel_mm.x + vx * kBrickVoxelMm,
+                                brick.first_voxel_mm.y + vy * kBrickVoxelMm,
+                                brick.first_voxel_mm.z + vz * kBrickVoxelMm};
+                const std::size_t vi = voxel_index(vx, vy, vz);
+                if (brick.from_base) br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : -16384LL);
+                const std::int64_t d_cur = br.dist_mm[vi];
+                if (is_ball && out_of_reach(vp, d_cur)) continue;
+                const std::int64_t d_prim = eval_edit_primitive_mm(delta, vp);
+                switch (delta.kind) {
+                case SdfEditKind::CarveSphere:
+                case SdfEditKind::CarveBox:
+                    // Carve void (d > 0): max(d_cur, d_prim)
+                    if (d_prim > d_cur) {
+                        br.dist_mm[vi] = clamp_dist16(d_prim);
+                        if (delta.mat_id != 0) br.mat_id[vi] = delta.mat_id;
+                    }
+                    break;
+                case SdfEditKind::DepositTalus:
+                case SdfEditKind::PlaceMasonry: {
+                    // Deposit solid (d < 0): min(d_cur, -d_prim) turns void (d>0) into solid (d<0) inside prim
+                    const std::int64_t d_solid = -d_prim;
+                    if (d_solid < d_cur) {
+                        br.dist_mm[vi] = clamp_dist16(d_solid);
+                        br.mat_id[vi] = delta.mat_id;
+                    }
+                    break;
+                }
+                case SdfEditKind::ChalkBlaze:
+                    if (d_prim >= 0) {
+                        br.mat_id[vi] = delta.mat_id;
+                    }
+                    break;
+                }
+            }
+        }
+    };
+    const std::size_t layers = touched.size() * kVoxelsPerBrickAxis;
+    if (jobs != nullptr) {
+        jobs->parallel_for_deterministic(layers, edit_layer);
+    } else {
+        for (std::size_t layer = 0; layer < layers; ++layer)
+            edit_layer(layer);
+    }
+
+    // Collapse uniform far-solid (<= -16384) / far-void (>= +16384) bricks and free RAM (§7.1)
+    for (const TouchedBrick& brick : touched)
+        try_collapse_brick(brick.bi);
 
     if (edit_log_.size() > kMaxDeltaChainLength) {
         compact_delta_chain();
