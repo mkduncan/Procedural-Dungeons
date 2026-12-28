@@ -3,6 +3,7 @@
 
 Enforces the PR regression gate: head.step_p50_us <= max_ratio * base.step_p50_us
 (default max_ratio = 1.25) when both binaries are built and run in the same CI job.
+With --turns N each binary runs N times, in turns, and the medians are compared.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -122,6 +124,7 @@ def _run_bench(
     seed: str,
     tier: str,
     threads: int,
+    script: str | None = None,
 ) -> dict:
     cmd = [
         str(binary),
@@ -135,6 +138,8 @@ def _run_bench(
         "--threads",
         str(threads),
     ]
+    if script is not None:
+        cmd += ["--script", script]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         raise RuntimeError(
@@ -145,6 +150,30 @@ def _run_bench(
         if ln.startswith("{") and ln.endswith("}"):
             return json.loads(ln)
     raise RuntimeError(f"no JSON object found in output of {binary}:\n{res.stdout}")
+
+
+def merge_turns(turns: list[dict]) -> dict:
+    """The first run of a binary with the median of every time over all of its runs, which must end alike."""
+    digests = {t.get("state_digest") for t in turns}
+    if len(digests) != 1:
+        raise RuntimeError(f"{len(turns)} runs of one binary ended in {len(digests)} different states")
+    merged = dict(turns[0])
+    for key in BREAKDOWN_KEYS:
+        values = [t.get(key) for t in turns]
+        if all(_is_int(v) for v in values):
+            merged[key] = int(statistics.median(values))
+    return merged
+
+
+def _run_in_turns(base_bin: Path, head_bin: Path, turns: int, args: argparse.Namespace) -> tuple[dict, dict]:
+    runs: dict[str, list[dict]] = {"base": [], "head": []}
+    for turn in range(turns):
+        order = [("base", base_bin), ("head", head_bin)]
+        for name, binary in order if turn % 2 == 0 else reversed(order):
+            runs[name].append(_run_bench(binary, args.frames, args.seed, args.tier, args.threads, args.script))
+    for name, results in runs.items():
+        print(f"{name}: step_p50_us of each run = {[r.get('step_p50_us') for r in results]}")
+    return merge_turns(runs["base"]), merge_turns(runs["head"])
 
 
 def _format_summary(summary: dict) -> str:
@@ -217,7 +246,18 @@ def run_self_test() -> int:
     assert validate_payload(dict(valid_base, state_digest="not-hex"), expected_frames=600)
     assert validate_payload(dict(valid_base, total_world_vertices=0), expected_frames=600)
 
-    print("OK: compare_play_loop_bench.py --self-test passed (1.25x, 0.50x, and 5 negative payload checks).")
+    # The median of several runs counts, and one slow run does not decide
+    turns = [dict(valid_base, step_p50_us=v, step_p99_us=v * 2) for v in (10000, 19000, 10100)]
+    merged = merge_turns(turns)
+    assert merged["step_p50_us"] == 10100 and merged["step_p99_us"] == 20200, merged
+    try:
+        merge_turns([valid_base, dict(valid_base, state_digest="b" * 64)])
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Expected runs of one binary with different digests to fail")
+
+    print("OK: compare_play_loop_bench.py --self-test passed (1.25x, 0.50x, medians, and 6 negative checks).")
     return 0
 
 
@@ -233,6 +273,8 @@ def main() -> int:
     ap.add_argument("--seed", default="42")
     ap.add_argument("--tier", default="low")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--script", choices=("walk", "fight"), default=None)
+    ap.add_argument("--turns", type=int, default=1, help="Runs of each binary, base and head in turns")
     ap.add_argument("--max-ratio", type=float, default=1.25)
     ap.add_argument("--json-out", type=Path, default=None)
     args = ap.parse_args()
@@ -258,8 +300,7 @@ def main() -> int:
     if args.base_bin is not None or args.head_bin is not None:
         if args.base_bin is None or args.head_bin is None:
             ap.error("Both --base-bin and --head-bin are required")
-        base_data = _run_bench(args.base_bin, args.frames, args.seed, args.tier, args.threads)
-        head_data = _run_bench(args.head_bin, args.frames, args.seed, args.tier, args.threads)
+        base_data, head_data = _run_in_turns(args.base_bin, args.head_bin, max(1, args.turns), args)
     elif args.base_json is not None or args.head_json is not None:
         if args.base_json is None or args.head_json is None:
             ap.error("Both --base-json and --head-json are required")
