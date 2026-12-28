@@ -93,7 +93,9 @@ struct Player {
         lx = x;
         ly = feet_y + 1.68f;
         lz = z;
+        const auto clock = ctrl.combat_clock_ms; // A creature that is about to bite reads it
         ctrl = {};
+        ctrl.combat_clock_ms = clock;
         ctrl.grounded = true;
         st.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
     }
@@ -163,12 +165,12 @@ void bites() {
     st.apply_chunk_edit(c, edit);
 
     std::size_t bitten = 0;
+    Player p{};
     for (int k = 0; k < 8; ++k) {
         const auto before = spider();
         if (!before) break;
         const double from = static_cast<double>(k) * 45.0 / kDeg; // The spider as the player sees it
         const float feet_y = static_cast<float>(before->pos_mm.y - c.y * kChunkExtentMm) * 0.001f;
-        Player p{};
         p.stand(st,
                 static_cast<float>(static_cast<double>(before->pos_mm.x - c.x * kChunkExtentMm) * 0.001 -
                                    1.75 * std::sin(from)),
@@ -180,6 +182,8 @@ void bites() {
             for (int sub = 0; sub < 3; ++sub)
                 p.step(st);
             const auto now = spider();
+            p.ctrl.footstep_this_frame = true; // It hears a player behind its back too
+            p.ctrl.footstep_db = 60;
             runtime::LivingWorldAudioEvents ev{};
             st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, 0.05f, nullptr, nullptr, &ev);
             if (!ev.player_attacked) continue;
@@ -306,10 +310,12 @@ void blasts() {
     // Two hits from two sides show two marks
     Player p{};
     p.stand(st, plan->hub_lx, plan->floor_ly, plan->hub_lz);
-    fill_with_firedamp();
-    throw_flare(p, 0.25 * std::numbers::pi);
-    throw_flare(p, -0.75 * std::numbers::pi);
-    st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, 0.05f);
+    for (const double from : {0.25 * std::numbers::pi, -0.75 * std::numbers::pi}) {
+        fill_with_firedamp(); // Each blast burns it
+        p.ctrl.health_hp = 100.0f;
+        throw_flare(p, from);
+        st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, 0.05f);
+    }
     const auto marks = drawn_marks(p.ctrl, p.eye_mm(st), 0.3f);
     CHECK_MSG(marks.size() == 2u,
               "3.39: two hits from two sides must show two marks, got " + std::to_string(marks.size()));

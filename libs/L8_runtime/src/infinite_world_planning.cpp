@@ -703,7 +703,7 @@ Vec3Mm place_gate_lever_mm(const SdfCapsule3f& way, std::int64_t way_z_mm, std::
         const double y = static_cast<double>(way.floor_a) + static_cast<double>(way.floor_b - way.floor_a) * t;
         return {std::llround(x * 1000.0), std::llround(y * 1000.0), z_mm};
     };
-    for (const std::int64_t apart_mm : {1'800LL, 1'500LL, 2'100LL, 2'400LL, 1'200LL}) {
+    for (const std::int64_t apart_mm : {1'800LL, 1'500LL, 2'100LL, 2'400LL, 1'200LL, 900LL, 600LL}) {
         const Vec3Mm way_mm = on_way(kGateZMm + toward * apart_mm);
         for (const std::int64_t aside_mm : {1'900LL, 1'600LL, 1'300LL, 1'000LL, 700LL}) {
             for (const std::int64_t side : {-1LL, 1LL}) {

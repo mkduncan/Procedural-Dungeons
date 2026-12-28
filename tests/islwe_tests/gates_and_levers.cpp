@@ -267,10 +267,47 @@ Player stand_at(InfiniteWorldStreamer& st, const GatedRoom& room, int toward, fl
     return p;
 }
 
+// Walks towards the gate as a player would: straight ahead, over what is in the way, or round it. True once the player
+// is `until_mm` from the plane of the gate; past it that is less than nothing.
+bool walk_to(InfiniteWorldStreamer& st, const GatedRoom& room, int toward, Player& p, std::int64_t until_mm) {
+    const auto at_gate = room.on_the_way(toward, 0.0f);
+    if (!at_gate) return false;
+    std::int64_t nearest_mm = apart_mm(st, room, toward);
+    std::int64_t climbed_to_mm = 0;
+    int stuck = 0;
+    for (int step = 0; step < 1'500; ++step) {
+        const std::int64_t here_mm = apart_mm(st, room, toward);
+        if (here_mm <= until_mm) return true;
+        const std::int64_t feet_mm = st.authoritative_character_body().pos.y_mm;
+        ++stuck;
+        if (here_mm < nearest_mm - 20) {
+            nearest_mm = here_mm;
+            stuck = 0;
+        }
+        if (!p.ctrl.climbing) {
+            climbed_to_mm = feet_mm;
+        } else if (feet_mm > climbed_to_mm + 20) {
+            climbed_to_mm = feet_mm;
+            stuck = 0;
+        }
+        // One second straight ahead, then to one side, to the other, and further out each time
+        const int turn = stuck / 60;
+        const float aside_m =
+            (turn == 0) ? 0.0f : ((turn % 2 == 0) ? 0.9f : -0.9f) * static_cast<float>((turn + 1) / 2);
+        const float dx = (*at_gate)[0] + aside_m - p.lx;
+        float wx = std::clamp(dx, -1.0f, 1.0f);
+        float wz = -static_cast<float>(toward) * ((turn > 0 && std::fabs(dx) > 0.2f) ? 0.2f : 1.0f);
+        const float len = std::hypot(wx, wz);
+        st.step_fps_controller(p.lx, p.ly, p.lz, p.ctrl, wx / len, wz / len, 0.0f, false, stuck > 10 || p.ctrl.climbing,
+                               false, false, 1.0f / 60.0f);
+    }
+    return false;
+}
+
 // Walks up to the gate from four and a half metres away.
 Player walk_up(InfiniteWorldStreamer& st, const GatedRoom& room, int toward) {
     Player p = stand_at(st, room, toward, 4.5f);
-    walk_on(st, room, toward, p, 150);
+    (void)walk_to(st, room, toward, p, 640);
     return p;
 }
 
@@ -327,6 +364,7 @@ std::optional<WorldInteractiveEntity> lever_for(const InfiniteWorldStreamer& st,
     std::optional<WorldInteractiveEntity> best;
     std::int64_t best_apart = 0;
     for (const auto& e : levers_of(st, room.chunk)) {
+        if (e.id.hi == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
         const std::int64_t apart = (e.pos_mm.z - origin_of(room.chunk).z - kGateZMm) * toward;
         const std::int64_t rank = (apart > 0) ? apart : 100'000LL - apart;
         if (!best || rank < best_apart) {
@@ -440,8 +478,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
             n.wrong += who + from + " prompt \"" + pull.prompt + "\"";
         }
         Player walker = p;
-        walk_on(st, room, toward, walker, 150);
-        if (apart_mm(st, room, toward) < -600LL)
+        if (walk_to(st, room, toward, walker, -700))
             ++n.walked[side];
         else
             n.wrong += who + from + " could not walk through" + around(st, room, walker);
@@ -461,11 +498,11 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         ++n.emblems;
         Player p{};
         const Vec3Mm o = origin_of(st.origin_chunk());
-        p.ly = static_cast<float>(e.pos_mm.y - o.y) * 0.001f + 0.8f;
-        // From the side on which nothing else is nearer
-        for (const auto& [dx, dz] :
-             std::array<std::pair<float, float>, 4>{{{0.0f, -0.8f}, {0.0f, 0.8f}, {-0.8f, 0.0f}, {0.8f, 0.0f}}}) {
-            p.lx = static_cast<float>(e.pos_mm.x - o.x) * 0.001f + dx;
+        // Standing or crouching: a wheel in the same place is nearer to the eyes of one who stands
+        for (const auto& [dy, dz] :
+             std::array<std::pair<float, float>, 3>{{{0.8f, -0.8f}, {0.8f, 0.8f}, {0.3f, 0.8f}}}) {
+            p.lx = static_cast<float>(e.pos_mm.x - o.x) * 0.001f;
+            p.ly = static_cast<float>(e.pos_mm.y - o.y) * 0.001f + dy;
             p.lz = static_cast<float>(e.pos_mm.z - o.z) * 0.001f + dz;
             if (look_and_use(st, p, e, true).prompt.find(e.name) != std::string::npos) break;
         }
@@ -510,7 +547,7 @@ void watch_gate_move(const GatedRoom& room, bool with_load, GateCounts& n) {
 
     // Up: one step after the other
     {
-        Player p = stand_at(st, room, 1, 1.5f);
+        Player p = stand_at(st, room, 1, 0.7f);
         const auto behind = room.on_the_way(-1, 2.0f), at_gate = room.on_the_way(1, 0.0f);
         const Vec3Mm o = origin_of(room.room_on(-1));
         const Vec3Mm source{o.x + std::llround((*behind)[0] * 1000.0f),
@@ -551,13 +588,15 @@ void watch_gate_move(const GatedRoom& room, bool with_load, GateCounts& n) {
 
     // Down, and the player runs under it
     {
-        Player p = stand_at(st, room, 1, 1.2f);
+        Player p = stand_at(st, room, 1, 0.7f);
         const float health = p.ctrl.health_hp;
         bool good = pull(p);
         for (int step = 0; step < 60 && apart_mm(st, room, 1) > 0; ++step) {
             walk_on(st, room, 1, p, 1);
             st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, kDt);
         }
+        p.ctrl.vx = p.ctrl.vz = 0.0f; // It stands still there, on ice too
+        st.sync_authoritative_body_from_local(p.lx, p.ly, p.lz, p.ctrl);
         (void)let_time_pass(st, p, kDt);
         const std::int64_t held_us = way();
         good = good && held_us > 0 && held_us < runtime::detail::kGateWayUs;
@@ -607,7 +646,7 @@ void watch_gate_move(const GatedRoom& room, bool with_load, GateCounts& n) {
     // Down, on a creature
     {
         st.set_portcullis_open_state(c, true);
-        Player p = stand_at(st, room, 1, 3.0f);
+        Player p = stand_at(st, room, 1, 0.7f);
         const auto at_gate = room.on_the_way(1, 0.0f);
         WorldInteractiveEntity one{};
         one.id = StableId{0x7E57ull, 1ull};
@@ -723,7 +762,7 @@ void moving_gate_is_the_same_everywhere() {
             CHECK(rules.has_value());
             world::World w = world::World::create(seed, *rules);
             st.set_attached_world(&w);
-            Player p = stand_at(st, room, 1, 1.5f);
+            Player p = stand_at(st, room, 1, 0.7f);
             const auto lever = lever_for(st, room, 1);
             CHECK(lever && look_and_use(st, p, *lever).result.gate_toggled);
             for (int step = 0; step < 45; ++step)
