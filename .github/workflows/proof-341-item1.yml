@@ -1,0 +1,364 @@
+name: Proof 3.4.1 Item 1 (Counter-Tests on v3.4.0 + ARM64 + ASan + TSan)
+
+# Never merged: proves all 6 Item 1 tests (4.40, 4.41, 4.42, 5.5h, 5.5i, 5.5j) fail on v3.4.0,
+# and verifies Gates 4 & 5 pass within budget on ARM64, ASan+UBSan+LSan, and TSan before the full CI set.
+on:
+  push:
+    branches:
+      - proof/3.4.1-what-hits-you
+
+permissions:
+  contents: read
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+  ITEM1_SHA: "f7205be35fc69303cf8bc2e7c741a5292da25502"
+
+jobs:
+  counter-tests-on-v340:
+    name: Counter-Tests on v3.4.0 (Expect 4.40, 4.41, 4.42, 5.5h, 5.5i, 5.5j Fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Overlay ONLY Item 1 tests + read-only box cache onto v3.4.0
+        run: |
+          ITEM1_FULL="$(git rev-parse "${ITEM1_SHA}")"
+          git checkout -f v3.4.0
+          git checkout "${ITEM1_FULL}" -- \
+            tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp \
+            tests/islwe_tests/gate_5_ecology_economy_replay.cpp \
+            libs/L8_runtime/src/infinite_world_sdf.cpp \
+            libs/L8_runtime/include/infinite_world.hpp
+          echo "=== Diff against v3.4.0 (production gate/surge/blast/predator code untouched) ==="
+          git diff --stat v3.4.0
+
+      - name: Cache apt archives (linux-gcc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Install GCC 14, Ninja, CMake, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-gcc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-gcc
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-gcc)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Build islwe_tests on v3.4.0 + Item 1 tests
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-gcc" \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset determinism --target islwe_tests
+
+      - name: Run Gates 4 & 5 on v3.4.0 and verify all 6 Item 1 tests fail
+        run: |
+          set +e
+          ./build/determinism/tests/islwe_tests/islwe_tests --gate 4 > gate4_v340.log 2>&1
+          rc4=$?
+          ./build/determinism/tests/islwe_tests/islwe_tests --gate 5 > gate5_v340.log 2>&1
+          rc5=$?
+          set -e
+          echo "=== Gate 4 exit=$rc4 ==="
+          grep -E '\[FAIL\]|\[INFO\] 4\.4|-> Gate 4' gate4_v340.log || true
+          echo "=== Gate 5 exit=$rc5 ==="
+          grep -E '\[FAIL\]|\[INFO\] 5\.5[hij]|-> Gate 5' gate5_v340.log || true
+          python3 - <<'PY'
+          from pathlib import Path
+          g4 = Path("gate4_v340.log").read_text(encoding="utf-8", errors="replace")
+          g5 = Path("gate5_v340.log").read_text(encoding="utf-8", errors="replace")
+          fails4 = [l for l in g4.splitlines() if "[FAIL]" in l]
+          fails5 = [l for l in g5.splitlines() if "[FAIL]" in l]
+          required = [
+              ("4.40", fails4),
+              ("4.41", fails4),
+              ("4.42", fails4),
+              ("5.5h", fails5),
+              ("5.5i", fails5),
+              ("5.5j", fails5),
+          ]
+          missing = []
+          for tag, lines in required:
+              matched = [l for l in lines if tag in l]
+              print(f"COUNTER-TEST {tag}: {len(matched)} failure(s) on v3.4.0")
+              if not matched:
+                  missing.append(tag)
+          if missing:
+              raise SystemExit(f"FAIL: tests did NOT fail on v3.4.0: {missing}")
+          print("OK: all 6 Item 1 tests failed on v3.4.0 as required.")
+          PY
+
+  arm64-gates-4-5:
+    name: ARM64 Gates 4 & 5 (GCC 14 Determinism)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f7205be35fc69303cf8bc2e7c741a5292da25502
+
+      - name: Cache apt archives (linux-arm64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-
+
+      - name: Install GCC 14, Ninja, CMake, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-arm64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-arm64
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-arm64)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-
+
+      - name: Build and run Gates 4 & 5 on ARM64
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-arm64" \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset determinism --target islwe_tests
+          for gate in 4 5; do
+            SECONDS=0
+            ./build/determinism/tests/islwe_tests/islwe_tests --gate $gate
+            echo "ARM64_GATE_${gate}_SECONDS=${SECONDS}"
+          done
+
+  asan-gates-4-5:
+    name: ASan + LSan + UBSan Gates 4 & 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f7205be35fc69303cf8bc2e7c741a5292da25502
+
+      - name: Install Clang 18, libc++ 18, lld-18, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \
+            g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev \
+            mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-sanitizers)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-sanitizers
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-sanitizers)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
+      - name: Build and time Gates 4 & 5 under ASan + LSan + UBSan
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake --preset sanitize \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-sanitizers" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_HEADLESS_ONLY=OFF \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset sanitize --target islwe_tests
+          for gate in 4 5; do
+            SECONDS=0
+            ./build/sanitize/tests/islwe_tests/islwe_tests --gate $gate
+            echo "ASAN_GATE_${gate}_SECONDS=${SECONDS}"
+            test "$SECONDS" -lt 180
+          done
+
+  tsan-gates-4-5:
+    name: TSan Gates 4 & 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f7205be35fc69303cf8bc2e7c741a5292da25502
+
+      - name: Install Clang 18, libc++ 18, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \
+            cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-tsan)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-tsan
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-tsan)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
+      - name: Build and time Gates 4 & 5 under ThreadSanitizer
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          cmake -B build/tsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-tsan" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fsanitize=thread" \
+            -DISLWE_HEADLESS_ONLY=OFF \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/tsan --target islwe_tests
+          for gate in 4 5; do
+            SECONDS=0
+            ./build/tsan/tests/islwe_tests/islwe_tests --gate $gate
+            echo "TSAN_GATE_${gate}_SECONDS=${SECONDS}"
+            test "$SECONDS" -lt 180
+          done
