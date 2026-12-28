@@ -64,7 +64,7 @@ jobs:
           CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         run: |
           set -euo pipefail
-          HEAD_REV="4b71a03"
+          HEAD_REV="81751d0"
           echo "MEASURING head=$HEAD_REV pre_item2=6a1eb56 v340=$(git rev-parse v3.4.0^{commit}) base=0439c01 v333=$(git rev-parse v3.3.3^{commit})"
           for v in v333:v3.3.3 base:0439c01 v340:v3.4.0 pre_item2:6a1eb56 "head:${HEAD_REV}"; do
             name="${v%%:*}"
@@ -173,7 +173,7 @@ jobs:
           PY
 
       - name: Diagnostic sub-stage breakdown on head
-        if: ${{ !cancelled() }}
+        if: ${{ failure() }}
         env:
           CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         run: |
