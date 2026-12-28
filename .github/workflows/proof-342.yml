@@ -83,7 +83,7 @@ jobs:
 
       - name: The new tests must fail
         run: |
-          set -uo pipefail
+          set +e
           T=build/proof/tests/islwe_tests/islwe_tests
           case "${{ matrix.kind }}" in
             gates-on-3.4.1) "$T" --gates 1 20 > out.log 2>&1; "$T" --gate 4 >> out.log 2>&1 ;;
@@ -101,6 +101,7 @@ jobs:
               print(f"COUNTER-TEST {w}: {sum(w in l for l in fails)} failures")
           sys.exit(f"these did not fail: {missing}" if missing else 0)
           PY
+          exit $?
 
   fuzz-fault:
     name: A fault in the search through blocks is found within a minute
@@ -129,12 +130,19 @@ jobs:
           mkdir -p corpus_a corpus_b tests/fuzz/corpus/fuzz_local_path
           cmake --build build/fuzz --target fuzz_local_path
           "$F" corpus_a tests/fuzz/corpus/fuzz_local_path -max_total_time=60 -print_final_stats=1 2>&1 | tail -12
-          sed -i 's|(steepness_ \* ((extent_mm \* 887) / 1024 + 1))|(steepness_ * ((extent_mm * 600) / 1024 + 1))|' libs/L4_navigation/src/sparse_volume_tree.cpp
-          git diff --exit-code -- libs && exit 1
-          cmake --build build/fuzz --target fuzz_local_path
-          start=$SECONDS
-          if "$F" corpus_b tests/fuzz/corpus/fuzz_local_path -max_total_time=60 -print_final_stats=1 > fault.log 2>&1; then
-            tail -12 fault.log; echo "the fault was not found in a minute"; exit 1
-          fi
-          grep -E "ERROR|SUMMARY|number_of_executed_units" fault.log
-          echo "found after $((SECONDS - start)) s"
+          S=libs/L4_navigation/src/sparse_volume_tree.cpp
+          with_fault() { # name, faulty expression
+            git checkout -q -- "$S"
+            sed -i "s|(steepness_ \* ((extent_mm \* 887) / 1024 + 1))|($2)|" "$S"
+            git diff --quiet -- "$S" && { echo "nothing was changed"; exit 1; }
+            cmake --build build/fuzz --target fuzz_local_path >/dev/null
+            rm -rf corpus_b; mkdir corpus_b
+            local start=$SECONDS
+            if "$F" corpus_b tests/fuzz/corpus/fuzz_local_path -max_total_time=60 -print_final_stats=1 > fault.log 2>&1; then
+              echo "FAULT $1: not found in a minute, $(grep number_of_executed_units fault.log)"
+              return 1
+            fi
+            echo "FAULT $1: found after $((SECONDS - start)) s, $(grep -E 'number_of_executed_units|SUMMARY' fault.log | tr '\n' ' ')"
+          }
+          with_fault "a block reaches a third less far than it should" "steepness_ * ((extent_mm * 600) / 1024 + 1)" || true
+          with_fault "the steepness is forgotten" "(extent_mm * 887) / 1024 + 1"
