@@ -10,6 +10,7 @@
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/world/channels.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -110,6 +111,13 @@ struct PlayState {
         }
     }
 };
+
+[[nodiscard]] inline Vec3Mm player_mm(const runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    const ChunkCoord3D c = streamer.origin_chunk();
+    return Vec3Mm{c.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
+                  c.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
+                  c.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+}
 
 void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, const world::World& w,
                     runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,

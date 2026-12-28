@@ -530,6 +530,21 @@ struct LodRenderStats {
 
 // Hyper-Realistic 6-Mode Physical First-Person Controller State
 // (Walk, Crouch, Crawl, Climb/Mantle, Swim, SubmergedDive + Fall Trauma & Hydrodynamic Plunge)
+// What hit the player, and where it came from. Harm without a place (cold, drowning, a fall) has none.
+enum class HitKind : std::uint8_t { Bite, Blast, Dart, FallingRock };
+
+struct HitSource {
+    HitKind kind{HitKind::Bite};
+    Vec3Mm from_mm{};
+};
+
+// A hit whose mark is still on the screen
+struct HitMark {
+    static constexpr float kShownS = 1.0f;
+    HitSource source{};
+    float left_s{0.0f};
+};
+
 struct FpsControllerState {
     float vx{0.0f}, vy{0.0f}, vz{0.0f};
     float eye_height_m{1.68f};
@@ -573,6 +588,7 @@ struct FpsControllerState {
     float max_health_hp{100.0f};
     float regen_delay_s{0.0f};
     float damage_flash_s{0.0f};
+    std::array<HitMark, 4> hit_marks{};
     bool is_dead{false};
     bool just_died_this_frame{false};
     bool just_respawned_this_frame{false};
@@ -833,7 +849,8 @@ public:
     [[nodiscard]] std::int32_t chunk_stalactite_drip_tips(ChunkCoord3D c) const;
 
     // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0.
-    void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
+    void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause,
+                             std::optional<HitSource> source = std::nullopt);
 
     // Respawns fallen player at placed Checkpoint Breadcrumb (or initial Sanctum (0,0,0) if none placed).
     void respawn_player(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl, bool synchronous_fill = true);

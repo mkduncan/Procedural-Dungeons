@@ -13,9 +13,11 @@ set(ISLWE_TEST_SOURCES
 if(NOT ISLWE_HEADLESS_ONLY)
     list(APPEND ISLWE_TEST_SOURCES
         gate_8_vulkan_renders.cpp
+        hits_on_screen.cpp
         ../../apps/islwe_game/game_settings.cpp
         ../../apps/islwe_game/frame_time_overlay.cpp
         ../../apps/islwe_game/first_session_guide.cpp
+        ../../apps/islwe_game/hit_marks.cpp
     )
 endif()
 

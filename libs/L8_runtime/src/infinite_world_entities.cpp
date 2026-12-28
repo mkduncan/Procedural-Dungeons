@@ -644,6 +644,38 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return fast_collision_sdf_mm_impl(g_mm, ignore_entity, CollEvalMode::Thresh, 0.0);
     };
 
+    // Where the dart of a trap comes from: the slits of its embrasure, or else the nearest wall at chest height
+    auto dart_origin_mm = [&](const WorldInteractiveEntity& trap) -> Vec3Mm {
+        if (trap.subtype == 1u) return Vec3Mm{trap.pos_mm.x - 680LL, trap.pos_mm.y + 610LL, trap.pos_mm.z};
+        constexpr std::int64_t kReachMm = 8'000;
+        constexpr std::array<std::array<std::int64_t, 2>, 8> kWays{{{{-1'000, 0}},
+                                                                    {{0, -1'000}},
+                                                                    {{1'000, 0}},
+                                                                    {{0, 1'000}},
+                                                                    {{-707, -707}},
+                                                                    {{707, -707}},
+                                                                    {{707, 707}},
+                                                                    {{-707, 707}}}};
+        auto along = [&](const std::array<std::int64_t, 2>& way, std::int64_t d) {
+            return Vec3Mm{trap.pos_mm.x + way[0] * d / 1'000, trap.pos_mm.y + 1'200LL,
+                          trap.pos_mm.z + way[1] * d / 1'000};
+        };
+        std::int64_t nearest = kReachMm;
+        Vec3Mm from_mm = along(kWays[0], kReachMm);
+        for (const auto& way : kWays) {
+            for (std::int64_t d = 0; d < nearest;) {
+                const std::int64_t room_mm = fast_collision_sdf_mm(along(way, d));
+                if (room_mm <= 20LL) {
+                    nearest = d;
+                    from_mm = along(way, d);
+                    break;
+                }
+                d += std::max<std::int64_t>(50LL, room_mm / 2);
+            }
+        }
+        return from_mm;
+    };
+
     auto fast_local_collision_sdf = [&](float lx_m, float ly_m, float lz_m, StableId ignore_entity = {}) -> float {
         return static_cast<float>(
                    fast_collision_sdf_mm(chunk_local_f_to_mm(cur_origin, lx_m, ly_m, lz_m), ignore_entity)) *
@@ -1569,7 +1601,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         e.windup_s = 0.0f;
                         e.attack_cooldown_s = 1.55f;
                         const float dmg = is_blind_stalker ? 25.0f : 18.0f;
-                        apply_player_damage(ctrl, dmg, e.name);
+                        apply_player_damage(ctrl, dmg, e.name, HitSource{HitKind::Bite, jaw_mm});
                         if (!ctrl.is_dead) {
                             constexpr double kBitePushMmS = 4'800.0; // §12.1
                             const std::int64_t push_x = std::llround(static_cast<double>(dx / hdist) * kBitePushMmS);
@@ -1810,7 +1842,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     std::fabs((static_cast<float>(player_mm.y - e.pos_mm.y) * 0.001f) - ctrl.eye_height_m);
                 if (h_tr < 0.72f && f_tr < 0.55f) {
                     e.attack_cooldown_s = 3.2f;
-                    apply_player_damage(ctrl, 20.0f, "Dungeon wall-dart pressure trap");
+                    apply_player_damage(ctrl, 20.0f, "Dungeon wall-dart pressure trap",
+                                        HitSource{HitKind::Dart, dart_origin_mm(e)});
                     ctrl.camera_dip_vel += 2.2f;
                     ctrl.camera_roll_rad = -0.10f;
                     if (out_events) {
@@ -1975,7 +2008,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 simulation::clear_line(
                     pr.pos_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p); },
                     last_perception_.work)) {
-                apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration");
+                apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration",
+                                    HitSource{HitKind::Blast, pr.pos_mm});
                 if (!ctrl.is_dead && hbd > 1e-3f) {
                     constexpr double kMaxBlastPushMmS = 6'000.0; // §12.1
                     const double push_mm_s = std::min(kMaxBlastPushMmS, 12'000.0 / static_cast<double>(bd));

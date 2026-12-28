@@ -2,6 +2,10 @@ name: Regenerate Gate 8 References (Mesa Lavapipe)
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "File names of the images to regenerate, with spaces between them (empty: all)"
+        default: ""
 
 permissions:
   contents: read
@@ -66,11 +70,12 @@ jobs:
       - name: Regenerate Gate 8 reference PPMs and record Lavapipe driver_note
         env:
           LP_NUM_THREADS: "2"
+          ONLY: ${{ inputs.only }}
         run: |
           MESA_PKG="$(dpkg-query -W -f='${Package}=${Version}' mesa-vulkan-drivers)"
           VK_SUMMARY="$(vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverName|driverInfo' | sed 's/^[[:space:]]*//' | paste -sd '; ' - || true)"
           DRIVER_NOTE="GitHub Actions ubuntu-24.04 Mesa Lavapipe (${MESA_PKG}; ${VK_SUMMARY}; commit=${GITHUB_SHA}; run_id=${GITHUB_RUN_ID})"
-          python3 scripts/regenerate_gate8_references.py --build-dir build/determinism --driver-note "$DRIVER_NOTE"
+          python3 scripts/regenerate_gate8_references.py --build-dir build/determinism --driver-note "$DRIVER_NOTE" ${ONLY:+--only $ONLY}
           cat tests/islwe_tests/references/metadata.json
 
       - name: Verify regenerated Gate 8 references under Khronos Vulkan Validation Layers

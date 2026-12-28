@@ -3589,6 +3589,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "3.28B: Overhead ceiling collapse directly above player must inflict falling-stone damage! "
                           "col=" +
                               std::to_string(under_col ? 1 : 0) + " hp=" + std::to_string(under_ctrl.health_hp));
+#ifndef ISLWE_HEADLESS_ONLY
+                CHECK_MSG(rock_is_marked_overhead(under_ctrl),
+                          "3.28B: rock that falls on the player must be marked at the top edge of the picture");
+                CHECK(!rock_is_marked_overhead(safe_ctrl));
+#endif
                 st_under.set_attached_world(nullptr);
             }
 
@@ -6834,6 +6839,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             compare_streamers(st_e1, x1, y1, z1, st_e2, x2, y2, z2, "3.38c");
         }
     }
+
+#ifndef ISLWE_HEADLESS_ONLY
+    hits_show_where_they_came_from();
+#endif
 }
 
 bool run_async_streaming_stress_loops(int loops, int stop_after_failures) {

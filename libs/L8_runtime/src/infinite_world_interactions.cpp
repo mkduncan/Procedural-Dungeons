@@ -1530,7 +1530,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 is_ceiling_strike && (breakout_world_y_mm > player_mm.y + 150LL) && (horiz_dist_m < 1.25f);
             if (hit_by_overhead_rockfall) {
                 collapse_dmg_dealt = std::clamp(24.0f * (1.0f - horiz_dist_m / 1.50f), 8.0f, 24.0f);
-                apply_player_damage(ctrl, collapse_dmg_dealt, "Hoek-Brown roof arch spall collapse");
+                apply_player_damage(ctrl, collapse_dmg_dealt, "Hoek-Brown roof arch spall collapse",
+                                    HitSource{HitKind::FallingRock, Vec3Mm{g_mm.x, breakout_world_y_mm, g_mm.z}});
                 ctrl.stagger_timer_s = 0.55f;
                 ctrl.camera_dip_vel += 3.6f;
                 ctrl.camera_roll_rad = 0.15f;

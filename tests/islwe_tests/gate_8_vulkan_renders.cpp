@@ -1,6 +1,7 @@
 #ifndef ISLWE_HEADLESS_ONLY
 #include "test_harness.hpp"
 
+#include "hit_marks.hpp"
 #include "infinite_world.hpp"
 
 #include "islwe/audio/audio_engine.hpp"
@@ -98,20 +99,90 @@ BmpStats inspect_bmp_file(const std::filesystem::path& path, std::uint32_t expec
 constexpr std::uint32_t kRefW = 256u;
 constexpr std::uint32_t kRefH = 144u;
 
-bool load_reference_ppm_256x144(const std::filesystem::path& path, std::vector<std::uint8_t>& out_rgb) {
+bool load_reference_ppm(const std::filesystem::path& path, std::uint32_t w, std::uint32_t h,
+                        std::vector<std::uint8_t>& out_rgb) {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) return false;
     std::string magic;
     std::uint32_t rw = 0, rh = 0, maxval = 0;
     ifs >> magic >> rw >> rh >> maxval;
-    if (!ifs || magic != "P6" || rw != kRefW || rh != kRefH || maxval != 255u) return false;
+    if (!ifs || magic != "P6" || rw != w || rh != h || maxval != 255u) return false;
     // Consume the single whitespace byte separating the PPM header from binary RGB data.
     char sep = '\0';
     ifs.get(sep);
     if (!ifs) return false;
-    out_rgb.resize(static_cast<std::size_t>(kRefW) * kRefH * 3u);
+    out_rgb.resize(static_cast<std::size_t>(w) * h * 3u);
     ifs.read(reinterpret_cast<char*>(out_rgb.data()), static_cast<std::streamsize>(out_rgb.size()));
     return static_cast<bool>(ifs);
+}
+
+// Support deliberate reference regeneration via scripts/regenerate_gate8_references.py: ISLWE_UPDATE_REFS is 1 for all
+// images, or a list of file names with commas between them
+void update_reference_ppm(const std::filesystem::path& path, std::uint32_t w, std::uint32_t h,
+                          const std::vector<std::uint8_t>& rgb) {
+    const char* upd = std::getenv("ISLWE_UPDATE_REFS");
+    if (upd == nullptr) return;
+    const std::string wanted = "," + std::string(upd) + ",";
+    if (wanted != ",1," && wanted.find("," + path.filename().string() + ",") == std::string::npos) return;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (ofs) {
+        ofs << "P6\n" << w << " " << h << "\n255\n";
+        ofs.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    }
+}
+
+struct ImageDrift {
+    double mae{0.0}, ncc{0.0}, outlier_frac{0.0};
+
+    [[nodiscard]] bool within_tolerance() const noexcept { return mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025; }
+    [[nodiscard]] std::string text() const {
+        return "MAE=" + std::to_string(mae) + " NCC=" + std::to_string(ncc) +
+               " outliers=" + std::to_string(outlier_frac * 100.0) + "%";
+    }
+};
+
+// Cross-GPU tolerance rationale (hardware Vulkan GPU vs. Mesa Lavapipe software Vulkan 1.3):
+//   - MAE <= 8.0/255 (~3.1% full scale): absorbs hardware-vs-Lavapipe differences in 12-tap
+//     cubemap shadow PCF texel-center tie-breaking, sRGB rounding, and GPU transcendentals
+//     while rejecting lighting, exposure, shader, or material regressions.
+//   - NCC >= 0.96 across all pixels and channels: enforces global spatial and
+//     structural fidelity across architecture, props, shadows, and HUD banners.
+//   - Outlier pixels (max channel delta > 36) <= 2.5% of image area: allows thin 1-pixel
+//     triangle silhouette or shadow-edge rasterizer tie-breaks while catching localized
+//     missing geometry, displaced props, or corrupted HUD regions.
+ImageDrift image_drift(const std::vector<std::uint8_t>& cur, const std::vector<std::uint8_t>& ref) {
+    double abs_err = 0.0, mean_c = 0.0, mean_r = 0.0;
+    std::uint64_t outlier_pixels = 0;
+    const std::size_t npix = cur.size() / 3u;
+    for (std::size_t p = 0; p < npix; ++p) {
+        const std::size_t i = p * 3u;
+        int max_d = 0;
+        for (std::size_t c = 0; c < 3u; ++c) {
+            const double cv = static_cast<double>(cur[i + c]);
+            const double rv = static_cast<double>(ref[i + c]);
+            const int d = std::abs(static_cast<int>(cur[i + c]) - static_cast<int>(ref[i + c]));
+            if (d > max_d) max_d = d;
+            abs_err += std::fabs(cv - rv);
+            mean_c += cv;
+            mean_r += rv;
+        }
+        if (max_d > 36) ++outlier_pixels;
+    }
+    const double n = static_cast<double>(cur.size());
+    mean_c /= n;
+    mean_r /= n;
+    double cov = 0.0, vc = 0.0, vr = 0.0;
+    for (std::size_t i = 0; i < cur.size(); ++i) {
+        const double dc = static_cast<double>(cur[i]) - mean_c;
+        const double dr = static_cast<double>(ref[i]) - mean_r;
+        cov += dc * dr;
+        vc += dc * dc;
+        vr += dr * dr;
+    }
+    return {abs_err / n, cov / std::sqrt(std::max(vc * vr, 1e-12)),
+            static_cast<double>(outlier_pixels) / static_cast<double>(npix)};
 }
 
 void check_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h, const char* ref_filename,
@@ -146,66 +217,50 @@ void check_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uin
         }
     }
 
-    // Support deliberate reference regeneration via scripts/regenerate_gate8_references.py (ISLWE_UPDATE_REFS=1)
-    if (const char* upd = std::getenv("ISLWE_UPDATE_REFS"); upd != nullptr && upd[0] == '1') {
-        std::error_code ec;
-        std::filesystem::create_directories(ref_path.parent_path(), ec);
-        std::ofstream ofs(ref_path, std::ios::binary | std::ios::trunc);
-        if (ofs) {
-            ofs << "P6\n" << kRefW << " " << kRefH << "\n255\n";
-            ofs.write(reinterpret_cast<const char*>(cur.data()), static_cast<std::streamsize>(cur.size()));
-        }
-    }
+    update_reference_ppm(ref_path, kRefW, kRefH, cur);
 
     std::vector<std::uint8_t> ref;
-    if (!load_reference_ppm_256x144(ref_path, ref)) {
+    if (!load_reference_ppm(ref_path, kRefW, kRefH, ref)) {
         CHECK_MSG(false, std::string(label) + " failed to load 256x144 reference PPM: " + ref_path.string());
         return;
     }
+    const ImageDrift drift = image_drift(cur, ref);
+    CHECK_MSG(drift.within_tolerance(), std::string(label) + " 256x144 reference drift: " + drift.text());
+}
 
-    // Cross-GPU tolerance rationale (hardware Vulkan GPU vs. Mesa Lavapipe software Vulkan 1.3):
-    //   - MAE <= 8.0/255 (~3.1% full scale): absorbs hardware-vs-Lavapipe differences in 12-tap
-    //     cubemap shadow PCF texel-center tie-breaking, sRGB rounding, and GPU transcendentals
-    //     while rejecting lighting, exposure, shader, or material regressions.
-    //   - NCC >= 0.96 across all 36,864 pixels (110,592 channels): enforces global spatial and
-    //     structural fidelity across architecture, props, shadows, and HUD banners.
-    //   - Outlier pixels (max channel delta > 36) <= 2.5% of image area: allows thin 1-pixel
-    //     triangle silhouette or shadow-edge rasterizer tie-breaks while catching localized
-    //     missing geometry, displaced props, or corrupted HUD regions.
-    double abs_err = 0.0, mean_c = 0.0, mean_r = 0.0;
-    std::uint64_t outlier_pixels = 0;
-    const std::size_t npix = static_cast<std::size_t>(kRefW) * kRefH;
-    for (std::size_t p = 0; p < npix; ++p) {
-        const std::size_t i = p * 3u;
-        int max_d = 0;
-        for (std::size_t c = 0; c < 3u; ++c) {
-            const double cv = static_cast<double>(cur[i + c]);
-            const double rv = static_cast<double>(ref[i + c]);
-            const int d = std::abs(static_cast<int>(cur[i + c]) - static_cast<int>(ref[i + c]));
-            if (d > max_d) max_d = d;
-            abs_err += std::fabs(cv - rv);
-            mean_c += cv;
-            mean_r += rv;
+// A mark is too small for a picture of the whole screen: 144x96 pixels around it are compared one to one. The same
+// place with the mark of another kind must not pass.
+void check_hit_mark_reference(const BmpStats& right, const BmpStats& wrong, std::uint32_t w, std::uint32_t h,
+                              std::uint32_t x0, std::uint32_t y0, const char* ref_filename) {
+    constexpr std::uint32_t kMarkW = 144u;
+    constexpr std::uint32_t kMarkH = 96u;
+    const std::size_t want_bytes = static_cast<std::size_t>(w) * h * 3u;
+    if (right.rgb.size() != want_bytes || wrong.rgb.size() != want_bytes || x0 + kMarkW > w || y0 + kMarkH > h) {
+        CHECK_MSG(false, std::string(ref_filename) + ": no picture to compare");
+        return;
+    }
+    auto crop = [&](const BmpStats& st) {
+        std::vector<std::uint8_t> out;
+        out.reserve(static_cast<std::size_t>(kMarkW) * kMarkH * 3u);
+        for (std::uint32_t y = y0; y < y0 + kMarkH; ++y) {
+            const auto row =
+                st.rgb.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(h - 1u - y) * w + x0) * 3u);
+            out.insert(out.end(), row, row + static_cast<std::ptrdiff_t>(kMarkW * 3u));
         }
-        if (max_d > 36) ++outlier_pixels;
+        return out;
+    };
+    const std::filesystem::path ref_path = std::filesystem::path(ISLWE_TEST_REF_DIR) / ref_filename;
+    const std::vector<std::uint8_t> cur = crop(right);
+    update_reference_ppm(ref_path, kMarkW, kMarkH, cur);
+    std::vector<std::uint8_t> ref;
+    if (!load_reference_ppm(ref_path, kMarkW, kMarkH, ref)) {
+        CHECK_MSG(false, "failed to load reference PPM: " + ref_path.string());
+        return;
     }
-    const double n = static_cast<double>(cur.size());
-    const double mae = abs_err / n;
-    mean_c /= n;
-    mean_r /= n;
-    double cov = 0.0, vc = 0.0, vr = 0.0;
-    for (std::size_t i = 0; i < cur.size(); ++i) {
-        const double dc = static_cast<double>(cur[i]) - mean_c;
-        const double dr = static_cast<double>(ref[i]) - mean_r;
-        cov += dc * dr;
-        vc += dc * dc;
-        vr += dr * dr;
-    }
-    const double ncc = cov / std::sqrt(std::max(vc * vr, 1e-12));
-    const double outlier_frac = static_cast<double>(outlier_pixels) / static_cast<double>(npix);
-    CHECK_MSG(mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025,
-              std::string(label) + " 256x144 reference drift: MAE=" + std::to_string(mae) +
-                  " NCC=" + std::to_string(ncc) + " outliers=" + std::to_string(outlier_frac * 100.0) + "%");
+    const ImageDrift drift = image_drift(cur, ref);
+    CHECK_MSG(drift.within_tolerance(), std::string(ref_filename) + " drift: " + drift.text());
+    const ImageDrift other = image_drift(crop(wrong), ref);
+    CHECK_MSG(!other.within_tolerance(), std::string(ref_filename) + " passes with the wrong mark: " + other.text());
 }
 
 // Verifies HUD banner text rendered legible high-contrast glyph pixels inside [x0..x1, y0..y1] (AP8-E13)
@@ -245,7 +300,7 @@ void check_hud_banner_text_legible(const BmpStats& st, std::uint32_t w, std::uin
                   "% bg=" + std::to_string(bg_frac * 100.0) + "% contrast=" + std::to_string(contrast));
 }
 
-// All 19 reference PPMs are mandatory; missing files MUST fail loudly (never silently skipped, N6).
+// All reference PPMs are mandatory; missing files MUST fail loudly (never silently skipped, N6).
 void check_required_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h,
                                             const char* ref_filename, const char* label) {
     check_reference_image_256x144(st, w, h, ref_filename, label);
@@ -902,6 +957,32 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto st19 = inspect_bmp_file(p19, kW, kH);
         CHECK(st19.valid_header && st19.mean_luma > 4.0 && st19.stddev_luma > 6.0);
         check_reference_image_256x144(st19, kW, kH, "19_settlement_256x144.ppm", "19_subterranean_settlement_0_0_1");
+
+        // 20: the marks of a hit, each at its own edge of the same view
+        auto mark = [](runtime::HitKind kind, std::int64_t x_mm, std::int64_t z_mm) {
+            return runtime::HitMark{{kind, Vec3Mm{x_mm, 0LL, z_mm}}, runtime::HitMark::kShownS};
+        };
+        auto shot_with = [&](const std::array<runtime::HitMark, 4>& marks, const char* filename) {
+            runtime::FpsControllerState hurt{};
+            hurt.hit_marks = marks;
+            render::HudCanvas marks_hud(kW, kH, &atlas);
+            game::draw_hit_marks(marks_hud, 1.0f, hurt, Vec3Mm{}, 0.0f);
+            fr.hud_vertices = marks_hud.vertices();
+            CHECK(vk.render_frame(fr).ok());
+            CHECK(vk.capture_screenshot_bmp(capture_dir / filename).ok());
+            return inspect_bmp_file(capture_dir / filename, kW, kH);
+        };
+        using runtime::HitKind;
+        const auto right = shot_with({mark(HitKind::Bite, -2'000LL, 0LL), mark(HitKind::Dart, 2'000LL, 0LL),
+                                      mark(HitKind::Blast, 0LL, 2'000LL), mark(HitKind::FallingRock, 0LL, 0LL)},
+                                     "20_hit_marks.bmp");
+        const auto wrong = shot_with({mark(HitKind::Dart, -2'000LL, 0LL), mark(HitKind::Blast, 2'000LL, 0LL),
+                                      mark(HitKind::Bite, 0LL, 2'000LL), mark(HitKind::Bite, 0LL, -2'000LL)},
+                                     "20_hit_marks_swapped.bmp");
+        check_hit_mark_reference(right, wrong, kW, kH, 0u, 312u, "20_hit_bite_144x96.ppm");
+        check_hit_mark_reference(right, wrong, kW, kH, kW - 144u, 312u, "21_hit_dart_144x96.ppm");
+        check_hit_mark_reference(right, wrong, kW, kH, kW / 2u - 72u, 512u, "22_hit_blast_144x96.ppm");
+        check_hit_mark_reference(right, wrong, kW, kH, kW / 2u - 72u, 70u, "23_hit_falling_rock_144x96.ppm");
     }
 
     // 9: Procedural 3D Asset PBR Studio Turntable (UV mode) + ImmediateDeck + Arabic & en-XA Bidi HUD
