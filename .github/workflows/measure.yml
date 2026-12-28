@@ -1,0 +1,167 @@
+name: Measure 3.4.1 Fights
+
+# Never merged: compares v3.3.3, 0439c01, v3.4.0, pre-Item-2 main (6a1eb56), and Item 2 head
+# in one job on one machine, checking bit-identical hashes vs 6a1eb56 and seed 108 <= 1.20x 0439c01.
+on:
+  push:
+    branches:
+      - proof/3.4.1-measure-fights
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-341-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  measure:
+    name: Measure Fights (v3.3.3 vs 0439c01 vs v3.4.0 vs 6a1eb56 vs head)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install the build and test packages
+        timeout-minutes: 10
+        run: |
+          bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+
+      - name: Restore pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Restore ccache (linux-gcc)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Build each version
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        run: |
+          set -euo pipefail
+          HEAD_REV="$(git rev-parse HEAD~1)"
+          echo "MEASURING head=$HEAD_REV pre_item2=6a1eb56 v340=$(git rev-parse v3.4.0^{commit}) base=0439c01 v333=$(git rev-parse v3.3.3^{commit})"
+          for v in v333:v3.3.3 base:0439c01 v340:v3.4.0 pre_item2:6a1eb56 "head:${HEAD_REV}"; do
+            name="${v%%:*}"
+            rev="${v##*:}"
+            src="$RUNNER_TEMP/src-${name}"
+            mkdir -p "$src"
+            git archive "$rev" | tar -x -C "$src"
+            cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Determinism \
+              -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON >/dev/null
+            cmake --build "$src/build" --target islwe_game | tail -1
+            echo "BUILT $name ($rev)"
+          done
+
+      - name: Measure in turns and check hashes
+        run: |
+          echo "PRE_BENCH_HOST runner=$RUNNER_NAME cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
+          python3 - <<'PY'
+          import json, os, statistics, subprocess, sys
+          T = os.environ["RUNNER_TEMP"]
+          names = ["v333", "base", "v340", "pre_item2", "head"]
+          keys = [
+              "step_p50_us",
+              "step_p99_us",
+              "sim_creatures_p50_us",
+              "awake_creatures_p50",
+              "awake_creatures_max",
+              "alerted_creatures_p50",
+              "sim_world_p50_us",
+              "sim_movement_p50_us",
+              "render_record_p50_us",
+              "digs",
+              "melee_hits",
+          ]
+          runs = [("fight", "108"), ("walk", "42")] + [("fight", s) for s in ("42", "777", "2026", "99999")]
+          hash_ok = True
+          seed108_ok = False
+          for script, seed in runs:
+              got = {n: [] for n in names}
+              for turn in range(5):
+                  order = names[turn % len(names):] + names[:turn % len(names)]
+                  for n in order:
+                      out = subprocess.run(
+                          [
+                              f"{T}/src-{n}/build/apps/islwe_game/islwe_game",
+                              "--play-loop-bench",
+                              "--script",
+                              script,
+                              "--frames",
+                              "600",
+                              "--seed",
+                              seed,
+                              "--tier",
+                              "low",
+                              "--threads",
+                              "4",
+                          ],
+                          capture_output=True,
+                          text=True,
+                          check=True,
+                      ).stdout
+                      got[n].append(json.loads(out[out.index("{"):]))
+              base_p50 = statistics.median(d["step_p50_us"] for d in got["base"])
+              pre_p50 = statistics.median(d["step_p50_us"] for d in got["pre_item2"])
+              for n in names:
+                  mid = {k: int(statistics.median(d[k] for d in got[n])) for k in keys if k in got[n][0]}
+                  spread = [d["step_p50_us"] for d in got[n]]
+                  r_base = mid["step_p50_us"] / base_p50
+                  r_pre = mid["step_p50_us"] / pre_p50
+                  print(
+                      f"MEASURE {script} {seed} {n}: {mid} spread={spread} "
+                      f"vs_0439c01={r_base:.3f}x vs_pre_item2={r_pre:.3f}x",
+                      flush=True,
+                  )
+                  if script == "fight" and seed == "108" and n == "head":
+                      seed108_ok = (mid["step_p50_us"] <= base_p50 * 1.20)
+                      scaled_us = 4346.0 * r_base
+                      print(
+                          f"SEED_108_BUDGET_CHECK head={mid['step_p50_us']} us base={int(base_p50)} us "
+                          f"ratio={r_base:.4f}x scaled_vs_4346={scaled_us:.1f} us (limit <= 5215 us / 1.2000x) "
+                          f"PASS={seed108_ok}",
+                          flush=True,
+                      )
+              pre0 = got["pre_item2"][0]
+              head0 = got["head"][0]
+              for field in ("world_hash", "state_digest", "digs", "melee_hits", "step_hashes"):
+                  if pre0.get(field) != head0.get(field):
+                      print(f"HASH_MISMATCH {script} {seed} field={field}: pre={str(pre0.get(field))[:40]} head={str(head0.get(field))[:40]}", flush=True)
+                      hash_ok = False
+              if hash_ok:
+                  print(f"HASH_MATCH {script} {seed}: world_hash={head0['world_hash'][:16]} state_digest={head0['state_digest'][:16]}", flush=True)
+          if not hash_ok:
+              print("ERROR: head hashes diverged from pre_item2 (6a1eb56)!", flush=True)
+              sys.exit(1)
+          if not seed108_ok:
+              print("NOTE: seed 108 fight median still above 1.20x 0439c01; inspect breakdown.", flush=True)
+              sys.exit(2)
+          print("ALL_CHECKS_PASSED: hashes match 6a1eb56 and seed 108 fight <= 1.20x 0439c01!", flush=True)
+          PY
