@@ -12,7 +12,7 @@ permissions:
 
 env:
   GLSLANG_VERSION: "16.7.0"
-  ITEM1_SHA: "6d8daec10d65244a5b06801164d6d825221a736b"
+  ITEM1_SHA: "ee8e912d13b732612ce0a4f69227a0e9dfe964eb"
 
 jobs:
   counter-tests-on-v340:
@@ -144,7 +144,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 6d8daec10d65244a5b06801164d6d825221a736b
+          ref: ee8e912d13b732612ce0a4f69227a0e9dfe964eb
 
       - name: Cache apt archives (linux-arm64)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -221,7 +221,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 6d8daec10d65244a5b06801164d6d825221a736b
+          ref: ee8e912d13b732612ce0a4f69227a0e9dfe964eb
 
       - name: Install Clang 18, libc++ 18, lld-18, and build deps
         timeout-minutes: 10
@@ -296,7 +296,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 6d8daec10d65244a5b06801164d6d825221a736b
+          ref: ee8e912d13b732612ce0a4f69227a0e9dfe964eb
 
       - name: Install Clang 18, libc++ 18, and build deps
         timeout-minutes: 10
