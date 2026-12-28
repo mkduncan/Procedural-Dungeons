@@ -10503,6 +10503,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     // The CI job of the 200 seeds takes all of them (islwe_tests --gates)
     CHECK(gates_and_levers(1ull, 20ull, false) >= 8u);
     gates_of_older_saves();
+    moving_gate_is_the_same_everywhere();
     shut_gate_stops_the_controller();
     flash_flood_surge_carries_player();
     firedamp_explosion_throws_player();

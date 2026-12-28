@@ -1748,6 +1748,16 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         st.push_caption("[ECHO] Iron counterweight hoist chains clanking in shaft.");
         st.hoist_sfx_cd = 0.55f;
     }
+    st.gate_sfx_cd = std::max(0.0f, st.gate_sfx_cd - fixed_dt_s);
+    if (ev.gate_moving && st.gate_sfx_cd <= 0.0f) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.iron_gate,
+                                   0.55f, 74.0f, ev.gate_pos_mm, lp_cut);
+        st.gate_sfx_cd = 0.22f;
+    }
+    if (ev.gate_came_to_rest) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.80f, 78.0f, ev.gate_pos_mm, lp_cut);
+    }
     st.surge_sfx_cd = std::max(0.0f, st.surge_sfx_cd - fixed_dt_s);
     if (ev.water_surge_active && st.surge_sfx_cd <= 0.0f) {
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.wade_slosh, 0.40f, 0.0f, lp_cut);

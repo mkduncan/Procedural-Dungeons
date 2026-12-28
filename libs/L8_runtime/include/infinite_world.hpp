@@ -107,7 +107,7 @@ struct SolidColliderMm {
     Vec3Mm half_extents_mm{500, 1000, 500}; // Cylinder: x=radius, y=half_height; Box: half-extents; Sphere: x=radius
     std::uint16_t mat_id{1};
     bool climbable{false}; // True for shaft ladders & anchored climbing ropes.
-    bool is_gate{false};   // Disabled dynamically when chunk's portcullis gate is open.
+    bool is_gate{false};   // The shut portcullis; raised_gate() has it while it moves, and it is gone when it is open.
 
     [[nodiscard]] static SolidColliderMm from_local_meters(ColliderShape shape_in, double lx_m, double ly_m,
                                                            double lz_m, double hx_m, double hy_m, double hz_m,
@@ -299,6 +299,9 @@ struct LivingWorldAudioEvents {
     Vec3Mm trap_pos_mm{};
     bool hoist_moving{false};
     Vec3Mm hoist_pos_mm{};
+    bool gate_moving{false};
+    bool gate_came_to_rest{false};
+    Vec3Mm gate_pos_mm{}; // The lower edge of that portcullis
     bool water_surge_active{false};
     bool fauna_call{false};
     std::uint8_t fauna_species_idx{5};
@@ -1033,7 +1036,7 @@ public:
     [[nodiscard]] PortalAcousticPath estimate_portal_acoustic_path(float listener_lx, float listener_ly,
                                                                    float listener_lz, float listener_yaw,
                                                                    Vec3Mm source_global_mm);
-    void set_portcullis_open_state(ChunkCoord3D c, bool open);
+    void set_portcullis_open_state(ChunkCoord3D c, bool open); // At once, without the way there
 
     // Bitmask and counts of all 27 canonical 3D recipes instanced across built meshes & scenes (§13.1, AP6-D29)
     [[nodiscard]] std::array<std::uint32_t, 27> snapshot_template_instance_counts() const noexcept;
@@ -1121,8 +1124,16 @@ private:
     // A portcullis has one state, whichever lever or emblem moved it, and one entry in the save (§10.2)
     [[nodiscard]] std::uint64_t entity_id_base(ChunkCoord3D c) const noexcept;
     [[nodiscard]] StableId gate_entry_id(ChunkCoord3D c) const noexcept;
-    [[nodiscard]] bool gate_open_locked(ChunkCoord3D c) const;
+    [[nodiscard]] bool gate_open_locked(ChunkCoord3D c) const; // Where it stands or is going
     void set_gate_open_locked(ChunkCoord3D c, bool open);
+    void start_gate_locked(ChunkCoord3D c, bool open);
+    // It moves for 1.5 s and counts as shut for creatures, sound and routes until it is fully open
+    [[nodiscard]] std::int64_t gate_way_us_locked(ChunkCoord3D c) const;
+    [[nodiscard]] std::map<ChunkCoord3D, bool> fully_open_gates_locked() const;
+    void step_gates(Vec3Mm player_mm, const FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* events);
+    friend struct GateTestAccess;
+    [[nodiscard]] bool creature_in_gate_locked(const SolidColliderMm& shut, ChunkCoord3D c) const;
+    void hold_gates_over_bodies();
     [[nodiscard]] std::vector<StableId> old_gate_entries_locked(const world::World& w, ChunkCoord3D c) const;
     [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
@@ -1256,6 +1267,7 @@ private:
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
     std::map<ChunkCoord3D, bool> gate_open_states_;
+    std::map<ChunkCoord3D, std::int64_t> gates_moving_; // How much of its way up each has behind it, in microseconds
     std::map<ChunkCoord3D, bool> gates_in_gamma_;
     navigation::HierNavGraph route_graph_;
     PerceptionStats last_perception_{};

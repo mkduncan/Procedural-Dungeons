@@ -151,6 +151,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::int64_t half_h_mm{0};
     };
 
+    step_gates(player_mm, ctrl, dt, out_events);
     if (attached_world_ != nullptr) refresh_route_graph(*attached_world_);
 
     MacroCoord macro_snap{};
@@ -160,6 +161,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::vector<ThrownProjectile> projs_copy;
     std::vector<ChunkCoord3D> resident_chunks_snap;
     std::map<ChunkCoord3D, bool> gate_states_snap;
+    std::vector<std::pair<ChunkCoord3D, std::int64_t>> gates_moving_snap;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_snap;
     std::vector<TalusMound> talus_snap;
     std::vector<TimberShoringPost> shoring_snap;
@@ -193,7 +195,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
         }
         projs_copy = projectiles_;
-        gate_states_snap = gate_open_states_;
+        gate_states_snap = fully_open_gates_locked();
+        gates_moving_snap.assign(gates_moving_.begin(), gates_moving_.end());
         sparse_edits_snap = sparse_edits_;
         talus_snap = talus_mounds_;
         shoring_snap = shoring_posts_;
@@ -271,11 +274,28 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     for (const auto& [gc, is_open] : gate_states_snap) {
         if (is_open) open_gate_chunks.push_back(gc);
     }
-    auto is_gate_open_fast = [&](ChunkCoord3D gc) noexcept -> bool {
+    // A moving gate is in the way of a creature as if it were shut, unless the creature stands under it
+    bool moving_gates_are_shut = false;
+    auto gate_way_us = [&](ChunkCoord3D gc) noexcept -> std::int64_t {
         for (const auto& oc : open_gate_chunks) {
-            if (oc == gc) return true;
+            if (oc == gc) return kGateWayUs;
         }
-        return false;
+        for (const auto& [mc, way_us] : gates_moving_snap) {
+            if (mc == gc) return moving_gates_are_shut ? 0LL : way_us;
+        }
+        return 0LL;
+    };
+    auto stands_under_moving_gate = [&](const WorldInteractiveEntity& e) {
+        return std::any_of(gates_moving_snap.begin(), gates_moving_snap.end(), [&](const auto& moving) {
+            const ChunkCoord3D c = moving.first;
+            const auto plan = ensure_plan(c.x, c.y, c.z);
+            const SolidColliderMm* shut = shut_gate_of(*plan);
+            return shut != nullptr &&
+                   stands_in_gate(*shut,
+                                  Vec3Mm{e.pos_mm.x - c.x * kChunkExtentMm, e.pos_mm.y - c.y * kChunkExtentMm,
+                                         e.pos_mm.z - c.z * kChunkExtentMm},
+                                  e.radius_mm, 2LL * e.half_h_mm);
+        });
     };
 
     // Per-tick pre-accelerated chunk collision cache (zero prop_collider copies: uses accel->prop_groups directly,
@@ -455,7 +475,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double lim_d = (pos_early_mm >= 0.0) ? std::min(d_mm, pos_early_mm) : d_mm;
             return (lim_d > 1e12) ? 1'000'000'000LL : (static_cast<std::int64_t>(lim_d) + 2LL);
         };
-        const bool any_open_gate = !open_gate_chunks.empty();
+        const bool any_lifted_gate = !open_gate_chunks.empty() || !gates_moving_snap.empty();
         std::int64_t lim = active_lim_mm();
         if (!terr.accel->prop_groups.empty()) {
             std::uint64_t prop_mask = 0ull;
@@ -463,13 +483,17 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (prop_mask != 0ull) {
                     for (std::uint64_t m = prop_mask; m != 0ull; m &= (m - 1ull)) {
                         const auto& fp = terr.accel->flat_props[static_cast<std::size_t>(std::countr_zero(m))];
-                        if (fp.col.is_gate && any_open_gate && is_gate_open_fast(fp.plan_coord)) continue;
+                        std::optional<SolidColliderMm> lifted;
+                        if (fp.col.is_gate && any_lifted_gate) {
+                            lifted = raised_gate(fp.col, gate_way_us(fp.plan_coord));
+                            if (!lifted) continue;
+                        }
                         const Vec3Mm rel_mm{g_mm.x - fp.origin_mm.x, g_mm.y - fp.origin_mm.y, g_mm.z - fp.origin_mm.z};
                         if (!fp.expanded_bounds_mm.contains(rel_mm)) continue;
                         if (std::llabs(rel_mm.x - fp.col.local_mm.x) - fp.hx_mm >= lim) continue;
                         if (std::llabs(rel_mm.y - fp.col.local_mm.y) - fp.hy_mm >= lim) continue;
                         if (std::llabs(rel_mm.z - fp.col.local_mm.z) - fp.hz_mm >= lim) continue;
-                        const double dc_mm = eval_collider_mm_d(fp.col, rel_mm);
+                        const double dc_mm = eval_collider_mm_d(lifted ? *lifted : fp.col, rel_mm);
                         if (dc_mm < d_mm) {
                             d_mm = dc_mm;
                             if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
@@ -486,16 +510,20 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         rel_mm.z < pg.tight_bounds_mm.min.z - lim || rel_mm.z > pg.tight_bounds_mm.max.z + lim) {
                         continue;
                     }
-                    const bool gate_open = any_open_gate && pg.has_gate && is_gate_open_fast(pg.plan_coord);
+                    const std::int64_t way_us = (any_lifted_gate && pg.has_gate) ? gate_way_us(pg.plan_coord) : 0LL;
                     for (const auto& col : pg.colliders) {
-                        if (col.is_gate && gate_open) continue;
+                        std::optional<SolidColliderMm> lifted;
+                        if (col.is_gate && way_us > 0LL) {
+                            lifted = raised_gate(col, way_us);
+                            if (!lifted) continue;
+                        }
                         const std::int64_t hx = col.half_extents_mm.x;
                         if (std::llabs(rel_mm.x - col.local_mm.x) - hx >= lim) continue;
                         const std::int64_t hy = (col.shape == ColliderShape::Sphere) ? hx : col.half_extents_mm.y;
                         if (std::llabs(rel_mm.y - col.local_mm.y) - hy >= lim) continue;
                         const std::int64_t hz = (col.shape == ColliderShape::Box) ? col.half_extents_mm.z : hx;
                         if (std::llabs(rel_mm.z - col.local_mm.z) - hz >= lim) continue;
-                        const double dc_mm = eval_collider_mm_d(col, rel_mm);
+                        const double dc_mm = eval_collider_mm_d(lifted ? *lifted : col, rel_mm);
                         if (dc_mm < d_mm) {
                             d_mm = dc_mm;
                             if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
@@ -1417,6 +1445,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
     for (auto& e : ents_work) {
         if (!e.active) continue;
+        moving_gates_are_shut = !gates_moving_snap.empty() && !stands_under_moving_gate(e);
         const std::int64_t dcx = std::llabs(e.home_chunk.x - cur_origin.x);
         const std::int64_t dcy = std::llabs(e.home_chunk.y - cur_origin.y);
         const std::int64_t dcz = std::llabs(e.home_chunk.z - cur_origin.z);
@@ -1854,6 +1883,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
         }
     }
+
+    moving_gates_are_shut = false;
 
     std::stable_sort(beliefs.begin(), beliefs.end(),
                      [](const auto& a, const auto& b) { return simulation::ranks_before(a.first, b.first); });

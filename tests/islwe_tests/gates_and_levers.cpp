@@ -1,6 +1,7 @@
 #include "test_harness.hpp"
 
 #include "infinite_world.hpp"
+#include "infinite_world_internal.hpp"
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/spatial.hpp"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -22,15 +24,48 @@
 #include <utility>
 #include <vector>
 
+namespace islwe::runtime {
+
+// What no player can do: set a creature under a gate, and read how far the gate is
+struct GateTestAccess {
+    static std::int64_t way_us(InfiniteWorldStreamer& st, ChunkCoord3D c) {
+        std::lock_guard<std::mutex> lk(st.cache_mtx_);
+        return st.gate_way_us_locked(c);
+    }
+    static bool lets_routes_through(InfiniteWorldStreamer& st, ChunkCoord3D c) {
+        return st.planned_portal_mask(c, 2, -1) != 0u;
+    }
+    static void set_creature(InfiniteWorldStreamer& st, const WorldInteractiveEntity& creature) {
+        std::lock_guard<std::mutex> lk(st.cache_mtx_);
+        std::erase_if(st.entities_, [&](const auto& e) { return e.id == creature.id; });
+        st.entities_.push_back(creature);
+    }
+    static void send_predators_away(InfiniteWorldStreamer& st) {
+        std::lock_guard<std::mutex> lk(st.cache_mtx_);
+        std::erase_if(st.entities_, [](const auto& e) { return e.kind == InteractiveKind::HostilePredator; });
+    }
+};
+
+} // namespace islwe::runtime
+
 namespace islwe::tests {
 
 namespace {
 
 using runtime::ChunkPlan;
+using runtime::GateTestAccess;
 using runtime::InfiniteWorldStreamer;
 using runtime::InteractiveKind;
 using runtime::SdfCapsule3f;
+using runtime::SolidColliderMm;
 using runtime::WorldInteractiveEntity;
+
+double g_search_s = 0.0, g_load_s = 0.0, g_use_s = 0.0, g_move_s = 0.0, g_wait_s = 0.0;
+struct Took {
+    double& total;
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    ~Took() { total += std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); }
+};
 
 constexpr std::int64_t kGateZMm = 3'200LL; // The plane of every portcullis, from the north edge of its chunk
 constexpr float kChunkM = static_cast<float>(kChunkExtentMm) * 0.001f;
@@ -48,6 +83,7 @@ Vec3Mm origin_of(ChunkCoord3D c) {
 // movement of the player except flying needs at least the room of a crawling body (h=680 mm, r=320 mm).
 bool gets_through(InfiniteWorldStreamer& st, ChunkCoord3D cc, const ChunkPlan& plan, const ChunkPlan& north,
                   std::string* where = nullptr) {
+    const Took took{g_search_s};
     constexpr std::int64_t kCellMm = 250LL;
     constexpr std::int64_t kZMinMm = 200LL;
     constexpr std::int64_t kZMaxMm = 4'200LL;
@@ -165,6 +201,41 @@ struct Player {
     runtime::FpsControllerState ctrl{};
 };
 
+// What stands within reach of the player
+std::string around(InfiniteWorldStreamer& st, const GatedRoom& room, const Player& p) {
+    const auto& body = st.authoritative_character_body();
+    const Vec3Mm at{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
+    const Vec3Mm o = origin_of(room.chunk);
+    std::string text = " at (" + std::to_string(at.x - o.x) + "," + std::to_string(at.y - o.y) + "," +
+                       std::to_string(at.z - o.z) + ") health " + std::to_string(p.ctrl.health_hp);
+    for (int toward : {1, -1})
+        if (const auto way = room.on_the_way(toward, 0.0f))
+            text += " way " + std::to_string((*way)[0]) + "," + std::to_string((*way)[1]);
+    for (const std::int64_t dz : {-600LL, -300LL, 0LL, 300LL}) {
+        text += " |";
+        for (const std::int64_t dy : {-300LL, 60LL, 450LL, 900LL, 1'600LL})
+            text += " " + std::to_string(st.eval_collision_sdf_mm(Vec3Mm{at.x, at.y + dy, at.z + dz}));
+    }
+    const auto apart = [&](Vec3Mm q) { return std::hypot(double(q.x - at.x), double(q.z - at.z)); };
+    for (const auto& e : st.snapshot_entities())
+        if (e.active && apart(e.pos_mm) < 1'500.0)
+            text += " entity " + std::to_string(static_cast<int>(e.kind)) + "/" + std::to_string(e.id.hi) + " r" +
+                    std::to_string(e.radius_mm) + " at " + std::to_string(e.pos_mm.x - at.x) + "," +
+                    std::to_string(e.pos_mm.y - at.y) + "," + std::to_string(e.pos_mm.z - at.z);
+    for (const auto* plan : {room.plan.get(), room.north.get()}) {
+        const Vec3Mm po = origin_of(plan->coord);
+        for (const auto& col : plan->prop_colliders) {
+            const Vec3Mm q{po.x + col.local_mm.x, po.y + col.local_mm.y, po.z + col.local_mm.z};
+            if (apart(q) - static_cast<double>(std::max(col.half_extents_mm.x, col.half_extents_mm.z)) < 700.0)
+                text += " collider" + std::to_string(static_cast<int>(col.shape)) + (col.is_gate ? "gate" : "") + " " +
+                        std::to_string(q.x - at.x) + "," + std::to_string(q.y - at.y) + "," +
+                        std::to_string(q.z - at.z) + " half " + std::to_string(col.half_extents_mm.x) + "," +
+                        std::to_string(col.half_extents_mm.y) + "," + std::to_string(col.half_extents_mm.z);
+        }
+    }
+    return text;
+}
+
 // How far the player stands from the plane of the gate, on the side `toward`
 std::int64_t apart_mm(const InfiniteWorldStreamer& st, const GatedRoom& room, int toward) {
     return (st.authoritative_character_body().pos.z_mm - origin_of(room.chunk).z - kGateZMm) * toward;
@@ -182,10 +253,10 @@ void walk_on(InfiniteWorldStreamer& st, const GatedRoom& room, int toward, Playe
     }
 }
 
-// Sets the player down four and a half metres from the gate and walks up to it, along the passage.
-Player walk_up(InfiniteWorldStreamer& st, const GatedRoom& room, int toward) {
+// Sets the player down in the passage, `apart_m` metres from the gate.
+Player stand_at(InfiniteWorldStreamer& st, const GatedRoom& room, int toward, float apart_m) {
     Player p{};
-    const auto start = room.on_the_way(toward, 4.5f);
+    const auto start = room.on_the_way(toward, apart_m);
     if (!start) return p;
     const ChunkCoord3D c = room.room_on(toward);
     p.lx = (*start)[0], p.ly = (*start)[1] + 1.9f, p.lz = (*start)[2];
@@ -193,8 +264,30 @@ Player walk_up(InfiniteWorldStreamer& st, const GatedRoom& room, int toward) {
     p.lx = (*start)[0], p.ly = (*start)[1] + 1.9f, p.lz = (*start)[2];
     p.ctrl.grounded = true;
     st.sync_authoritative_body_from_local(p.lx, p.ly, p.lz, p.ctrl);
+    return p;
+}
+
+// Walks up to the gate from four and a half metres away.
+Player walk_up(InfiniteWorldStreamer& st, const GatedRoom& room, int toward) {
+    Player p = stand_at(st, room, toward, 4.5f);
     walk_on(st, room, toward, p, 150);
     return p;
+}
+
+// One step of the world in which the player stands still. True when a gate came to rest in it.
+bool let_time_pass(InfiniteWorldStreamer& st, Player& p, float dt) {
+    st.step_fps_controller(p.lx, p.ly, p.lz, p.ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, dt);
+    runtime::LivingWorldAudioEvents events{};
+    st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, dt, nullptr, nullptr, &events);
+    return events.gate_came_to_rest;
+}
+
+// The way of a gate takes 1.5 s, and longer while something stands under it.
+bool wait_for_gate(InfiniteWorldStreamer& st, Player p) {
+    const Took took{g_wait_s};
+    for (int step = 0; step < 200; ++step)
+        if (let_time_pass(st, p, 0.05f)) return true;
+    return false;
 }
 
 std::vector<WorldInteractiveEntity> levers_of(const InfiniteWorldStreamer& st, ChunkCoord3D c) {
@@ -261,12 +354,13 @@ std::optional<world::World> save_and_load(const world::World& w, const Seed128& 
 
 // The gate and its levers in a world that was saved and loaded, as the game loads it
 std::string wrong_after_loading(const world::World& w, const GatedRoom& room, bool open, bool in_place) {
+    const Took took{g_load_s};
     const Seed128 seed = seed128_from_u64(room.seed, 0ull);
     auto loaded = save_and_load(w, seed,
                                 std::to_string(room.seed) + "_" + std::to_string(room.chunk.x) + "_" +
                                     std::to_string(room.chunk.z) + (in_place ? "a" : "b"));
     if (!loaded) return " not loaded";
-    InfiniteWorldStreamer st(seed, 1u, 0u, 32u);
+    InfiniteWorldStreamer st(seed, 1u, 0u, 256u);
     st.set_attached_world(&*loaded);
     float lx = 16.384f, ly = 12.4f, lz = 16.384f;
     st.teleport_to_chunk(room.chunk.x, room.chunk.y, room.chunk.z, lx, ly, lz, false);
@@ -281,17 +375,19 @@ struct GateCounts {
     std::size_t rooms{0}, shut{0}, passable{0}, free_levers{0}, levers{0};
     std::array<std::size_t, 2> reached{}, opened{}, walked{}, shut_again{};
     std::size_t loads{0}, kept{0}, emblems{0}, emblem_opened{0};
+    std::size_t rose{0}, spared_player{0}, spared_creature{0}, held_loads{0}, held{0};
     std::string wrong;
 };
 
 // 4.43 A player who walks up to a shut gate opens it with one use of the key, from either side (§10.2).
 void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
+    const Took took{g_use_s};
     const Seed128 seed = seed128_from_u64(room.seed, 0ull);
     auto rules = config::resolve_rule_stack("default", seed);
     CHECK(rules.has_value());
     if (!rules) return;
     world::World w = world::World::create(seed, *rules);
-    InfiniteWorldStreamer st(seed, 1u, 0u, 32u);
+    InfiniteWorldStreamer st(seed, 1u, 0u, 256u);
     st.set_attached_world(&w);
     const std::string who = " " + name_of(room.seed, room.chunk);
     auto check_loaded = [&](bool open, const char* what) {
@@ -313,7 +409,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         if (apart > 220LL && apart < 1'200LL)
             ++n.reached[side];
         else
-            n.wrong += who + from + " stopped " + std::to_string(apart) + " mm away";
+            n.wrong += who + from + " stopped " + std::to_string(apart) + " mm away" + around(st, room, p);
         if (side == 0u) {
             for (const auto& e : levers_of(st, room.chunk)) {
                 if (e.id.hi == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
@@ -336,24 +432,25 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         if (!lever) continue;
         const Use pull = look_and_use(st, p, *lever);
         const bool promised = pull.prompt.find("(Open Gate)") != std::string::npos;
-        if (promised && pull.result.gate_toggled && all_levers_say(st, room.chunk, true) &&
-            gets_through(st, room.chunk, *room.plan, *room.north)) {
+        const bool pulled = promised && pull.result.gate_toggled && all_levers_say(st, room.chunk, true);
+        if (side == 0u) check_loaded(true, "open"); // The save knows where the gate is going, not that it moves
+        if (wait_for_gate(st, p) && pulled && gets_through(st, room.chunk, *room.plan, *room.north)) {
             ++n.opened[side];
         } else {
             n.wrong += who + from + " prompt \"" + pull.prompt + "\"";
         }
-        if (side == 0u) check_loaded(true, "open");
         Player walker = p;
         walk_on(st, room, toward, walker, 150);
         if (apart_mm(st, room, toward) < -600LL)
             ++n.walked[side];
         else
-            n.wrong += who + from + " could not walk through";
+            n.wrong += who + from + " could not walk through" + around(st, room, walker);
         // The same lever shuts it, for the other side too
         st.sync_authoritative_body_from_local(p.lx, p.ly, p.lz, p.ctrl);
         const Use back = look_and_use(st, p, *lever);
         if (back.prompt.find("(Close Gate)") != std::string::npos && back.result.gate_toggled &&
-            all_levers_say(st, room.chunk, false) && !gets_through(st, room.chunk, *room.plan, *room.north)) {
+            all_levers_say(st, room.chunk, false) && wait_for_gate(st, p) &&
+            !gets_through(st, room.chunk, *room.plan, *room.north)) {
             ++n.shut_again[side];
         }
         if (side == 1u) check_loaded(false, "shut");
@@ -369,13 +466,186 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         p.lz = static_cast<float>(e.pos_mm.z - o.z) * 0.001f - 0.8f;
         const Use take = look_and_use(st, p, e);
         if (take.result.item_collected && take.result.gate_toggled && all_levers_say(st, room.chunk, true) &&
-            gets_through(st, room.chunk, *room.plan, *room.north)) {
+            wait_for_gate(st, p) && gets_through(st, room.chunk, *room.plan, *room.north)) {
             ++n.emblem_opened;
         } else {
             n.wrong += who + " emblem: " + take.result.prompt_or_status;
         }
         check_loaded(true, "after an emblem");
         break;
+    }
+}
+
+// The lower edge of the gate, in millimetres above the floor of its chunk
+std::int64_t lower_edge_mm(const SolidColliderMm& shut, std::int64_t way_us) {
+    return shut.local_mm.y - shut.half_extents_mm.y + runtime::detail::gate_lift_mm(shut, way_us);
+}
+
+// 4.45 A gate rises over 1.5 s and counts as shut until it is fully open. Whoever stands under a falling gate stops
+// it, and it goes on when they have gone.
+void watch_gate_move(const GatedRoom& room, bool with_load, GateCounts& n) {
+    const Took took{g_move_s};
+    const Seed128 seed = seed128_from_u64(room.seed, 0ull);
+    auto rules = config::resolve_rule_stack("default", seed);
+    const SolidColliderMm* shut = runtime::detail::shut_gate_of(*room.plan);
+    CHECK(rules.has_value() && shut != nullptr);
+    if (!rules || shut == nullptr) return;
+    world::World w = world::World::create(seed, *rules);
+    InfiniteWorldStreamer st(seed, 1u, 0u, 256u);
+    st.set_attached_world(&w);
+    const ChunkCoord3D c = room.chunk;
+    const std::string who = " " + name_of(room.seed, c);
+    const auto way = [&] { return GateTestAccess::way_us(st, c); };
+    const auto pull = [&](Player& p) {
+        GateTestAccess::send_predators_away(st);
+        const auto lever = lever_for(st, room, 1);
+        return lever && look_and_use(st, p, *lever).result.gate_toggled;
+    };
+    constexpr float kDt = 1.0f / 60.0f;
+
+    // Up: one step after the other
+    {
+        Player p = stand_at(st, room, 1, 1.5f);
+        const auto behind = room.on_the_way(-1, 2.0f), at_gate = room.on_the_way(1, 0.0f);
+        const Vec3Mm o = origin_of(room.room_on(-1));
+        const Vec3Mm source{o.x + std::llround((*behind)[0] * 1000.0f),
+                            o.y + std::llround((*behind)[1] * 1000.0f) + 1'500,
+                            o.z + std::llround((*behind)[2] * 1000.0f)};
+        const auto doors = [&] {
+            return st.estimate_portal_acoustic_path(p.lx, p.ly, p.lz, 0.0f, source).closed_doors;
+        };
+        const auto doors_shut = doors();
+        bool good = pull(p) && doors_shut > 0;
+        int steps = 0;
+        std::int64_t last_us = way();
+        for (bool rests = false; !rests && steps < 200; ++steps) {
+            good = good && !GateTestAccess::lets_routes_through(st, c);
+            if (steps % 10 == 0) {
+                good = good && doors() == doors_shut;
+                // One metre above the floor there are bars until their lower edge has passed
+                const std::int64_t y_mm = std::llround((*at_gate)[1] * 1000.0f) + 1'000;
+                const std::int64_t room_mm =
+                    st.eval_collision_sdf_mm(Vec3Mm{origin_of(c).x + std::llround((*at_gate)[0] * 1000.0f),
+                                                    origin_of(c).y + y_mm, origin_of(c).z + kGateZMm});
+                const std::int64_t edge_mm = lower_edge_mm(*shut, way());
+                if (edge_mm < y_mm) good = good && room_mm <= 0;
+                if (edge_mm > y_mm) good = good && room_mm > 0;
+            }
+            rests = let_time_pass(st, p, kDt);
+            good = good && way() > last_us;
+            last_us = way();
+        }
+        good = good && steps == 90 && last_us == runtime::detail::kGateWayUs &&
+               GateTestAccess::lets_routes_through(st, c) && doors() < doors_shut;
+        if (good)
+            ++n.rose;
+        else
+            n.wrong += who + " rose in " + std::to_string(steps) + " steps to " + std::to_string(last_us) + " us, " +
+                       std::to_string(doors_shut) + " and " + std::to_string(doors()) + " doors";
+    }
+
+    // Down, and the player runs under it
+    {
+        Player p = stand_at(st, room, 1, 1.2f);
+        const float health = p.ctrl.health_hp;
+        bool good = pull(p);
+        for (int step = 0; step < 60 && apart_mm(st, room, 1) > 0; ++step) {
+            walk_on(st, room, 1, p, 1);
+            st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, kDt);
+        }
+        (void)let_time_pass(st, p, kDt);
+        const std::int64_t held_us = way();
+        good = good && held_us > 0 && held_us < runtime::detail::kGateWayUs;
+        for (int step = 0; step < 60; ++step)
+            good = !let_time_pass(st, p, kDt) && good && way() == held_us;
+        if (with_load) {
+            // Somebody stands under it when the game is loaded: it hangs above them, and falls when they have gone
+            ++n.held_loads;
+            auto loaded = save_and_load(
+                w, seed, "under_" + std::to_string(room.seed) + "_" + std::to_string(c.x) + "_" + std::to_string(c.z));
+            InfiniteWorldStreamer again(seed, 1u, 0u, 256u);
+            if (loaded) {
+                again.set_attached_world(&*loaded);
+                float lx = p.lx, ly = p.ly, lz = p.lz;
+                const ChunkCoord3D here = st.origin_chunk();
+                again.teleport_to_chunk(here.x, here.y, here.z, lx, ly, lz, false);
+                const auto& body = st.authoritative_character_body();
+                again.restore_authoritative_character_body(body.pos, Vec3Mm{}, 0u, 60'000, 60'000, body.eye_offset_mm,
+                                                           true);
+                again.sync_world_edits_from_dcal(*loaded, true);
+                Player q = p;
+                const bool held =
+                    GateTestAccess::way_us(again, c) == runtime::detail::kGateWayUs && !let_time_pass(again, q, kDt);
+                q = stand_at(again, room, -1, 2.0f);
+                if (held && all_levers_say(again, c, false) && wait_for_gate(again, q) &&
+                    GateTestAccess::way_us(again, c) == 0) {
+                    ++n.held;
+                } else {
+                    n.wrong += who + " loaded under the gate: held " + std::to_string(held);
+                }
+            }
+        }
+        const std::int64_t stood_mm = apart_mm(st, room, 1);
+        for (int step = 0; step < 90 && apart_mm(st, room, 1) > -1'500; ++step) {
+            walk_on(st, room, 1, p, 1);
+            st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, kDt);
+        }
+        good = good && apart_mm(st, room, 1) < -900 && wait_for_gate(st, p) && way() == 0;
+        if (good && p.ctrl.health_hp > health - 0.5f)
+            ++n.spared_player;
+        else
+            n.wrong += who + " player under the gate: stood at " + std::to_string(stood_mm) + ", held at " +
+                       std::to_string(held_us) + " us, now at " + std::to_string(apart_mm(st, room, 1)) + ", " +
+                       std::to_string(way()) + " us, health " + std::to_string(p.ctrl.health_hp);
+    }
+
+    // Down, on a creature
+    {
+        st.set_portcullis_open_state(c, true);
+        Player p = stand_at(st, room, 1, 3.0f);
+        const auto at_gate = room.on_the_way(1, 0.0f);
+        WorldInteractiveEntity one{};
+        one.id = StableId{0x7E57ull, 1ull};
+        one.home_chunk = c;
+        one.kind = InteractiveKind::NpcExplorer;
+        one.pos_mm = one.base_mm =
+            Vec3Mm{origin_of(c).x + std::llround((*at_gate)[0] * 1000.0f),
+                   origin_of(c).y + std::llround((*at_gate)[1] * 1000.0f), origin_of(c).z + kGateZMm};
+        bool good = pull(p);
+        for (int step = 0; step < 15; ++step)
+            (void)let_time_pass(st, p, kDt);
+        GateTestAccess::set_creature(st, one);
+        const auto it = [&]() -> WorldInteractiveEntity {
+            for (const auto& e : st.snapshot_entities())
+                if (e.id == one.id) return e;
+            return {};
+        };
+        const auto under = [&](const WorldInteractiveEntity& e) {
+            return runtime::detail::stands_in_gate(
+                *shut, Vec3Mm{e.pos_mm.x - origin_of(c).x, e.pos_mm.y - origin_of(c).y, e.pos_mm.z - origin_of(c).z},
+                e.radius_mm, 2 * e.half_h_mm);
+        };
+        int stood = 0;
+        for (int step = 0; step < 60; ++step) {
+            const bool was_under = under(it());
+            const std::int64_t before_us = way();
+            (void)let_time_pass(st, p, kDt);
+            const WorldInteractiveEntity now = it();
+            good = good && now.active && now.hp >= one.hp && (!was_under || way() == before_us);
+            if (under(now))
+                good = good && lower_edge_mm(*shut, way()) >= now.pos_mm.y - origin_of(c).y + 2 * now.half_h_mm;
+            stood += was_under ? 1 : 0;
+        }
+        const std::int64_t held_us = way();
+        one = it();
+        one.pos_mm.z = origin_of(c).z + kGateZMm - 2'500;
+        GateTestAccess::set_creature(st, one);
+        good = good && stood > 0 && wait_for_gate(st, p) && way() == 0;
+        if (good)
+            ++n.spared_creature;
+        else
+            n.wrong += who + " creature under the gate: stood " + std::to_string(stood) + " steps, held at " +
+                       std::to_string(held_us) + " us, now " + std::to_string(way()) + " us";
     }
 }
 
@@ -387,7 +657,7 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
                                                     ChunkCoord3D{0, 0, 2}};
     GateCounts n{};
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
-        InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 0u, 32u);
+        InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 0u, 256u);
         for (const ChunkCoord3D& cc : kRooms) {
             GatedRoom room{s, cc, st.ensure_plan(cc.x, cc.y, cc.z), nullptr};
             if (!room.plan || !room.plan->has_portcullis_gate) continue;
@@ -402,6 +672,7 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
             st.set_portcullis_open_state(cc, true);
             if (gets_through(st, cc, *room.plan, *room.north)) ++n.passable;
             use_levers(room, every_load, n);
+            watch_gate_move(room, every_load || n.rooms == 1u, n);
         }
     }
     const auto both = [](const std::array<std::size_t, 2>& a) {
@@ -413,8 +684,13 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
         std::to_string(n.levers) + " levers stand free; from the south + north: reached " + both(n.reached) +
         ", opened with one pull " + both(n.opened) + ", walked through " + both(n.walked) + ", shut again " +
         both(n.shut_again) + "; " + std::to_string(n.kept) + "/" + std::to_string(n.loads) + " kept by a save; " +
-        std::to_string(n.emblem_opened) + "/" + std::to_string(n.emblems) + " opened by an emblem";
-    std::cout << "[INFO] 4.40/4.43 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
+        std::to_string(n.emblem_opened) + "/" + std::to_string(n.emblems) + " opened by an emblem; " +
+        std::to_string(n.rose) + " rose in 1.5 s, " + std::to_string(n.spared_player) + " spared the player, " +
+        std::to_string(n.spared_creature) + " a creature, " + std::to_string(n.held) + "/" +
+        std::to_string(n.held_loads) + " hung above a loaded player";
+    std::cout << "[INFO] 4.40/4.43/4.45 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
+    std::cout << "[INFO] seconds: searches " << g_search_s << ", loads " << g_load_s << ", waits " << g_wait_s
+              << ", levers in all " << g_use_s << ", moves in all " << g_move_s << "\n";
     const auto everywhere = [&](const std::array<std::size_t, 2>& a) { return a[0] == n.rooms && a[1] == n.rooms; };
     CHECK_MSG(n.rooms > 0u && n.shut == n.rooms && n.passable == n.rooms, "4.40: " + summary + n.wrong);
     CHECK_MSG(n.levers == 2u * n.rooms && n.free_levers == n.levers, "4.43 places: " + summary + n.wrong);
@@ -422,7 +698,43 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
               "4.43 pulls: " + summary + n.wrong);
     CHECK_MSG(everywhere(n.walked), "4.43 walks: " + summary + n.wrong);
     CHECK_MSG(n.kept == n.loads && n.emblems > 0u && n.emblem_opened == n.emblems, "4.43 saves: " + summary + n.wrong);
+    CHECK_MSG(n.rose == n.rooms, "4.45 way up: " + summary + n.wrong);
+    CHECK_MSG(n.spared_player == n.rooms && n.spared_creature == n.rooms && n.held == n.held_loads,
+              "4.45 under a falling gate: " + summary + n.wrong);
     return n.rooms;
+}
+
+// 4.45 A gate in the middle of its way is at the same height for every number of threads.
+void moving_gate_is_the_same_everywhere() {
+    for (std::uint64_t s = 1ull; s <= 20ull; ++s) {
+        const Seed128 seed = seed128_from_u64(s, 0ull);
+        std::vector<std::string> seen;
+        for (const std::uint32_t threads : {1u, 2u, 4u}) {
+            InfiniteWorldStreamer st(seed, threads, 0u, 256u);
+            const ChunkCoord3D cc{0, 0, 2};
+            const GatedRoom room{s, cc, st.ensure_plan(cc.x, cc.y, cc.z), st.ensure_plan(cc.x, cc.y, cc.z - 1)};
+            if (!room.plan->has_portcullis_gate) break;
+            auto rules = config::resolve_rule_stack("default", seed);
+            CHECK(rules.has_value());
+            world::World w = world::World::create(seed, *rules);
+            st.set_attached_world(&w);
+            Player p = stand_at(st, room, 1, 1.5f);
+            const auto lever = lever_for(st, room, 1);
+            CHECK(lever && look_and_use(st, p, *lever).result.gate_toggled);
+            for (int step = 0; step < 45; ++step)
+                (void)let_time_pass(st, p, 1.0f / 60.0f);
+            const auto hashes = st.live_state_hashes();
+            seen.push_back(std::to_string(GateTestAccess::way_us(st, cc)) + " us, creatures " +
+                           std::to_string(hashes.creatures) + ", props " + std::to_string(hashes.props));
+        }
+        if (seen.empty()) continue;
+        std::cout << "[INFO] 4.45 seed " << s << " after 45 steps: " << seen.front() << "\n";
+        CHECK_MSG(seen.size() == 3u && seen[1] == seen[0] && seen[2] == seen[0],
+                  "4.45: a moving gate differs between 1, 2 and 4 threads: " + seen[0] + "; " + seen[1] + "; " +
+                      seen[2]);
+        return;
+    }
+    CHECK_MSG(false, "4.45: no gate in chunk (0,0,2) of seeds 1 to 20");
 }
 
 // 4.44 In a save from before 3.4.2 every lever and emblem has an entry of its own. The gate is open if one of them
@@ -431,7 +743,7 @@ void gates_of_older_saves() {
     std::size_t tried = 0u, open_when_loaded = 0u, shut_for_good = 0u;
     for (std::uint64_t s = 1ull; s <= 40ull && tried < 2u; ++s) {
         const Seed128 seed = seed128_from_u64(s, 0ull);
-        InfiniteWorldStreamer st(seed, 1u, 0u, 32u);
+        InfiniteWorldStreamer st(seed, 1u, 0u, 256u);
         constexpr ChunkCoord3D cc{0, 0, 2};
         const auto plan = st.ensure_plan(cc.x, cc.y, cc.z);
         if (!plan || !plan->has_portcullis_gate) continue;

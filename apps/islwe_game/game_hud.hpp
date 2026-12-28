@@ -44,6 +44,7 @@ struct PlayState {
     int shade_mode{0}; // 0=Lit, 1=Normals, 2=Albedo, 3=Depth, 4=LOD (F6 cycle, AP7-D17)
     std::int64_t radar_slice_dy{0};
     float hoist_sfx_cd{0.0f};
+    float gate_sfx_cd{0.0f};
     float surge_sfx_cd{0.0f};
     std::filesystem::path saves_dir;
     std::filesystem::path expedition_dir; // Empty until a new expedition is saved for the first time

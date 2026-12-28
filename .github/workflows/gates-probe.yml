@@ -90,6 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           T=build/probe/tests/islwe_tests/islwe_tests
+          for seeds in "1 20" "21 33" "56 56" "84 84" "132 133" "153 153" "170 170"; do "$T" --gates $seeds || true; done
           start=$SECONDS
           pids=()
           for part in 0 1 2 3; do
@@ -136,15 +137,20 @@ jobs:
         run: |
           if [ -f tests/islwe_tests/references/20_hit_bite_144x96.ppm ]; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
 
+      - name: Install compilers and the Lavapipe driver
+        if: steps.there.outputs.yes != '1'
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev python3 mesa-vulkan-drivers vulkan-tools
+
       - name: Build and draw them
         if: steps.there.outputs.yes != '1'
         env:
           LP_NUM_THREADS: "2"
         run: |
           set -euo pipefail
-          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
-            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
-            wayland-protocols libxcb1-dev libasound2-dev python3 mesa-vulkan-drivers vulkan-tools
           bash scripts/install_pinned_glslang.sh "$HOME/.local/glslang-${GLSLANG_VERSION}"
           export PATH="$HOME/.local/glslang-${GLSLANG_VERSION}/bin:$PATH"
           cmake --preset determinism -B build/determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \

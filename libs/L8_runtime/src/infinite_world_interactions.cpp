@@ -451,7 +451,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         auto move_gate = [&](ChunkCoord3D c, bool open, const char* tag) {
-            set_gate_open_locked(c, open);
+            start_gate_locked(c, open);
             std::vector<StableId> entries{gate_entry_id(c)};
             if (attached_world_ != nullptr) { // An entry from an older save must not contradict the gate's own
                 for (const StableId id : old_gate_entries_locked(*attached_world_, c))
@@ -1822,7 +1822,7 @@ PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float li
     std::map<ChunkCoord3D, bool> gates_snap;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        gates_snap = gate_open_states_;
+        gates_snap = fully_open_gates_locked();
     }
 
     auto gate_closed = [&](const ChunkPlan& p) -> bool {

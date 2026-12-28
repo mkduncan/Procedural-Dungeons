@@ -2539,6 +2539,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sparse_edits_.clear();
         certified_volumes_.clear();
         gate_open_states_.clear();
+        gates_moving_.clear();
         sluice_water_deltas_.clear();
         sluice_target_deltas_.clear();
         sluice_built_deltas_.clear();
@@ -2613,6 +2614,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     };
     shift_chunk_map(spawned_entity_chunks_);
     shift_chunk_map(gate_open_states_);
+    shift_chunk_map(gates_moving_);
     shift_chunk_map(sluice_water_deltas_);
     shift_chunk_map(sluice_target_deltas_);
     shift_chunk_map(sluice_built_deltas_);
@@ -3109,6 +3111,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             }
             // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E/Gamma (AP2-D24, 2.9)
             gate_open_states_.clear();
+            gates_moving_.clear();
             std::set<ChunkCoord3D> gated;
             for (auto& e : entities_) {
                 if (auto dit = w.Dcal.door_states.find(e.id); dit != w.Dcal.door_states.end()) {
@@ -3217,6 +3220,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 }
             }
         }
+        hold_gates_over_bodies();
     }
 
     // Apply any newly appended Dcal.sdf_edits (including simulation RoofCollapse breakouts/talus, AP4-D3)
@@ -3542,6 +3546,7 @@ void InfiniteWorldStreamer::restore_authoritative_character_body(const Quantized
     auth_char_body_.mantling = false;
     last_synced_auth_feet_mm_ = Vec3Mm{pos.x_mm, pos.y_mm, pos.z_mm};
     auth_body_synced_ = true;
+    hold_gates_over_bodies();
 }
 
 bool InfiniteWorldStreamer::get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept {

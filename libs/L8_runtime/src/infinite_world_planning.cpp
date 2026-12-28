@@ -2956,8 +2956,7 @@ std::uint16_t InfiniteWorldStreamer::planned_portal_mask(ChunkCoord3D from, int 
         const ChunkCoord3D gate_chunk{from.x, from.y, from.z + ((dir > 0) ? 1 : 0)};
         if (ensure_plan(gate_chunk.x, gate_chunk.y, gate_chunk.z)->has_portcullis_gate) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            const auto it = gate_open_states_.find(gate_chunk);
-            if (it == gate_open_states_.end() || !it->second) return 0u;
+            if (gate_way_us_locked(gate_chunk) < kGateWayUs) return 0u;
         }
     }
     return portal_capabilities(axis == 1, p->has_water);
@@ -2967,7 +2966,7 @@ void InfiniteWorldStreamer::refresh_route_graph(world::World& w) {
     std::map<ChunkCoord3D, bool> gates;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        gates = gate_open_states_;
+        gates = fully_open_gates_locked();
     }
     if (gates != gates_in_gamma_ || gates_seen_version_ != w.N.version) {
         for (auto& e : w.Gamma.edges) {
@@ -3087,8 +3086,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         ed.realized = true;
         if (has_gate) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            const auto it = gate_open_states_.find(gate_plan->coord);
-            ed.door_open = it != gate_open_states_.end() && it->second;
+            ed.door_open = gate_way_us_locked(gate_plan->coord) == kGateWayUs;
         }
         if (known != w.Gamma.edges.end()) {
             ed.blocked = known->blocked;
