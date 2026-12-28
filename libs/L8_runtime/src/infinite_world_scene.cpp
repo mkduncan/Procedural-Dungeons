@@ -1066,6 +1066,9 @@ LiveStateHashes InfiniteWorldStreamer::live_state_hashes() const {
     std::vector<std::uint8_t> props;
     std::vector<std::uint8_t> edits;
     std::lock_guard<std::mutex> lk(cache_mtx_);
+    creatures.reserve(entities_.size() * 88u);
+    props.reserve(physics_props_.size() * 48u);
+    edits.reserve(applied_dcal_counts_.size() * 32u);
     for (const auto& e : entities_) {
         put(creatures, e.id.hi, e.id.lo, e.pos_mm.x, e.pos_mm.y, e.pos_mm.z, std::llround(e.hp * 1000.0f), e.active,
             e.toggled, e.alerted_sight, e.alerted_sound, e.nav_waypoints_mm.size());

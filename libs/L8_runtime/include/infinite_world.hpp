@@ -1211,10 +1211,12 @@ private:
         std::array<std::size_t, 27> nb_speleo_counts{};
         std::shared_ptr<const detail::ChunkEvalAccelerator> accel;
         std::uint64_t access_seq{0};
+        std::uint64_t verified_plan_epoch{0};
     };
     mutable std::mutex terrain_accel_mtx_;
     std::map<ChunkCoord3D, CachedTerrainAccelEntry> terrain_accel_cache_;
     std::uint64_t terrain_accel_seq_{0};
+    std::atomic<std::uint64_t> plan_state_epoch_{1u};
 
     mutable std::mutex fracture_mtx_;
     mutable std::mutex edit_apply_mtx_;

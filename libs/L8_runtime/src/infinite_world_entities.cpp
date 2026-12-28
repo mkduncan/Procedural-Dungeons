@@ -29,11 +29,24 @@ InfiniteWorldStreamer::find_terrain_accel(ChunkCoord3D cc, MacroCoord macro_snap
 
 std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                               MacroCoord macro_snap) {
+    const std::uint64_t epoch_before = plan_state_epoch_.load(std::memory_order_acquire);
+    {
+        std::lock_guard<std::mutex> tlk(terrain_accel_mtx_);
+        const auto it = terrain_accel_cache_.find(cc);
+        if (it != terrain_accel_cache_.end() && it->second.macro_shift == macro_snap &&
+            it->second.verified_plan_epoch == epoch_before) {
+            it->second.access_seq = ++terrain_accel_seq_;
+            return it->second.accel;
+        }
+    }
+
     const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
     const AabbMm dom_mm{Vec3Mm{orig_mm.x - 256LL, orig_mm.y - 256LL, orig_mm.z - 256LL},
                         Vec3Mm{orig_mm.x + kChunkExtentMm + 256LL, orig_mm.y + kChunkExtentMm + 256LL,
                                orig_mm.z + kChunkExtentMm + 256LL}};
     const auto nb = gather_neighbors_3x3x3_for_domain(cc.x, cc.y, cc.z, &dom_mm, true);
+    const std::uint64_t verified_epoch =
+        (plan_state_epoch_.load(std::memory_order_acquire) == epoch_before) ? epoch_before : 0u;
     std::array<const ChunkPlan*, 27> nb_ptrs{};
     std::array<std::size_t, 27> nb_speleo_counts{};
     for (std::size_t i = 0; i < 27u; ++i) {
@@ -42,7 +55,16 @@ std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_
             nb_speleo_counts[i] = nb[i]->solid_speleothems.size();
         }
     }
-    if (auto found = find_terrain_accel(cc, macro_snap, nb)) return found;
+    if (auto found = find_terrain_accel(cc, macro_snap, nb)) {
+        if (verified_epoch != 0u) {
+            std::lock_guard<std::mutex> tlk(terrain_accel_mtx_);
+            if (auto it = terrain_accel_cache_.find(cc);
+                it != terrain_accel_cache_.end() && it->second.accel == found) {
+                it->second.verified_plan_epoch = verified_epoch;
+            }
+        }
+        return found;
+    }
 
     auto built = std::make_shared<ChunkEvalAccelerator>();
     built->build(world_key_, macro_snap, nb, dom_mm);
@@ -52,6 +74,7 @@ std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_
     if (it != terrain_accel_cache_.end() && it->second.macro_shift == macro_snap && it->second.nb_ptrs == nb_ptrs &&
         it->second.nb_speleo_counts == nb_speleo_counts) {
         it->second.access_seq = ++terrain_accel_seq_;
+        if (verified_epoch != 0u) it->second.verified_plan_epoch = verified_epoch;
         return it->second.accel;
     }
     if (it == terrain_accel_cache_.end() && terrain_accel_cache_.size() >= kMaxTerrainAccelCache) {
@@ -67,6 +90,7 @@ std::shared_ptr<const ChunkEvalAccelerator> InfiniteWorldStreamer::get_or_build_
     entry.nb_speleo_counts = nb_speleo_counts;
     entry.accel = built;
     entry.access_seq = ++terrain_accel_seq_;
+    entry.verified_plan_epoch = verified_epoch;
     terrain_accel_cache_[cc] = std::move(entry);
     return built;
 }
@@ -193,139 +217,135 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Lightweight per-tick terrain-only cache for fast_terrain_sdf_m (avoids building prop/entity vectors for rock_mm).
+    // Lightweight per-tick terrain-only cache with O(1) 3x3x3 ring indexing and per-chunk ReliefAxisMemo.
     struct LocalTerrainCache {
         ChunkCoord3D chunk{};
         std::shared_ptr<const ChunkEvalAccelerator> accel;
         std::shared_ptr<const geometry::SparseChunkVolume> sparse_edit;
+        mutable ReliefAxisMemo relief_memo{};
     };
-    std::vector<LocalTerrainCache> terrain_cache;
-    terrain_cache.reserve(32u);
-    ChunkCoord3D last_terr_cc{std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::max(),
-                              std::numeric_limits<std::int64_t>::max()};
-    const LocalTerrainCache* last_terr_ptr = nullptr;
+    std::array<LocalTerrainCache, 27> ring_terr{};
+    std::array<bool, 27> ring_terr_ready{};
+    std::vector<LocalTerrainCache> extra_terr;
 
-    auto get_terrain_cache = [&](ChunkCoord3D cc) -> const LocalTerrainCache& {
-        if (last_terr_ptr && cc == last_terr_cc) {
-            return *last_terr_ptr;
-        }
-        for (const auto& entry : terrain_cache) {
-            if (entry.chunk == cc) {
-                last_terr_cc = cc;
-                last_terr_ptr = &entry;
-                return entry;
-            }
-        }
-        LocalTerrainCache entry{};
+    auto ring_slot_of = [&](ChunkCoord3D cc) noexcept -> int {
+        const std::int64_t dx = cc.x - cur_origin.x;
+        const std::int64_t dy = cc.y - cur_origin.y;
+        const std::int64_t dz = cc.z - cur_origin.z;
+        if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || dz < -1 || dz > 1) return -1;
+        return static_cast<int>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1));
+    };
+
+    auto init_terrain_entry = [&](LocalTerrainCache& entry, ChunkCoord3D cc) {
         entry.chunk = cc;
         entry.accel = get_or_build_terrain_accel(cc, macro_snap);
         if (auto sit = sparse_edits_snap.find(cc); sit != sparse_edits_snap.end()) {
             entry.sparse_edit = sit->second;
+        } else {
+            entry.sparse_edit.reset();
         }
-        terrain_cache.push_back(std::move(entry));
-        last_terr_cc = cc;
-        last_terr_ptr = &terrain_cache.back();
-        return terrain_cache.back();
+        entry.relief_memo = ReliefAxisMemo{};
     };
 
-    // Per-tick pre-accelerated chunk collision cache (zero cache_mtx_ contention inside A* & walker grounding;
-    // reuses persistent ChunkEvalAccelerator cache and evaluates exact integer-mm prop/entity/talus/shoring SDF).
+    auto get_terrain_cache = [&](ChunkCoord3D cc) -> const LocalTerrainCache& {
+        const int slot = ring_slot_of(cc);
+        if (slot >= 0) {
+            const auto si = static_cast<std::size_t>(slot);
+            if (!ring_terr_ready[si]) {
+                init_terrain_entry(ring_terr[si], cc);
+                ring_terr_ready[si] = true;
+            }
+            return ring_terr[si];
+        }
+        for (const auto& entry : extra_terr) {
+            if (entry.chunk == cc) return entry;
+        }
+        LocalTerrainCache entry{};
+        init_terrain_entry(entry, cc);
+        extra_terr.push_back(std::move(entry));
+        return extra_terr.back();
+    };
+
+    std::vector<ChunkCoord3D> open_gate_chunks;
+    for (const auto& [gc, is_open] : gate_states_snap) {
+        if (is_open) open_gate_chunks.push_back(gc);
+    }
+    auto is_gate_open_fast = [&](ChunkCoord3D gc) noexcept -> bool {
+        for (const auto& oc : open_gate_chunks) {
+            if (oc == gc) return true;
+        }
+        return false;
+    };
+
+    // Per-tick pre-accelerated chunk collision cache (zero prop_collider copies: uses accel->prop_groups directly,
+    // and stores compact index lists into the per-tick snapshots).
     struct LocalChunkCollisionCache {
-        struct PlanPropGroup {
-            Vec3Mm origin_mm{};
-            AabbMm expanded_bounds_mm{};
-            std::vector<SolidColliderMm> colliders;
-        };
         ChunkCoord3D chunk{};
-        std::shared_ptr<const ChunkEvalAccelerator> accel;
-        std::shared_ptr<const geometry::SparseChunkVolume> sparse_edit;
-        std::vector<PlanPropGroup> prop_groups;
-        std::vector<SolidEntityColliderPod> nearby_solid_ents;
-        std::vector<TalusMound> nearby_talus;
-        std::vector<TimberShoringPost> nearby_shoring;
-        std::vector<LivePhysicsProp> nearby_props;
+        const LocalTerrainCache* terr{nullptr};
+        std::vector<std::uint32_t> nearby_solid_ent_idx;
+        std::vector<std::uint32_t> nearby_talus_idx;
+        std::vector<std::uint32_t> nearby_shoring_idx;
+        std::vector<std::uint32_t> nearby_prop_idx;
     };
-    std::vector<LocalChunkCollisionCache> chunk_col_cache;
-    chunk_col_cache.reserve(32u);
-    ChunkCoord3D last_col_cc{std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::max(),
-                             std::numeric_limits<std::int64_t>::max()};
-    const LocalChunkCollisionCache* last_col_ptr = nullptr;
+    std::array<LocalChunkCollisionCache, 27> ring_col{};
+    std::array<bool, 27> ring_col_ready{};
+    std::vector<LocalChunkCollisionCache> extra_col;
 
-    auto get_chunk_col_cache = [&](ChunkCoord3D cc) -> const LocalChunkCollisionCache& {
-        if (last_col_ptr && cc == last_col_cc) {
-            return *last_col_ptr;
-        }
-        for (const auto& entry : chunk_col_cache) {
-            if (entry.chunk == cc) {
-                last_col_cc = cc;
-                last_col_ptr = &entry;
-                return entry;
-            }
-        }
-        const auto& terr = get_terrain_cache(cc);
-        LocalChunkCollisionCache entry{};
+    auto init_col_entry = [&](LocalChunkCollisionCache& entry, ChunkCoord3D cc, const LocalTerrainCache* terr_ptr) {
         entry.chunk = cc;
-        entry.accel = terr.accel;
-        entry.sparse_edit = terr.sparse_edit;
-        const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
-        const AabbMm dom_mm{Vec3Mm{orig_mm.x - 256LL, orig_mm.y - 256LL, orig_mm.z - 256LL},
-                            Vec3Mm{orig_mm.x + kChunkExtentMm + 256LL, orig_mm.y + kChunkExtentMm + 256LL,
-                                   orig_mm.z + kChunkExtentMm + 256LL}};
-        for (const auto& plan_ptr : entry.accel->held_plans) {
-            if (!plan_ptr || plan_ptr->prop_colliders.empty()) continue;
-            const Vec3Mm po{plan_ptr->coord.x * kChunkExtentMm, plan_ptr->coord.y * kChunkExtentMm,
-                            plan_ptr->coord.z * kChunkExtentMm};
-            const AabbMm pbox{
-                Vec3Mm{po.x + plan_ptr->expanded_bounds_mm.min.x, po.y + plan_ptr->expanded_bounds_mm.min.y,
-                       po.z + plan_ptr->expanded_bounds_mm.min.z},
-                Vec3Mm{po.x + plan_ptr->expanded_bounds_mm.max.x, po.y + plan_ptr->expanded_bounds_mm.max.y,
-                       po.z + plan_ptr->expanded_bounds_mm.max.z}};
-            if (!pbox.intersects(dom_mm)) continue;
-            const bool gate_open =
-                gate_states_snap.count(plan_ptr->coord) ? gate_states_snap.at(plan_ptr->coord) : false;
-            LocalChunkCollisionCache::PlanPropGroup pg{};
-            pg.origin_mm = po;
-            pg.expanded_bounds_mm = plan_ptr->expanded_bounds_mm;
-            pg.colliders.reserve(plan_ptr->prop_colliders.size());
-            for (const auto& col : plan_ptr->prop_colliders) {
-                if (col.climbable || (col.is_gate && gate_open)) continue;
-                pg.colliders.push_back(col);
-            }
-            if (!pg.colliders.empty()) {
-                entry.prop_groups.push_back(std::move(pg));
-            }
-        }
-        const std::int64_t x0 = orig_mm.x, x1 = orig_mm.x + kChunkExtentMm;
-        const std::int64_t z0 = orig_mm.z, z1 = orig_mm.z + kChunkExtentMm;
-        for (const auto& se : solid_ents_snap) {
+        entry.terr = terr_ptr;
+        const std::int64_t x0 = cc.x * kChunkExtentMm, x1 = x0 + kChunkExtentMm;
+        const std::int64_t z0 = cc.z * kChunkExtentMm, z1 = z0 + kChunkExtentMm;
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(solid_ents_snap.size()); ++i) {
+            const auto& se = solid_ents_snap[i];
             if (se.pos_mm.x >= x0 - 3500LL && se.pos_mm.x <= x1 + 3500LL && se.pos_mm.z >= z0 - 3500LL &&
                 se.pos_mm.z <= z1 + 3500LL) {
-                entry.nearby_solid_ents.push_back(se);
+                entry.nearby_solid_ent_idx.push_back(i);
             }
         }
-        for (const auto& tm : talus_snap) {
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(talus_snap.size()); ++i) {
+            const auto& tm = talus_snap[i];
             if (tm.pos_mm.x >= x0 - 3500LL && tm.pos_mm.x <= x1 + 3500LL && tm.pos_mm.z >= z0 - 3500LL &&
                 tm.pos_mm.z <= z1 + 3500LL) {
-                entry.nearby_talus.push_back(tm);
+                entry.nearby_talus_idx.push_back(i);
             }
         }
-        for (const auto& sp : shoring_snap) {
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(shoring_snap.size()); ++i) {
+            const auto& sp = shoring_snap[i];
             if (sp.base_mm.x >= x0 - 2500LL && sp.base_mm.x <= x1 + 2500LL && sp.base_mm.z >= z0 - 2500LL &&
                 sp.base_mm.z <= z1 + 2500LL) {
-                entry.nearby_shoring.push_back(sp);
+                entry.nearby_shoring_idx.push_back(i);
             }
         }
-        for (const auto& pp : phys_props_snap) {
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(phys_props_snap.size()); ++i) {
+            const auto& pp = phys_props_snap[i];
             if (!pp.active || pp.kind == PhysicsPropKind::HangingLantern) continue;
             if (pp.body.pos_mm.x >= x0 - 3000LL && pp.body.pos_mm.x <= x1 + 3000LL && pp.body.pos_mm.z >= z0 - 3000LL &&
                 pp.body.pos_mm.z <= z1 + 3000LL) {
-                entry.nearby_props.push_back(pp);
+                entry.nearby_prop_idx.push_back(i);
             }
         }
-        chunk_col_cache.push_back(std::move(entry));
-        last_col_cc = cc;
-        last_col_ptr = &chunk_col_cache.back();
-        return chunk_col_cache.back();
+    };
+
+    auto get_chunk_col_cache = [&](ChunkCoord3D cc) -> const LocalChunkCollisionCache& {
+        const int slot = ring_slot_of(cc);
+        if (slot >= 0) {
+            const auto si = static_cast<std::size_t>(slot);
+            if (!ring_col_ready[si]) {
+                const auto& terr = get_terrain_cache(cc);
+                init_col_entry(ring_col[si], cc, &terr);
+                ring_col_ready[si] = true;
+            }
+            return ring_col[si];
+        }
+        for (const auto& entry : extra_col) {
+            if (entry.chunk == cc) return entry;
+        }
+        const auto& terr = get_terrain_cache(cc);
+        LocalChunkCollisionCache entry{};
+        init_col_entry(entry, cc, &terr);
+        extra_col.push_back(std::move(entry));
+        return extra_col.back();
     };
 
     auto eval_box_mm_d = [](double px, double py, double pz, double cx_m, double cy_m, double cz_m, double hx,
@@ -341,32 +361,98 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
         const auto& cache = get_terrain_cache(cc);
-        double d_mm = cache.accel->eval_mm_d(g_mm);
         if (cache.sparse_edit) {
             const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
                              floor_mod(g_mm.z, kChunkExtentMm)};
-            d_mm =
-                static_cast<double>(cache.sparse_edit->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm))));
+            std::int64_t override_mm = 0;
+            if (cache.sparse_edit->try_sample_override_mm(loc, override_mm)) {
+                return static_cast<float>(static_cast<double>(override_mm) * 0.001);
+            }
+        }
+        const double d_mm = cache.accel->eval_mm_d_fast(g_mm, &cache.relief_memo);
+        if (cache.sparse_edit) {
+            return static_cast<float>(static_cast<double>(std::llround(d_mm)) * 0.001);
         }
         return static_cast<float>(d_mm * 0.001);
     };
 
-    auto fast_collision_sdf_mm_impl = [&](Vec3Mm g_mm, StableId ignore_entity, bool stop_on_solid) -> std::int64_t {
+    auto fast_terrain_sdf_ray_mm = [&](Vec3Mm g_mm) -> std::int64_t {
         const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
-        const auto& cache = get_chunk_col_cache(cc);
-        double d_mm = cache.accel->eval_mm_d(g_mm);
+        const auto& cache = get_terrain_cache(cc);
         if (cache.sparse_edit) {
             const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
                              floor_mod(g_mm.z, kChunkExtentMm)};
-            d_mm =
-                static_cast<double>(cache.sparse_edit->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm))));
+            std::int64_t override_mm = 0;
+            if (cache.sparse_edit->try_sample_override_mm(loc, override_mm)) {
+                const float f = static_cast<float>(static_cast<double>(override_mm) * 0.001);
+                return std::llround(static_cast<double>(f) * 1000.0);
+            }
+        }
+        const double d_mm = cache.accel->eval_mm_d_ray(g_mm, &cache.relief_memo);
+        if (d_mm <= 0.0) return -1000LL;
+        const float f = cache.sparse_edit ? static_cast<float>(static_cast<double>(std::llround(d_mm)) * 0.001)
+                                          : static_cast<float>(d_mm * 0.001);
+        return std::llround(static_cast<double>(f) * 1000.0);
+    };
+
+    auto fast_terrain_sdf_sign_is_pos = [&](Vec3Mm g_mm) -> bool {
+        const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
+                              floor_div(g_mm.z, kChunkExtentMm)};
+        const auto& cache = get_terrain_cache(cc);
+        if (cache.sparse_edit) {
+            const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
+                             floor_mod(g_mm.z, kChunkExtentMm)};
+            std::int64_t override_mm = 0;
+            if (cache.sparse_edit->try_sample_override_mm(loc, override_mm)) {
+                return override_mm > 0LL;
+            }
+        }
+        const double d_mm = cache.accel->eval_mm_d_sign(g_mm, &cache.relief_memo);
+        if (cache.sparse_edit) {
+            return std::llround(d_mm) > 0LL;
+        }
+        return static_cast<float>(d_mm * 0.001) > 0.0f;
+    };
+
+    enum class CollEvalMode : std::uint8_t { Exact = 0, Ray = 1, Sign = 2 };
+    auto fast_collision_sdf_mm_impl = [&](Vec3Mm g_mm, StableId ignore_entity, CollEvalMode mode) -> std::int64_t {
+        const bool stop_on_solid = (mode != CollEvalMode::Exact);
+        const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
+                              floor_div(g_mm.z, kChunkExtentMm)};
+        const auto& cache = get_chunk_col_cache(cc);
+        const auto& terr = *cache.terr;
+        double d_mm = 0.0;
+        bool has_override = false;
+        if (terr.sparse_edit) {
+            const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
+                             floor_mod(g_mm.z, kChunkExtentMm)};
+            std::int64_t override_mm = 0;
+            if (terr.sparse_edit->try_sample_override_mm(loc, override_mm)) {
+                d_mm = static_cast<double>(override_mm);
+                has_override = true;
+            }
+        }
+        if (!has_override) {
+            if (mode == CollEvalMode::Exact) {
+                d_mm = terr.accel->eval_mm_d_fast(g_mm, &terr.relief_memo);
+            } else if (mode == CollEvalMode::Ray) {
+                d_mm = terr.accel->eval_mm_d_ray(g_mm, &terr.relief_memo);
+            } else {
+                d_mm = terr.accel->eval_mm_d_sign(g_mm, &terr.relief_memo);
+            }
+            if (terr.sparse_edit) {
+                d_mm = static_cast<double>(std::llround(d_mm));
+            }
         }
         if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
-        for (const auto& pg : cache.prop_groups) {
+        const bool any_open_gate = !open_gate_chunks.empty();
+        for (const auto& pg : terr.accel->prop_groups) {
             const Vec3Mm rel_mm{g_mm.x - pg.origin_mm.x, g_mm.y - pg.origin_mm.y, g_mm.z - pg.origin_mm.z};
             if (!pg.expanded_bounds_mm.contains(rel_mm)) continue;
+            const bool gate_open = any_open_gate && pg.has_gate && is_gate_open_fast(pg.plan_coord);
             for (const auto& col : pg.colliders) {
+                if (col.is_gate && gate_open) continue;
                 const double adx = static_cast<double>(std::llabs(rel_mm.x - col.local_mm.x));
                 const double hx = static_cast<double>(col.half_extents_mm.x);
                 if (adx - hx >= d_mm) continue;
@@ -384,7 +470,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         }
-        for (const auto& se : cache.nearby_solid_ents) {
+        for (const std::uint32_t idx : cache.nearby_solid_ent_idx) {
+            const auto& se = solid_ents_snap[idx];
             if ((ignore_entity.hi != 0ull || ignore_entity.lo != 0ull) && se.id.hi == ignore_entity.hi &&
                 se.id.lo == ignore_entity.lo) {
                 continue;
@@ -415,7 +502,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
             }
         }
-        for (const auto& tm : cache.nearby_talus) {
+        for (const std::uint32_t idx : cache.nearby_talus_idx) {
+            const auto& tm = talus_snap[idx];
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - tm.pos_mm.z;
             if (std::llabs(dx_mm) > 3500LL || std::llabs(dz_mm) > 3500LL) continue;
@@ -429,7 +517,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
             }
         }
-        for (const auto& sp : cache.nearby_shoring) {
+        for (const std::uint32_t idx : cache.nearby_shoring_idx) {
+            const auto& sp = shoring_snap[idx];
             const std::int64_t dx_mm = g_mm.x - sp.base_mm.x;
             const std::int64_t dz_mm = g_mm.z - sp.base_mm.z;
             if (std::llabs(dx_mm) > 2500LL || std::llabs(dz_mm) > 2500LL) continue;
@@ -445,7 +534,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
             }
         }
-        for (const auto& pp : cache.nearby_props) {
+        for (const std::uint32_t idx : cache.nearby_prop_idx) {
+            const auto& pp = phys_props_snap[idx];
             const std::int64_t dx_mm = g_mm.x - pp.body.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - pp.body.pos_mm.z;
             if (std::llabs(dx_mm) > 3000LL || std::llabs(dz_mm) > 3000LL) continue;
@@ -470,11 +560,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     };
 
     auto fast_collision_sdf_mm = [&](Vec3Mm g_mm, StableId ignore_entity = {}) -> std::int64_t {
-        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, false);
+        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, CollEvalMode::Exact);
     };
 
     auto fast_collision_sdf_mm_for_ray = [&](Vec3Mm g_mm, StableId ignore_entity = {}) -> std::int64_t {
-        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, true);
+        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, CollEvalMode::Ray);
+    };
+
+    auto fast_collision_sdf_mm_sign = [&](Vec3Mm g_mm, StableId ignore_entity = {}) -> std::int64_t {
+        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, CollEvalMode::Sign);
     };
 
     auto fast_local_collision_sdf = [&](float lx_m, float ly_m, float lz_m, StableId ignore_entity = {}) -> float {
@@ -512,7 +606,17 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     return -600LL;
                 }
             }
-            return fast_collision_sdf_mm(pos_mm, e.id);
+            return fast_collision_sdf_mm_for_ray(pos_mm, e.id);
+        };
+        auto sign_sdf_fn = [&](Vec3Mm pos_mm) -> std::int64_t {
+            if (home_p.portal_down) {
+                const auto hp = mm_to_chunk_local_f(pos_mm, home_p.coord);
+                if (det_hypot_f(hp[0] - home_p.down_shaft_lx, hp[2] - home_p.down_shaft_lz) <
+                    home_p.down_shaft_r + 1.25f) {
+                    return -600LL;
+                }
+            }
+            return fast_collision_sdf_mm_sign(pos_mm, e.id);
         };
 
         const std::uint16_t cap = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
@@ -546,7 +650,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 corridor.push_back(g_chunk);
         }
         auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
-                                                                       resident_fn, &corridor);
+                                                                       resident_fn, &corridor, 0, sign_sdf_fn);
         if (!astar.found && corridor.size() >= 3u && corridor[1].y == s_chunk.y) {
             // The goal is too far for one local search: go to the passage into the next chunk of the route first.
             const auto sp = ensure_plan(s_chunk.x, s_chunk.y, s_chunk.z);
@@ -560,9 +664,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 pz = (step_z > 0) ? (kChunkM + kBeyondM) : -kBeyondM;
             }
             goal_mm = chunk_local_f_to_mm(s_chunk, px, sp->floor_ly, pz);
-            astar =
-                navigation::NavigationRuntime::find_local_path_3d(s_mm, Vec3Mm{goal_mm.x, goal_mm.y + 720LL, goal_mm.z},
-                                                                  cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
+            astar = navigation::NavigationRuntime::find_local_path_3d(
+                s_mm, Vec3Mm{goal_mm.x, goal_mm.y + 720LL, goal_mm.z}, cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor,
+                0, sign_sdf_fn);
         }
 
         // A search that ends early gives the way to the nearest place it reached, so that the next one starts there.
@@ -601,7 +705,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                 break;
                             }
                         }
-                        if (static_cast<float>(fast_collision_sdf_mm(sp_mm, e.id)) * 0.001f < 0.40f) {
+                        if (static_cast<float>(fast_collision_sdf_mm_for_ray(sp_mm, e.id)) * 0.001f < 0.40f) {
                             clear = false;
                             break;
                         }
@@ -691,18 +795,22 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             } else {
                 const float y_top = ly + 1.15f;
                 const float y_bot = ly - 1.55f;
-                float prev_d = fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_top, lz));
+                float prev_y = y_top;
+                bool prev_pos = fast_terrain_sdf_sign_is_pos(chunk_local_f_to_mm(cur_origin, lx, y_top, lz));
                 for (int step = 1; step <= 27; ++step) {
                     const float y_p = y_top - static_cast<float>(step) * 0.10f;
                     if (y_p < y_bot) break;
-                    const float cur_d = fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_p, lz));
-                    if (prev_d > 0.0f && cur_d <= 0.0f) {
+                    const bool cur_pos = fast_terrain_sdf_sign_is_pos(chunk_local_f_to_mm(cur_origin, lx, y_p, lz));
+                    if (prev_pos && !cur_pos) {
+                        const float prev_d = fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, prev_y, lz));
+                        const float cur_d = fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_p, lz));
                         const float span = prev_d - cur_d;
                         const float frac = (span > 0.0f) ? (-cur_d / span) : 0.5f;
                         target_ly = y_p + frac * 0.10f;
                         break;
                     }
-                    prev_d = cur_d;
+                    prev_y = y_p;
+                    prev_pos = cur_pos;
                 }
             }
         }
@@ -750,7 +858,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         constexpr std::int64_t kSdfSteepness = 2;     // The world's distances are approximate
         const bool swims = e.subtype != 4u;
         const std::int64_t water_mm = home_p.has_water ? effective_chunk_water_mm(home_p) : -1'000'000'000LL;
-        const std::function<std::int64_t(Vec3Mm)> distance = [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); };
+        auto distance_ray = [&](Vec3Mm p) -> std::int64_t { return fast_collision_sdf_mm_for_ray(p, e.id); };
         auto in_medium = [&](Vec3Mm p) {
             const ChunkCoord3D cc{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
                                   floor_div(p.z, kChunkExtentMm)};
@@ -758,7 +866,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         };
         // The plan places animals without looking at the rock. Before its first move, one that has no room there goes
         // to the nearest place that has; without such a place within 4 m it is left out.
-        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm && (!in_medium(e.base_mm) || distance(e.base_mm) < kPlaceMm)) {
+        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm &&
+            (!in_medium(e.base_mm) || distance_ray(e.base_mm) < kPlaceMm)) {
             static constexpr std::array<std::array<std::int64_t, 2>, 8> kSides = {
                 {{500, 0}, {354, 354}, {0, 500}, {-354, 354}, {-500, 0}, {-354, -354}, {0, -500}, {354, -354}}};
             bool placed = false;
@@ -767,7 +876,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     for (const std::int64_t rise : {0LL, -150LL, -400LL, 400LL}) {
                         const Vec3Mm at{e.base_mm.x + ring * kSides[side][0], e.base_mm.y + rise,
                                         e.base_mm.z + ring * kSides[side][1]};
-                        if (!in_medium(at) || distance(at) < kPlaceMm) continue;
+                        if (!in_medium(at) || distance_ray(at) < kPlaceMm) continue;
                         e.pos_mm = e.base_mm = at;
                         placed = true;
                         break;
@@ -785,7 +894,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             for (std::int64_t k = 1; k <= parts; ++k) {
                 const Vec3Mm on{e.pos_mm.x + by.x * k / parts, e.pos_mm.y + by.y * k / parts,
                                 e.pos_mm.z + by.z * k / parts};
-                if (!in_medium(on) || distance(on) < kBodyMm) return false;
+                if (!in_medium(on) || distance_ray(on) < kBodyMm) return false;
             }
             return true;
         };
@@ -806,7 +915,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const Vec3Mm goal{e.base_mm.x + std::llround(static_cast<double>(det_cos_f(turn) * reach) * 1000.0),
                                   swims ? std::min(e.base_mm.y + rise, water_mm - kRouteDepthMm) : (e.base_mm.y + rise),
                                   e.base_mm.z + std::llround(static_cast<double>(det_sin_f(turn) * reach) * 1000.0)};
-                if (!in_medium(goal) || distance(goal) < kPlaceMm) continue;
+                if (!in_medium(goal) || distance_ray(goal) < kPlaceMm) continue;
                 if (way_is_clear(goal)) {
                     e.nav_waypoints_mm.push_back(goal);
                     e.nav_repath_timer_s = 9.0f;
@@ -820,8 +929,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const Vec3Mm from{e.pos_mm.x, swims ? std::min(e.pos_mm.y, water_mm - kRouteDepthMm) : e.pos_mm.y,
                                   e.pos_mm.z};
                 auto route = navigation::NavigationRuntime::find_local_path_3d(
-                    from, goal, caps, distance, water_mm, kMaxRouteCells,
-                    [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr, kSdfSteepness);
+                    from, goal, caps, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); }, water_mm,
+                    kMaxRouteCells, [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr, kSdfSteepness,
+                    [&](Vec3Mm p) { return fast_collision_sdf_mm_sign(p, e.id); });
                 if (route.found) {
                     e.nav_waypoints_mm = std::move(route.waypoints_mm);
                     e.nav_repath_timer_s = 9.0f;
@@ -857,8 +967,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                           e.pos_mm.y + std::llround(static_cast<double>(e.vy * dt) * 1000.0),
                           e.pos_mm.z + std::llround(static_cast<double>(e.vz * dt) * 1000.0)};
         // Never into rock or out of water. A body that starts too close to either may move away from it.
-        const std::int64_t room = distance(next);
-        const bool fits = room >= kBodyMm || (room > 0 && room >= distance(e.pos_mm));
+        const std::int64_t room = distance_ray(next);
+        const bool fits = room >= kBodyMm || (room > 0 && room >= distance_ray(e.pos_mm));
         const bool stays = in_medium(next) || (!in_medium(e.pos_mm) && (swims == (next.y < e.pos_mm.y)));
         if (fits && stays) {
             e.pos_mm = next;
@@ -953,9 +1063,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             q, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p, e.id); }, last_perception_.work);
     };
     // Sound goes through open air: straight, or from room to room around the bends. Rock lets nothing through.
-    const simulation::DistanceMmFn rock_mm = [&](Vec3Mm p) -> std::int64_t {
-        return std::llround(static_cast<double>(fast_terrain_sdf_m(p)) * 1000.0);
-    };
+    const simulation::DistanceMmFn rock_mm = [&](Vec3Mm p) -> std::int64_t { return fast_terrain_sdf_ray_mm(p); };
     auto gate_shut = [&](ChunkCoord3D c) {
         const auto it = gate_states_snap.find(c);
         return (it == gate_states_snap.end() || !it->second) && plan_of(c)->has_portcullis_gate;
@@ -1051,8 +1159,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         net_spread_ready = true;
         return cached_sound_net_;
     };
-    // Running water and wind in the room of the listener drown what is quieter
-    auto noise_db = [&](ChunkCoord3D c, const ChunkPlan& room) {
+    // Running water and wind in the room of the listener drown what is quieter (cached per 3x3x3 chunk)
+    std::array<std::int32_t, 27> ring_noise_db{};
+    ring_noise_db.fill(-1);
+    auto noise_db = [&](ChunkCoord3D c, const ChunkPlan& room) -> std::int32_t {
+        const int slot = ring_slot_of(c);
+        if (slot >= 0 && ring_noise_db[static_cast<std::size_t>(slot)] >= 0) {
+            return ring_noise_db[static_cast<std::size_t>(slot)];
+        }
         std::int32_t db = (room.has_water && room.hydro.has_river_channel) ? 24 : 0;
         if (attached_world_ != nullptr) {
             const auto it = attached_world_->Psi.chunks.find(c);
@@ -1061,6 +1175,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (quarter_mps > 0u) db = std::max(db, 6 * (std::bit_width(quarter_mps) - 1));
             }
         }
+        if (slot >= 0) ring_noise_db[static_cast<std::size_t>(slot)] = db;
         return db;
     };
     auto hear_player = [&](const WorldInteractiveEntity& e, const simulation::SoundBandsDb& sound,

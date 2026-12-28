@@ -88,6 +88,47 @@ public:
     [[nodiscard]] std::int64_t sample_mm(Vec3Mm local_mm, std::int64_t procedural_d_mm,
                                          std::uint16_t* mat_id_out = nullptr) const noexcept;
 
+    // Fast pre-check before evaluating procedural SDF: returns true iff this voxel's distance is fully determined
+    // by a materialized or edit-touched brick override (so procedural evaluation can be skipped bit-identically).
+    [[nodiscard]] inline bool try_sample_override_mm(Vec3Mm local_mm, std::int64_t& out_d_mm,
+                                                     std::uint16_t* mat_id_out = nullptr) const noexcept {
+        if (local_mm.x < 0 || local_mm.x >= kChunkExtentMm || local_mm.y < 0 || local_mm.y >= kChunkExtentMm ||
+            local_mm.z < 0 || local_mm.z >= kChunkExtentMm) {
+            return false;
+        }
+        static_assert(kChunkExtentMm == 32768 && kBricksPerChunkAxis == 16 && kVoxelsPerBrickAxis == 16);
+        const int bx = static_cast<int>(local_mm.x >> 11);
+        const int by = static_cast<int>(local_mm.y >> 11);
+        const int bz = static_cast<int>(local_mm.z >> 11);
+        const std::size_t bi = brick_index(bx, by, bz);
+        switch (tags_[bi]) {
+        case BrickTag::ProceduralImplicit:
+            return false;
+        case BrickTag::HomogeneousSolid:
+            if (edit_touched_[bi] == 0u) return false;
+            out_d_mm = -16'384LL;
+            return true;
+        case BrickTag::HomogeneousVoid:
+            if (edit_touched_[bi] == 0u) return false;
+            out_d_mm = 16'384LL;
+            return true;
+        case BrickTag::Materialized: {
+            const int vx = static_cast<int>((local_mm.x & 2047LL) >> 7);
+            const int vy = static_cast<int>((local_mm.y & 2047LL) >> 7);
+            const int vz = static_cast<int>((local_mm.z & 2047LL) >> 7);
+            const std::size_t vi = voxel_index(vx, vy, vz);
+            if (mat_id_out) {
+                const std::uint16_t m = bricks_[bi]->mat_id[vi];
+                if (m == 0u) return false;
+                *mat_id_out = m;
+            }
+            out_d_mm = static_cast<std::int64_t>(bricks_[bi]->dist_mm[vi]);
+            return true;
+        }
+        }
+        return false;
+    }
+
     [[nodiscard]] const std::vector<SdfEditDelta>& edit_log() const noexcept { return edit_log_; }
     [[nodiscard]] std::shared_ptr<SparseChunkVolume> clone() const;
     [[nodiscard]] std::vector<std::uint8_t> serialize_compacted_bricks(ChunkCoord3D chunk) const;
