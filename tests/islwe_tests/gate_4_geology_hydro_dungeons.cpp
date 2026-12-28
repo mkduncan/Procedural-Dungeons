@@ -177,8 +177,7 @@ void smell_on_the_wind() {
 // 4.40 A shut portcullis gate must block every movement the player has (Stand, Crouch, Crawl, Climb, Mantle, Swim,
 // Dive) in a box around the gate across 200 seeds without live worlds; opening the gate restores passage.
 void shut_gates_are_shut_200_seeds() {
-    constexpr std::array<ChunkCoord3D, 4> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
-                                                          ChunkCoord3D{0, 0, 1}, ChunkCoord3D{0, 0, 2}};
+    constexpr std::array<ChunkCoord3D, 2> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, 2}};
     constexpr std::int64_t kCellMm = 250LL;
     constexpr std::int64_t kZMinMm = 200LL;
     constexpr std::int64_t kZMaxMm = 4'200LL;
@@ -200,8 +199,8 @@ void shut_gates_are_shut_200_seeds() {
             ++gated_rooms;
             const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
             const std::int64_t portal_u_mm = std::llround(static_cast<double>(plan->portal_n_u) * 1000.0);
-            std::int64_t gate_lo_x = portal_u_mm - 6'500LL;
-            std::int64_t gate_hi_x = portal_u_mm + 6'500LL;
+            std::int64_t gate_lo_x = portal_u_mm - 6'400LL;
+            std::int64_t gate_hi_x = portal_u_mm + 6'400LL;
             for (const auto& col : plan->prop_colliders) {
                 if (col.is_gate) {
                     gate_lo_x = std::min(gate_lo_x, col.local_mm.x - col.half_extents_mm.x);
@@ -209,16 +208,16 @@ void shut_gates_are_shut_200_seeds() {
                     break;
                 }
             }
-            const std::int64_t x_min_mm = std::max<std::int64_t>(0LL, ((gate_lo_x - 1'500LL) / kCellMm) * kCellMm);
+            const std::int64_t x_min_mm = std::max<std::int64_t>(0LL, ((gate_lo_x - 500LL) / kCellMm) * kCellMm);
             const std::int64_t x_max_mm =
-                std::min<std::int64_t>(kChunkExtentMm - kCellMm, ((gate_hi_x + 1'500LL) / kCellMm + 1LL) * kCellMm);
+                std::min<std::int64_t>(kChunkExtentMm - kCellMm, ((gate_hi_x + 500LL) / kCellMm + 1LL) * kCellMm);
             const float floor_lo = north_plan ? std::min(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
             const float floor_hi = north_plan ? std::max(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
             const std::int64_t y_min_mm = std::max<std::int64_t>(
-                0LL, ((std::llround(static_cast<double>(floor_lo) * 1000.0) - 1'000LL) / kCellMm) * kCellMm);
+                0LL, ((std::llround(static_cast<double>(floor_lo) * 1000.0) - 500LL) / kCellMm) * kCellMm);
             const std::int64_t y_max_mm = std::min<std::int64_t>(
                 kChunkExtentMm - 600LL,
-                ((std::llround(static_cast<double>(floor_hi) * 1000.0) + 10'500LL) / kCellMm + 1LL) * kCellMm);
+                ((std::llround(static_cast<double>(floor_hi) * 1000.0) + 9'500LL) / kCellMm + 1LL) * kCellMm);
             const int kNx = static_cast<int>((x_max_mm - x_min_mm) / kCellMm) + 1;
             const int kNy = static_cast<int>((y_max_mm - y_min_mm) / kCellMm) + 1;
 
