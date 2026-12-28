@@ -107,7 +107,7 @@ SoundBandsDb hammer_bands(std::int32_t db) noexcept {
 std::int32_t sound_level_ddb(const SoundBandsDb& source, const SoundWay& way) noexcept {
     const std::int64_t m = way.length_mm / 1000;
     const std::int32_t doublings =
-        (m > 1) ? static_cast<std::int32_t>(std::bit_width(static_cast<std::uint64_t>(m)) - 1u) : 0;
+        (m > 1) ? static_cast<std::int32_t>(std::bit_width(static_cast<std::uint64_t>(m)) - 1) : 0;
     // Octaves from each band up to 18 kHz, and from the cut-off (at least 350 Hz) up to 18 kHz, in hundredths
     static constexpr std::array<std::int32_t, 4> kOctavesBelow18k = {717, 517, 317, 117};
     const std::int32_t cut = std::min(568, 65 * (way.bends + 2 * way.closed_doors));

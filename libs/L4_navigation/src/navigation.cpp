@@ -313,7 +313,8 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
             std::array<std::int8_t, 27> nb_open{};
             nb_open.fill(-1);
             auto is_nb_open = [&](int odx, int ody, int odz) -> bool {
-                const std::size_t slot = static_cast<std::size_t>((odz + 1) * 9 + (ody + 1) * 3 + (odx + 1));
+                const std::size_t slot = static_cast<std::size_t>(odz + 1) * 9u +
+                                         static_cast<std::size_t>(ody + 1) * 3u + static_cast<std::size_t>(odx + 1);
                 std::int8_t& cached = nb_open[slot];
                 if (cached < 0) {
                     cached = (sample_cell_sdf(GridCell{cur.c.x + odx, cur.c.y + ody, cur.c.z + odz}) >

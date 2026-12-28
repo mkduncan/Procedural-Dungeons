@@ -223,7 +223,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         ChunkCoord3D chunk{};
         std::shared_ptr<const ChunkEvalAccelerator> accel;
         std::shared_ptr<const geometry::SparseChunkVolume> sparse_edit;
-        mutable ReliefAxisMemo relief_memo{};
+        mutable ReliefAxisMemo relief_memo;
     };
     std::array<LocalTerrainCache, 27> ring_terr{};
     std::array<bool, 27> ring_terr_ready{};
