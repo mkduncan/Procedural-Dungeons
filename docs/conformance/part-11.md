@@ -1,6 +1,6 @@
-# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`)
+# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.14`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.14`).
 
 ## §11.1 Finite Genesis Envelope & Lazy `HistoricalFrontier` Civilizations (`Theta`, `Sigma`)
 

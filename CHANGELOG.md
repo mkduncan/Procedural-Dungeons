@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **A shut portcullis can be opened from both sides, with one pull.** Since `3.4.1` a shut gate closes its whole passage, but its only lever stood on the south side, out of reach of a player who came from the north; and the first pull did nothing but shut the gate again, because the lever began as "open". Now a lever stands on each side, and one pull on either opens the gate. *What you must do:* nothing. In `3.4.1` a gate opens with two pulls of its lever, from the lever's side only.
+- **A gate that you opened with an emblem is still open after loading.** The save kept an entry for each lever and each emblem of a gate, and loading read only the levers, so such a gate was shut again and the emblem was used up. Now there is one entry per gate. A gate in an older save is open if any of its entries says so. *What you must do:* nothing.
+
+### Added
+- **You see where a hit came from.** A bite, an explosion and a dart leave a mark at the edge of the picture for one second. It points to where the hit came from and turns with the view. Falling rock has its mark at the top edge. Each kind has a shape of its own, and with captions on a line names the side ("Bitten, from the left").
+
+### Changed behaviour
+- **Gates move.** A portcullis rises and falls in 1.5 seconds, with its sound, instead of jumping. A falling gate stops above whoever stands under it, and goes on when they have gone. Creatures, their routes and sound treat it as shut until it is fully open. *What you must do:* nothing.
+
 ## [3.4.1] - 2026-12-28
 
 *(What hits you moves you, and faster fights: shut portcullis gates fit the rock so you cannot slip round or climb over them, flash-flood sluice surges carry you off in water, firedamp explosions throw you back on a clear line up to 6 m/s, predators slow for your lamp or flinch from flares only when they can see them, blind stalkers speak only where open air carries their voice, and world steps in fights and walks run substantially faster with bit-identical simulation. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.13`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `254/465` requirement lines `verified`, after `10/121` and `253/464` in `v3.4.0`; `0` rows set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*

@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.13` (Part 11 Predator Lamp/Flare/Mimicry & Part 12 Firedamp Throw Amendment)  
+**Version:** `3.0.14` (Part 10 Portcullis & Part 15 Hit Mark Amendment)  
 **Date:** `2026-12-27`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -84,6 +84,9 @@
 - **`3.0.13` (Work Item 1 of `3.4.1` — Part 11 Predator Lamp/Flare/Mimicry & Part 12 Firedamp Throw Amendment under Decisions 1 & 2):**
   1. **§11.4 Predator Chase Speed, Flare Dazzle & Mimicry:** States the chasing speed of predators (`2.6 m/s` only in a step in which a sighted predator sees the player with a lit lamp, otherwise `4.4 m/s`; the blind echo stalker stays at `4.2 m/s`), requires a clear line of sight within `6.5 m` for magnesium flare dazzle, and requires an open-air acoustic way within `24 m` for blind echo stalker voice mimicry.
   2. **§12.1 item 8 Throw by a Firedamp Explosion & Sluice Surge Current:** Caps the horizontal push from a `5%–15% CH4` deflagration within `10 m` at `6,000 mm/s` (`6 m/s`, about `2.6 m` on dry rock), gated strictly on a clear line from the blast to the player and braked/ended by the same rules as a bite; states that an active sluice flash-flood surge acts as a water current inside the character controller rather than a single-step velocity impulse. Appendix B remains empty (`0` open items).
+- **`3.0.14` (Work Items 1–3 of `3.4.2` — Part 10 Portcullis & Part 15 Hit Mark Amendment under Decisions 1 & 2):**
+  1. **§10.2.2 Portcullises in a Passage between Chunks:** The specification demanded that a lock never shuts the player in, but said nothing about the gates in the passages between two chunks: since `3.4.1` they close the whole passage, and their only lever stood on one side. Now stated: the state belongs to the gate, a lever stands on each side, the save has one entry per gate, how a gate moves, and that it stops above whatever stands under it.
+  2. **§15.5.3 Marks of Hits:** The specification named directional captions, but no sign of where harm came from. Now stated: which harm has a place, how the mark points there, for how long, and the words beside it. Appendix B remains empty (`0` open items).
 
 ---
 
@@ -114,7 +117,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.13`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.14`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -1288,6 +1291,12 @@ struct MotifDefinition {
 - **BSP Split & Room Count:** Splits an axis iff `sx >= 12,800` (X), `sz >= 12,800` (Z), or `sy >= 9,000` (Y), sampling split ratio `frac_q16 in [26,214..39,321]` (`0.40..0.60`), clamped to `[min_cut, extent - min_cut]`, up to `depth = 5` and `<= 28` BSP leaves (`8–32` rooms including concealed vault behind `850 mm` wall).
 - **Face-Adjacency & Non-Softlock State Space:** Horizontal portal adjacency requires `gap_xz <= 900 mm`, `oy >= 2,200 mm`, lateral overlap `>= 1,600 mm`; vertical stair/shaft adjacency requires `gap_y <= 700 mm`, `ox >= 2,000 mm`, `oz >= 2,000 mm`. Cooper-Harvey-Kennedy dominator tree + `verify_no_softlock_states` BFS checks `n * 16 * 2` states (`<= 4` gate bits, reversible `dr in {0, 1}` sluice state) to prove `entry` and `sanctum` remain reachable from every reachable state.
 
+### 10.2.2 Portcullises in a Passage between Chunks
+
+- **One state per gate:** A portcullis is open or shut. The state belongs to the gate, not to what moves it: its levers, the levers of the lock plan and the emblem of its `KeyRing` all read and change the same state, and one use `MUST` change it. The save holds one entry per gate, open or shut. Saves of earlier releases hold one per lever and emblem; there the gate is open if any of them says so.
+- **A lever on each side:** A shut portcullis closes its passage over the whole height and width. On each side a lever `MUST` stand in the open, on the evaluated floor, where a player who has come to the gate can reach it: nobody is ever locked in or out. The prompt says what a use will do (`(Open Gate)` or `(Close Gate)`).
+- **Movement:** A portcullis rises and falls in `1.5 s`. Its collider is the shut box with a raised lower edge, at a height in whole millimetres that changes once per step. It counts as shut for creatures, routes and sound until it is fully open. While a body (the player, a creature, a cart or a loose object) stands under a falling gate, the gate stops, and it goes on when the place is free; it never catches or harms anyone. A gate out of the rooms around the player is at once where it was going. When a save is loaded, each gate is where its entry says, except that a shut gate hangs above a player or creature standing in it, and falls when they have gone.
+
 ## 10.3 Historical Mines, Hydraulic Works & Multi-District Subterranean Cities
 
 1. **Historical Mine Optimization (`ALG-MINE-HISTORICAL-OPT-v3`):**
@@ -2269,6 +2278,11 @@ public:
 
    - Any glyph missing after NFC normalization selects the explicit `.notdef` tofu box of the subset font (`U+FFFD` replacement marker), never falling back silently to `5×7` bitmap strokes during normal UI operation.
 
+### 15.5.3 Marks of Hits (`HudCanvas`)
+
+- **Harm with a place:** A bite, a firedamp blast and a dart trap `MUST` leave a mark at the edge of the picture for `1 s`. It lies on the line from the middle of the picture to the source, `<= 15°` off, straight ahead being up, and turns with the view while it is shown. Falling rock comes from overhead and has its mark at the top edge. Hits from several sides show several marks. Cold, drowning, a fall and other harm without a place get none.
+- **Shape and words:** Each of the four kinds `MUST` have a shape of its own, so that no mark depends on colour. With captions on, a line says kind and side in words (`Bitten, from the left`), in one of eight directions.
+
 ## 15.6 Platform Windowing, Input Mapping & Audio Device Contracts (`L6_platform`)
 
 ### 15.6.1 SDL3 Platform Contract & Canonical Input Mapping Table
@@ -2832,4 +2846,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.13) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.14) -->
