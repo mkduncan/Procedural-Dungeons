@@ -45,7 +45,7 @@ void hits_show_where_they_came_from();
 bool rock_is_marked_overhead(const runtime::FpsControllerState& ctrl);
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures);
 #endif
-std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, bool every_load);
+std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, bool whole);
 void gates_of_older_saves();
 void moving_gate_is_the_same_everywhere();
 bool run_async_streaming_stress_loops(int loops, int stop_after_failures);
