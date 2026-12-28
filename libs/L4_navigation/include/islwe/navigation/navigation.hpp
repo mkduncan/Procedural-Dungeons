@@ -46,7 +46,9 @@ public:
     static constexpr std::int64_t kOpenMm = 200;
 
     SparseVolumeTree(const std::function<std::int64_t(Vec3Mm)>& distance_mm, std::int64_t steepness)
-        : distance_mm_(distance_mm), steepness_(steepness) {}
+        : distance_mm_(distance_mm), steepness_(steepness) {
+        nodes_.reserve(256u);
+    }
 
     // The distance in the middle of the cell, or for a uniform block a bound on the same side of both limits.
     [[nodiscard]] std::int64_t sample(GridCell cell);
@@ -64,6 +66,9 @@ private:
     const std::function<std::int64_t(Vec3Mm)>& distance_mm_;
     std::int64_t steepness_;
     std::size_t samples_{0};
+    bool has_last_root_{false};
+    GridCell last_root_{};
+    std::int32_t last_root_idx_{0};
     std::map<GridCell, std::int32_t> roots_;
     std::vector<Node> nodes_;
 };
@@ -85,11 +90,14 @@ public:
     // ALG-NAV-VOLUME-SPARSE3D-v3: local A* over 512 mm cells inside resident chunk(s) & optional macro corridor
     // (§12.3). On the ground 14 moves: one step may rise 450 mm, a drop may be 2,048 mm deep, crawling needs 680 mm of
     // height. Flying and swimming use all 26 neighbours (cost 10, 14 or 17) and stay in the air or in the water.
+    // Optional sign_sdf_mm_fn: faster predicate evaluator that must preserve (> 0 vs <= 0) for walkers
+    // and (> SparseVolumeTree::kSolidMm vs <= kSolidMm) when Swim/Dive/Fly capabilities are set.
     [[nodiscard]] static LocalPathResult
     find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask,
                        const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm = -1'000'000LL,
                        std::size_t max_expansions = 4096u, const ResidentChunkFn& is_chunk_resident = {},
-                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr, std::int64_t sdf_steepness = 0);
+                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr, std::int64_t sdf_steepness = 0,
+                       const LocalSdfMmFn& sign_sdf_mm_fn = {});
 };
 
 // Work of one route search: nodes taken from the open list on each level, and chunks visited to find connected areas.

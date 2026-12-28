@@ -135,9 +135,11 @@ private:
         bool closed_door{false};
     };
     static constexpr int kMaxDoors = kMaxUnits / kDoorUnits;
+    static_assert((kMaxUnits + 1) * (kMaxDoors + 1) <= 64);
     struct Point {
         Vec3Mm at_mm{};
         std::vector<Leg> legs;
+        std::uint64_t populated_mask{0};
         // By units, and by closed doors passed
         std::array<std::array<std::int64_t, kMaxDoors + 1>, kMaxUnits + 1> length_mm{};
     };
@@ -162,6 +164,9 @@ inline constexpr std::int64_t kWebReachMm = 20'000;
 [[nodiscard]] std::optional<ObservationEvidence> perceive_by_web(const HearingQuery& q, const SoundField& field,
                                                                  const std::vector<int>& nearby,
                                                                  const DistanceMmFn& distance_mm, PerceptionWork& work);
+[[nodiscard]] std::optional<ObservationEvidence>
+perceive_by_web_indirect(const HearingQuery& q, const SoundField& field, const std::vector<int>& nearby,
+                         const DistanceMmFn& distance_mm, PerceptionWork& work);
 
 // By the straight line if it is clear, otherwise by the loudest way whose last point the listener has a clear line to.
 // `nearby` are the points of the listener's room.
@@ -169,6 +174,9 @@ inline constexpr std::int64_t kWebReachMm = 20'000;
                                                                      const std::vector<int>& nearby,
                                                                      const DistanceMmFn& distance_mm,
                                                                      PerceptionWork& work);
+[[nodiscard]] std::optional<ObservationEvidence>
+perceive_by_hearing_indirect(const HearingQuery& q, const SoundField& field, const std::vector<int>& nearby,
+                             const DistanceMmFn& distance_mm, PerceptionWork& work);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // ALG-PERCEPTION-CHEMICAL-v3

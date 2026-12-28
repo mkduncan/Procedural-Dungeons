@@ -639,6 +639,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         slot.last_access_seq = ++plan_access_seq_;
         prev_plan = std::move(slot.plan);
         slot.plan = upgraded;
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
         return upgraded;
     }
     if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&
@@ -665,6 +666,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         slot.last_access_seq = pub_seq;
         prev_plan = std::move(slot.plan);
         slot.plan = plan;
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
         const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                          std::llabs(key.z - origin_chunk_.z)});
         if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&

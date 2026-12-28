@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
-![Version: 3.4.0](https://img.shields.io/badge/Version-3.4.0-2ea44f.svg)
+![Version: 3.4.1](https://img.shields.io/badge/Version-3.4.1-2ea44f.svg)
 
 *(GitHub Actions CI runs 13 jobs on full runs — with 4 quick-check jobs on draft PRs, doc-only checks on `*.md`/`docs/`, and tree-SHA deduplication on `main`/tags — across standard free `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm` runners covering Windows MSVC x64, Linux GCC 14 x64, Linux Clang 18 x64, and Linux GCC 14 ARM64, opening the packaged game window on Mesa Lavapipe on both Linux and Windows and running the 600-frame same-job play-loop benchmark — plus weekly ASan+UBSan `fuzz.yml` runs; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
 
@@ -148,7 +148,7 @@ See [`docs/CONTROLS.md`](docs/CONTROLS.md) for full gameplay, CLI, QA Workbench,
 
 ## Executable Suite & Verification
 
-All 8 executables report version `3.4.0` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex (`0x`-prefixed or `a-f`) or 64-bit decimal `--seed` values:
+All 8 executables report version `3.4.1` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex (`0x`-prefixed or `a-f`) or 64-bit decimal `--seed` values:
 
 | Executable | Purpose | Verified Command Example |
 | :--- | :--- | :--- |
@@ -185,22 +185,22 @@ All 8 executables report version `3.4.0` via `--version`, accept `--help` (exit 
 <!-- BENCH_TABLE_START -->
 Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).
 
-- **CI Source (commit `ce58642`):** [GitHub Actions run `52086103299`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52086103299) on commit `ce58642` (2026-12-27); median of `3` runs per runner.
+- **CI Source (commit `57bbcf1`):** [GitHub Actions run `52260442543`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52260442543) on commit `57bbcf1` (2026-12-28); median of `3` runs per runner.
 
-| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (`ce58642` CI) | Linux GCC 14 (`ce58642` CI) | Linux Clang 18 (`ce58642` CI) | Linux ARM64 (`ce58642` CI) |
+| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (`57bbcf1` CI) | Linux GCC 14 (`57bbcf1` CI) | Linux Clang 18 (`57bbcf1` CI) | Linux ARM64 (`57bbcf1` CI) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 20 Hz sim tick 1T / NT (`islwe_bench`) | `<= 4.00 ms` | Yes (all 4) | `111 µs` / `105 µs` | `101 µs` / `106 µs` | `80 µs` / `83 µs` | `67 µs` / `68 µs` |
-| Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids) | `<= 4.00 ms` | Yes (all 4) | `323 µs` | `368 µs` | `259 µs` | `152 µs` |
-| Cold chunk `(0,0,0)` LOD0 Surface Nets | `<= 85.00 ms` (`NDEBUG`) | Yes (all 4, `NDEBUG`) | `46.11 ms` (`11,585` verts) | `51.17 ms` (`11,585` verts) | `39.89 ms` (`11,585` verts) | `33.06 ms` (`11,585` verts) |
-| 48 kHz Early Reflections + 8-line FDN block (`islwe_bench`) | `<= 600 µs` | Yes (all 4) | `15 µs` | `15 µs` | `9 µs` | `14 µs` |
-| Full-world working-set RAM (`--verify-budgets`) | `<= 640 MiB` | Yes (all 4) | `86.19 MiB` (`90,374,144 B`) | `290.71 MiB` (`304,832,512 B`) | `288.22 MiB` (`302,223,360 B`) | `287.04 MiB` (`300,986,368 B`) |
+| 20 Hz sim tick 1T / NT (`islwe_bench`) | `<= 4.00 ms` | Yes (all 4) | `130 µs` / `126 µs` | `76 µs` / `80 µs` | `95 µs` / `97 µs` | `84 µs` / `88 µs` |
+| Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids) | `<= 4.00 ms` | Yes (all 4) | `386 µs` | `267 µs` | `337 µs` | `217 µs` |
+| Cold chunk `(0,0,0)` LOD0 Surface Nets | `<= 85.00 ms` (`NDEBUG`) | Yes (all 4, `NDEBUG`) | `61.66 ms` (`11,585` verts) | `41.53 ms` (`11,585` verts) | `52.42 ms` (`11,585` verts) | `45.16 ms` (`11,585` verts) |
+| 48 kHz Early Reflections + 8-line FDN block (`islwe_bench`) | `<= 600 µs` | Yes (all 4) | `19 µs` | `11 µs` | `11 µs` | `14 µs` |
+| Full-world working-set RAM (`--verify-budgets`) | `<= 640 MiB` | Yes (all 4) | `87.23 MiB` (`91,471,872 B`) | `299.37 MiB` (`313,913,344 B`) | `290.76 MiB` (`304,885,760 B`) | `290.18 MiB` (`304,271,360 B`) |
 | Streamer estimated VRAM (`estimated_vram_bytes`, estimate) | `<= 512 MiB` | Yes (all 4) | `32.28 MiB` (`33,847,776 B`) | `31.44 MiB` (`32,967,680 B`) | `31.44 MiB` (`32,967,680 B`) | `31.44 MiB` (`32,967,296 B`) |
-| Vulkan device-local VRAM (`VK_EXT_memory_budget`) | `<= 512 MiB` | No *(telemetry)* | — *(no GPU)* | `1103.14 MiB` (`1,156,722,688 B`) *(host RAM, Lavapipe)* | `1119.10 MiB` (`1,173,458,944 B`) *(host RAM, Lavapipe)* | `1040.40 MiB` (`1,090,940,928 B`) *(host RAM, Lavapipe)* |
+| Vulkan device-local VRAM (`VK_EXT_memory_budget`) | `<= 512 MiB` | No *(telemetry)* | — *(no GPU)* | `1128.67 MiB` (`1,183,494,144 B`) *(host RAM, Lavapipe)* | `1153.06 MiB` (`1,209,073,664 B`) *(host RAM, Lavapipe)* | `1060.14 MiB` (`1,111,638,016 B`) *(host RAM, Lavapipe)* |
 | Main-thread synchronous mesh stalls (`--verify-budgets`) | `0` | Yes (all 4) | `0` | `0` | `0` | `0` |
-| Offscreen `1280×720` static-scene CPU frame time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `297.00 ms` / `297.45 ms` / `301.80 ms` *(Lavapipe SW)* | `232.44 ms` / `233.79 ms` / `238.19 ms` *(Lavapipe SW)* | `481.45 ms` / `481.62 ms` / `481.64 ms` *(Lavapipe SW)* |
-| Offscreen `1280×720` static-scene GPU timestamp time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `296.62 ms` / `297.06 ms` / `301.42 ms` *(Lavapipe SW)* | `231.82 ms` / `233.48 ms` / `237.89 ms` *(Lavapipe SW)* | `481.20 ms` / `481.38 ms` / `481.38 ms` *(Lavapipe SW)* |
+| Offscreen `1280×720` static-scene CPU frame time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `220.11 ms` / `228.68 ms` / `237.00 ms` *(Lavapipe SW)* | `296.43 ms` / `304.44 ms` / `317.21 ms` *(Lavapipe SW)* | `545.65 ms` / `548.14 ms` / `549.54 ms` *(Lavapipe SW)* |
+| Offscreen `1280×720` static-scene GPU timestamp time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `219.71 ms` / `228.29 ms` / `236.57 ms` *(Lavapipe SW)* | `295.89 ms` / `303.92 ms` / `316.69 ms` *(Lavapipe SW)* | `545.34 ms` / `547.78 ms` / `549.24 ms` *(Lavapipe SW)* |
 
-> **Caveat on CI Software Rasterizer & Budget Enforcement:** The four CI columns (`windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`) are **commit `ce58642`** GitHub Actions runs on standard free runners, where all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`). Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`. Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately). The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**.
+> **Caveat on CI Software Rasterizer & Budget Enforcement:** The four CI columns (`windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`) are **commit `57bbcf1`** GitHub Actions runs on standard free runners, where all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`). Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`. Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately). The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**.
 <!-- BENCH_TABLE_END -->
 
 ---

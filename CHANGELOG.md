@@ -6,18 +6,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-28
+
+*(What hits you moves you, and faster fights: shut portcullis gates fit the rock so you cannot slip round or climb over them, flash-flood sluice surges carry you off in water, firedamp explosions throw you back on a clear line up to 6 m/s, predators slow for your lamp or flinch from flares only when they can see them, blind stalkers speak only where open air carries their voice, and world steps in fights and walks run substantially faster with bit-identical simulation. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.13`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `254/465` requirement lines `verified`, after `10/121` and `253/464` in `v3.4.0`; `0` rows set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Changed behaviour
 - **Shut portcullis gates are really shut:** every portcullis gate's collider, iron grille and sound blocker are now sized from the evaluated rock in its plane (`z = 3.2 m`), including the north neighbour's south passage that ends in the same plane. Before, a fixed `6.4 m × 4.8 m` gate left gaps above and beside wider or higher passages that a player could walk or climb through. *What you must do:* nothing. Pull the lever to open a shut portcullis.
 - **The surge of a flash-flood sluice carries you:** while a sluice surge wave is rising (`+0.46 m`) or draining (`-0.34 m`), it now adds a real water current (`±850 mm/s` X, `±650 mm/s` Z) inside `step_fps_controller` so a player standing or swimming in water drifts with the wave until it settles. Before, the surge wrote to velocity outside the controller and was lost in the next movement step. *What you must do:* nothing.
 - **An explosion of firedamp throws you:** a `5%–15% CH4` deflagration within `10 m` on a clear line now pushes a surviving player away via `PhysicsWorld::push_character`, capped at `6 m/s` (`6,000 mm/s`, about `2.6 m` on dry rock), and stops at walls and ledges by the same rules as a bite. A solid wall or shut gate between the blast and the player now blocks both blast damage and the throw. Before, the blast's push was lost in the next movement step and ignored walls. *What you must do:* nothing.
 - **A chasing predator reacts to your lamp only when it sees it:** a sighted predator chases at `2.6 m/s` only in a step in which it sees the player with a lit lamp, and at `4.4 m/s` otherwise (for instance when the lamp is out or behind a wall); the blind echo stalker stays at `4.2 m/s`. *What you must do:* nothing.
 - **Flare dazzle and blind stalker speech no longer go through rock:** a sighted predator is dazzled by a magnesium flare within `6.5 m` only when the line to the flare is clear, and a blind echo stalker mimics speech within `24 m` only when an open-air sound way reaches the player. *What you must do:* nothing.
+- **Walks and fights with gates, surges, blasts, flares or predators end elsewhere than in `3.4.0`**, because of the physics and perception fixes above; the performance work leaves every world hash, state digest and 600-step trace bit-identical to pre-optimisation `6a1eb56`. Saves load as before.
+
+### Performance
+- **Faster fights and walks, bit-identical simulation ([`52247354017`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52247354017), Intel Xeon 6975P-C, 5 interleaved turns each):**
+  - **Cause of the `3.4.0` fight slowdown:** not more awake creatures — on seed 108 fight, `--play-loop-bench` reports the exact same median **`166`** awake creatures on `0439c01` and on `3.4.1` (`181` on walk 42). The extra time came from per-step perception line checks, sound-net rebuilds, local A* route searches, and walker/swimmer/flyer SDF queries (plus `27` digs instead of `7` on seed 108).
+  - **Seed 108 fight (median step, budget `<= 1.20x` `0439c01`):** `5,787 µs` (`v3.4.0`, `1.435x`) and `5,804 µs` (pre-optimisation `6a1eb56`, `1.439x`) -> **`4,774 µs`** (**`1.184x`** `0439c01`'s `4,033 µs`, scaled against `4,346 µs` = `5,144.5 µs <= 5,215 µs`; `sim_creatures_p50_us` cut `-45.2%` from `2,270` to `1,244 µs`; `p99` `33.7 ms` on `v3.4.0` -> `27.4 ms`).
+  - **Seed 42 walk (median step):** `5,259 µs` (`v3.4.0`) -> **`4,361 µs`** (**`0.889x`** `0439c01`'s `4,907 µs`, `9.9%` faster than `v3.3.3`; `sim_creatures_p50_us` `1,856 -> 964 µs`, `p99` `13.8 -> 12.4 ms`).
+  - **Other four fights (median step vs `0439c01`):** seed 42 `5,392 -> 4,662 µs` (`1.018x`), seed 777 `5,729 -> 5,035 µs` (`1.038x`), seed 2026 `5,833 -> 5,160 µs` (`1.077x`), seed 99999 `4,873 -> 4,358 µs` (`1.029x`). All 6 cases match `6a1eb56` on `world_hash`, `state_digest`, `digs`, `melee_hits`, and all 600 per-step hashes.
+  - **What changed:** lazy cross-step `SoundNet` caching, bitmask-indexed bucketed `SoundField::spread`, epoch-validated `ChunkEvalAccelerator` lookup, early-out threshold/sign terrain and `16³`-masked prop-collider SDF evaluators, `SparseChunkVolume::try_sample_override_mm`, open-addressing `FlatCellMap` and flat cell cache in `find_local_path_3d`, sign-or-exact walker floor grounding, stationary swimmer/flyer skip, and per-step physics rigid-body SDF/gradient caching.
+- **`--play-loop-bench` JSON** now includes `awake_creatures_p50`, `awake_creatures_max`, and `alerted_creatures_p50` beside `sim_creatures_p50_us`.
 
 ### Changed (specification)
-- **`SPECIFICATION.md` 3.0.13** adds the chasing predator lamp-speed rule, clear-line flare dazzle and acoustic mimicry reach to §11.4, and adds the `6,000 mm/s` capped clear-line firedamp blast throw and sluice surge current to §12.1 item 8.
+- **`SPECIFICATION.md` 3.0.13** adds the chasing predator lamp-speed rule, clear-line flare dazzle and acoustic mimicry reach to §11.4, and adds the `6,000 mm/s` capped clear-line firedamp blast throw and sluice surge current to §12.1 item 8 (`12.1-R2d` added `verified`; ledger `254/465` lines and `10/121` parent units `verified`).
 
 ### Changed (development)
 - **`scripts/prepush.py --push`** auto-selects the `clang-format-18` venv on Windows, sequentially syntax-checks changed C++ translation units with a second compiler (WSL `g++ -std=c++23 -fsyntax-only -Wall -Wextra -Werror` or `clang-cl /Zs`), and pushes only if all checks pass.
+
+### Regressions and known limitations (compared with 3.4.0)
+- **Seed 108 fight remains `+18.4%` above `0439c01` at the median** (`4,774` vs `4,033 µs`, `p99` `27.4 ms` vs `17.5 ms` on `0439c01`, within the `20%` budget and `50 ms` step period; down from `5,787 µs` / `33.7 ms` on `v3.4.0`) because `3.4.0`'s senses and routes drive `27` digs instead of `7` on that seed.
+- **CI timings per target** ([`52086103299`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52086103299) on `ce58642`, version `3.4.0`, against [`52260442543`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52260442543) on `57bbcf1`, version `3.4.1`; finest chunk mesh / world tick on one thread / tick in the budget check / audio block):
+  - *Windows MSVC:* `46.11` -> `61.66` ms / `111` -> `130` µs / `323` -> `386` µs / `15` -> `19` µs.
+  - *Linux GCC:* `51.17` -> `41.53` ms / `101` -> `76` µs / `368` -> `267` µs / `15` -> `11` µs.
+  - *Linux Clang:* `39.89` -> `52.42` ms / `80` -> `95` µs / `259` -> `337` µs / `9` -> `11` µs.
+  - *Linux ARM64:* `33.06` -> `45.16` ms / `67` -> `84` µs / `152` -> `217` µs / `14` -> `14` µs.
+  - Each of the four CI jobs ran on a different hosted processor from run to run; same-machine 5-turn play-loop comparisons against `0439c01` and `v3.4.0` are under **Performance** above.
+- **Coverage** (same two runs): lines `90.49%` -> `90.73%`, functions `92.49%` -> `92.63%`, branches `76.66%` -> `76.83%`, regions `87.42%` -> `87.59%`.
+- **Tests:** `244,652` checks at `4,003` places (`v3.4.0`) -> `244,690` at `4,031` (`+38` assertions across `+28` check sites: `4.40` 200-seed shut portcullis BFS, `4.41` sluice surge current, `4.42` firedamp `6 m/s` blast throw, `5.5h` predator lamp speed, `5.5i` clear-line flare dazzle, `5.5j` open-air mimic speech). Counter-tests `PROOF-177a`–`PROOF-177c` failed all 6 new checks on `v3.4.0` as intended (and earlier measurement rounds `PERF-341a`–`PERF-341c` are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
+- **Phase-exit audit — ledger rows of §11.4 and §12.1–§12.3 that stay `open`:** maps outdated by a collapse or flood (`11.4-R1d`), rescue parties along a filed route (`11.4-R1e`), single-owner creatures in `World::E` (`11.4-R2a`, `ALG-25`), per-driver clock checks (`11.4-R2b`), Jolt 6-mode character controller & siphon diving (`12.1-R1`), skeletal/IK/ragdoll animation (`12.2-R1`), diegetic XPBD reel/echo refinements (`12.3-R1`), upper-tier & caravan/rescue routing (`12.3-R2a`, `12.3-R2b`, `ALG-26`), walking on Recast tiles (`12.3-R2c`, `ALG-27`), divers in siphons (`12.3-R2d`), and creature-to-creature avoidance (`12.3-R2e`).
+- **A push is still not part of a save**, and the game is not tested on a hardware graphics card in CI.
+- **For the owner:** Please download the Windows zip, extract it, double-click `islwe_game.exe`, walk for two minutes, and say whether it loads and feels smooth.
 
 ## [3.4.0] - 2026-12-27
 
@@ -539,7 +567,8 @@ Every row below remains `open` with its exact gap and assigned phase (full line-
 ### Added
 - Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
 
-[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.1...HEAD
+[3.4.1]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.3...v3.4.0
 [3.3.3]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...v3.3.3
 [3.3.2]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.1...v3.3.2

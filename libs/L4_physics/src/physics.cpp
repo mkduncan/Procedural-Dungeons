@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <unordered_map>
 
 namespace islwe::physics {
 
@@ -730,24 +731,55 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
 
     auto is_dynamic = [](const RigidBodyMm& b) noexcept -> bool { return !b.kinematic && b.mass_g > 0; };
 
+    struct Vec3MmHash {
+        std::size_t operator()(const Vec3Mm& v) const noexcept {
+            const std::uint64_t ux = static_cast<std::uint64_t>(v.x) * 0x9E3779B97F4A7C15ull;
+            const std::uint64_t uy = static_cast<std::uint64_t>(v.y) * 0xBF58476D1CE4E5B9ull;
+            const std::uint64_t uz = static_cast<std::uint64_t>(v.z) * 0x94D049BB133111EBull;
+            return static_cast<std::size_t>(ux ^ (uy >> 1) ^ (uz << 1));
+        }
+    };
+    struct CachedGrad {
+        Vec3Mm n_q16{};
+        std::int64_t len{0};
+    };
+    std::unordered_map<Vec3Mm, std::int64_t, Vec3MmHash> sdf_cache;
+    std::unordered_map<Vec3Mm, CachedGrad, Vec3MmHash> grad_cache;
+    if (sdf_mm_fn) {
+        sdf_cache.reserve(bodies.size() * 16u);
+        grad_cache.reserve(bodies.size() * 4u);
+    }
+    auto eval_sdf_cached = [&](Vec3Mm p_mm) -> std::int64_t {
+        if (const auto it = sdf_cache.find(p_mm); it != sdf_cache.end()) return it->second;
+        const std::int64_t d = sdf_mm_fn(p_mm);
+        sdf_cache.emplace(p_mm, d);
+        return d;
+    };
+
     auto eval_sdf_grad_and_len = [&](Vec3Mm p_mm, std::int64_t& out_len) -> Vec3Mm {
+        if (const auto it = grad_cache.find(p_mm); it != grad_cache.end()) {
+            out_len = it->second.len;
+            return it->second.n_q16;
+        }
         constexpr std::int64_t eps = 100;
-        const std::int64_t dx =
-            sdf_mm_fn(Vec3Mm{p_mm.x + eps, p_mm.y, p_mm.z}) - sdf_mm_fn(Vec3Mm{p_mm.x - eps, p_mm.y, p_mm.z});
-        const std::int64_t dy =
-            sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y + eps, p_mm.z}) - sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y - eps, p_mm.z});
-        const std::int64_t dz =
-            sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y, p_mm.z + eps}) - sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y, p_mm.z - eps});
+        const std::int64_t dx = eval_sdf_cached(Vec3Mm{p_mm.x + eps, p_mm.y, p_mm.z}) -
+                                eval_sdf_cached(Vec3Mm{p_mm.x - eps, p_mm.y, p_mm.z});
+        const std::int64_t dy = eval_sdf_cached(Vec3Mm{p_mm.x, p_mm.y + eps, p_mm.z}) -
+                                eval_sdf_cached(Vec3Mm{p_mm.x, p_mm.y - eps, p_mm.z});
+        const std::int64_t dz = eval_sdf_cached(Vec3Mm{p_mm.x, p_mm.y, p_mm.z + eps}) -
+                                eval_sdf_cached(Vec3Mm{p_mm.x, p_mm.y, p_mm.z - eps});
         const std::uint64_t len2 = static_cast<std::uint64_t>(dx * dx + dy * dy + dz * dz);
         const std::int64_t len = static_cast<std::int64_t>(isqrt64(len2));
         out_len = len;
-        if (len <= 0) return Vec3Mm{0, 65536, 0};
-        return Vec3Mm{(dx * 65536LL) / len, (dy * 65536LL) / len, (dz * 65536LL) / len};
+        const Vec3Mm n_q16 =
+            (len <= 0) ? Vec3Mm{0, 65536, 0} : Vec3Mm{(dx * 65536LL) / len, (dy * 65536LL) / len, (dz * 65536LL) / len};
+        grad_cache.emplace(p_mm, CachedGrad{n_q16, len});
+        return n_q16;
     };
 
     auto eval_sdf_submm_um = [&](Vec3Mm p_um, Vec3Mm& out_n_q16) -> std::int64_t {
         const Vec3Mm p_mm{floor_div(p_um.x, 1000LL), floor_div(p_um.y, 1000LL), floor_div(p_um.z, 1000LL)};
-        const std::int64_t d_mm = sdf_mm_fn(p_mm);
+        const std::int64_t d_mm = eval_sdf_cached(p_mm);
         std::int64_t grad_len = 0;
         out_n_q16 = eval_sdf_grad_and_len(p_mm, grad_len);
         std::int64_t d_um = d_mm * 1000LL;
@@ -966,7 +998,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                     // Fast coarse reject: skip 6-tap finite-difference gradient when body is clearly in open void
                     const Vec3Mm ctr_mm{floor_div(pos_um[i].x, 1000LL), floor_div(pos_um[i].y, 1000LL),
                                         floor_div(pos_um[i].z, 1000LL)};
-                    const std::int64_t d_coarse_mm = sdf_mm_fn(ctr_mm);
+                    const std::int64_t d_coarse_mm = eval_sdf_cached(ctr_mm);
                     if (d_coarse_mm - max_support_mm - 2LL < 0) {
                         Vec3Mm n_ctr{};
                         const std::int64_t d_ctr_raw_um = eval_sdf_submm_um(pos_um[i], n_ctr);
@@ -994,7 +1026,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                     const Vec3Mm bot_um{pos_um[i].x, pos_um[i].y - ry_mm * 1000LL, pos_um[i].z};
                     const Vec3Mm bot_mm{floor_div(bot_um.x, 1000LL), floor_div(bot_um.y, 1000LL),
                                         floor_div(bot_um.z, 1000LL)};
-                    if (sdf_mm_fn(bot_mm) - 2LL < 0) {
+                    if (eval_sdf_cached(bot_mm) - 2LL < 0) {
                         Vec3Mm n_bot{};
                         const std::int64_t pen_bot_um = -eval_sdf_submm_um(bot_um, n_bot);
                         if (pen_bot_um > 0) {

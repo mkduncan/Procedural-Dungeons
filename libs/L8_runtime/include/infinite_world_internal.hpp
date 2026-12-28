@@ -24,10 +24,7 @@ inline constexpr float kPiF = 3.14159265358979323846f;
 inline thread_local bool g_in_async_job_dispatch{false};
 
 // The rooms around the player as one net for ALG-PERCEPTION-HEARING-v3, and the points of each room in it
-struct SoundNet {
-    simulation::SoundField field;
-    std::map<ChunkCoord3D, std::vector<int>> points;
-};
+using SoundNet = ::islwe::runtime::SoundNet;
 
 // The portcullis of a room as sound meets it: it closes its passage over the whole height and width, though the passage
 // climbs to its mouth, turns aside, and can be wider than the gate. In the chunk.
@@ -580,6 +577,23 @@ struct ChunkEvalAccelerator {
         MegaCavernVaultSpec spec{};
         std::uint16_t mat_id{0};
     };
+    struct PrecompPropGroup {
+        ChunkCoord3D plan_coord{};
+        Vec3Mm origin_mm{};
+        AabbMm expanded_bounds_mm{};
+        AabbMm tight_bounds_mm{};
+        bool has_gate{false};
+        std::vector<SolidColliderMm> colliders;
+    };
+    struct FlatPropCollider {
+        ChunkCoord3D plan_coord{};
+        Vec3Mm origin_mm{};
+        AabbMm expanded_bounds_mm{};
+        SolidColliderMm col{};
+        std::int64_t hx_mm{0};
+        std::int64_t hy_mm{0};
+        std::int64_t hz_mm{0};
+    };
 
     // Single-line helpers in infinite_world_internal.hpp: keep force-inlined and hardware-sqrt/fabs
     [[nodiscard]] ISLWE_FORCEINLINE static double eval_mega_cavern_vault_m_d(const MegaCavernVaultSpec& mv,
@@ -614,6 +628,10 @@ struct ChunkEvalAccelerator {
     std::vector<TaggedMegaVault> mega_vaults;
     std::vector<TaggedCapsule> speleothems;
     std::vector<std::shared_ptr<const ChunkPlan>> held_plans;
+    std::vector<PrecompPropGroup> prop_groups;
+    std::vector<FlatPropCollider> flat_props;
+    std::vector<std::uint64_t> cell_prop_mask_;
+    bool use_prop_masks_{false};
     // eval_mm_d and eval_plans_mm_d give the same bits in the whole domain. Not so where a solid model reaches into it:
     // only the plans count the depth in the rock outside the box of each part of the model.
     bool same_as_plans{true};
@@ -1663,6 +1681,10 @@ struct ChunkEvalAccelerator {
         mega_vaults.clear();
         speleothems.clear();
         held_plans.clear();
+        prop_groups.clear();
+        flat_props.clear();
+        cell_prop_mask_.clear();
+        use_prop_masks_ = false;
         use_grid_masks_ = false;
         same_as_plans = true;
         chambers.reserve(8);
@@ -1688,6 +1710,36 @@ struct ChunkEvalAccelerator {
                 continue;
             }
             held_plans.push_back(nb);
+            if (!nb->prop_colliders.empty()) {
+                PrecompPropGroup pg{};
+                pg.plan_coord = nb->coord;
+                pg.origin_mm = orig_mm;
+                pg.expanded_bounds_mm = nb->expanded_bounds_mm;
+                pg.colliders.reserve(nb->prop_colliders.size());
+                Vec3Mm tmin{std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::max(),
+                            std::numeric_limits<std::int64_t>::max()};
+                Vec3Mm tmax{std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::min(),
+                            std::numeric_limits<std::int64_t>::min()};
+                for (const auto& col : nb->prop_colliders) {
+                    if (col.climbable) continue;
+                    if (col.is_gate) pg.has_gate = true;
+                    const std::int64_t hx = col.half_extents_mm.x;
+                    const std::int64_t hy = (col.shape == ColliderShape::Sphere) ? hx : col.half_extents_mm.y;
+                    const std::int64_t hz = (col.shape == ColliderShape::Box) ? col.half_extents_mm.z : hx;
+                    tmin.x = std::min(tmin.x, col.local_mm.x - hx);
+                    tmin.y = std::min(tmin.y, col.local_mm.y - hy);
+                    tmin.z = std::min(tmin.z, col.local_mm.z - hz);
+                    tmax.x = std::max(tmax.x, col.local_mm.x + hx);
+                    tmax.y = std::max(tmax.y, col.local_mm.y + hy);
+                    tmax.z = std::max(tmax.z, col.local_mm.z + hz);
+                    pg.colliders.push_back(col);
+                    flat_props.push_back(FlatPropCollider{nb->coord, orig_mm, nb->expanded_bounds_mm, col, hx, hy, hz});
+                }
+                if (!pg.colliders.empty()) {
+                    pg.tight_bounds_mm = AabbMm{tmin, tmax};
+                    prop_groups.push_back(std::move(pg));
+                }
+            }
             if (first_m) {
                 single_mat_id = nb->primary_mat_id;
                 first_m = false;
@@ -1869,6 +1921,35 @@ struct ChunkEvalAccelerator {
                               speleothems[static_cast<std::size_t>(i)].mat_id);
                 cell_pruned_.fill(0u);
                 use_grid_masks_ = true;
+                if (flat_props.size() <= 64u) {
+                    constexpr std::int64_t kPropMaskPadMm = 600LL;
+                    cell_prop_mask_.assign(4096u, 0ull);
+                    for (std::size_t i = 0; i < flat_props.size(); ++i) {
+                        const auto& fp = flat_props[i];
+                        const Vec3Mm gc{fp.origin_mm.x + fp.col.local_mm.x, fp.origin_mm.y + fp.col.local_mm.y,
+                                        fp.origin_mm.z + fp.col.local_mm.z};
+                        const AabbMm pb{Vec3Mm{gc.x - fp.hx_mm - kPropMaskPadMm, gc.y - fp.hy_mm - kPropMaskPadMm,
+                                               gc.z - fp.hz_mm - kPropMaskPadMm},
+                                        Vec3Mm{gc.x + fp.hx_mm + kPropMaskPadMm, gc.y + fp.hy_mm + kPropMaskPadMm,
+                                               gc.z + fp.hz_mm + kPropMaskPadMm}};
+                        if (!pb.intersects(grid_domain_mm_)) continue;
+                        const int x0 = grid_cell_16(std::min(pb.min.x - grid_domain_mm_.min.x, ext_x), sx, ix);
+                        const int y0 = grid_cell_16(std::min(pb.min.y - grid_domain_mm_.min.y, ext_y), sy, iy);
+                        const int z0 = grid_cell_16(std::min(pb.min.z - grid_domain_mm_.min.z, ext_z), sz, iz);
+                        const int x1 = grid_cell_16(std::min(pb.max.x - grid_domain_mm_.min.x, ext_x), sx, ix);
+                        const int y1 = grid_cell_16(std::min(pb.max.y - grid_domain_mm_.min.y, ext_y), sy, iy);
+                        const int z1 = grid_cell_16(std::min(pb.max.z - grid_domain_mm_.min.z, ext_z), sz, iz);
+                        const std::uint64_t bit = std::uint64_t{1} << static_cast<unsigned>(i);
+                        for (int gz = z0; gz <= z1; ++gz) {
+                            for (int gy = y0; gy <= y1; ++gy) {
+                                for (int gx = x0; gx <= x1; ++gx) {
+                                    cell_prop_mask_[static_cast<std::size_t>((gz * 16 + gy) * 16 + gx)] |= bit;
+                                }
+                            }
+                        }
+                    }
+                    use_prop_masks_ = true;
+                }
             }
         }
     }
@@ -2124,17 +2205,19 @@ struct ChunkEvalAccelerator {
         }
     }
 
-    template <bool NeedRelief, bool WantMat = true, bool HasEdits = true, bool SignOnly = false>
+    template <bool NeedRelief, bool WantMat = true, bool HasEdits = true, bool SignOnly = false,
+              bool EarlyNegSolid = false, bool SafeMmRoundMargin = false>
     [[nodiscard]] double eval_mm_d_with_masks(Vec3Mm p_mm, const CellMasks& cm, std::uint16_t* mat_id_out = nullptr,
                                               SdfEditEvalHook edit_hook = {}, ReliefAxisMemo* relief_memo = nullptr,
-                                              bool* is_exact_out = nullptr,
-                                              double sign_max_rel_any = 1.131) const noexcept {
+                                              bool* is_exact_out = nullptr, double sign_max_rel_any = 1.131,
+                                              double pos_early_m = 0.0) const noexcept {
         double d_world = -16.384;
         std::uint16_t best_mat = 0;
         double near_floor_damp = 1.0;
         const bool can_early_pos_pre_sr =
             SignOnly && !HasEdits && (cm.sloped_ramps == 0ull) && (cm.speleothems == 0ull);
         const bool can_early_pos_post_sr = SignOnly && !HasEdits && (cm.speleothems == 0ull);
+        const double early_pos_ret_mm = (pos_early_m + 1.0) * 1000.0;
 
         for (std::uint32_t m = cm.chambers; m != 0u; m &= (m - 1u)) {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
@@ -2248,7 +2331,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly) {
                 if (can_early_pos_pre_sr && d_world > sign_max_rel_any) {
                     if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    return early_pos_ret_mm;
                 }
             }
         }
@@ -2278,7 +2361,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly) {
                 if (can_early_pos_pre_sr && d_world > sign_max_rel_any) {
                     if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    return early_pos_ret_mm;
                 }
             }
         }
@@ -2343,7 +2426,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly) {
                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
                     if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    return early_pos_ret_mm;
                 }
             }
         }
@@ -2362,7 +2445,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly) {
                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
                     if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    return early_pos_ret_mm;
                 }
             }
         }
@@ -2379,7 +2462,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly) {
                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
                     if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    return early_pos_ret_mm;
                 }
             }
         }
@@ -2393,7 +2476,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly) {
                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
                     if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    return early_pos_ret_mm;
                 }
             }
         }
@@ -2442,18 +2525,24 @@ struct ChunkEvalAccelerator {
                 }
                 return d_world * 1000.0;
             }
-            if constexpr (SignOnly) {
+            if constexpr (SignOnly || EarlyNegSolid) {
+                constexpr double kPad = SafeMmRoundMargin ? 0.0021 : 1e-4;
                 const double rel_bound =
-                    ((best_mat == 1u) ? 0.155 : ((best_mat == 7u) ? 0.88 : 1.13)) * near_floor_damp + 1e-4;
-                if (d_world > rel_bound) {
-                    if (is_exact_out) *is_exact_out = false;
-                    return 1000.0;
+                    ((best_mat == 1u) ? 0.165 : ((best_mat == 7u) ? 0.90 : 1.15)) * near_floor_damp + kPad;
+                if constexpr (SignOnly) {
+                    if (d_world > pos_early_m + rel_bound) {
+                        if (is_exact_out) *is_exact_out = false;
+                        return early_pos_ret_mm;
+                    }
                 }
                 if (d_world < -rel_bound) {
-                    if (is_exact_out) *is_exact_out = false;
+                    if constexpr (SignOnly) {
+                        if (is_exact_out) *is_exact_out = false;
+                    }
                     return -1000.0;
                 }
                 if (relief_memo != nullptr) {
+                    constexpr double kMemoPad = SafeMmRoundMargin ? 0.0021 : 1e-6;
                     const Vec3Mm w_mm{p_mm.x + macro_shift_.x * kMacroExtentMm,
                                       p_mm.y + macro_shift_.y * kMacroExtentMm,
                                       p_mm.z + macro_shift_.z * kMacroExtentMm};
@@ -2475,12 +2564,16 @@ struct ChunkEvalAccelerator {
                         rem_lo = -0.671;
                         rem_hi = 0.671;
                     }
-                    if (d_world > (base_rel + rem_hi) * near_floor_damp + 1e-6) {
-                        if (is_exact_out) *is_exact_out = false;
-                        return 1000.0;
+                    if constexpr (SignOnly) {
+                        if (d_world > pos_early_m + (base_rel + rem_hi) * near_floor_damp + kMemoPad) {
+                            if (is_exact_out) *is_exact_out = false;
+                            return early_pos_ret_mm;
+                        }
                     }
-                    if (d_world < (base_rel + rem_lo) * near_floor_damp - 1e-6) {
-                        if (is_exact_out) *is_exact_out = false;
+                    if (d_world < (base_rel + rem_lo) * near_floor_damp - kMemoPad) {
+                        if constexpr (SignOnly) {
+                            if (is_exact_out) *is_exact_out = false;
+                        }
                         return -1000.0;
                     }
                     const auto g1 = math::detail::complete_grad_noise3_memo(relief_memo->grad, g_st);
@@ -2490,10 +2583,14 @@ struct ChunkEvalAccelerator {
                     const std::int64_t n2_q = relief_val_.sample_memo(w2_mm, relief_memo->val);
                     const double rel_m =
                         rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, best_mat, *relief_memo);
-                    if (is_exact_out) *is_exact_out = true;
+                    if constexpr (SignOnly) {
+                        if (is_exact_out) *is_exact_out = true;
+                    }
                     return (d_world - rel_m * near_floor_damp) * 1000.0;
                 }
-                if (is_exact_out) *is_exact_out = true;
+                if constexpr (SignOnly) {
+                    if (is_exact_out) *is_exact_out = true;
+                }
             }
             const double rel_m =
                 (relief_memo != nullptr)
@@ -3156,6 +3253,70 @@ struct ChunkEvalAccelerator {
         return eval_mm_d_impl<true>(p_mm, mat_id_out, edit_hook);
     }
 
+    [[nodiscard]] double eval_mm_d_fast(Vec3Mm p_mm, ReliefAxisMemo* memo = nullptr) const noexcept {
+        if (use_grid_masks_ && grid_domain_mm_.contains(p_mm)) {
+            const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+            const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+            const int bz = grid_cell_16(p_mm.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+            const auto cell_idx = static_cast<std::size_t>((bz * 16 + by) * 16 + bx);
+            ensure_cell_pruned(cell_idx, bx, by, bz);
+            return eval_mm_d_with_masks<true, false, false, false, false, false>(p_mm, cell_masks_[cell_idx], nullptr,
+                                                                                 {}, memo);
+        }
+        return eval_mm_d_impl<true>(p_mm, nullptr, {});
+    }
+
+    // Exact on all positive distances and guaranteed <= 0 whenever the exact distance is <= 0; skips relief noise deep
+    // inside solid rock (for ray marches & stop-on-solid collision checks).
+    [[nodiscard]] double eval_mm_d_ray(Vec3Mm p_mm, ReliefAxisMemo* memo = nullptr) const noexcept {
+        if (use_grid_masks_ && grid_domain_mm_.contains(p_mm)) {
+            const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+            const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+            const int bz = grid_cell_16(p_mm.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+            const auto cell_idx = static_cast<std::size_t>((bz * 16 + by) * 16 + bx);
+            ensure_cell_pruned(cell_idx, bx, by, bz);
+            return eval_mm_d_with_masks<true, false, false, false, true, true>(p_mm, cell_masks_[cell_idx], nullptr, {},
+                                                                               memo);
+        }
+        return eval_mm_d_impl<true>(p_mm, nullptr, {});
+    }
+
+    // Exact for all values in (0, pos_early_m]; returns > pos_early_m*1000 when strictly above pos_early_m and
+    // returns <= 0 whenever exact <= 0 (skipping relief noise and trailing primitives away from the threshold).
+    [[nodiscard]] double eval_mm_d_thresh(Vec3Mm p_mm, double pos_early_m, ReliefAxisMemo* memo = nullptr,
+                                          bool* is_exact_out = nullptr) const noexcept {
+        if (use_grid_masks_ && grid_domain_mm_.contains(p_mm)) {
+            const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+            const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+            const int bz = grid_cell_16(p_mm.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+            const auto cell_idx = static_cast<std::size_t>((bz * 16 + by) * 16 + bx);
+            ensure_cell_pruned(cell_idx, bx, by, bz);
+            const double max_rel =
+                uniform_mat ? ((single_mat_id == 1u) ? 0.170 : ((single_mat_id == 7u) ? 0.905 : 1.155)) : 1.155;
+            return eval_mm_d_with_masks<true, false, false, true, false, true>(
+                p_mm, cell_masks_[cell_idx], nullptr, {}, memo, is_exact_out, pos_early_m + max_rel, pos_early_m);
+        }
+        if (is_exact_out) *is_exact_out = true;
+        return eval_mm_d_impl<true>(p_mm, nullptr, {});
+    }
+
+    // Preserves llround(d_mm) > 0 vs <= 0 bit-identically while skipping relief noise & trailing primitives away from
+    // the surface (for pure sign checks such as midpoint clearance and floor binary search).
+    [[nodiscard]] double eval_mm_d_sign(Vec3Mm p_mm, ReliefAxisMemo* memo = nullptr,
+                                        bool* is_exact_out = nullptr) const noexcept {
+        return eval_mm_d_thresh(p_mm, 0.0, memo, is_exact_out);
+    }
+
+    // Returns the 16x16x16 prop collider bitmask for p_mm (valid for queries needing only colliders within 600 mm).
+    [[nodiscard]] bool lookup_cell_prop_mask(Vec3Mm p_mm, std::uint64_t& out_mask) const noexcept {
+        if (!use_prop_masks_ || !grid_domain_mm_.contains(p_mm)) return false;
+        const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int bz = grid_cell_16(p_mm.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        out_mask = cell_prop_mask_[static_cast<std::size_t>((bz * 16 + by) * 16 + bx)];
+        return true;
+    }
+
     [[nodiscard]] float eval_mm_scoped(Vec3Mm p_mm, const CellMasks& cm,
                                        SdfEditEvalHook edit_hook = {}) const noexcept {
         return static_cast<float>(eval_mm_d_with_masks<true>(p_mm, cm, nullptr, edit_hook) * 0.001);
@@ -3163,12 +3324,12 @@ struct ChunkEvalAccelerator {
 
     [[nodiscard]] double max_relief_bound_for_masks(const CellMasks& cm) const noexcept {
         if (uniform_mat) {
-            return (single_mat_id == 1u) ? 0.156 : ((single_mat_id == 7u) ? 0.881 : 1.131);
+            return (single_mat_id == 1u) ? 0.166 : ((single_mat_id == 7u) ? 0.901 : 1.151);
         }
-        double b = 0.156;
+        double b = 0.166;
         auto fold = [&](std::uint16_t mid) noexcept {
             if (mid == 1u) return;
-            b = std::max(b, (mid == 7u) ? 0.881 : 1.131);
+            b = std::max(b, (mid == 7u) ? 0.901 : 1.151);
         };
         for (std::uint32_t m = cm.chambers; m != 0u; m &= (m - 1u))
             fold(chambers[static_cast<std::size_t>(std::countr_zero(m))].mat_id);

@@ -1303,6 +1303,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
                 if (auto pit = plans_.find(ek.chunk); pit != plans_.end()) {
                     if (deferred_plans != nullptr) deferred_plans->push_back(std::move(pit->second.plan));
                     plans_.erase(pit);
+                    plan_state_epoch_.fetch_add(1u, std::memory_order_release);
                 }
             }
         }
@@ -1357,6 +1358,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
                                                              victim->first, 0u});
         if (deferred_plans != nullptr) deferred_plans->push_back(std::move(victim->second.plan));
         plans_.erase(victim);
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
     }
 }
 
@@ -2525,12 +2527,15 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
 
     if (!preserve_state) {
         plans_.clear();
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
         meshes_.clear();
         mesh_last_request_frame_.clear();
         spawned_entity_chunks_.clear();
         pending_spawn_chunks_.clear();
         chunk_edit_epoch_.clear();
         sound_rooms_.clear();
+        has_cached_sound_net_ = false;
+        cached_sound_net_key_.clear();
         sparse_edits_.clear();
         certified_volumes_.clear();
         gate_open_states_.clear();
@@ -2584,6 +2589,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             next_plans[shifted_c] = PlanCacheSlot{std::move(copy), v.last_used_frame, v.last_access_seq};
         }
         plans_ = std::move(next_plans);
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
     }
     {
         std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> next_meshes;
@@ -2617,6 +2623,8 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     shift_chunk_map(certified_volumes_);
     shift_chunk_map(chunk_edit_epoch_);
     shift_chunk_map(sound_rooms_);
+    has_cached_sound_net_ = false;
+    cached_sound_net_key_.clear();
     shift_chunk_map(applied_dcal_counts_);
     auth_char_body_.pos.x_mm -= dx_mm;
     auth_char_body_.pos.y_mm -= dy_mm;

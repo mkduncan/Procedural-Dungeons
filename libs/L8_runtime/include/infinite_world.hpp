@@ -322,6 +322,8 @@ struct LiveStateHashes {
 struct PerceptionStats {
     simulation::PerceptionWork work{};
     std::int64_t player_mlx{-1};
+    std::size_t awake_creatures{0};
+    std::size_t alerted_creatures{0};
 };
 
 // A room as sound sees it: places from which its parts are heard, and which of them have a clear line to each other
@@ -335,6 +337,12 @@ struct SoundRoom {
         bool through_gate{false}; // Its portcullis stands between them
     };
     std::vector<Leg> legs;
+};
+
+// The rooms around the player as one net for ALG-PERCEPTION-HEARING-v3, and the points of each room in it
+struct SoundNet {
+    simulation::SoundField field;
+    std::map<ChunkCoord3D, std::vector<int>> points;
 };
 
 struct ThrownProjectile {
@@ -1203,10 +1211,12 @@ private:
         std::array<std::size_t, 27> nb_speleo_counts{};
         std::shared_ptr<const detail::ChunkEvalAccelerator> accel;
         std::uint64_t access_seq{0};
+        std::uint64_t verified_plan_epoch{0};
     };
     mutable std::mutex terrain_accel_mtx_;
     std::map<ChunkCoord3D, CachedTerrainAccelEntry> terrain_accel_cache_;
     std::uint64_t terrain_accel_seq_{0};
+    std::atomic<std::uint64_t> plan_state_epoch_{1u};
 
     mutable std::mutex fracture_mtx_;
     mutable std::mutex edit_apply_mtx_;
@@ -1224,6 +1234,16 @@ private:
     navigation::HierNavGraph route_graph_;
     PerceptionStats last_perception_{};
     std::map<ChunkCoord3D, SoundRoom> sound_rooms_;
+    struct CachedSoundNetKeyEntry {
+        ChunkCoord3D chunk{};
+        std::uint64_t edit_epoch{0};
+        bool gate_shut{false};
+        bool operator==(const CachedSoundNetKeyEntry&) const noexcept = default;
+    };
+    std::vector<CachedSoundNetKeyEntry> cached_sound_net_key_;
+    MacroCoord cached_sound_net_macro_{};
+    SoundNet cached_sound_net_{};
+    bool has_cached_sound_net_{false};
     std::array<simulation::SoundBandsDb, 4> recent_sounds_{}; // Of the player, in the last four steps,
     std::array<bool, 4> recent_web_steps_{};                  // and whether it stepped on a web of cords
     std::uint64_t senses_step_{0};
