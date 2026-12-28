@@ -683,7 +683,7 @@ struct ChunkEvalAccelerator {
         std::uint64_t speleothems{};
         std::int16_t uniform_mat_id{-1};
     };
-    // Stack-local per-thread evaluator cache; never shared across threads.
+    // Filled in on first use, by one thread. Several threads may evaluate where prune_cells_in() has been before.
     mutable std::vector<CellMasks> cell_masks_;
     mutable std::array<std::uint8_t, 4096> cell_pruned_{};
     AabbMm grid_domain_mm_{};
@@ -2680,6 +2680,20 @@ struct ChunkEvalAccelerator {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
             if (capsule_overlaps(speleothems[idx])) out.speleothems |= (1ull << idx);
         }
+    }
+
+    // Fills in the masks of every cell in the box. Afterwards several threads may evaluate points there at once.
+    void prune_cells_in(const AabbMm& box_mm) const noexcept {
+        if (!use_grid_masks_ || !grid_domain_mm_.contains(box_mm.min) || !grid_domain_mm_.contains(box_mm.max)) return;
+        const int x1 = grid_cell_16(box_mm.max.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int y1 = grid_cell_16(box_mm.max.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int z1 = grid_cell_16(box_mm.max.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        for (int gz = grid_cell_16(box_mm.min.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_); gz <= z1; ++gz)
+            for (int gy = grid_cell_16(box_mm.min.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_); gy <= y1;
+                 ++gy)
+                for (int gx = grid_cell_16(box_mm.min.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+                     gx <= x1; ++gx)
+                    ensure_cell_pruned(static_cast<std::size_t>((gz * 16 + gy) * 16 + gx), gx, gy, gz);
     }
 
     [[nodiscard]] bool gather_raw_box_masks(const AabbMm& box_mm, CellMasks& out) const noexcept {

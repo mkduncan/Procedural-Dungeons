@@ -724,6 +724,7 @@ Vec3Mm place_gate_lever_mm(const SdfCapsule3f& way, std::int64_t way_z_mm, std::
                         at.y = mid.y;
                 }
                 const Vec3Mm floor{at.x, open_y, at.z};
+                if (rock_mm(Vec3Mm{at.x, open_y - 200LL, at.z}) > -60.0) continue; // A thin lip over a pit
                 if (stands_free(floor)) return floor;
             }
         }

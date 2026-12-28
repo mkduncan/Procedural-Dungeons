@@ -52,6 +52,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const std::int64_t water_mm = in.range(-9'000, 9'000);
     const bool rock_all_around = (in.next() & 1) != 0;
     const bool only_one_chunk = (in.next() & 1) != 0;
+    const bool room_at_both_ends = (in.next() & 3) != 0; // Otherwise most searches end where they begin
     const auto place = [&] {
         return Vec3Mm{in.range(-9'000, 9'000), in.range(-5'000, 5'000), in.range(-9'000, 9'000)};
     };
@@ -61,12 +62,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     while (in.end - in.at >= 14 && solids.size() < 24u) {
         Solid solid;
         solid.kind = in.next() & 3;
-        solid.steepness = 0.5 * static_cast<double>(1 + (in.next() & 3)); // At most twice as fast as a true one
+        constexpr std::array<double, 4> kSteepness{2.0, 2.0, 1.0, 0.5}; // At most twice as fast as a true one
+        solid.steepness = kSteepness[static_cast<std::size_t>(in.next() & 3)];
         const Vec3Mm middle = place();
         solid.middle = {static_cast<double>(middle.x), static_cast<double>(middle.y), static_cast<double>(middle.z)};
         for (double& half : solid.half)
             half = static_cast<double>(in.range(50, 6'000));
         solids.push_back(solid);
+    }
+    if (room_at_both_ends) {
+        for (const Vec3Mm& end : {start, goal}) {
+            const std::array<double, 3> middle{static_cast<double>(end.x), static_cast<double>(end.y),
+                                               static_cast<double>(end.z)};
+            solids.push_back(Solid{middle, {1'200.0, 1'200.0, 1'200.0}, 1.0, 3});
+        }
     }
     const NavigationRuntime::LocalSdfMmFn distance_mm = [&](Vec3Mm p) -> std::int64_t {
         const std::array<double, 3> at{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};

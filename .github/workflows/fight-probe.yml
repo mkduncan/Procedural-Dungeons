@@ -1,7 +1,7 @@
 name: Fight probe (temporary)
 
-# Times the fight with seed 108 in 0439c01, v3.4.1 and this commit on whatever machine comes, shows how much two runs
-# of the same program differ, and where the slowest steps spend their time
+# Times the fight with seed 108 in 0439c01, v3.4.1 and this commit on whatever machine comes, and shows where the main
+# thread spends the usual steps of the first and the last
 
 on:
   push:
@@ -127,19 +127,11 @@ jobs:
               json.dump({n: runs[n][0][0]["state_digest"] for n in names}, open(f"{T}/{script}{seed}.json", "w"))
           PY
 
-      - name: How much two runs of one program differ
-        run: |
-          cp -r "$RUNNER_TEMP/v341/build/apps/islwe_game/islwe_game" "$RUNNER_TEMP/again"
-          for i in $(seq 1 10); do
-            python3 scripts/compare_play_loop_bench.py --base-bin "$RUNNER_TEMP/v341/build/apps/islwe_game/islwe_game" \
-              --head-bin "$RUNNER_TEMP/again" --script fight --seed 108 --turns 3 --max-ratio 9 | grep -E "ratio =|p99"
-          done
-
-      - name: Where the slowest steps spend their time
+      - name: Where the main thread spends the usual steps
         run: |
           set -euo pipefail
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >/dev/null
-          for n in old v341; do
+          for n in old head; do
             for turn in 1 2 3; do
               perf record -q -k CLOCK_MONOTONIC -e cpu-clock -F 8000 -g -o "$RUNNER_TEMP/$n.$turn.data" -- \
                 "$RUNNER_TEMP/$n/build/apps/islwe_game/islwe_game" --play-loop-bench --script fight --frames 600 --seed 108 \
@@ -148,48 +140,41 @@ jobs:
             done
           done
           python3 - <<'PY'
-          import collections, os, re
+          import bisect, collections, os, re
           T = os.environ["RUNNER_TEMP"]
-          for n in ("old", "v341"):
-              own, within, usual = collections.Counter(), collections.Counter(), collections.Counter()
-              slow_samples = other_samples = 0
+          per_step, own_step = {}, {}
+          for n in ("old", "head"):
+              within, own, steps_seen = collections.Counter(), collections.Counter(), 0
               for turn in (1, 2, 3):
                   steps = [list(map(int, l.split()[1:])) for l in open(f"{T}/{n}.{turn}.steps") if l.startswith("STEP ")]
-                  slow = sorted(steps, key=lambda s: -s[3])[:12]
-                  cut = [(s[1], s[2]) for s in slow]
-                  first, last = steps[0][1], steps[-1][2]
-                  block = []
-                  def flush():
-                      global slow_samples, other_samples
-                      if not block:
-                          return
-                      m = re.search(r"\s(\d+)\.(\d+):", block[0])
-                      if not m:
-                          return
-                      t = int(m[1]) * 1_000_000 + int(m[2][:6])
-                      if not first <= t <= last:
-                          return
-                      names = [re.sub(r"^\s*[0-9a-f]+\s+", "", l).strip() for l in block[1:]]
-                      if not names:
-                          return
-                      if any(a <= t <= b for a, b in cut):
-                          slow_samples += 1
+                  usual = sorted(steps, key=lambda s: s[3])[210:390]
+                  cut = sorted((s[1], s[2]) for s in usual)
+                  begins = [a for a, _ in cut]
+                  steps_seen += len(cut)
+                  blocks = open(f"{T}/{n}.{turn}.txt", errors="replace").read().split("\n\n")
+                  heads = [re.search(r"\s(\d+)\s+(\d+)\.(\d+):", b.strip("\n").split("\n", 1)[0]) for b in blocks]
+                  main = min(int(h[1]) for h in heads if h)
+                  for b, h in zip(blocks, heads):
+                      if not h or int(h[1]) != main:
+                          continue
+                      at = int(h[2]) * 1_000_000 + int(h[3][:6])
+                      i = bisect.bisect_right(begins, at) - 1
+                      if i < 0 or at > cut[i][1]:
+                          continue
+                      names = [re.sub(r"^\s*[0-9a-f]+\s+", "", l).strip() for l in b.strip("\n").split("\n")[1:] if l.strip()]
+                      if names:
                           own[names[0]] += 1
                           for f in set(names):
                               within[f] += 1
-                      else:
-                          other_samples += 1
-                          for f in set(names):
-                              usual[f] += 1
-                  for line in open(f"{T}/{n}.{turn}.txt", errors="replace"):
-                      if line.strip():
-                          block.append(line.rstrip("\n"))
-                      else:
-                          flush(); block = []
-                  flush()
-              print(f"PERF {n}: {slow_samples} samples in the 12 slowest steps of each run, {other_samples} in the others")
-              for f, c in within.most_common(45):
-                  print(f"  {100 * c / max(1, slow_samples):5.1f}% with callees ({100 * usual[f] / max(1, other_samples):5.1f}% elsewhere) {f[:150]}")
-              for f, c in own.most_common(25):
-                  print(f"  {100 * c / max(1, slow_samples):5.1f}% own {f[:150]}")
+              per_step[n] = {f: c * 125.0 / steps_seen for f, c in within.items()}
+              own_step[n] = {f: c * 125.0 / steps_seen for f, c in own.items()}
+          for what, table in (("WITHIN", per_step), ("OWN", own_step)):
+              names = set(table["old"]) | set(table["head"])
+              more = sorted(names, key=lambda f: table["old"].get(f, 0.0) - table["head"].get(f, 0.0))
+              print(f"{what}: microseconds in a usual step, old and head, most added first")
+              for f in more[:70]:
+                  print(f"  {table['old'].get(f, 0.0):7.1f} {table['head'].get(f, 0.0):7.1f} {f[:170]}")
+              print(f"{what}: largest in head")
+              for f in sorted(table["head"], key=lambda f: -table["head"][f])[:60]:
+                  print(f"  {table['old'].get(f, 0.0):7.1f} {table['head'][f]:7.1f} {f[:170]}")
           PY

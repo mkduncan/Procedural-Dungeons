@@ -1594,6 +1594,89 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         vol_solid.apply_edit(huge_fill, [](Vec3Mm) noexcept -> std::int64_t { return 500LL; });
         CHECK(vol_solid.brick_tag(1, 1, 1) == geometry::BrickTag::HomogeneousSolid);
         CHECK(vol_solid.sample_mm(Vec3Mm{3072, 3072, 3072}, 500LL) == -16'384LL);
+
+        // Edits of every kind over one another leave what their definition says, by one thread and by four.
+        std::uint64_t random_state = 342ull;
+        const auto random_in = [&](std::int64_t lo, std::int64_t hi) -> std::int64_t {
+            random_state = random_state * 6'364'136'223'846'793'005ull + 1'442'695'040'888'963'407ull;
+            return lo + static_cast<std::int64_t>((random_state >> 33u) % static_cast<std::uint64_t>(hi - lo + 1));
+        };
+        const auto random_place = [&](std::int64_t lo, std::int64_t hi) {
+            const std::int64_t x = random_in(lo, hi), y = random_in(lo, hi);
+            return Vec3Mm{x, y, random_in(lo, hi)};
+        };
+        const geometry::SparseChunkVolume::ProceduralEvalFn uneven_base = [](Vec3Mm p) noexcept -> std::int64_t {
+            return (p.x * 3 + p.y * 5 + p.z * 2) % 6'000 - 3'000;
+        };
+        struct Voxel {
+            Vec3Mm at{};
+            std::int64_t d{0};
+            std::uint16_t mat{0};
+            bool touched{false};
+        };
+        std::vector<Voxel> voxels(20'000u);
+        for (Voxel& v : voxels) {
+            const Vec3Mm cell = random_place(0, 160);
+            v.at = Vec3Mm{cell.x * 128 + 64, cell.y * 128 + 64, cell.z * 128 + 64};
+        }
+        geometry::SparseChunkVolume alone, together;
+        JobSystem four_threads(4u);
+        for (int k = 0; k < 40; ++k) {
+            geometry::SdfEditDelta ed{};
+            ed.kind = static_cast<geometry::SdfEditKind>(k % 5);
+            ed.local_center_mm = random_place(-500, 17'000);
+            ed.half_extents_mm = random_place(200, 1'500);
+            ed.radius_mm = static_cast<std::int32_t>(random_in(300, 2'000));
+            ed.mat_id = static_cast<std::uint16_t>((k % 3 == 0) ? 0 : k);
+            alone.apply_edit(ed, uneven_base);
+            together.apply_edit(ed, uneven_base, &four_threads);
+            const bool is_box =
+                ed.kind == geometry::SdfEditKind::CarveBox || ed.kind == geometry::SdfEditKind::PlaceMasonry;
+            const Vec3Mm half = ed.half_extents_mm, mid = ed.local_center_mm;
+            const std::int64_t pad = 256 + (is_box ? std::max({half.x, half.y, half.z}) : ed.radius_mm);
+            for (Voxel& v : voxels) {
+                const auto in_touched_brick = [&](std::int64_t at, std::int64_t middle) {
+                    return floor_div(middle - pad, 2'048LL) <= floor_div(at, 2'048LL) &&
+                           floor_div(at, 2'048LL) <= std::max(floor_div(middle + pad, 2'048LL), std::int64_t{0});
+                };
+                if (!in_touched_brick(v.at.x, mid.x) || !in_touched_brick(v.at.y, mid.y) ||
+                    !in_touched_brick(v.at.z, mid.z)) {
+                    continue;
+                }
+                if (!v.touched) v.d = uneven_base(v.at);
+                v.touched = true;
+                std::int64_t qx = std::llabs(v.at.x - mid.x), qy = std::llabs(v.at.y - mid.y),
+                             qz = std::llabs(v.at.z - mid.z), beyond = -ed.radius_mm;
+                if (is_box) {
+                    qx -= half.x, qy -= half.y, qz -= half.z;
+                    beyond = std::min(std::max({qx, qy, qz}), std::int64_t{0});
+                    qx = std::max(qx, std::int64_t{0}), qy = std::max(qy, std::int64_t{0});
+                    qz = std::max(qz, std::int64_t{0});
+                }
+                beyond += static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(qx * qx + qy * qy + qz * qz)));
+                if (ed.kind == geometry::SdfEditKind::ChalkBlaze) {
+                    if (beyond <= 0) v.mat = ed.mat_id;
+                } else if (ed.kind == geometry::SdfEditKind::CarveSphere ||
+                           ed.kind == geometry::SdfEditKind::CarveBox) {
+                    if (-beyond > v.d && ed.mat_id != 0u) v.mat = ed.mat_id;
+                    v.d = std::max(v.d, -beyond);
+                } else if (beyond < v.d) {
+                    v.d = beyond;
+                    v.mat = ed.mat_id;
+                }
+            }
+        }
+        std::size_t touched_voxels = 0, wrong_voxels = 0;
+        for (const Voxel& v : voxels) {
+            std::uint16_t mat = 0;
+            const std::int64_t d = alone.sample_mm(v.at, uneven_base(v.at), &mat);
+            touched_voxels += v.touched ? 1u : 0u;
+            wrong_voxels += (d != (v.touched ? v.d : uneven_base(v.at)) || mat != v.mat) ? 1u : 0u;
+        }
+        CHECK_MSG(touched_voxels > 5'000u && wrong_voxels == 0u,
+                  std::to_string(wrong_voxels) + " of " + std::to_string(touched_voxels) + " edited voxels are wrong");
+        CHECK(alone.serialize_compacted_bricks(ChunkCoord3D{0, 0, 0}) ==
+              together.serialize_compacted_bricks(ChunkCoord3D{0, 0, 0}));
     }
 
     // 3.21 Surface Nets Cell-Local Seam Identity (0-ULP Positions, Normals & AO) + StreamDirector Portal Prefetch

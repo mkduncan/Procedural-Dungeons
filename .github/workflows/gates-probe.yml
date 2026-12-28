@@ -90,7 +90,6 @@ jobs:
         run: |
           set -euo pipefail
           T=build/probe/tests/islwe_tests/islwe_tests
-          for seeds in "1 20" "21 33" "56 56" "84 84" "132 133" "153 153" "170 170"; do "$T" --gates $seeds || true; done
           start=$SECONDS
           pids=()
           for part in 0 1 2 3; do
@@ -121,6 +120,18 @@ jobs:
           start=$SECONDS
           build/probe/tests/islwe_tests/islwe_tests --gate 3 2>&1 | tail -40
           echo "Gate 3 took $((SECONDS - start)) s"
+
+      - name: Gates 5 to 7
+        if: always()
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          set -euo pipefail
+          for gate in 5 6 7; do
+            start=$SECONDS
+            build/probe/tests/islwe_tests/islwe_tests --gate $gate 2>&1 | tail -12
+            echo "Gate $gate took $((SECONDS - start)) s"
+          done
 
   hit-mark-references:
     name: Reference images of the hit marks

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "islwe/core/crypto.hpp"
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 
@@ -80,8 +81,9 @@ public:
     [[nodiscard]] bool is_brick_certified_constant(Vec3Mm local_mm,
                                                    std::int64_t* certified_dist_mm = nullptr) const noexcept;
 
-    // Appends delta and materializes only touched 2048 mm bricks; compacts chain when length > 64 (§7.1 #2)
-    void apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval);
+    // Appends delta and materializes only touched 2048 mm bricks; compacts chain when length > 64 (§7.1 #2).
+    // With `jobs`, several threads call base_eval at once.
+    void apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval, JobSystem* jobs = nullptr);
     void compact_delta_chain();
 
     // Samples SDF with brick overrides (returns procedural_d_mm untouched for ProceduralImplicit bricks)

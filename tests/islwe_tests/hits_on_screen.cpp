@@ -134,7 +134,7 @@ void turn_through_the_second(Player& p, InfiniteWorldStreamer& st, Vec3Mm source
 void bites() {
     const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
     constexpr ChunkCoord3D c{-1, 0, 0};
-    InfiniteWorldStreamer st(seed, 1u, 16u, 320u);
+    InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
     float lx = 16.384f, ly = 12.4f, lz = 16.384f;
     st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, false);
     st.flush_streaming();
@@ -203,7 +203,7 @@ void bites() {
 void darts() {
     const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
     constexpr ChunkCoord3D c{1, 0, -2};
-    InfiniteWorldStreamer st(seed, 1u, 16u, 320u);
+    InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
     float lx = 16.384f, ly = 12.4f, lz = 16.384f;
     st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, false);
     st.flush_streaming();
