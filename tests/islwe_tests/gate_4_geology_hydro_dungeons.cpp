@@ -180,9 +180,10 @@ void shut_gates_are_shut_200_seeds() {
     constexpr std::array<ChunkCoord3D, 4> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
                                                           ChunkCoord3D{0, 0, 1}, ChunkCoord3D{0, 0, 2}};
     constexpr std::int64_t kCellMm = 250LL;
-    constexpr std::int64_t kZMinMm = 0LL;
-    constexpr std::int64_t kZMaxMm = 4'250LL;
-    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 18 slices from north face past z=3.2 m
+    constexpr std::int64_t kZMinMm = 200LL;
+    constexpr std::int64_t kZMaxMm = 4'200LL;
+    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 17 slices (z=0.2..4.2 m)
+    constexpr int kGateIz = static_cast<int>((3'200LL - kZMinMm) / kCellMm); // Exact gate plane z=3.2 m
 
     std::size_t gated_rooms = 0u;
     std::size_t shut_breached = 0u;
@@ -191,7 +192,7 @@ void shut_gates_are_shut_200_seeds() {
     std::string breach_info;
 
     for (std::uint64_t s = 1ull; s <= 200ull; ++s) {
-        runtime::InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 4u, 32u);
+        runtime::InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 0u, 4u, 32u);
         for (const ChunkCoord3D& cc : kProbeChunks) {
             const auto plan = st.ensure_plan(cc.x, cc.y, cc.z);
             if (!plan || !plan->has_portcullis_gate) continue;
@@ -231,6 +232,27 @@ void shut_gates_are_shut_200_seeds() {
             Vec3Mm last_breach_loc{};
             auto box_bfs_crosses = [&](bool gate_open) -> bool {
                 st.set_portcullis_open_state(cc, gate_open);
+                // Every non-Fly movement mode in PhysicsWorld::move_character requires at least Crawl clearance
+                // (h=680 mm, r=320 mm -> margin 160 mm at y+350, y+340, y+560).
+                auto eval_cell = [&](int ix, int iy, int iz) -> bool {
+                    const std::int64_t gx = orig_mm.x + x_min_mm + static_cast<std::int64_t>(ix) * kCellMm;
+                    const std::int64_t gy = orig_mm.y + y_min_mm + static_cast<std::int64_t>(iy) * kCellMm;
+                    const std::int64_t gz = orig_mm.z + kZMinMm + static_cast<std::int64_t>(iz) * kCellMm;
+                    return st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 350LL, gz}, around) >= 160LL &&
+                           st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 560LL, gz}, around) >= 160LL &&
+                           st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 340LL, gz}, around) >= 160LL;
+                };
+                // Any 6-connected path from iz=0 (z=0.2 m) to iz=kNz-1 (z=4.2 m) must cross the gate plane
+                // iz=kGateIz (z=3.2 m) through a passable cell. Check the gate plane first; only if a passable
+                // cell exists there, run 3D BFS to verify whether its component reaches both z=0.2 m and z=4.2 m.
+                std::vector<std::pair<int, int>> plane_open;
+                for (int iy = 0; iy < kNy; ++iy) {
+                    for (int ix = 0; ix < kNx; ++ix) {
+                        if (eval_cell(ix, iy, kGateIz)) plane_open.emplace_back(ix, iy);
+                    }
+                }
+                if (plane_open.empty()) return false;
+
                 // 0 = unknown, 1 = solid, 2 = crawl-passable, 3 = visited
                 std::vector<std::uint8_t> state(
                     static_cast<std::size_t>(kNx) * static_cast<std::size_t>(kNy) * static_cast<std::size_t>(kNz), 0u);
@@ -240,50 +262,53 @@ void shut_gates_are_shut_200_seeds() {
                                static_cast<std::size_t>(kNx) +
                            static_cast<std::size_t>(ix);
                 };
-                // Every non-Fly movement mode in PhysicsWorld::move_character requires at least Crawl clearance
-                // (h=680 mm, r=320 mm -> margin 160 mm at y+350, y+340, y+560).
+                for (int iy = 0; iy < kNy; ++iy) {
+                    for (int ix = 0; ix < kNx; ++ix) {
+                        state[lin(ix, iy, kGateIz)] = 1u;
+                    }
+                }
+                for (const auto& [px, py] : plane_open) {
+                    state[lin(px, py, kGateIz)] = 2u;
+                }
                 auto cell_passable = [&](int ix, int iy, int iz) -> bool {
                     const std::size_t idx = lin(ix, iy, iz);
                     if (state[idx] >= 2u) return true;
                     if (state[idx] == 1u) return false;
-                    const std::int64_t gx = orig_mm.x + x_min_mm + static_cast<std::int64_t>(ix) * kCellMm;
-                    const std::int64_t gy = orig_mm.y + y_min_mm + static_cast<std::int64_t>(iy) * kCellMm;
-                    const std::int64_t gz = orig_mm.z + kZMinMm + static_cast<std::int64_t>(iz) * kCellMm;
-                    const bool ok = st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 350LL, gz}, around) >= 160LL &&
-                                    st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 560LL, gz}, around) >= 160LL &&
-                                    st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 340LL, gz}, around) >= 160LL;
+                    const bool ok = eval_cell(ix, iy, iz);
                     state[idx] = ok ? 2u : 1u;
                     return ok;
                 };
-                std::vector<std::array<int, 3>> q;
-                for (int iy = 0; iy < kNy; ++iy) {
-                    for (int ix = 0; ix < kNx; ++ix) {
-                        if (cell_passable(ix, iy, 0)) {
-                            state[lin(ix, iy, 0)] = 3u;
-                            q.push_back({ix, iy, 0});
-                        }
-                    }
-                }
                 static constexpr std::array<std::array<int, 3>, 6> kDirs = {
                     {{{1, 0, 0}}, {{-1, 0, 0}}, {{0, 1, 0}}, {{0, -1, 0}}, {{0, 0, 1}}, {{0, 0, -1}}}};
-                for (std::size_t qi = 0; qi < q.size(); ++qi) {
-                    const auto cur = q[qi];
-                    if (cur[2] == kNz - 1) {
-                        last_breach_loc = Vec3Mm{x_min_mm + static_cast<std::int64_t>(cur[0]) * kCellMm,
-                                                 y_min_mm + static_cast<std::int64_t>(cur[1]) * kCellMm,
-                                                 kZMinMm + static_cast<std::int64_t>(cur[2]) * kCellMm};
-                        return true;
-                    }
-                    for (const auto& d : kDirs) {
-                        const int nx = cur[0] + d[0];
-                        const int ny = cur[1] + d[1];
-                        const int nz = cur[2] + d[2];
-                        if (nx < 0 || nx >= kNx || ny < 0 || ny >= kNy || nz < 0 || nz >= kNz) continue;
-                        const std::size_t nidx = lin(nx, ny, nz);
-                        if (state[nidx] == 3u) continue;
-                        if (cell_passable(nx, ny, nz)) {
-                            state[nidx] = 3u;
-                            q.push_back({nx, ny, nz});
+                std::vector<std::array<int, 3>> q;
+                for (const auto& [px, py] : plane_open) {
+                    const std::size_t seed_idx = lin(px, py, kGateIz);
+                    if (state[seed_idx] == 3u) continue;
+                    q.clear();
+                    state[seed_idx] = 3u;
+                    q.push_back({px, py, kGateIz});
+                    bool hit_north = false;
+                    bool hit_south = false;
+                    for (std::size_t qi = 0; qi < q.size(); ++qi) {
+                        const auto cur = q[qi];
+                        if (cur[2] == 0) hit_north = true;
+                        if (cur[2] == kNz - 1) hit_south = true;
+                        if (hit_north && hit_south) {
+                            last_breach_loc = Vec3Mm{x_min_mm + static_cast<std::int64_t>(px) * kCellMm,
+                                                     y_min_mm + static_cast<std::int64_t>(py) * kCellMm, 3'200LL};
+                            return true;
+                        }
+                        for (const auto& d : kDirs) {
+                            const int nx = cur[0] + d[0];
+                            const int ny = cur[1] + d[1];
+                            const int nz = cur[2] + d[2];
+                            if (nx < 0 || nx >= kNx || ny < 0 || ny >= kNy || nz < 0 || nz >= kNz) continue;
+                            const std::size_t nidx = lin(nx, ny, nz);
+                            if (state[nidx] == 3u) continue;
+                            if (cell_passable(nx, ny, nz)) {
+                                state[nidx] = 3u;
+                                q.push_back({nx, ny, nz});
+                            }
                         }
                     }
                 }
