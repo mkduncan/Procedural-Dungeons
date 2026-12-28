@@ -1,0 +1,140 @@
+name: Proof 3.4.2 (never merged)
+
+# Shows that the new tests fail without the fixes: gates on 3.4.1, the surge on 3.4.0, hit marks with a wrong bearing,
+# and the search through blocks with a reach that is too short
+on:
+  push:
+    branches:
+      - "proof/3.4.2-**"
+
+permissions:
+  contents: read
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  counter-tests:
+    name: Counter-test (${{ matrix.kind }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [gates-on-3.4.1, surge-on-3.4.0, marks-with-a-wrong-bearing]
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install compilers and headers
+        timeout-minutes: 10
+        run: |
+          bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Take the old program and the new tests
+        run: |
+          set -euo pipefail
+          cp scripts/proof_342_shim.py "$RUNNER_TEMP/shim.py"
+          case "${{ matrix.kind }}" in
+            gates-on-3.4.1) git checkout -q -f v3.4.1; python3 "$RUNNER_TEMP/shim.py" shim "$GITHUB_SHA" ;;
+            surge-on-3.4.0) git checkout -q -f v3.4.0; python3 "$RUNNER_TEMP/shim.py" stub "$GITHUB_SHA" ;;
+            marks-with-a-wrong-bearing)
+              sed -i 's/return std::remainder(std::atan2(dx, -dz) - yaw, 2.0f \* kPi);/return std::remainder(std::atan2(-dx, -dz) - yaw, 2.0f * kPi);/' \
+                apps/islwe_game/hit_marks.cpp ;;
+          esac
+          git diff --stat
+          git diff -- libs apps
+          test -n "$(git status --porcelain -- libs apps tests)"
+
+      - name: Build islwe_tests
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        run: |
+          cmake --preset determinism -B build/proof -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/proof --target islwe_tests
+
+      - name: The new tests must fail
+        run: |
+          set -uo pipefail
+          T=build/proof/tests/islwe_tests/islwe_tests
+          case "${{ matrix.kind }}" in
+            gates-on-3.4.1) "$T" --gates 1 20 > out.log 2>&1; "$T" --gate 4 >> out.log 2>&1 ;;
+            surge-on-3.4.0) "$T" --gate 4 > out.log 2>&1 ;;
+            marks-with-a-wrong-bearing) "$T" --gate 3 > out.log 2>&1 ;;
+          esac
+          grep -E '\[FAIL\]|\[INFO\] 4\.4' out.log | cut -c1-700 | head -40
+          python3 - "${{ matrix.kind }}" <<'PY'
+          import sys
+          want = {"gates-on-3.4.1": ["4.43 places", "4.43 pulls", "4.43 saves", "4.44:"], "surge-on-3.4.0": ["4.41: rising"],
+                  "marks-with-a-wrong-bearing": ["3.39:"]}[sys.argv[1]]
+          fails = [l for l in open("out.log", encoding="utf-8", errors="replace") if "[FAIL]" in l]
+          missing = [w for w in want if not any(w in l for l in fails)]
+          for w in want:
+              print(f"COUNTER-TEST {w}: {sum(w in l for l in fails)} failures")
+          sys.exit(f"these did not fail: {missing}" if missing else 0)
+          PY
+
+  fuzz-fault:
+    name: A fault in the search through blocks is found within a minute
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang 18, libc++ 18, lld-18, GCC 14 libstdc++, Ninja, and CMake
+        timeout-minutes: 10
+        run: |
+          bash scripts/apt_install_resilient.sh clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev \
+            libclang-rt-18-dev g++-14 ninja-build cmake
+
+      - name: Without the fault, then with it
+        run: |
+          set -euo pipefail
+          LIBSTDCXX="$(readlink -f "$(g++-14 -print-file-name=libstdc++.so.6)")"
+          cmake -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=Dev -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fuse-ld=/usr/bin/ld.lld-18" \
+            -DCMAKE_CXX_STANDARD_LIBRARIES="-Wl,--no-as-needed ${LIBSTDCXX} -Wl,--as-needed" \
+            -DISLWE_HEADLESS_ONLY=ON -DISLWE_SANITIZE=ON -DISLWE_BUILD_FUZZERS=ON
+          F=build/fuzz/tests/fuzz/fuzz_local_path
+          export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+          mkdir -p corpus_a corpus_b tests/fuzz/corpus/fuzz_local_path
+          cmake --build build/fuzz --target fuzz_local_path
+          "$F" corpus_a tests/fuzz/corpus/fuzz_local_path -max_total_time=60 -print_final_stats=1 2>&1 | tail -12
+          sed -i 's|(steepness_ \* ((extent_mm \* 887) / 1024 + 1))|(steepness_ * ((extent_mm * 600) / 1024 + 1))|' libs/L4_navigation/src/sparse_volume_tree.cpp
+          git diff --exit-code -- libs && exit 1
+          cmake --build build/fuzz --target fuzz_local_path
+          start=$SECONDS
+          if "$F" corpus_b tests/fuzz/corpus/fuzz_local_path -max_total_time=60 -print_final_stats=1 > fault.log 2>&1; then
+            tail -12 fault.log; echo "the fault was not found in a minute"; exit 1
+          fi
+          grep -E "ERROR|SUMMARY|number_of_executed_units" fault.log
+          echo "found after $((SECONDS - start)) s"
