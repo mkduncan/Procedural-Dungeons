@@ -64,7 +64,7 @@ jobs:
           CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         run: |
           set -euo pipefail
-          HEAD_REV="5b9febe"
+          HEAD_REV="4b71a03"
           echo "MEASURING head=$HEAD_REV pre_item2=6a1eb56 v340=$(git rev-parse v3.4.0^{commit}) base=0439c01 v333=$(git rev-parse v3.3.3^{commit})"
           for v in v333:v3.3.3 base:0439c01 v340:v3.4.0 pre_item2:6a1eb56 "head:${HEAD_REV}"; do
             name="${v%%:*}"
@@ -153,7 +153,13 @@ jobs:
               head0 = got["head"][0]
               for field in ("world_hash", "state_digest", "digs", "melee_hits", "step_hashes"):
                   if pre0.get(field) != head0.get(field):
-                      print(f"HASH_MISMATCH {script} {seed} field={field}: pre={str(pre0.get(field))[:40]} head={str(head0.get(field))[:40]}", flush=True)
+                      extra = ""
+                      if field == "step_hashes" and isinstance(pre0.get(field), list) and isinstance(head0.get(field), list):
+                          for si, (a, b) in enumerate(zip(pre0[field], head0[field])):
+                              if a != b:
+                                  extra = f" first_diff_step={si} pre={a} head={b}"
+                                  break
+                      print(f"HASH_MISMATCH {script} {seed} field={field}: pre={str(pre0.get(field))[:40]} head={str(head0.get(field))[:40]}{extra}", flush=True)
                       hash_ok = False
               if hash_ok:
                   print(f"HASH_MATCH {script} {seed}: world_hash={head0['world_hash'][:16]} state_digest={head0['state_digest'][:16]}", flush=True)
@@ -166,74 +172,18 @@ jobs:
           print("ALL_CHECKS_PASSED: hashes match 6a1eb56 and seed 108 fight <= 1.20x 0439c01!", flush=True)
           PY
 
-      - name: Diagnostic awake counts on 0439c01 and sub-stage breakdown on head
+      - name: Diagnostic sub-stage breakdown on head
         if: ${{ !cancelled() }}
         env:
           CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, pathlib, re, statistics, subprocess
+          import os, pathlib, statistics, subprocess
 
           T = pathlib.Path(os.environ["RUNNER_TEMP"])
 
-          # 1. Count awake & alerted creatures in 0439c01 (base)
-          ent_base = T / "src-base/libs/L8_runtime/src/infinite_world_entities.cpp"
-          txt = ent_base.read_text()
-          anchor = "    for (auto& e : ents_work) {"
-          assert anchor in txt
-          patch_before = (
-              "    std::size_t diag_npc = 0, diag_pred = 0, diag_fauna = 0, diag_alerted = 0;\n"
-              + anchor
-          )
-          txt = txt.replace(anchor, patch_before, 1)
-          txt = txt.replace(
-              "        if (e.kind == InteractiveKind::NpcExplorer) {",
-              "        if (e.kind == InteractiveKind::NpcExplorer) {\n            ++diag_npc;",
-              1,
-          )
-          txt = txt.replace(
-              "        } else if (e.kind == InteractiveKind::HostilePredator) {",
-              "        } else if (e.kind == InteractiveKind::HostilePredator) {\n            ++diag_pred;",
-              1,
-          )
-          txt = txt.replace(
-              "        } else if (e.kind == InteractiveKind::FaunaCreature) {",
-              "        } else if (e.kind == InteractiveKind::FaunaCreature) {\n            ++diag_fauna;",
-              1,
-          )
-          end_anchor = "    // Advance continuous Flash-Flood Sluice"
-          assert end_anchor in txt
-          txt = txt.replace(
-              end_anchor,
-              "    for (const auto& de : ents_work) {\n"
-              "        if (!de.active) continue;\n"
-              "        const auto dr = std::max({std::llabs(de.home_chunk.x - cur_origin.x), std::llabs(de.home_chunk.y - cur_origin.y), std::llabs(de.home_chunk.z - cur_origin.z)});\n"
-              "        if (dr <= 1 && (de.kind == InteractiveKind::NpcExplorer || de.kind == InteractiveKind::HostilePredator || de.kind == InteractiveKind::FaunaCreature) && de.alert_hold_s > 0.0f) ++diag_alerted;\n"
-              "    }\n"
-              "    std::fprintf(stderr, \"BASE_STEP awake=%zu npc=%zu pred=%zu fauna=%zu alerted=%zu\\n\", diag_npc + diag_pred + diag_fauna, diag_npc, diag_pred, diag_fauna, diag_alerted);\n"
-              + end_anchor,
-              1,
-          )
-          ent_base.write_text(txt)
-          subprocess.run(["cmake", "--build", str(T / "src-base/build"), "--target", "islwe_game"], check=True)
-          for script, seed in [("fight", "108"), ("walk", "42"), ("fight", "777")]:
-              p = subprocess.run(
-                  [str(T / "src-base/build/apps/islwe_game/islwe_game"), "--play-loop-bench", "--script", script, "--frames", "600", "--seed", seed, "--tier", "low", "--threads", "4"],
-                  capture_output=True, text=True, check=True,
-              )
-              aw, npc, pred, fau, al = [], [], [], [], []
-              for ln in p.stderr.splitlines():
-                  m = re.match(r"BASE_STEP awake=(\d+) npc=(\d+) pred=(\d+) fauna=(\d+) alerted=(\d+)", ln)
-                  if m:
-                      aw.append(int(m.group(1))); npc.append(int(m.group(2))); pred.append(int(m.group(3))); fau.append(int(m.group(4))); al.append(int(m.group(5)))
-              print(
-                  f"DIAG_0439c01 {script} {seed}: n={len(aw)} awake_p50={int(statistics.median(aw))} awake_max={max(aw)} "
-                  f"npc_p50={int(statistics.median(npc))} pred_p50={int(statistics.median(pred))} fauna_p50={int(statistics.median(fau))} alerted_p50={int(statistics.median(al))}",
-                  flush=True,
-              )
-
-          # 2. Sub-stage microsecond breakdown inside head (5b9febe)
+          # Sub-stage microsecond breakdown inside head (4b71a03)
           ent_head = T / "src-head/libs/L8_runtime/src/infinite_world_entities.cpp"
           ht = ent_head.read_text()
           ht = "#include <chrono>\n" + ht
