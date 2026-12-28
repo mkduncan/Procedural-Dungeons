@@ -32,6 +32,7 @@ Optional libFuzzer harnesses live under `tests/fuzz/` (`-DISLWE_BUILD_FUZZERS=ON
 - `fuzz_utf8_json` — RFC 3629 UTF-8, canonical JSON, and TOML parsers
 - `fuzz_replay_json` — `ReplaySession::from_json_verified`
 - `fuzz_islwepak` — `verify_islwepak_bytes`
+- `fuzz_local_path` — no parser: the creatures' local search must give the same way through blocks as through single cells
 
 ## Reporting a Vulnerability
 

@@ -1273,7 +1273,7 @@ jobs:
           test -n "$LVP_LIB" && test -f "$LVP_LIB"
           LD_PRELOAD="$LVP_LIB" ctest --preset sanitize -R gate_8 --output-on-failure
 
-      - name: Build and smoke-run libFuzzer targets (7 parser/container fuzzers, 15 s each)
+      - name: Build and smoke-run libFuzzer targets (7 parsers and containers, and the local search, 15 s each)
         env:
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -1298,9 +1298,9 @@ jobs:
             -DISLWE_SANITIZE=ON \
             -DISLWE_BUILD_FUZZERS=ON
           cmake --build build/fuzz --target \
-            fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak
+            fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path
           ccache -s
-          for tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak; do
+          for tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path; do
             CORPUS="tests/fuzz/corpus/$tgt"
             mkdir -p "$CORPUS"
             echo "=== Running libFuzzer smoke: $tgt ==="
