@@ -322,31 +322,43 @@ void shut_gates_are_shut_200_seeds() {
         const auto gp = st_ctrl.ensure_plan(kGateChunk.x, kGateChunk.y, kGateChunk.z);
         CHECK_MSG(gp && gp->has_portcullis_gate, "4.40: expected portcullis in chunk (0,0,2)");
         if (gp && gp->has_portcullis_gate) {
-            float lx = gp->portal_n_u, ly = gp->floor_ly + 1.68f, lz = 6.0f;
+            const float r_use = std::max(3.3f, gp->portal_n_r);
+            const float end_y = std::max(gp->floor_ly + 2.2f, gp->portal_n_v);
+            const float end_fl = std::max(gp->floor_ly, end_y - r_use * 0.62f);
+            float lz = 5.4f;
+            const float t_start = std::clamp((gp->hub_lz - lz) / (gp->hub_lz + 3.2f), 0.0f, 1.0f);
+            float lx = gp->hub_lx + (gp->portal_n_u - gp->hub_lx) * t_start;
+            float ly = gp->floor_ly + (end_fl - gp->floor_ly) * t_start + 1.93f;
+            const float dir_x = gp->portal_n_u - gp->hub_lx;
+            const float dir_z = -3.2f - gp->hub_lz;
+            const float dir_l = std::max(std::hypot(dir_x, dir_z), 1e-3f);
+            const float wx = dir_x / dir_l;
+            const float wz = dir_z / dir_l;
             st_ctrl.teleport_to_chunk(kGateChunk.x, kGateChunk.y, kGateChunk.z, lx, ly, lz, false);
             st_ctrl.set_portcullis_open_state(kGateChunk, false);
-            lx = gp->portal_n_u;
-            ly = gp->floor_ly + 1.68f;
-            lz = 6.0f;
+            lx = gp->hub_lx + (gp->portal_n_u - gp->hub_lx) * t_start;
+            ly = gp->floor_ly + (end_fl - gp->floor_ly) * t_start + 1.93f;
+            lz = 5.4f;
             runtime::FpsControllerState ctrl{};
             ctrl.grounded = true;
             st_ctrl.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
-            // Walk, crawl, and jump/climb north toward z = 0 against the shut gate
+            // Walk, crawl, and jump/climb north along the passage toward z = 0 against the shut gate
             for (int step = 0; step < 120; ++step) {
                 const bool crawl = (step >= 40 && step < 80);
                 const bool climb = (step >= 80);
-                st_ctrl.step_fps_controller(lx, ly, lz, ctrl, 0.0f, -1.0f, 0.0f, false, climb, false, crawl,
-                                            1.0f / 60.0f, 0.0f, 0.0f);
+                st_ctrl.step_fps_controller(lx, ly, lz, ctrl, wx, wz, 0.0f, false, climb, false, crawl, 1.0f / 60.0f,
+                                            0.0f, 0.0f);
             }
             const std::int64_t shut_z_mm =
                 st_ctrl.authoritative_character_body().pos.z_mm - kGateChunk.z * kChunkExtentMm;
-            CHECK_MSG(shut_z_mm > 3'200LL,
-                      "4.40: player crossed shut portcullis in (0,0,2), z_mm=" + std::to_string(shut_z_mm));
+            CHECK_MSG(shut_z_mm > 3'200LL && shut_z_mm < 4'600LL,
+                      "4.40: player must reach and stop at shut portcullis in (0,0,2), z_mm=" +
+                          std::to_string(shut_z_mm));
 
             st_ctrl.set_portcullis_open_state(kGateChunk, true);
             for (int step = 0; step < 180; ++step) {
-                st_ctrl.step_fps_controller(lx, ly, lz, ctrl, 0.0f, -1.0f, 0.0f, false, false, false, false,
-                                            1.0f / 60.0f, 0.0f, 0.0f);
+                st_ctrl.step_fps_controller(lx, ly, lz, ctrl, wx, wz, 0.0f, false, false, false, false, 1.0f / 60.0f,
+                                            0.0f, 0.0f);
             }
             const std::int64_t open_z_mm =
                 st_ctrl.authoritative_character_body().pos.z_mm - kGateChunk.z * kChunkExtentMm;
