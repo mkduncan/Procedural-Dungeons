@@ -29,6 +29,7 @@ FULL_SET_ONLY_JOBS = (
     "linux-coverage",
     "linux-arm64",
     "verify-233-regressions",
+    "many-seeds",
     "play-loop-bench",
     "cross-compiler-determinism",
 )
@@ -187,6 +188,7 @@ def _make_valid_ci_yaml() -> str:
         "linux-coverage": "Linux x64 (Clang 18 LLVM Source Coverage)",
         "linux-arm64": "Linux ARM64 (GCC 14 Determinism)",
         "verify-233-regressions": "Regression Guard (Revert 2.3.3 Fixes -> Expect 3.27 & 3.28 Fail)",
+        "many-seeds": "Tests over 200 Seeds (GCC 14 x64)",
         "play-loop-bench": "Play-Loop Benchmark (600-Frame Same-Job 1.25x Gate)",
         "cross-compiler-determinism": "Cross-Compiler Determinism (MSVC vs GCC vs Clang)",
     }

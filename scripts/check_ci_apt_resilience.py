@@ -20,6 +20,7 @@ REQUIRED_CI_NEEDS_FORMAT = (
     "linux-coverage",
     "linux-arm64",
     "verify-233-regressions",
+    "many-seeds",
     "play-loop-bench",
 )
 
