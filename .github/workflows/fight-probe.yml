@@ -1,0 +1,195 @@
+name: Fight probe (temporary)
+
+# Times the fight with seed 108 in 0439c01, v3.4.1 and this commit on whatever machine comes, shows how much two runs
+# of the same program differ, and where the slowest steps spend their time
+
+on:
+  push:
+    branches:
+      - "feat/3.4.2-**"
+    paths:
+      - ".github/workflows/fight-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fight-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  fights:
+    name: Fights (machine ${{ matrix.machine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install compilers and headers
+        timeout-minutes: 10
+        run: |
+          bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev python3 "linux-tools-$(uname -r)"
+
+      - name: Cache pinned upstream glslang
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned upstream glslang
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-
+
+      - name: Build the three versions
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        run: |
+          set -euo pipefail
+          for v in old:0439c01 v341:9cfff86 head:HEAD; do
+            name="${v%%:*}"; rev="${v##*:}"; src="$RUNNER_TEMP/$name"
+            mkdir -p "$src"
+            git archive "$rev" | tar -x -C "$src"
+            # Every step with its times, and the clock at its start and end, to the error output
+            python3 - "$src/apps/islwe_game/main.cpp" <<'PY'
+          import sys
+          path = sys.argv[1]
+          text = open(path, encoding="utf-8").read()
+          mark = "        render_record_us_samples.push_back(render_record_us);\n"
+          assert text.count(mark) == 1
+          text = text.replace(mark, mark + '''        std::cerr << "STEP " << f << " " << frame_t0 << " " << frame_end_us << " " << step_us << " " << f_sim_input_us << " "
+                            << f_sim_movement_us << " " << f_sim_creatures_us << " " << f_sim_world_us << " " << f_sim_audio_us << " "
+                            << render_record_us << "\\n";
+          ''')
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+            cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Determinism \
+              -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_CXX_FLAGS="-g1 -fno-omit-frame-pointer" \
+              -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON >/dev/null
+            cmake --build "$src/build" --target islwe_game | tail -1
+          done
+
+      - name: The three versions in turns
+        run: |
+          echo "HOST $(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
+          python3 - <<'PY'
+          import json, os, statistics, subprocess
+          T = os.environ["RUNNER_TEMP"]
+          names = ["old", "v341", "head"]
+          cols = ["step", "input", "movement", "creatures", "world", "audio", "render"]
+          for script, seed in (("fight", "108"), ("fight", "2026"), ("walk", "42")):
+              runs = {n: [] for n in names}
+              for turn in range(5):
+                  for n in names[turn % 3:] + names[:turn % 3]:
+                      r = subprocess.run([f"{T}/{n}/build/apps/islwe_game/islwe_game", "--play-loop-bench", "--script", script,
+                                          "--frames", "600", "--seed", seed, "--tier", "low", "--threads", "4"],
+                                         capture_output=True, text=True, check=True)
+                      steps = [list(map(int, l.split()[1:])) for l in r.stderr.splitlines() if l.startswith("STEP ")]
+                      runs[n].append((json.loads(r.stdout[r.stdout.index("{"):]), steps))
+              med = {n: {k: statistics.median(d[k] for d, _ in runs[n]) for k in ("step_p50_us", "step_p99_us")} for n in names}
+              for n in names:
+                  print(f"TURNS {script} {seed} {n}: p50={med[n]['step_p50_us']} p99={med[n]['step_p99_us']} "
+                        f"of_old={med[n]['step_p50_us'] / med['old']['step_p50_us']:.3f}/{med[n]['step_p99_us'] / med['old']['step_p99_us']:.3f} "
+                        f"p50s={[d['step_p50_us'] for d, _ in runs[n]]} p99s={[d['step_p99_us'] for d, _ in runs[n]]} digest={runs[n][0][0]['state_digest'][:16]}")
+                  frames = []
+                  for i in range(600):
+                      rows = [s[i] for _, s in runs[n]]
+                      frames.append((statistics.median(r[3] for r in rows), i, [int(statistics.median(r[c] for r in rows)) for c in range(3, 10)]))
+                  frames.sort(reverse=True)
+                  for total, i, parts in frames[:14]:
+                      print(f"  SLOW {n} frame {i}: " + " ".join(f"{c}={v}" for c, v in zip(cols, parts)))
+              json.dump({n: runs[n][0][0]["state_digest"] for n in names}, open(f"{T}/{script}{seed}.json", "w"))
+          PY
+
+      - name: How much two runs of one program differ
+        run: |
+          cp -r "$RUNNER_TEMP/v341/build/apps/islwe_game/islwe_game" "$RUNNER_TEMP/again"
+          for i in $(seq 1 10); do
+            python3 scripts/compare_play_loop_bench.py --base-bin "$RUNNER_TEMP/v341/build/apps/islwe_game/islwe_game" \
+              --head-bin "$RUNNER_TEMP/again" --script fight --seed 108 --turns 3 --max-ratio 9 | grep -E "ratio =|p99"
+          done
+
+      - name: Where the slowest steps spend their time
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >/dev/null
+          for n in old v341; do
+            for turn in 1 2 3; do
+              perf record -q -k CLOCK_MONOTONIC -e cpu-clock -F 8000 -g -o "$RUNNER_TEMP/$n.$turn.data" -- \
+                "$RUNNER_TEMP/$n/build/apps/islwe_game/islwe_game" --play-loop-bench --script fight --frames 600 --seed 108 \
+                --tier low --threads 4 >/dev/null 2>"$RUNNER_TEMP/$n.$turn.steps"
+              perf script -i "$RUNNER_TEMP/$n.$turn.data" -F comm,tid,time,ip,sym --no-demangle 2>/dev/null | c++filt -p > "$RUNNER_TEMP/$n.$turn.txt"
+            done
+          done
+          python3 - <<'PY'
+          import collections, os, re
+          T = os.environ["RUNNER_TEMP"]
+          for n in ("old", "v341"):
+              own, within, usual = collections.Counter(), collections.Counter(), collections.Counter()
+              slow_samples = other_samples = 0
+              for turn in (1, 2, 3):
+                  steps = [list(map(int, l.split()[1:])) for l in open(f"{T}/{n}.{turn}.steps") if l.startswith("STEP ")]
+                  slow = sorted(steps, key=lambda s: -s[3])[:12]
+                  cut = [(s[1], s[2]) for s in slow]
+                  first, last = steps[0][1], steps[-1][2]
+                  block = []
+                  def flush():
+                      global slow_samples, other_samples
+                      if not block:
+                          return
+                      m = re.search(r"\s(\d+)\.(\d+):", block[0])
+                      if not m:
+                          return
+                      t = int(m[1]) * 1_000_000 + int(m[2][:6])
+                      if not first <= t <= last:
+                          return
+                      names = [re.sub(r"^\s*[0-9a-f]+\s+", "", l).strip() for l in block[1:]]
+                      if not names:
+                          return
+                      if any(a <= t <= b for a, b in cut):
+                          slow_samples += 1
+                          own[names[0]] += 1
+                          for f in set(names):
+                              within[f] += 1
+                      else:
+                          other_samples += 1
+                          for f in set(names):
+                              usual[f] += 1
+                  for line in open(f"{T}/{n}.{turn}.txt", errors="replace"):
+                      if line.strip():
+                          block.append(line.rstrip("\n"))
+                      else:
+                          flush(); block = []
+                  flush()
+              print(f"PERF {n}: {slow_samples} samples in the 12 slowest steps of each run, {other_samples} in the others")
+              for f, c in within.most_common(45):
+                  print(f"  {100 * c / max(1, slow_samples):5.1f}% with callees ({100 * usual[f] / max(1, other_samples):5.1f}% elsewhere) {f[:150]}")
+              for f, c in own.most_common(25):
+                  print(f"  {100 * c / max(1, slow_samples):5.1f}% own {f[:150]}")
+          PY
