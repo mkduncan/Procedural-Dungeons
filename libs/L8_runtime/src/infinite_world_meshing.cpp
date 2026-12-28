@@ -1303,6 +1303,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
                 if (auto pit = plans_.find(ek.chunk); pit != plans_.end()) {
                     if (deferred_plans != nullptr) deferred_plans->push_back(std::move(pit->second.plan));
                     plans_.erase(pit);
+                    plan_state_epoch_.fetch_add(1u, std::memory_order_release);
                 }
             }
         }
@@ -1357,6 +1358,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
                                                              victim->first, 0u});
         if (deferred_plans != nullptr) deferred_plans->push_back(std::move(victim->second.plan));
         plans_.erase(victim);
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
     }
 }
 
@@ -2525,6 +2527,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
 
     if (!preserve_state) {
         plans_.clear();
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
         meshes_.clear();
         mesh_last_request_frame_.clear();
         spawned_entity_chunks_.clear();

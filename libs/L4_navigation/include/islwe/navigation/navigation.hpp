@@ -94,7 +94,8 @@ public:
     find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask,
                        const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm = -1'000'000LL,
                        std::size_t max_expansions = 4096u, const ResidentChunkFn& is_chunk_resident = {},
-                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr, std::int64_t sdf_steepness = 0);
+                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr, std::int64_t sdf_steepness = 0,
+                       const LocalSdfMmFn& sign_sdf_mm_fn = {});
 };
 
 // Work of one route search: nodes taken from the open list on each level, and chunks visited to find connected areas.

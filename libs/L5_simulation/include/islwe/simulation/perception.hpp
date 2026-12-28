@@ -135,9 +135,11 @@ private:
         bool closed_door{false};
     };
     static constexpr int kMaxDoors = kMaxUnits / kDoorUnits;
+    static_assert((kMaxUnits + 1) * (kMaxDoors + 1) <= 64);
     struct Point {
         Vec3Mm at_mm{};
         std::vector<Leg> legs;
+        std::uint64_t populated_mask{0};
         // By units, and by closed doors passed
         std::array<std::array<std::int64_t, kMaxDoors + 1>, kMaxUnits + 1> length_mm{};
     };

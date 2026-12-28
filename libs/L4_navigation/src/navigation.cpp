@@ -8,11 +8,10 @@
 
 namespace islwe::navigation {
 
-LocalPathResult
-NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask,
-                                      const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm,
-                                      std::size_t max_expansions, const ResidentChunkFn& is_chunk_resident,
-                                      const std::vector<ChunkCoord3D>* macro_corridor, std::int64_t sdf_steepness) {
+LocalPathResult NavigationRuntime::find_local_path_3d(
+    Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
+    std::int64_t water_y_mm, std::size_t max_expansions, const ResidentChunkFn& is_chunk_resident,
+    const std::vector<ChunkCoord3D>* macro_corridor, std::int64_t sdf_steepness, const LocalSdfMmFn& sign_sdf_mm_fn) {
     LocalPathResult res{};
     if (!sdf_mm_fn || agent_capability_mask == 0u) return res;
     constexpr std::int64_t kCellMm = SparseVolumeTree::kCellMm;
@@ -69,11 +68,12 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
     const bool can_fly = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Fly)) != 0u;
 
     SparseVolumeTree tree(sdf_mm_fn, sdf_steepness);
+    const LocalSdfMmFn& sign_fn = sign_sdf_mm_fn ? sign_sdf_mm_fn : sdf_mm_fn;
     std::size_t extra_samples = 0; // Between the middles of cells
     auto sample_cell_sdf = [&](GridCell cell) -> std::int64_t { return tree.sample(cell); };
     auto sample_at = [&](Vec3Mm p) -> std::int64_t {
         ++extra_samples;
-        return sdf_mm_fn(p);
+        return sign_fn(p);
     };
 
     // Infer whether caller passes foot-level (floor 1 cell down) or waist-level (floor 2 cells down) reference height
@@ -158,14 +158,18 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
         }
     };
 
+    struct NodeState {
+        std::int64_t g{};
+        GridCell parent{};
+    };
     std::priority_queue<OpenItem, std::vector<OpenItem>, std::greater<OpenItem>> open;
     const std::size_t reserve_n = std::min<std::size_t>(max_expansions * 4u, 8192u);
-    std::unordered_map<GridCell, std::int64_t, GridCellHash> best_g;
-    std::unordered_map<GridCell, GridCell, GridCellHash> came_from;
-    best_g.reserve(reserve_n);
-    came_from.reserve(reserve_n);
+    std::unordered_map<GridCell, NodeState, GridCellHash> nodes;
+    nodes.reserve(reserve_n);
+    std::unordered_map<GridCell, bool, GridCellHash> half_open_cache;
+    if (uses_volume) half_open_cache.reserve(reserve_n);
 
-    best_g[s] = 0;
+    nodes.emplace(s, NodeState{0, s});
     open.push(OpenItem{heuristic(s, g), 0, s});
 
     // 6 cardinal moves + 4 diagonal 1-cell step-ups + 4 diagonal 1-cell step-downs for stairs, ramps & ledges
@@ -176,25 +180,18 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
         {1, -1, 0}, {-1, -1, 0}, {0, -1, 1}, {0, -1, -1} // 1-cell step-down (stairs / safe ledges)
     };
 
-    // The box between two cells that touch only at an edge or a corner must be open as well.
-    auto cuts_corner = [&](GridCell c, int dx, int dy, int dz) -> bool {
-        for (int part = 1; part < 7; ++part) {
-            const GridCell side{c.x + ((part & 1) ? dx : 0), c.y + ((part & 2) ? dy : 0), c.z + ((part & 4) ? dz : 0)};
-            if (side == c || side == GridCell{c.x + dx, c.y + dy, c.z + dz}) continue;
-            if (sample_cell_sdf(side) <= SparseVolumeTree::kOpenMm) return true;
-        }
-        return false;
-    };
     auto relax = [&](GridCell from, std::int64_t from_g, GridCell to, std::int64_t step_cost) {
         const std::int64_t ng = from_g + step_cost;
-        const auto it = best_g.find(to);
-        if (it != best_g.end() && ng >= it->second) return;
-        best_g[to] = ng;
-        came_from[to] = from;
+        const auto [it, inserted] = nodes.try_emplace(to, NodeState{ng, from});
+        if (!inserted) {
+            if (ng >= it->second.g) return;
+            it->second.g = ng;
+            it->second.parent = from;
+        }
         open.push(OpenItem{ng + heuristic(to, g), ng, to});
     };
     auto way_to = [&](GridCell end) {
-        for (GridCell p = end; !(p == s); p = came_from.at(p))
+        for (GridCell p = end; !(p == s); p = nodes.at(p).parent)
             res.waypoints_mm.push_back(to_mm(p));
         res.waypoints_mm.push_back(start_mm);
         std::reverse(res.waypoints_mm.begin(), res.waypoints_mm.end());
@@ -213,21 +210,44 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
             way_to(g);
             return res;
         }
-        auto git = best_g.find(cur.c);
-        if (git != best_g.end() && cur.g > git->second) continue;
+        auto git = nodes.find(cur.c);
+        if (git != nodes.end() && cur.g > git->second.g) continue;
         if (const OpenItem here{cur.f - cur.g, cur.g, cur.c}; nearest > here) nearest = here;
 
         const Vec3Mm cur_mm = to_mm(cur.c);
         const bool cur_swimming = (cur_mm.y < water_y_mm);
 
         if (cur_swimming ? (can_swim || can_dive) : can_fly) {
+            std::array<std::int8_t, 27> nb_open{};
+            nb_open.fill(-1);
+            auto is_nb_open = [&](int odx, int ody, int odz) -> bool {
+                const std::size_t slot = static_cast<std::size_t>((odz + 1) * 9 + (ody + 1) * 3 + (odx + 1));
+                std::int8_t& cached = nb_open[slot];
+                if (cached < 0) {
+                    cached = (sample_cell_sdf(GridCell{cur.c.x + odx, cur.c.y + ody, cur.c.z + odz}) >
+                              SparseVolumeTree::kOpenMm)
+                                 ? 1
+                                 : 0;
+                }
+                return cached != 0;
+            };
+            auto cuts_corner_cached = [&](int dx, int dy, int dz) -> bool {
+                for (int part = 1; part < 7; ++part) {
+                    const int sdx = (part & 1) ? dx : 0;
+                    const int sdy = (part & 2) ? dy : 0;
+                    const int sdz = (part & 4) ? dz : 0;
+                    if ((sdx == 0 && sdy == 0 && sdz == 0) || (sdx == dx && sdy == dy && sdz == dz)) continue;
+                    if (!is_nb_open(sdx, sdy, sdz)) return true;
+                }
+                return false;
+            };
             for (int move = 0; move < 27; ++move) {
                 const int dx = move % 3 - 1, dy = (move / 3) % 3 - 1, dz = move / 9 - 1;
                 const int axes = std::abs(dx) + std::abs(dy) + std::abs(dz);
                 if (axes == 0) continue;
                 const GridCell nb{cur.c.x + dx, cur.c.y + dy, cur.c.z + dz};
                 const std::int64_t step_cost = (axes == 1) ? 10LL : ((axes == 2) ? 14LL : 17LL);
-                if (const auto it = best_g.find(nb); it != best_g.end() && cur.g + step_cost >= it->second) continue;
+                if (const auto it = nodes.find(nb); it != nodes.end() && cur.g + step_cost >= it->second.g) continue;
                 const Vec3Mm p_mm = to_mm(nb);
                 if (!chunk_allowed(p_mm)) continue;
                 const bool swimming = p_mm.y < water_y_mm;
@@ -235,10 +255,18 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
                 if (p_mm.y < water_y_mm - 500LL && !can_dive) continue;
                 if (!swimming && !can_fly && !can_walk && !can_crawl && !can_climb)
                     continue; // A fish stays in the water
-                if (sample_cell_sdf(nb) <= SparseVolumeTree::kOpenMm) continue;
-                if (axes > 1 && cuts_corner(cur.c, dx, dy, dz)) continue;
-                const Vec3Mm half{(cur_mm.x + p_mm.x) / 2, (cur_mm.y + p_mm.y) / 2, (cur_mm.z + p_mm.z) / 2};
-                if (sample_at(half) <= SparseVolumeTree::kSolidMm) continue;
+                if (!is_nb_open(dx, dy, dz)) continue;
+                if (axes > 1 && cuts_corner_cached(dx, dy, dz)) continue;
+                const GridCell half_key{cur.c.x + nb.x, cur.c.y + nb.y, cur.c.z + nb.z};
+                bool half_ok = false;
+                if (const auto hit = half_open_cache.find(half_key); hit != half_open_cache.end()) {
+                    half_ok = hit->second;
+                } else {
+                    const Vec3Mm half{(cur_mm.x + p_mm.x) / 2, (cur_mm.y + p_mm.y) / 2, (cur_mm.z + p_mm.z) / 2};
+                    half_ok = (sample_at(half) > SparseVolumeTree::kSolidMm);
+                    half_open_cache.emplace(half_key, half_ok);
+                }
+                if (!half_ok) continue;
                 relax(cur.c, cur.g, nb, step_cost);
             }
             continue;
@@ -253,7 +281,7 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
         for (const auto& d : kMoves) {
             const GridCell nb{cur.c.x + d[0], cur.c.y + d[1], cur.c.z + d[2]};
             const std::int64_t min_step_cost = (d[1] != 0) ? 14LL : 10LL;
-            if (const auto it = best_g.find(nb); it != best_g.end() && cur.g + min_step_cost >= it->second) continue;
+            if (const auto it = nodes.find(nb); it != nodes.end() && cur.g + min_step_cost >= it->second.g) continue;
             const Vec3Mm p_mm = to_mm(nb);
 
             // Resident chunk & Tier 1 macro corridor constraint (AP5-B10, AP5-D4)
