@@ -191,7 +191,7 @@ void shut_gates_are_shut_200_seeds() {
     std::string breach_info;
 
     for (std::uint64_t s = 1ull; s <= 200ull; ++s) {
-        runtime::InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 0u, 4u, 32u);
+        runtime::InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 0u, 32u);
         for (const ChunkCoord3D& cc : kProbeChunks) {
             const auto plan = st.ensure_plan(cc.x, cc.y, cc.z);
             if (!plan || !plan->has_portcullis_gate) continue;
@@ -341,7 +341,7 @@ void shut_gates_are_shut_200_seeds() {
     // against the shut gate cannot cross z = 3.2 m; opening the gate lets the player walk straight through.
     {
         constexpr ChunkCoord3D kGateChunk{0, 0, 2};
-        runtime::InfiniteWorldStreamer st_ctrl(seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull), 1u, 16u,
+        runtime::InfiniteWorldStreamer st_ctrl(seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull), 1u, 0u,
                                                320u);
         const auto gp = st_ctrl.ensure_plan(kGateChunk.x, kGateChunk.y, kGateChunk.z);
         CHECK_MSG(gp && gp->has_portcullis_gate, "4.40: expected portcullis in chunk (0,0,2)");
@@ -401,7 +401,7 @@ void flash_flood_surge_carries_player() {
 
     auto run_water_case = [&](int mode) -> std::pair<float, float> {
         // mode 0 = calm, 1 = rising surge (+0.46 m), 2 = draining surge (-0.34 m after rise), 3 = dry rock + surge
-        runtime::InfiniteWorldStreamer st(seed, 1u, 16u, 320u);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         st.teleport_to_chunk(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z, lx, ly, lz, false);
         const auto plan = st.ensure_plan(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z);
@@ -437,7 +437,7 @@ void flash_flood_surge_carries_player() {
     const auto [x_rise, z_rise] = run_water_case(1);
     const auto [x_drain, z_drain] = run_water_case(2);
     const auto [x_dry, z_dry] = run_water_case(3);
-    runtime::InfiniteWorldStreamer st_ref(seed, 1u, 16u, 320u);
+    runtime::InfiniteWorldStreamer st_ref(seed, 1u, 0u, 320u);
     const auto p_ref = st_ref.ensure_plan(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z);
     const float dry_start_x = p_ref->hub_lx - 4.8f;
     const float dry_start_z = p_ref->hub_lz + 4.8f;
@@ -501,7 +501,7 @@ void firedamp_explosion_throws_player() {
     // m)
     {
         world::World w = world::World::create(seed, *rules);
-        runtime::InfiniteWorldStreamer st(seed, 1u, 16u, 320u);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         make_explosive_world(w, st, lx, ly, lz);
         runtime::FpsControllerState ctrl{};
@@ -533,7 +533,7 @@ void firedamp_explosion_throws_player() {
     // (b) Masonry wall between blast and player: blast detonates, but player takes zero damage and zero throw
     {
         world::World w = world::World::create(seed, *rules);
-        runtime::InfiniteWorldStreamer st(seed, 1u, 16u, 320u);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         make_explosive_world(w, st, lx, ly, lz);
         const auto plan = st.ensure_plan(kChunk.x, kChunk.y, kChunk.z);
@@ -562,7 +562,7 @@ void firedamp_explosion_throws_player() {
     // (c) Wall 0.6 m behind player stops the throw
     {
         world::World w = world::World::create(seed, *rules);
-        runtime::InfiniteWorldStreamer st(seed, 1u, 16u, 320u);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         make_explosive_world(w, st, lx, ly, lz);
         const auto plan = st.ensure_plan(kChunk.x, kChunk.y, kChunk.z);

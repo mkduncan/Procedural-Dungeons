@@ -1367,6 +1367,7 @@ void InfiniteWorldStreamer::enqueue_chunk_mesh_rebuild(ChunkCoord3D c, std::uint
     std::uint64_t dispatch_ep = 0ull;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (max_cached_meshes_ == 0u) return;
         const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, c);
         auto& ifs = in_flight_[mk];
         if (ifs.active_jobs > 0u && ifs.latest_epoch == cur_ep) return;
@@ -1819,6 +1820,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
         std::vector<MeshKey> to_build;
         for (const auto& req : missing) {
+            if (max_cached_meshes_ == 0u) break;
             bool fill_now = false;
             if (immediate_neighbors_only) {
                 const std::int64_t manhattan = std::llabs(req.mk.c.x - cur_origin.x) +
@@ -1854,8 +1856,8 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             sync_hero_ep = chunk_self_epoch(chunk_edit_epoch_, cur_origin);
-            need_sync_hero =
-                !hero_lod_mesh_ || hero_lod_mesh_->coord != cur_origin || hero_lod_mesh_->edit_epoch != sync_hero_ep;
+            need_sync_hero = (max_cached_meshes_ > 0u) && (!hero_lod_mesh_ || hero_lod_mesh_->coord != cur_origin ||
+                                                           hero_lod_mesh_->edit_epoch != sync_hero_ep);
         }
         const std::size_t total_jobs = to_build.size() + (need_sync_hero ? 1u : 0u);
         if (total_jobs > 0u) {
@@ -2003,6 +2005,10 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                     } else if (sk.kind == world::streaming::StreamableKind::ChunkMeshLod0 ||
                                sk.kind == world::streaming::StreamableKind::ChunkMeshLod1 ||
                                sk.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
+                        if (max_cached_meshes_ == 0u) {
+                            director_.invalidate(sk);
+                            continue;
+                        }
                         const MeshKey mk{sk.chunk, sk.lod};
                         const std::uint64_t cur_ep = chunk_self_epoch(chunk_edit_epoch_, mk.c);
                         const auto if_it = in_flight_.find(mk);
@@ -2157,7 +2163,7 @@ void InfiniteWorldStreamer::flush_streaming() {
             ready_hero_lod_mesh_.reset();
         }
         const std::uint64_t cur_hero_ep = chunk_self_epoch(chunk_edit_epoch_, origin_chunk_);
-        if (hero_lod_desired_ &&
+        if (max_cached_meshes_ > 0u && hero_lod_desired_ &&
             (!hero_lod_mesh_ || hero_lod_mesh_->coord != origin_chunk_ || hero_lod_mesh_->edit_epoch != cur_hero_ep)) {
             build_hero_sync = true;
             hero_origin = origin_chunk_;

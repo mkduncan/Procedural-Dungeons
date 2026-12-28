@@ -533,7 +533,7 @@ void live_creatures() {
         // (2) lamp out + alerted by loud sound -> ~4.4 m/s
         std::array<float, 3> lurker_peak{};
         for (int mode = 0; mode < 3; ++mode) {
-            runtime::InfiniteWorldStreamer st_h(seed_h, 1u, 16u, 320u);
+            runtime::InfiniteWorldStreamer st_h(seed_h, 1u, 0u, 320u);
             float hlx = 16.384f, hly = 12.4f, hlz = 16.384f;
             st_h.teleport_to_chunk(kLurkerChunk.x, kLurkerChunk.y, kLurkerChunk.z, hlx, hly, hlz, false);
             st_h.flush_streaming();
@@ -593,7 +593,7 @@ void live_creatures() {
         // Blind echo stalker stays at 4.2 m/s whether lamp is lit or out
         std::array<float, 2> stalker_peak{};
         for (int lit = 0; lit < 2; ++lit) {
-            runtime::InfiniteWorldStreamer st_b(seed_h, 1u, 16u, 320u);
+            runtime::InfiniteWorldStreamer st_b(seed_h, 1u, 0u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
             st_b.teleport_to_chunk(kStalkerChunk.x, kStalkerChunk.y, kStalkerChunk.z, blx, bly, blz, false);
             st_b.flush_streaming();
@@ -649,7 +649,7 @@ void live_creatures() {
         std::array<std::int64_t, 2> move_x_mm{};
         std::array<std::int64_t, 2> approach_mm{};
         for (int walled = 0; walled < 2; ++walled) {
-            runtime::InfiniteWorldStreamer st_i(seed_i, 1u, 16u, 320u);
+            runtime::InfiniteWorldStreamer st_i(seed_i, 1u, 0u, 320u);
             float ilx = 16.384f, ily = 12.4f, ilz = 16.384f;
             st_i.teleport_to_chunk(kLurkerChunk.x, kLurkerChunk.y, kLurkerChunk.z, ilx, ily, ilz, false);
             st_i.flush_streaming();
@@ -710,7 +710,7 @@ void live_creatures() {
         constexpr ChunkCoord3D kStalkerChunk{0, 0, -1};
 
         auto run_mimic = [&](bool sealed) -> std::size_t {
-            runtime::InfiniteWorldStreamer st_j(seed_j, 1u, 16u, 320u);
+            runtime::InfiniteWorldStreamer st_j(seed_j, 1u, 0u, 320u);
             float jlx = 16.384f, jly = 12.4f, jlz = 16.384f;
             st_j.teleport_to_chunk(kStalkerChunk.x, kStalkerChunk.y, kStalkerChunk.z, jlx, jly, jlz, false);
             st_j.flush_streaming();
