@@ -185,7 +185,7 @@ All 8 executables report version `3.4.1` via `--version`, accept `--help` (exit 
 <!-- BENCH_TABLE_START -->
 Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).
 
-- **CI Source (commit `57bbcf1`):** [GitHub Actions run `52260442543`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52260442543) on commit `57bbcf1` (2026-12-28); median of `3` runs per runner.
+- **CI Source (commit `57bbcf1`):** [GitHub Actions run `52260442543`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52260442543) on commit `57bbcf1`, version `3.4.1` (2026-12-28); median of `3` runs per runner. This is the last full run before the release; the timings of a release are in its notes.
 
 | Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (`57bbcf1` CI) | Linux GCC 14 (`57bbcf1` CI) | Linux Clang 18 (`57bbcf1` CI) | Linux ARM64 (`57bbcf1` CI) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |

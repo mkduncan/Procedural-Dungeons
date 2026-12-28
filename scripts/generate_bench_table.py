@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 START_MARKER = "<!-- BENCH_TABLE_START -->"
@@ -16,7 +17,6 @@ END_MARKER = "<!-- BENCH_TABLE_END -->"
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
-TAG_LABEL_RE = re.compile(r"\(tag `v([^`]+)`\)")
 
 CI_RUNNER_META: dict[str, tuple[str, dict[str, str]]] = {
     "linux_gcc": (
@@ -81,7 +81,7 @@ def render_table(data: dict) -> str:
     lines = [
         f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).",
         "",
-        f"- **CI Source (commit `{ci_commit}`{tag_suffix}):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_commit}` ({ci_meta['date']}); median of `3` runs per runner.",
+        f"- **CI Source (commit `{ci_commit}`{tag_suffix}):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_commit}`, version `{ci_ver}` ({ci_meta['date']}); median of `3` runs per runner. This is the last full run before the release; the timings of a release are in its notes.",
     ]
     if local:
         rf = local.get("bench", {}).get("render_frames", 12)
@@ -340,38 +340,65 @@ def compare_current_bench(baseline_data: dict, current_path: Path, runner_key: s
     return errors
 
 
-def validate_bench_version(data: dict, rendered: str, required_version: str) -> list[str]:
-    """Verify ci_benchmarks.json metadata and rendered table tags match required_version."""
-    req = required_version.strip().lstrip("v")
-    errors: list[str] = []
-    if not req:
-        return ["required_version must not be empty"]
-    top_ver = data.get("engine_version")
-    if top_ver != req:
-        errors.append(f"ci_benchmarks.json engine_version={top_ver!r} != required {req!r}")
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in version.split("."))
+
+
+def validate_bench_source(
+    data: dict,
+    rendered: str,
+    release: str,
+    released: list[str],
+    version_at: Callable[[str], str | None],
+) -> list[str]:
+    """Verify that the table names what it measured, and that this is the version of the release or the one before it.
+
+    `released` lists the versions that have a tag; `version_at` gives the version of a commit, or None.
+    """
+    req = release.strip().lstrip("v")
     ci_meta = data.get("ci")
     if not isinstance(ci_meta, dict):
-        errors.append("ci_benchmarks.json missing 'ci' object")
-    else:
-        ci_ver = ci_meta.get("engine_version")
-        if ci_ver != req:
-            errors.append(f"ci_benchmarks.json ci.engine_version={ci_ver!r} != required {req!r}")
-        tagged_ver = ci_meta.get("tagged_version")
-        if tagged_ver not in (None, "") and tagged_ver != req:
-            errors.append(f"ci_benchmarks.json ci.tagged_version={tagged_ver!r} != required {req!r}")
-    for m in TAG_LABEL_RE.finditer(rendered):
-        found = m.group(1)
-        if found != req:
-            errors.append(f"rendered benchmark table contains stale tag label '(tag `v{found}`)' != required 'v{req}'")
+        return ["ci_benchmarks.json missing 'ci' object"]
+    measured = ci_meta.get("engine_version")
+    commit = ci_meta.get("commit")
+    errors: list[str] = []
+    if data.get("engine_version") != measured:
+        errors.append(f"ci_benchmarks.json names two versions: {data.get('engine_version')!r} and {measured!r}")
+    earlier = [v for v in released if _version_key(v) < _version_key(req)]
+    allowed = {req, *([max(earlier, key=_version_key)] if earlier else [])}
+    if measured not in allowed:
+        errors.append(f"measured version {measured!r} is neither the release nor the one before it ({sorted(allowed)})")
+    at_commit = version_at(str(commit))
+    if at_commit != measured:
+        errors.append(f"commit {commit} has version {at_commit!r}, but the table says {measured!r}")
+    if f"version `{measured}`" not in rendered or f"commit `{commit}`" not in rendered:
+        errors.append("the table does not name the version and the commit it measured")
+    tagged_ver = ci_meta.get("tagged_version")
+    if tagged_ver not in (None, "", measured):
+        errors.append(f"ci_benchmarks.json ci.tagged_version={tagged_ver!r} != measured {measured!r}")
     return errors
 
 
+def _released_versions() -> list[str]:
+    out = subprocess.run(["git", "tag", "--list", "v*"], capture_output=True, text=True, check=True).stdout
+    return [t[1:] for t in out.split() if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+
+
+def _version_at_commit(commit: str) -> str | None:
+    res = subprocess.run(["git", "show", f"{commit}:CMakeLists.txt"], capture_output=True, text=True, encoding="utf-8")
+    return _parse_project_version(res.stdout) if res.returncode == 0 else None
+
+
+def _parse_project_version(cmake_text: str) -> str | None:
+    m = re.search(r"^\s*project\(ISLWE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", cmake_text, re.MULTILINE)
+    return m.group(1) if m else None
+
+
 def _read_cmake_project_version(cmake_path: Path) -> str:
-    text = cmake_path.read_text(encoding="utf-8")
-    m = re.search(r"^\s*project\(ISLWE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", text, re.MULTILINE)
-    if not m:
+    version = _parse_project_version(cmake_path.read_text(encoding="utf-8"))
+    if version is None:
         raise ValueError(f"Could not parse project(ISLWE VERSION ...) from {cmake_path}")
-    return m.group(1)
+    return version
 
 
 def extract_bench_and_verify_from_log(log_text: str) -> tuple[dict, dict]:
@@ -578,18 +605,23 @@ def run_self_test() -> int:
     rendered_tagged = render_table(fake_data)
     assert "(tag `v9.9.9`)" in rendered_tagged, rendered_tagged
 
-    # Version enforcement checks (1 positive, 4 negative)
-    assert validate_bench_version(fake_data, rendered_tagged, "9.9.9") == []
-    assert validate_bench_version(fake_data, rendered_tagged, "v9.9.9") == []
-    bad_top = dict(fake_data, engine_version="9.9.8")
-    assert validate_bench_version(bad_top, rendered_tagged, "9.9.9"), "expected top-level version mismatch"
-    bad_ci = dict(fake_data, ci=dict(fake_data["ci"], engine_version="9.9.8"))
-    assert validate_bench_version(bad_ci, rendered_tagged, "9.9.9"), "expected ci.engine_version mismatch"
-    bad_tag = dict(fake_data, ci=dict(fake_data["ci"], tagged_version="9.9.8"))
-    assert validate_bench_version(bad_tag, rendered_tagged, "9.9.9"), "expected ci.tagged_version mismatch"
-    assert validate_bench_version(fake_data, rendered_tagged.replace("v9.9.9", "v9.9.8"), "9.9.9"), (
-        "expected stale rendered tag mismatch"
-    )
+    # What the table measured: the version of the release or of the one before it, named with its commit
+    tags = ["9.9.7", "9.9.8", "9.10.0"]
+    for release in ("9.9.9", "v9.9.9", "9.10.0", "9.9.10"):
+        known = tags + (["9.9.9"] if release != "v9.9.9" else [])
+        assert validate_bench_source(fake_data, rendered_tagged, release, known, lambda c: "9.9.9") == [], release
+    for label, args in {
+        "two versions": (dict(fake_data, engine_version="9.9.8"), rendered_tagged, "9.9.9", tags, lambda c: "9.9.9"),
+        "older than the last release": (fake_data, rendered_tagged, "9.10.1", tags, lambda c: "9.9.9"),
+        "newer than the release": (fake_data, rendered_tagged, "9.9.8", tags, lambda c: "9.9.9"),
+        "another version at the commit": (fake_data, rendered_tagged, "9.9.9", tags, lambda c: "9.9.8"),
+        "unknown commit": (fake_data, rendered_tagged, "9.9.9", tags, lambda c: None),
+        "version not in the table": (fake_data, rendered.replace("version `9.9.9`", ""), "9.9.9", tags, lambda c: "9.9.9"),
+        "another tag": (
+            dict(fake_data, ci=dict(fake_data["ci"], tagged_version="9.9.8")), rendered_tagged, "9.9.9", tags, lambda c: "9.9.9",
+        ),
+    }.items():
+        assert validate_bench_source(*args), f"expected an error: {label}"
 
     # Log extraction checks (1 positive, 3 negative)
     sample_log_lines = [
@@ -623,7 +655,7 @@ def run_self_test() -> int:
 
     print(
         "OK: generate_bench_table.py --self-test passed "
-        "(compare: 1+/6-, version: 2+/4-, log-extract: 1+/3-, and commit-label checks)."
+        "(compare: 1+/6-, source: 4+/7-, log-extract: 1+/3-, and commit-label checks)."
     )
     return 0
 
@@ -634,9 +666,9 @@ def main() -> int:
     ap.add_argument("--readme", type=Path, default=Path("README.md"))
     ap.add_argument("--check", action="store_true", help="Verify README.md matches generated table without modifying it")
     ap.add_argument(
-        "--require-version",
+        "--release",
         default=None,
-        help="With --check, fail if ci_benchmarks.json or rendered table names a different engine/tag version",
+        help="With --check, fail unless the table names what it measured: this version or the release before it",
     )
     ap.add_argument("--from-ci-run", default=None, help="Fetch ci_benchmarks.json verbatim from a green GitHub Actions CI run ID")
     ap.add_argument("--repo", default="mkduncan/Procedural-Dungeons", help="GitHub owner/repo for --from-ci-run")
@@ -697,14 +729,14 @@ def main() -> int:
         if current_block != expected_block:
             print("ERROR: README.md benchmark table drifted from docs/benchmarks/ci_benchmarks.json. Run scripts/generate_bench_table.py.", file=sys.stderr)
             return 1
-        if args.require_version is not None:
-            ver_errs = validate_bench_version(data, rendered, args.require_version)
-            if ver_errs:
-                print(f"ERROR: Benchmark table version check failed for {args.require_version}:", file=sys.stderr)
-                for e in ver_errs:
+        if args.release is not None:
+            src_errs = validate_bench_source(data, rendered, args.release, _released_versions(), _version_at_commit)
+            if src_errs:
+                print(f"ERROR: Benchmark table check failed for release {args.release}:", file=sys.stderr)
+                for e in src_errs:
                     print(f"  - {e}", file=sys.stderr)
                 return 1
-            print(f"OK: README.md benchmark table matches {args.data} and version {args.require_version.lstrip('v')}.")
+            print(f"OK: README.md benchmark table matches {args.data} and names version {data['ci']['engine_version']}.")
             return 0
         print("OK: README.md benchmark table matches docs/benchmarks/ci_benchmarks.json.")
         return 0
