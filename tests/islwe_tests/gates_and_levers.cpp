@@ -310,7 +310,7 @@ struct Use {
 };
 
 // Looks at a thing from where the player stands, and presses the key once.
-Use look_and_use(InfiniteWorldStreamer& st, Player& p, const WorldInteractiveEntity& thing) {
+Use look_and_use(InfiniteWorldStreamer& st, Player& p, const WorldInteractiveEntity& thing, bool only_look = false) {
     const Vec3Mm o = origin_of(st.origin_chunk());
     const float dx = static_cast<float>(thing.pos_mm.x - o.x) * 0.001f - p.lx;
     const float dy = static_cast<float>(thing.pos_mm.y + thing.half_h_mm - o.y) * 0.001f - p.ly;
@@ -318,7 +318,7 @@ Use look_and_use(InfiniteWorldStreamer& st, Player& p, const WorldInteractiveEnt
     const float len = std::max(std::sqrt(dx * dx + dy * dy + dz * dz), 1e-3f);
     Use use{};
     use.prompt = st.peek_interaction_prompt(p.lx, p.ly, p.lz, dx / len, dy / len, dz / len);
-    use.result = st.try_interact(p.lx, p.ly, p.lz, dx / len, dy / len, dz / len, &p.ctrl);
+    if (!only_look) use.result = st.try_interact(p.lx, p.ly, p.lz, dx / len, dy / len, dz / len, &p.ctrl);
     return use;
 }
 
@@ -461,9 +461,14 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         ++n.emblems;
         Player p{};
         const Vec3Mm o = origin_of(st.origin_chunk());
-        p.lx = static_cast<float>(e.pos_mm.x - o.x) * 0.001f;
         p.ly = static_cast<float>(e.pos_mm.y - o.y) * 0.001f + 0.8f;
-        p.lz = static_cast<float>(e.pos_mm.z - o.z) * 0.001f - 0.8f;
+        // From the side on which nothing else is nearer
+        for (const auto& [dx, dz] :
+             std::array<std::pair<float, float>, 4>{{{0.0f, -0.8f}, {0.0f, 0.8f}, {-0.8f, 0.0f}, {0.8f, 0.0f}}}) {
+            p.lx = static_cast<float>(e.pos_mm.x - o.x) * 0.001f + dx;
+            p.lz = static_cast<float>(e.pos_mm.z - o.z) * 0.001f + dz;
+            if (look_and_use(st, p, e, true).prompt.find(e.name) != std::string::npos) break;
+        }
         const Use take = look_and_use(st, p, e);
         if (take.result.item_collected && take.result.gate_toggled && all_levers_say(st, room.chunk, true) &&
             wait_for_gate(st, p) && gets_through(st, room.chunk, *room.plan, *room.north)) {
