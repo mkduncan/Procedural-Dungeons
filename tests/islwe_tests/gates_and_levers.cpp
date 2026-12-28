@@ -732,10 +732,10 @@ void moving_gate_is_the_same_everywhere() {
                            std::to_string(hashes.creatures) + ", props " + std::to_string(hashes.props));
         }
         if (seen.empty()) continue;
-        std::cout << "[INFO] 4.45 seed " << s << " after 45 steps: " << seen.front() << "\n";
-        CHECK_MSG(seen.size() == 3u && seen[1] == seen[0] && seen[2] == seen[0],
-                  "4.45: a moving gate differs between 1, 2 and 4 threads: " + seen[0] + "; " + seen[1] + "; " +
-                      seen[2]);
+        const std::string expected = "750015 us, creatures 3815163301, props 1903576917";
+        CHECK_MSG(seen.size() == 3u && seen[0] == expected && seen[1] == expected && seen[2] == expected,
+                  "4.45: a gate halfway up in seed " + std::to_string(s) + " differs with 1, 2 or 4 threads from " +
+                      expected + ": " + seen[0] + "; " + seen[1] + "; " + seen[2]);
         return;
     }
     CHECK_MSG(false, "4.45: no gate in chunk (0,0,2) of seeds 1 to 20");
