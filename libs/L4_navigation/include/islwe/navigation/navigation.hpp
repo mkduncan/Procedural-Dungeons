@@ -46,7 +46,9 @@ public:
     static constexpr std::int64_t kOpenMm = 200;
 
     SparseVolumeTree(const std::function<std::int64_t(Vec3Mm)>& distance_mm, std::int64_t steepness)
-        : distance_mm_(distance_mm), steepness_(steepness) {}
+        : distance_mm_(distance_mm), steepness_(steepness) {
+        nodes_.reserve(256u);
+    }
 
     // The distance in the middle of the cell, or for a uniform block a bound on the same side of both limits.
     [[nodiscard]] std::int64_t sample(GridCell cell);
@@ -64,6 +66,9 @@ private:
     const std::function<std::int64_t(Vec3Mm)>& distance_mm_;
     std::int64_t steepness_;
     std::size_t samples_{0};
+    bool has_last_root_{false};
+    GridCell last_root_{};
+    std::int32_t last_root_idx_{0};
     std::map<GridCell, std::int32_t> roots_;
     std::vector<Node> nodes_;
 };

@@ -2434,6 +2434,8 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     std::vector<std::uint64_t> sim_input_us_samples;
     std::vector<std::uint64_t> sim_movement_us_samples;
     std::vector<std::uint64_t> sim_creatures_us_samples;
+    std::vector<std::uint64_t> awake_creatures_samples;
+    std::vector<std::uint64_t> alerted_creatures_samples;
     std::vector<std::uint64_t> sim_world_us_samples;
     std::vector<std::uint64_t> sim_audio_us_samples;
     std::vector<std::uint64_t> render_record_us_samples;
@@ -2442,6 +2444,8 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     sim_input_us_samples.reserve(n_reserve);
     sim_movement_us_samples.reserve(n_reserve);
     sim_creatures_us_samples.reserve(n_reserve);
+    awake_creatures_samples.reserve(n_reserve);
+    alerted_creatures_samples.reserve(n_reserve);
     sim_world_us_samples.reserve(n_reserve);
     sim_audio_us_samples.reserve(n_reserve);
     render_record_us_samples.reserve(n_reserve);
@@ -2569,6 +2573,8 @@ int run_play_loop_bench(const tools::CliArgs& args) {
         sim_input_us_samples.push_back(f_sim_input_us);
         sim_movement_us_samples.push_back(f_sim_movement_us);
         sim_creatures_us_samples.push_back(f_sim_creatures_us);
+        awake_creatures_samples.push_back(static_cast<std::uint64_t>(streamer.last_perception().awake_creatures));
+        alerted_creatures_samples.push_back(static_cast<std::uint64_t>(streamer.last_perception().alerted_creatures));
         sim_world_us_samples.push_back(f_sim_world_us);
         sim_audio_us_samples.push_back(f_sim_audio_us);
         render_record_us_samples.push_back(render_record_us);
@@ -2595,6 +2601,12 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     const std::uint64_t sim_input_p50_us = game::nearest_rank_percentile_u64(sim_input_us_samples, 50.0);
     const std::uint64_t sim_movement_p50_us = game::nearest_rank_percentile_u64(sim_movement_us_samples, 50.0);
     const std::uint64_t sim_creatures_p50_us = game::nearest_rank_percentile_u64(sim_creatures_us_samples, 50.0);
+    const std::uint64_t awake_creatures_p50 = game::nearest_rank_percentile_u64(awake_creatures_samples, 50.0);
+    const std::uint64_t awake_creatures_max =
+        awake_creatures_samples.empty()
+            ? 0u
+            : *std::max_element(awake_creatures_samples.begin(), awake_creatures_samples.end());
+    const std::uint64_t alerted_creatures_p50 = game::nearest_rank_percentile_u64(alerted_creatures_samples, 50.0);
     const std::uint64_t sim_world_p50_us = game::nearest_rank_percentile_u64(sim_world_us_samples, 50.0);
     const std::uint64_t sim_audio_p50_us = game::nearest_rank_percentile_u64(sim_audio_us_samples, 50.0);
     const std::uint64_t render_record_p50_us = game::nearest_rank_percentile_u64(render_record_us_samples, 50.0);
@@ -2625,6 +2637,9 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     out["sim_input_p50_us"] = static_cast<std::int64_t>(sim_input_p50_us);
     out["sim_movement_p50_us"] = static_cast<std::int64_t>(sim_movement_p50_us);
     out["sim_creatures_p50_us"] = static_cast<std::int64_t>(sim_creatures_p50_us);
+    out["awake_creatures_p50"] = static_cast<std::int64_t>(awake_creatures_p50);
+    out["awake_creatures_max"] = static_cast<std::int64_t>(awake_creatures_max);
+    out["alerted_creatures_p50"] = static_cast<std::int64_t>(alerted_creatures_p50);
     out["sim_world_p50_us"] = static_cast<std::int64_t>(sim_world_p50_us);
     out["sim_audio_p50_us"] = static_cast<std::int64_t>(sim_audio_p50_us);
     out["render_record_p50_us"] = static_cast<std::int64_t>(render_record_p50_us);
@@ -3305,10 +3320,9 @@ int run_play(const tools::CliArgs& args) {
         }
         if (!pending_qa_keys.empty()) {
             auto& minp = plat.mutable_input();
+            static_assert(std::tuple_size_v<decltype(minp.keys_pressed)> >= 256u);
             for (const std::uint8_t vk_code : pending_qa_keys) {
-                if (vk_code < minp.keys_pressed.size()) {
-                    minp.keys_pressed[vk_code] = true;
-                }
+                minp.keys_pressed[vk_code] = true;
             }
             pending_qa_keys.clear();
         }

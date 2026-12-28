@@ -193,6 +193,41 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
+    // Lightweight per-tick terrain-only cache for fast_terrain_sdf_m (avoids building prop/entity vectors for rock_mm).
+    struct LocalTerrainCache {
+        ChunkCoord3D chunk{};
+        std::shared_ptr<const ChunkEvalAccelerator> accel;
+        std::shared_ptr<const geometry::SparseChunkVolume> sparse_edit;
+    };
+    std::vector<LocalTerrainCache> terrain_cache;
+    terrain_cache.reserve(32u);
+    ChunkCoord3D last_terr_cc{std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::max(),
+                              std::numeric_limits<std::int64_t>::max()};
+    const LocalTerrainCache* last_terr_ptr = nullptr;
+
+    auto get_terrain_cache = [&](ChunkCoord3D cc) -> const LocalTerrainCache& {
+        if (last_terr_ptr && cc == last_terr_cc) {
+            return *last_terr_ptr;
+        }
+        for (const auto& entry : terrain_cache) {
+            if (entry.chunk == cc) {
+                last_terr_cc = cc;
+                last_terr_ptr = &entry;
+                return entry;
+            }
+        }
+        LocalTerrainCache entry{};
+        entry.chunk = cc;
+        entry.accel = get_or_build_terrain_accel(cc, macro_snap);
+        if (auto sit = sparse_edits_snap.find(cc); sit != sparse_edits_snap.end()) {
+            entry.sparse_edit = sit->second;
+        }
+        terrain_cache.push_back(std::move(entry));
+        last_terr_cc = cc;
+        last_terr_ptr = &terrain_cache.back();
+        return terrain_cache.back();
+    };
+
     // Per-tick pre-accelerated chunk collision cache (zero cache_mtx_ contention inside A* & walker grounding;
     // reuses persistent ChunkEvalAccelerator cache and evaluates exact integer-mm prop/entity/talus/shoring SDF).
     struct LocalChunkCollisionCache {
@@ -201,6 +236,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             AabbMm expanded_bounds_mm{};
             std::vector<SolidColliderMm> colliders;
         };
+        ChunkCoord3D chunk{};
         std::shared_ptr<const ChunkEvalAccelerator> accel;
         std::shared_ptr<const geometry::SparseChunkVolume> sparse_edit;
         std::vector<PlanPropGroup> prop_groups;
@@ -209,7 +245,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::vector<TimberShoringPost> nearby_shoring;
         std::vector<LivePhysicsProp> nearby_props;
     };
-    std::map<ChunkCoord3D, LocalChunkCollisionCache> chunk_col_cache;
+    std::vector<LocalChunkCollisionCache> chunk_col_cache;
+    chunk_col_cache.reserve(32u);
     ChunkCoord3D last_col_cc{std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::max(),
                              std::numeric_limits<std::int64_t>::max()};
     const LocalChunkCollisionCache* last_col_ptr = nullptr;
@@ -218,20 +255,22 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         if (last_col_ptr && cc == last_col_cc) {
             return *last_col_ptr;
         }
-        if (auto it = chunk_col_cache.find(cc); it != chunk_col_cache.end()) {
-            last_col_cc = cc;
-            last_col_ptr = &it->second;
-            return it->second;
+        for (const auto& entry : chunk_col_cache) {
+            if (entry.chunk == cc) {
+                last_col_cc = cc;
+                last_col_ptr = &entry;
+                return entry;
+            }
         }
+        const auto& terr = get_terrain_cache(cc);
         LocalChunkCollisionCache entry{};
-        entry.accel = get_or_build_terrain_accel(cc, macro_snap);
+        entry.chunk = cc;
+        entry.accel = terr.accel;
+        entry.sparse_edit = terr.sparse_edit;
         const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
         const AabbMm dom_mm{Vec3Mm{orig_mm.x - 256LL, orig_mm.y - 256LL, orig_mm.z - 256LL},
                             Vec3Mm{orig_mm.x + kChunkExtentMm + 256LL, orig_mm.y + kChunkExtentMm + 256LL,
                                    orig_mm.z + kChunkExtentMm + 256LL}};
-        if (auto sit = sparse_edits_snap.find(cc); sit != sparse_edits_snap.end()) {
-            entry.sparse_edit = sit->second;
-        }
         for (const auto& plan_ptr : entry.accel->held_plans) {
             if (!plan_ptr || plan_ptr->prop_colliders.empty()) continue;
             const Vec3Mm po{plan_ptr->coord.x * kChunkExtentMm, plan_ptr->coord.y * kChunkExtentMm,
@@ -283,11 +322,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 entry.nearby_props.push_back(pp);
             }
         }
-        auto [ins_it, inserted] = chunk_col_cache.emplace(cc, std::move(entry));
-        (void)inserted;
+        chunk_col_cache.push_back(std::move(entry));
         last_col_cc = cc;
-        last_col_ptr = &ins_it->second;
-        return ins_it->second;
+        last_col_ptr = &chunk_col_cache.back();
+        return chunk_col_cache.back();
     };
 
     auto eval_box_mm_d = [](double px, double py, double pz, double cx_m, double cy_m, double cz_m, double hx,
@@ -302,7 +340,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     auto fast_terrain_sdf_m = [&](Vec3Mm g_mm) -> float {
         const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
-        const auto& cache = get_chunk_col_cache(cc);
+        const auto& cache = get_terrain_cache(cc);
         double d_mm = cache.accel->eval_mm_d(g_mm);
         if (cache.sparse_edit) {
             const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
@@ -313,7 +351,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return static_cast<float>(d_mm * 0.001);
     };
 
-    auto fast_collision_sdf_mm = [&](Vec3Mm g_mm, StableId ignore_entity = {}) -> std::int64_t {
+    auto fast_collision_sdf_mm_impl = [&](Vec3Mm g_mm, StableId ignore_entity, bool stop_on_solid) -> std::int64_t {
         const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
         const auto& cache = get_chunk_col_cache(cc);
@@ -324,12 +362,26 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             d_mm =
                 static_cast<double>(cache.sparse_edit->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm))));
         }
+        if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
         for (const auto& pg : cache.prop_groups) {
             const Vec3Mm rel_mm{g_mm.x - pg.origin_mm.x, g_mm.y - pg.origin_mm.y, g_mm.z - pg.origin_mm.z};
             if (!pg.expanded_bounds_mm.contains(rel_mm)) continue;
             for (const auto& col : pg.colliders) {
+                const double adx = static_cast<double>(std::llabs(rel_mm.x - col.local_mm.x));
+                const double hx = static_cast<double>(col.half_extents_mm.x);
+                if (adx - hx >= d_mm) continue;
+                const double ady = static_cast<double>(std::llabs(rel_mm.y - col.local_mm.y));
+                const double hy =
+                    (col.shape == ColliderShape::Sphere) ? hx : static_cast<double>(col.half_extents_mm.y);
+                if (ady - hy >= d_mm) continue;
+                const double adz = static_cast<double>(std::llabs(rel_mm.z - col.local_mm.z));
+                const double hz = (col.shape == ColliderShape::Box) ? static_cast<double>(col.half_extents_mm.z) : hx;
+                if (adz - hz >= d_mm) continue;
                 const double dc_mm = eval_collider_mm_d(col, rel_mm);
-                if (dc_mm < d_mm) d_mm = dc_mm;
+                if (dc_mm < d_mm) {
+                    d_mm = dc_mm;
+                    if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+                }
             }
         }
         for (const auto& se : cache.nearby_solid_ents) {
@@ -345,7 +397,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double dz = static_cast<double>(dz_mm);
             if (se.kind == InteractiveKind::HoistLift) {
                 const double dh_mm = eval_box_mm_d(dx, dy, dz, 0.0, -80.0, 0.0, 1080.0, 100.0, 1080.0);
-                if (dh_mm < d_mm) d_mm = dh_mm;
+                if (dh_mm < d_mm) {
+                    d_mm = dh_mm;
+                    if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+                }
                 continue;
             }
             if (dx * dx + dz * dz > 9'000'000.0) continue;
@@ -355,7 +410,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
             const double de_mm = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
-            if (de_mm < d_mm) d_mm = de_mm;
+            if (de_mm < d_mm) {
+                d_mm = de_mm;
+                if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+            }
         }
         for (const auto& tm : cache.nearby_talus) {
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
@@ -366,7 +424,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double dz = static_cast<double>(dz_mm);
             if (dx * dx + dz * dz > 9'000'000.0) continue;
             const double dt_mm = std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_mm);
-            if (dt_mm < d_mm) d_mm = dt_mm;
+            if (dt_mm < d_mm) {
+                d_mm = dt_mm;
+                if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+            }
         }
         for (const auto& sp : cache.nearby_shoring) {
             const std::int64_t dx_mm = g_mm.x - sp.base_mm.x;
@@ -379,7 +440,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double dy = static_cast<double>(g_mm.y - mid_y_mm);
             const double half_h = std::max(500.0, static_cast<double>(sp.ceil_y_mm - sp.base_mm.y) * 0.5);
             const double dsp_mm = eval_box_mm_d(dx, dy, dz, 0.0, 0.0, 0.0, 160.0, half_h, 160.0);
-            if (dsp_mm < d_mm) d_mm = dsp_mm;
+            if (dsp_mm < d_mm) {
+                d_mm = dsp_mm;
+                if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+            }
         }
         for (const auto& pp : cache.nearby_props) {
             const std::int64_t dx_mm = g_mm.x - pp.body.pos_mm.x;
@@ -397,9 +461,20 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                       static_cast<double>(pp.body.half_extents_mm.y),
                                       static_cast<double>(pp.body.half_extents_mm.z));
             }
-            if (dp_mm < d_mm) d_mm = dp_mm;
+            if (dp_mm < d_mm) {
+                d_mm = dp_mm;
+                if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+            }
         }
         return static_cast<std::int64_t>(std::llround(d_mm));
+    };
+
+    auto fast_collision_sdf_mm = [&](Vec3Mm g_mm, StableId ignore_entity = {}) -> std::int64_t {
+        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, false);
+    };
+
+    auto fast_collision_sdf_mm_for_ray = [&](Vec3Mm g_mm, StableId ignore_entity = {}) -> std::int64_t {
+        return fast_collision_sdf_mm_impl(g_mm, ignore_entity, true);
     };
 
     auto fast_local_collision_sdf = [&](float lx_m, float ly_m, float lz_m, StableId ignore_entity = {}) -> float {
@@ -505,7 +580,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             std::size_t cur_i = 0;
             while (cur_i + 1 < raw.size()) {
                 std::size_t fur = cur_i + 1;
-                for (std::size_t test_i = cur_i + 2; test_i < raw.size() && test_i <= cur_i + 6; ++test_i) {
+                const std::size_t max_test = std::min(raw.size() - 1u, cur_i + 6u);
+                for (std::size_t test_i = max_test; test_i >= cur_i + 2u; --test_i) {
                     bool clear = true;
                     for (int k = 1; k <= 4; ++k) {
                         const double t = static_cast<double>(k) * 0.2;
@@ -530,7 +606,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                             break;
                         }
                     }
-                    if (clear) fur = test_i;
+                    if (clear) {
+                        fur = test_i;
+                        break;
+                    }
                 }
                 e.nav_waypoints_mm.push_back(raw[fur]);
                 cur_i = fur;
@@ -810,6 +889,18 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     auto head_of = [](const WorldInteractiveEntity& e) {
         return Vec3Mm{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
     };
+    // Local per-step ChunkPlan lookup for the active 3x3x3 ring (avoids repeated cache_mtx_ locks inside loops).
+    std::vector<std::pair<ChunkCoord3D, std::shared_ptr<const ChunkPlan>>> local_plan_cache;
+    local_plan_cache.reserve(32u);
+    auto plan_of = [&](ChunkCoord3D c) -> std::shared_ptr<const ChunkPlan> {
+        for (const auto& [k, v] : local_plan_cache) {
+            if (k == c) return v;
+        }
+        auto p = ensure_plan(c.x, c.y, c.z);
+        local_plan_cache.emplace_back(c, p);
+        return p;
+    };
+
     // The light on the player: the own lamp and what the lamps, flares and glowing plants nearby add
     auto player_lit_mlx = [&]() -> std::int64_t {
         if (last_perception_.player_mlx >= 0) return last_perception_.player_mlx;
@@ -837,7 +928,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                           std::llabs(rc.z - cur_origin.z)}) > 1) {
                 continue;
             }
-            const auto room = ensure_plan(rc.x, rc.y, rc.z);
+            const auto room = plan_of(rc);
             for (std::size_t i = 0; i < room->lights.size(); ++i) {
                 const auto& l = room->lights[i];
                 lamp(StableId{4ull, i}, chunk_local_f_to_mm(rc, l.lx, l.ly, l.lz), 0, 15'000);
@@ -846,7 +937,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         last_perception_.player_mlx =
             (ctrl.lantern_lit ? simulation::kOwnLampMlx : 0) +
             simulation::illuminance_mlx(
-                player_body_mm, lights, [&](Vec3Mm p) { return fast_collision_sdf_mm(p); }, last_perception_.work);
+                player_body_mm, lights, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p); },
+                last_perception_.work);
         return last_perception_.player_mlx;
     };
     auto see_player = [&](const WorldInteractiveEntity& e, bool blind) {
@@ -858,7 +950,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         q.target_mlx = blind ? 0 : player_lit_mlx();
         q.blind = blind;
         return simulation::perceive_by_sight(
-            q, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); }, last_perception_.work);
+            q, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p, e.id); }, last_perception_.work);
     };
     // Sound goes through open air: straight, or from room to room around the bends. Rock lets nothing through.
     const simulation::DistanceMmFn rock_mm = [&](Vec3Mm p) -> std::int64_t {
@@ -866,7 +958,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     };
     auto gate_shut = [&](ChunkCoord3D c) {
         const auto it = gate_states_snap.find(c);
-        return (it == gate_states_snap.end() || !it->second) && ensure_plan(c.x, c.y, c.z)->has_portcullis_gate;
+        return (it == gate_states_snap.end() || !it->second) && plan_of(c)->has_portcullis_gate;
     };
     std::vector<ChunkCoord3D> rooms_near; // The nearest first
     for (const ChunkCoord3D rc : resident_chunks_snap) {
@@ -896,8 +988,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
         }
         if (next) {
-            SoundRoom room =
-                measure_sound_room(*ensure_plan(next->x, next->y, next->z), rock_mm, last_perception_.work);
+            SoundRoom room = measure_sound_room(*plan_of(*next), rock_mm, last_perception_.work);
             room.edit_epoch = epoch;
             std::lock_guard<std::mutex> lk(cache_mtx_);
             sound_rooms_[*next] = std::move(room);
@@ -914,31 +1005,51 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::vector<simulation::ShutGate> shut_gates;
     for (const ChunkCoord3D rc : rooms_near) {
         if (!gate_shut(rc)) continue;
-        auto gate = gate_for_sound(*ensure_plan(rc.x, rc.y, rc.z));
+        auto gate = gate_for_sound(*plan_of(rc));
         if (!gate) continue;
         const Vec3Mm room_mm = chunk_local_f_to_mm(rc, 0.0f, 0.0f, 0.0f);
         gate->at_mm = {gate->at_mm.x + room_mm.x, gate->at_mm.y + room_mm.y, gate->at_mm.z + room_mm.z};
         shut_gates.push_back(*gate);
     }
-    // How the sound of this step spreads, worked out when the first creature could hear it
-    std::optional<SoundNet> net;
+    // How the sound of this step spreads, worked out lazily only when a listener needs an indirect path
+    bool net_spread_ready = false;
     auto sound_net = [&]() -> const SoundNet& {
-        if (net) return *net;
-        std::map<ChunkCoord3D, SoundRoom> rooms;
+        if (net_spread_ready) return cached_sound_net_;
+        std::vector<CachedSoundNetKeyEntry> key;
+        key.reserve(rooms_near.size());
+        std::vector<ChunkCoord3D> sorted_near = rooms_near;
+        std::sort(sorted_near.begin(), sorted_near.end());
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            for (const ChunkCoord3D rc : rooms_near)
-                if (const auto it = sound_rooms_.find(rc); it != sound_rooms_.end()) rooms.insert(*it);
+            for (const ChunkCoord3D rc : sorted_near) {
+                if (const auto it = sound_rooms_.find(rc); it != sound_rooms_.end()) {
+                    key.push_back(CachedSoundNetKeyEntry{rc, it->second.edit_epoch, gate_shut(rc)});
+                }
+            }
+            if (!has_cached_sound_net_ || !(cached_sound_net_macro_ == macro_snap) || key != cached_sound_net_key_) {
+                std::map<ChunkCoord3D, SoundRoom> rooms;
+                for (const auto& ke : key) {
+                    if (const auto it = sound_rooms_.find(ke.chunk); it != sound_rooms_.end()) {
+                        rooms.emplace(ke.chunk, it->second);
+                    }
+                }
+                cached_sound_net_ = join_sound_rooms(rooms, gate_shut);
+                cached_sound_net_key_ = std::move(key);
+                cached_sound_net_macro_ = macro_snap;
+                has_cached_sound_net_ = true;
+            }
         }
-        net = join_sound_rooms(rooms, gate_shut);
         std::vector<simulation::SoundReach> around;
-        for (const int i : net->points[room_of(player_mm)]) {
-            const Vec3Mm at = net->field.point(i);
-            if (simulation::clear_line(player_mm, at, rock_mm, last_perception_.work))
-                around.push_back({i, simulation::gates_between(player_mm, at, shut_gates) > 0});
+        if (const auto pit = cached_sound_net_.points.find(room_of(player_mm)); pit != cached_sound_net_.points.end()) {
+            for (const int i : pit->second) {
+                const Vec3Mm at = cached_sound_net_.field.point(i);
+                if (simulation::clear_line(player_mm, at, rock_mm, last_perception_.work))
+                    around.push_back({i, simulation::gates_between(player_mm, at, shut_gates) > 0});
+            }
         }
-        net->field.spread(player_mm, around, last_perception_.work);
-        return *net;
+        cached_sound_net_.field.spread(player_mm, around, last_perception_.work);
+        net_spread_ready = true;
+        return cached_sound_net_;
     };
     // Running water and wind in the room of the listener drown what is quieter
     auto noise_db = [&](ChunkCoord3D c, const ChunkPlan& room) {
@@ -968,20 +1079,55 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const bool loud = simulation::sound_level_ddb(sound, {away_mm, 0, 0}) >= 10 * threshold_db;
         if (!on_web && !loud) return std::nullopt; // Too far even without anything in the way
         const ChunkCoord3D ear_room = room_of(q.ear_mm);
-        const auto room = ensure_plan(ear_room.x, ear_room.y, ear_room.z);
+        const auto room = plan_of(ear_room);
+        const std::int32_t r_noise = noise_db(ear_room, *room);
+        const std::int32_t needed = 10 * std::max(q.threshold_db, r_noise);
+        const bool loud_here = loud && (simulation::sound_level_ddb(sound, {away_mm, 0, 0}) >= needed);
+        const bool web_here = on_web && !room->mycelial_webs.empty();
+        if (!loud_here && !web_here) return std::nullopt;
+
+        // Check straight line before spreading SoundField; share the line check between air hearing and mycelial web.
+        std::optional<bool> straight_clear;
+        auto check_straight_clear = [&]() -> bool {
+            if (!straight_clear) {
+                straight_clear = simulation::clear_line(q.source_mm, q.ear_mm, rock_mm, last_perception_.work);
+            }
+            return *straight_clear;
+        };
+        if (loud_here) {
+            const simulation::SoundWay straight_gated{away_mm, 0,
+                                                      simulation::gates_between(q.source_mm, q.ear_mm, shut_gates)};
+            const std::int32_t direct = simulation::sound_level_ddb(q.source_db, straight_gated);
+            if (direct >= needed && check_straight_clear()) {
+                return simulation::ObservationEvidence{
+                    q.now,       q.source_id, simulation::Sense::Hearing,
+                    q.source_mm, true,        std::clamp((direct - needed) * 65'536 / 300, 1, 65'536)};
+            }
+        }
         const auto& found_net = sound_net();
         static const std::vector<int> kNoPoints;
         const auto here = found_net.points.find(ear_room);
         const auto& nearby = (here != found_net.points.end()) ? here->second : kNoPoints;
-        if (loud) {
-            q.noise_db = noise_db(ear_room, *room);
+        if (loud_here) {
+            q.noise_db = r_noise;
             q.shut_gates = shut_gates;
-            if (auto heard =
-                    simulation::perceive_by_hearing(q, found_net.field, nearby, rock_mm, last_perception_.work))
+            if (auto heard = simulation::perceive_by_hearing_indirect(q, found_net.field, nearby, rock_mm,
+                                                                      last_perception_.work)) {
                 return heard;
+            }
         }
-        if (on_web && !room->mycelial_webs.empty())
-            return simulation::perceive_by_web(q, found_net.field, nearby, rock_mm, last_perception_.work);
+        if (web_here) {
+            if (check_straight_clear()) {
+                return simulation::ObservationEvidence{
+                    q.now,
+                    q.source_id,
+                    simulation::Sense::Hearing,
+                    q.source_mm,
+                    true,
+                    static_cast<std::int32_t>(65'536 - 32'768 * away_mm / simulation::kWebReachMm)};
+            }
+            return simulation::perceive_by_web_indirect(q, found_net.field, nearby, rock_mm, last_perception_.work);
+        }
         return std::nullopt;
     };
     // The room from which the wind brings the smell of the player (§11.4), in the middle of its floor
@@ -1035,7 +1181,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const float dist_m = std::sqrt(dx * dx + dy * dy + dz * dz);
 
         if (e.kind == InteractiveKind::NpcExplorer) {
-            const auto home_p = ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
+            ++last_perception_.awake_creatures;
+            const auto home_p = plan_of(e.home_chunk);
             e.nav_repath_timer_s = std::max(0.0f, e.nav_repath_timer_s - dt);
             e.idle_pause_s = std::max(0.0f, e.idle_pause_s - dt);
             e.alert_hold_s = std::max(0.0f, e.alert_hold_s - dt);
@@ -1116,8 +1263,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
                 steer_and_ground_walker(e, wish_vx, wish_vz, 5.5f, 3.4f, e.yaw, false, 3.4f, *home_p);
             }
+            if (e.alert_hold_s > 0.0f) ++last_perception_.alerted_creatures;
         } else if (e.kind == InteractiveKind::HostilePredator) {
-            const auto home_p = ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
+            ++last_perception_.awake_creatures;
+            const auto home_p = plan_of(e.home_chunk);
             e.attack_cooldown_s = std::max(0.0f, e.attack_cooldown_s - dt);
             e.vocal_cooldown_s = std::max(0.0f, e.vocal_cooldown_s - dt);
             e.nav_repath_timer_s = std::max(0.0f, e.nav_repath_timer_s - dt);
@@ -1164,7 +1313,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         const float fd = det_hypot_f(fd_h, fdy);
                         if (fd < 6.5f && fd_h > 1e-3f &&
                             simulation::clear_line(
-                                pred_eye, pr.pos_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); },
+                                pred_eye, pr.pos_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p, e.id); },
                                 last_perception_.work)) {
                             dazzled_by_flare = true;
                             flare_rx = fdx / fd_h;
@@ -1186,7 +1335,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const Vec3Mm jaw_mm{e.pos_mm.x, e.pos_mm.y + e.half_h_mm, e.pos_mm.z};
                 if (hdist <= 2.45f && std::fabs(dy) < 2.2f &&
                     simulation::clear_line(
-                        jaw_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); },
+                        jaw_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p, e.id); },
                         last_perception_.work)) {
                     steer_and_ground_walker(e, 0.0f, 0.0f, 9.5f, 6.2f, det_atan2_f(dx, -dz), true, 4.5f, *home_p);
                     // Gate predator melee attack strictly on CombatSwingState::ActiveArc driven by Omega.now (AP5-B7)
@@ -1312,34 +1461,41 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (is_blind_stalker && dist_m < 24.0f && e.vocal_cooldown_s <= 0.0f && out_events &&
                     out_events->predator_mimic_speech.empty()) {
                     const Vec3Mm stalker_head = head_of(e);
+                    const Vec3Mm vway{player_mm.x - stalker_head.x, player_mm.y - stalker_head.y,
+                                      player_mm.z - stalker_head.z};
+                    const auto vdist_mm = static_cast<std::int64_t>(
+                        isqrt64(static_cast<std::uint64_t>(vway.x * vway.x + vway.y * vway.y + vway.z * vway.z)));
+                    const std::int32_t player_noise = noise_db(cur_origin, *plan_of(cur_origin));
+                    const std::int32_t voice_needed = 10 * std::max(22, player_noise);
+                    const auto voice_bands = simulation::footstep_bands(60);
                     bool voice_reaches = false;
-                    if (simulation::clear_line(player_mm, stalker_head, rock_mm, last_perception_.work)) {
-                        const std::int32_t gates = simulation::gates_between(player_mm, stalker_head, shut_gates);
-                        const simulation::SoundWay straight_way{
-                            static_cast<std::int64_t>(std::llround(static_cast<double>(dist_m) * 1000.0)), 0, gates};
-                        const std::int32_t player_noise =
-                            noise_db(cur_origin, *ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z));
-                        voice_reaches = simulation::sound_level_ddb(simulation::footstep_bands(60), straight_way) >=
-                                        10 * std::max(22, player_noise);
-                    }
-                    if (!voice_reaches) {
-                        const ChunkCoord3D stalker_room = room_of(stalker_head);
-                        const auto& found_net = sound_net();
-                        static const std::vector<int> kNoVoicePoints;
-                        const auto here = found_net.points.find(stalker_room);
-                        const auto& nearby = (here != found_net.points.end()) ? here->second : kNoVoicePoints;
-                        simulation::HearingQuery vq{};
-                        vq.now = combat_now;
-                        vq.source_id = player_id;
-                        vq.source_mm = player_mm;
-                        vq.source_db = simulation::footstep_bands(60);
-                        vq.ear_mm = stalker_head;
-                        vq.threshold_db = 22;
-                        vq.noise_db = noise_db(cur_origin, *ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z));
-                        vq.shut_gates = shut_gates;
-                        voice_reaches =
-                            simulation::perceive_by_hearing(vq, found_net.field, nearby, rock_mm, last_perception_.work)
-                                .has_value();
+                    if (simulation::sound_level_ddb(voice_bands, {vdist_mm, 0, 0}) >= voice_needed) {
+                        if (simulation::clear_line(player_mm, stalker_head, rock_mm, last_perception_.work)) {
+                            const std::int32_t gates = simulation::gates_between(player_mm, stalker_head, shut_gates);
+                            const simulation::SoundWay straight_way{
+                                static_cast<std::int64_t>(std::llround(static_cast<double>(dist_m) * 1000.0)), 0,
+                                gates};
+                            voice_reaches = simulation::sound_level_ddb(voice_bands, straight_way) >= voice_needed;
+                        }
+                        if (!voice_reaches) {
+                            const ChunkCoord3D stalker_room = room_of(stalker_head);
+                            const auto& found_net = sound_net();
+                            static const std::vector<int> kNoVoicePoints;
+                            const auto here = found_net.points.find(stalker_room);
+                            const auto& nearby = (here != found_net.points.end()) ? here->second : kNoVoicePoints;
+                            simulation::HearingQuery vq{};
+                            vq.now = combat_now;
+                            vq.source_id = player_id;
+                            vq.source_mm = player_mm;
+                            vq.source_db = voice_bands;
+                            vq.ear_mm = stalker_head;
+                            vq.threshold_db = 22;
+                            vq.noise_db = player_noise;
+                            vq.shut_gates = shut_gates;
+                            voice_reaches = simulation::perceive_by_hearing_indirect(vq, found_net.field, nearby,
+                                                                                     rock_mm, last_perception_.work)
+                                                .has_value();
+                        }
                     }
                     if (voice_reaches) {
                         out_events->predator_mimic_speech =
@@ -1351,8 +1507,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     }
                 }
             }
+            if (e.alert_hold_s > 0.0f || e.scent_hold_s > 0.0f) ++last_perception_.alerted_creatures;
         } else if (e.kind == InteractiveKind::FaunaCreature) {
-            const auto home_p = ensure_plan(e.home_chunk.x, e.home_chunk.y, e.home_chunk.z);
+            ++last_perception_.awake_creatures;
+            const auto home_p = plan_of(e.home_chunk);
             e.vocal_cooldown_s = std::max(0.0f, e.vocal_cooldown_s - dt);
             e.alert_hold_s = std::max(0.0f, e.alert_hold_s - dt);
             if ((senses_step_ + e.id.lo) % recent_sounds_.size() == 0u &&
@@ -1361,6 +1519,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 e.alert_hold_s = 1.6f;
             }
             e.alerted_sound = (e.alert_hold_s > 0.0f);
+            if (e.alerted_sound) ++last_perception_.alerted_creatures;
 
             const float spd = e.alerted_sound ? 1.85f : 0.85f;
             e.walk_cycle_phase = wrap_angle_pi(e.walk_cycle_phase + spd * dt);

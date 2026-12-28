@@ -24,10 +24,7 @@ inline constexpr float kPiF = 3.14159265358979323846f;
 inline thread_local bool g_in_async_job_dispatch{false};
 
 // The rooms around the player as one net for ALG-PERCEPTION-HEARING-v3, and the points of each room in it
-struct SoundNet {
-    simulation::SoundField field;
-    std::map<ChunkCoord3D, std::vector<int>> points;
-};
+using SoundNet = ::islwe::runtime::SoundNet;
 
 // The portcullis of a room as sound meets it: it closes its passage over the whole height and width, though the passage
 // climbs to its mouth, turns aside, and can be wider than the gate. In the chunk.

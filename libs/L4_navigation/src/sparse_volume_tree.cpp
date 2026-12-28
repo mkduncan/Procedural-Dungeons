@@ -5,9 +5,17 @@ namespace islwe::navigation {
 std::int64_t SparseVolumeTree::sample(GridCell cell) {
     constexpr std::int64_t kRootCells = std::int64_t{1} << kRootLevel;
     const GridCell root{floor_div(cell.x, kRootCells), floor_div(cell.y, kRootCells), floor_div(cell.z, kRootCells)};
-    const auto [it, added] = roots_.try_emplace(root, static_cast<std::int32_t>(nodes_.size()));
-    if (added) nodes_.push_back(Node{});
-    auto at = static_cast<std::size_t>(it->second);
+    std::size_t at = 0u;
+    if (has_last_root_ && root == last_root_) {
+        at = static_cast<std::size_t>(last_root_idx_);
+    } else {
+        const auto [it, added] = roots_.try_emplace(root, static_cast<std::int32_t>(nodes_.size()));
+        if (added) nodes_.push_back(Node{});
+        has_last_root_ = true;
+        last_root_ = root;
+        last_root_idx_ = it->second;
+        at = static_cast<std::size_t>(it->second);
+    }
     for (int level = kRootLevel;; --level) {
         if (nodes_[at].state == Node::State::Known) return nodes_[at].value;
         const std::int64_t extent_mm = kCellMm << level;

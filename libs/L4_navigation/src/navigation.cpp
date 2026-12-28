@@ -29,15 +29,24 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
         return ChunkCoord3D{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm),
                             floor_div(p.z, kChunkExtentMm)};
     };
+    bool has_last_chunk = false;
+    ChunkCoord3D last_chunk{};
+    bool last_chunk_ok = false;
     auto chunk_allowed = [&](Vec3Mm p) -> bool {
         const ChunkCoord3D cc = to_chunk(p);
-        if (is_chunk_resident && !is_chunk_resident(cc)) return false;
-        if (macro_corridor && !macro_corridor->empty()) {
+        if (has_last_chunk && cc == last_chunk) return last_chunk_ok;
+        bool ok = true;
+        if (is_chunk_resident && !is_chunk_resident(cc)) {
+            ok = false;
+        } else if (macro_corridor && !macro_corridor->empty()) {
             if (std::find(macro_corridor->begin(), macro_corridor->end(), cc) == macro_corridor->end()) {
-                return false;
+                ok = false;
             }
         }
-        return true;
+        has_last_chunk = true;
+        last_chunk = cc;
+        last_chunk_ok = ok;
+        return ok;
     };
 
     if (!chunk_allowed(start_mm) || !chunk_allowed(goal_mm)) return res;
@@ -150,8 +159,11 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
     };
 
     std::priority_queue<OpenItem, std::vector<OpenItem>, std::greater<OpenItem>> open;
-    std::map<GridCell, std::int64_t> best_g;
-    std::map<GridCell, GridCell> came_from;
+    const std::size_t reserve_n = std::min<std::size_t>(max_expansions * 4u, 8192u);
+    std::unordered_map<GridCell, std::int64_t, GridCellHash> best_g;
+    std::unordered_map<GridCell, GridCell, GridCellHash> came_from;
+    best_g.reserve(reserve_n);
+    came_from.reserve(reserve_n);
 
     best_g[s] = 0;
     open.push(OpenItem{heuristic(s, g), 0, s});
@@ -232,8 +244,16 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
             continue;
         }
 
+        int cached_cur_fd = -2;
+        auto get_cur_fd = [&]() -> int {
+            if (cached_cur_fd == -2) cached_cur_fd = floor_depth_cells(cur.c, support_reach);
+            return cached_cur_fd;
+        };
+
         for (const auto& d : kMoves) {
             const GridCell nb{cur.c.x + d[0], cur.c.y + d[1], cur.c.z + d[2]};
+            const std::int64_t min_step_cost = (d[1] != 0) ? 14LL : 10LL;
+            if (const auto it = best_g.find(nb); it != best_g.end() && cur.g + min_step_cost >= it->second) continue;
             const Vec3Mm p_mm = to_mm(nb);
 
             // Resident chunk & Tier 1 macro corridor constraint (AP5-B10, AP5-D4)
@@ -259,7 +279,7 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
                     fdepth = floor_depth_cells(nb, support_reach);
                     if (fdepth < 0) continue;
                     if (!can_climb) {
-                        const int cur_fd = floor_depth_cells(cur.c, support_reach);
+                        const int cur_fd = get_cur_fd();
                         if (cur_fd >= 0) {
                             const std::int64_t rise_mm = find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
                             if (rise_mm > kMaxWalkStepUpMm) continue;
@@ -273,7 +293,7 @@ NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint
                     if (fdepth < 0) continue;
                     if (sample_cell_sdf(GridCell{cur.c.x, cur.c.y + 1, cur.c.z}) <= 100LL) continue;
                     if (!can_climb) {
-                        const int cur_fd = floor_depth_cells(cur.c, support_reach);
+                        const int cur_fd = get_cur_fd();
                         if (cur_fd < 0) continue;
                         const std::int64_t rise_mm = find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
                         if (rise_mm > kMaxWalkStepUpMm) continue;

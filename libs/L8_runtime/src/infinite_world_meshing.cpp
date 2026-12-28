@@ -2531,6 +2531,8 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         pending_spawn_chunks_.clear();
         chunk_edit_epoch_.clear();
         sound_rooms_.clear();
+        has_cached_sound_net_ = false;
+        cached_sound_net_key_.clear();
         sparse_edits_.clear();
         certified_volumes_.clear();
         gate_open_states_.clear();
@@ -2617,6 +2619,8 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     shift_chunk_map(certified_volumes_);
     shift_chunk_map(chunk_edit_epoch_);
     shift_chunk_map(sound_rooms_);
+    has_cached_sound_net_ = false;
+    cached_sound_net_key_.clear();
     shift_chunk_map(applied_dcal_counts_);
     auth_char_body_.pos.x_mm -= dx_mm;
     auth_char_body_.pos.y_mm -= dy_mm;
