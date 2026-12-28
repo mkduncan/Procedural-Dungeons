@@ -3109,25 +3109,12 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             }
             // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E/Gamma (AP2-D24, 2.9)
             gate_open_states_.clear();
+            std::set<ChunkCoord3D> gated;
             for (auto& e : entities_) {
                 if (auto dit = w.Dcal.door_states.find(e.id); dit != w.Dcal.door_states.end()) {
-                    e.toggled = dit->second;
-                    if (e.kind == InteractiveKind::PortcullisLever) {
-                        gate_open_states_[e.home_chunk] = e.toggled;
-                    }
+                    if (e.kind != InteractiveKind::PortcullisLever) e.toggled = dit->second;
                 }
-                if (e.kind == InteractiveKind::PortcullisLever) {
-                    for (const auto& edge : w.Gamma.edges) {
-                        const bool in_chunk =
-                            (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == e.home_chunk) ||
-                            (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == e.home_chunk);
-                        if (in_chunk && edge.has_door && edge.blocked && !edge.door_open) {
-                            e.toggled = false;
-                            gate_open_states_[e.home_chunk] = false;
-                            break;
-                        }
-                    }
-                }
+                if (e.kind == InteractiveKind::PortcullisLever) gated.insert(e.home_chunk);
                 for (const auto& we : w.E.entities) {
                     if (we.id == e.id && we.health_hp <= 0) {
                         e.active = false;
@@ -3135,6 +3122,17 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                     }
                 }
             }
+            auto seized = [&](ChunkCoord3D c) { // The portcullis stands in the passage to the north
+                const ChunkCoord3D north{c.x, c.y, c.z - 1};
+                return std::any_of(w.Gamma.edges.begin(), w.Gamma.edges.end(), [&](const auto& edge) {
+                    if (!edge.has_door || !edge.blocked || edge.door_open) return false;
+                    if (std::max(edge.from, edge.to) >= w.Gamma.nodes.size()) return false;
+                    const ChunkCoord3D a = w.Gamma.nodes[edge.from].chunk, b = w.Gamma.nodes[edge.to].chunk;
+                    return (a == c && b == north) || (a == north && b == c);
+                });
+            };
+            for (const ChunkCoord3D c : gated)
+                set_gate_open_locked(c, saved_gate_open_locked(w, c).value_or(false) && !seized(c));
             // Restore ONLY explicitly player-placed timber shoring posts from authoritative Dcal.shoring_posts (N1).
             // Never fabricate posts from genesis/Delver-mine Rho.spans shoring_support_mm.
             for (const auto& sp : w.Dcal.shoring_posts) {

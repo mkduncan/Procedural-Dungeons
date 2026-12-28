@@ -29,6 +29,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -417,6 +418,7 @@ struct ChunkPlan {
     bool has_water{false};
     bool gas_hazard{false};
     bool has_portcullis_gate{false};
+    std::array<Vec3Mm, 2> gate_levers_mm{}; // South and north of the portcullis, chunk-local, on the evaluated floor
     bool has_secret_vault{false};
     float secret_vault_lx{0.0f}, secret_vault_ly{0.0f}, secret_vault_lz{0.0f}, secret_vault_r{2.85f};
     bool has_settlement{false};
@@ -1099,6 +1101,13 @@ private:
 
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    // A portcullis has one state, whichever lever or emblem moved it, and one entry in the save (§10.2)
+    [[nodiscard]] std::uint64_t entity_id_base(ChunkCoord3D c) const noexcept;
+    [[nodiscard]] StableId gate_entry_id(ChunkCoord3D c) const noexcept;
+    [[nodiscard]] bool gate_open_locked(ChunkCoord3D c) const;
+    void set_gate_open_locked(ChunkCoord3D c, bool open);
+    [[nodiscard]] std::vector<StableId> old_gate_entries_locked(const world::World& w, ChunkCoord3D c) const;
+    [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
     void sort_canonical_entities_and_props_locked();
     void reconcile_spawn_window_locked();

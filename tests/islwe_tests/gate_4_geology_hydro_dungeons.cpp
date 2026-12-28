@@ -174,169 +174,8 @@ void smell_on_the_wind() {
     std::cout << "[INFO] 4.39 " << smell_o << "; " << on_scent << " still follow it when the origin moves\n";
 }
 
-// 4.40 A shut portcullis gate must block every movement the player has (Stand, Crouch, Crawl, Climb, Mantle, Swim,
-// Dive) in a box around the gate across 200 seeds without live worlds; opening the gate restores passage.
-void shut_gates_are_shut_200_seeds() {
-    constexpr std::array<ChunkCoord3D, 2> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, 2}};
-    constexpr std::int64_t kCellMm = 250LL;
-    constexpr std::int64_t kZMinMm = 200LL;
-    constexpr std::int64_t kZMaxMm = 4'200LL;
-    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 17 slices (z=0.2..4.2 m)
-    constexpr int kGateIz = static_cast<int>((3'200LL - kZMinMm) / kCellMm); // Exact gate plane z=3.2 m
-
-    std::size_t gated_rooms = 0u;
-    std::size_t shut_breached = 0u;
-    std::size_t open_tested = 0u;
-    std::size_t open_passed = 0u;
-    std::string breach_info;
-
-    for (std::uint64_t s = 1ull; s <= 200ull; ++s) {
-        runtime::InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 0u, 32u);
-        for (const ChunkCoord3D& cc : kProbeChunks) {
-            const auto plan = st.ensure_plan(cc.x, cc.y, cc.z);
-            if (!plan || !plan->has_portcullis_gate) continue;
-            const auto north_plan = st.ensure_plan(cc.x, cc.y, cc.z - 1);
-            ++gated_rooms;
-            const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
-            const std::int64_t portal_u_mm = std::llround(static_cast<double>(plan->portal_n_u) * 1000.0);
-            std::int64_t gate_lo_x = portal_u_mm - 6'400LL;
-            std::int64_t gate_hi_x = portal_u_mm + 6'400LL;
-            for (const auto& col : plan->prop_colliders) {
-                if (col.is_gate) {
-                    gate_lo_x = std::min(gate_lo_x, col.local_mm.x - col.half_extents_mm.x);
-                    gate_hi_x = std::max(gate_hi_x, col.local_mm.x + col.half_extents_mm.x);
-                    break;
-                }
-            }
-            const std::int64_t x_min_mm = std::max<std::int64_t>(0LL, ((gate_lo_x - 500LL) / kCellMm) * kCellMm);
-            const std::int64_t x_max_mm =
-                std::min<std::int64_t>(kChunkExtentMm - kCellMm, ((gate_hi_x + 500LL) / kCellMm + 1LL) * kCellMm);
-            const float floor_lo = north_plan ? std::min(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
-            const float floor_hi = north_plan ? std::max(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
-            const std::int64_t y_min_mm = std::max<std::int64_t>(
-                0LL, ((std::llround(static_cast<double>(floor_lo) * 1000.0) - 500LL) / kCellMm) * kCellMm);
-            const std::int64_t y_max_mm = std::min<std::int64_t>(
-                kChunkExtentMm - 600LL,
-                ((std::llround(static_cast<double>(floor_hi) * 1000.0) + 9'500LL) / kCellMm + 1LL) * kCellMm);
-            const int kNx = static_cast<int>((x_max_mm - x_min_mm) / kCellMm) + 1;
-            const int kNy = static_cast<int>((y_max_mm - y_min_mm) / kCellMm) + 1;
-
-            runtime::InfiniteWorldStreamer::CollisionSurroundings around{};
-            around.may_use_prepared = true;
-            around.has_box_domain = true;
-            around.box_domain_mm =
-                AabbMm{Vec3Mm{orig_mm.x + x_min_mm, orig_mm.y + y_min_mm, orig_mm.z + kZMinMm},
-                       Vec3Mm{orig_mm.x + x_max_mm, orig_mm.y + y_max_mm + 600LL, orig_mm.z + kZMaxMm}};
-
-            Vec3Mm last_breach_loc{};
-            auto box_bfs_crosses = [&](bool gate_open) -> bool {
-                st.set_portcullis_open_state(cc, gate_open);
-                // Every non-Fly movement mode in PhysicsWorld::move_character requires at least Crawl clearance
-                // (h=680 mm, r=320 mm -> margin 160 mm at y+350, y+340, y+560).
-                auto eval_cell = [&](int ix, int iy, int iz) -> bool {
-                    const std::int64_t gx = orig_mm.x + x_min_mm + static_cast<std::int64_t>(ix) * kCellMm;
-                    const std::int64_t gy = orig_mm.y + y_min_mm + static_cast<std::int64_t>(iy) * kCellMm;
-                    const std::int64_t gz = orig_mm.z + kZMinMm + static_cast<std::int64_t>(iz) * kCellMm;
-                    return st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 350LL, gz}, around) >= 160LL &&
-                           st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 560LL, gz}, around) >= 160LL &&
-                           st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 340LL, gz}, around) >= 160LL;
-                };
-                // Any 6-connected path from iz=0 (z=0.2 m) to iz=kNz-1 (z=4.2 m) must cross the gate plane
-                // iz=kGateIz (z=3.2 m) through a passable cell. Check the gate plane first; only if a passable
-                // cell exists there, run 3D BFS to verify whether its component reaches both z=0.2 m and z=4.2 m.
-                std::vector<std::pair<int, int>> plane_open;
-                for (int iy = 0; iy < kNy; ++iy) {
-                    for (int ix = 0; ix < kNx; ++ix) {
-                        if (eval_cell(ix, iy, kGateIz)) plane_open.emplace_back(ix, iy);
-                    }
-                }
-                if (plane_open.empty()) return false;
-
-                // 0 = unknown, 1 = solid, 2 = crawl-passable, 3 = visited
-                std::vector<std::uint8_t> state(
-                    static_cast<std::size_t>(kNx) * static_cast<std::size_t>(kNy) * static_cast<std::size_t>(kNz), 0u);
-                auto lin = [&](int ix, int iy, int iz) -> std::size_t {
-                    return (static_cast<std::size_t>(iz) * static_cast<std::size_t>(kNy) +
-                            static_cast<std::size_t>(iy)) *
-                               static_cast<std::size_t>(kNx) +
-                           static_cast<std::size_t>(ix);
-                };
-                for (int iy = 0; iy < kNy; ++iy) {
-                    for (int ix = 0; ix < kNx; ++ix) {
-                        state[lin(ix, iy, kGateIz)] = 1u;
-                    }
-                }
-                for (const auto& [px, py] : plane_open) {
-                    state[lin(px, py, kGateIz)] = 2u;
-                }
-                auto cell_passable = [&](int ix, int iy, int iz) -> bool {
-                    const std::size_t idx = lin(ix, iy, iz);
-                    if (state[idx] >= 2u) return true;
-                    if (state[idx] == 1u) return false;
-                    const bool ok = eval_cell(ix, iy, iz);
-                    state[idx] = ok ? 2u : 1u;
-                    return ok;
-                };
-                static constexpr std::array<std::array<int, 3>, 6> kDirs = {
-                    {{{1, 0, 0}}, {{-1, 0, 0}}, {{0, 1, 0}}, {{0, -1, 0}}, {{0, 0, 1}}, {{0, 0, -1}}}};
-                std::vector<std::array<int, 3>> q;
-                for (const auto& [px, py] : plane_open) {
-                    const std::size_t seed_idx = lin(px, py, kGateIz);
-                    if (state[seed_idx] == 3u) continue;
-                    q.clear();
-                    state[seed_idx] = 3u;
-                    q.push_back({px, py, kGateIz});
-                    bool hit_north = false;
-                    bool hit_south = false;
-                    for (std::size_t qi = 0; qi < q.size(); ++qi) {
-                        const auto cur = q[qi];
-                        if (cur[2] == 0) hit_north = true;
-                        if (cur[2] == kNz - 1) hit_south = true;
-                        if (hit_north && hit_south) {
-                            last_breach_loc = Vec3Mm{x_min_mm + static_cast<std::int64_t>(px) * kCellMm,
-                                                     y_min_mm + static_cast<std::int64_t>(py) * kCellMm, 3'200LL};
-                            return true;
-                        }
-                        for (const auto& d : kDirs) {
-                            const int nx = cur[0] + d[0];
-                            const int ny = cur[1] + d[1];
-                            const int nz = cur[2] + d[2];
-                            if (nx < 0 || nx >= kNx || ny < 0 || ny >= kNy || nz < 0 || nz >= kNz) continue;
-                            const std::size_t nidx = lin(nx, ny, nz);
-                            if (state[nidx] == 3u) continue;
-                            if (cell_passable(nx, ny, nz)) {
-                                state[nidx] = 3u;
-                                q.push_back({nx, ny, nz});
-                            }
-                        }
-                    }
-                }
-                return false;
-            };
-
-            if (box_bfs_crosses(false)) {
-                ++shut_breached;
-                if (shut_breached <= 5u) {
-                    breach_info += " [seed=" + std::to_string(s) + " chunk=(" + std::to_string(cc.x) + "," +
-                                   std::to_string(cc.y) + "," + std::to_string(cc.z) + ") at=(" +
-                                   std::to_string(last_breach_loc.x) + "," + std::to_string(last_breach_loc.y) + "," +
-                                   std::to_string(last_breach_loc.z) + ")]";
-                }
-            }
-            if (open_tested < 5u) {
-                ++open_tested;
-                if (box_bfs_crosses(true)) ++open_passed;
-            }
-        }
-    }
-
-    const std::string summary = std::to_string(gated_rooms) +
-                                " gated rooms across 200 seeds: " + std::to_string(shut_breached) +
-                                " breached while shut, " + std::to_string(open_passed) + "/" +
-                                std::to_string(open_tested) + " passable when open" + breach_info;
-    CHECK_MSG(gated_rooms >= 40u && shut_breached == 0u && open_passed == open_tested && open_tested >= 5u,
-              "4.40: " + summary);
-
+// 4.40b Walking, crawling and climbing against a shut portcullis gets nobody past it; opening it does.
+void shut_gate_stops_the_controller() {
     // Direct controller check on pinned chunk (0, 0, 2) (same seed as 3.32h): walking, crawling, and climbing
     // against the shut gate cannot cross z = 3.2 m; opening the gate lets the player walk straight through.
     {
@@ -390,7 +229,6 @@ void shut_gates_are_shut_200_seeds() {
                       "4.40: player could not pass open portcullis in (0,0,2), z_mm=" + std::to_string(open_z_mm));
         }
     }
-    std::cout << "[INFO] 4.40 " << summary << "\n";
 }
 
 // 4.41 Flash-flood sluice surge is a water current in step_fps_controller: a standing player in water drifts with the
@@ -442,7 +280,7 @@ void flash_flood_surge_carries_player() {
     const float dry_start_x = p_ref->hub_lx - 4.8f;
     const float dry_start_z = p_ref->hub_lz + 4.8f;
 
-    CHECK_MSG(x_rise > x_calm + 0.15f && z_rise > z_calm + 0.12f,
+    CHECK_MSG(x_rise > x_calm + 0.5f && z_rise > z_calm + 0.12f,
               "4.41: rising sluice surge must carry standing player in +X/+Z (calm=" + std::to_string(x_calm) + "," +
                   std::to_string(z_calm) + " rise=" + std::to_string(x_rise) + "," + std::to_string(z_rise) + ")");
     CHECK_MSG(x_drain < x_calm - 0.10f && z_drain < z_calm - 0.10f,
@@ -8205,6 +8043,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 const std::uint8_t emb_bit = static_cast<std::uint8_t>(1u << (emb_subtype & 3u));
                 CHECK(r_emb.item_collected && r_emb.gate_toggled &&
                       (dng_st.dungeon_unlocked_gate_mask(dc) & emb_bit) == emb_bit);
+                dng_st.set_portcullis_open_state(dc, false); // The lever moves the same gate, which the emblem opened
 
                 const float lx = static_cast<float>(lev_pos.x - dc.x * kChunkExtentMm) * 0.001f;
                 const float ly = static_cast<float>(lev_pos.y - dc.y * kChunkExtentMm) * 0.001f;
@@ -10661,7 +10500,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     }
 
     smell_on_the_wind();
-    shut_gates_are_shut_200_seeds();
+    // The CI job of the 200 seeds takes all of them (islwe_tests --gates)
+    CHECK(gates_and_levers(1ull, 20ull, false) >= 8u);
+    gates_of_older_saves();
+    shut_gate_stops_the_controller();
     flash_flood_surge_carries_player();
     firedamp_explosion_throws_player();
 }

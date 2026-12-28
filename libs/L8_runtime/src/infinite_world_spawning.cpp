@@ -215,6 +215,56 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     if (spawned_any) sort_canonical_entities_and_props_locked();
 }
 
+namespace {
+
+constexpr std::uint64_t kSouthLeverIds = 0xC000ull; // Also the one entry of the gate in the save
+constexpr std::uint64_t kNorthLeverIds = 0xC001ull;
+constexpr std::uint64_t kEmblemIds = 0xD0C0ull;
+
+} // namespace
+
+std::uint64_t InfiniteWorldStreamer::entity_id_base(ChunkCoord3D c) const noexcept {
+    const std::int64_t gcx = c.x + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
+    const std::int64_t gcy = c.y + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
+    const std::int64_t gcz = c.z + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis);
+    return (static_cast<std::uint64_t>(gcx & 0xFFFF) << 32) ^ (static_cast<std::uint64_t>(gcy & 0xFFFF) << 16) ^
+           static_cast<std::uint64_t>(gcz & 0xFFFF);
+}
+
+StableId InfiniteWorldStreamer::gate_entry_id(ChunkCoord3D c) const noexcept {
+    return StableId{kSouthLeverIds, entity_id_base(c) + 30u};
+}
+
+bool InfiniteWorldStreamer::gate_open_locked(ChunkCoord3D c) const {
+    const auto it = gate_open_states_.find(c);
+    return it != gate_open_states_.end() && it->second;
+}
+
+void InfiniteWorldStreamer::set_gate_open_locked(ChunkCoord3D c, bool open) {
+    gate_open_states_[c] = open;
+    for (auto& e : entities_) {
+        if (e.kind == InteractiveKind::PortcullisLever && e.home_chunk == c) e.toggled = open;
+    }
+}
+
+// Before 3.4.2 every lever and emblem of a gate had an entry of its own.
+std::vector<StableId> InfiniteWorldStreamer::old_gate_entries_locked(const world::World& w, ChunkCoord3D c) const {
+    std::vector<StableId> ids;
+    for (const auto& e : entities_) {
+        if (!(e.home_chunk == c) || e.id == gate_entry_id(c)) continue;
+        if (e.kind != InteractiveKind::PortcullisLever && e.id.hi != kEmblemIds) continue;
+        if (w.Dcal.door_states.contains(e.id)) ids.push_back(e.id);
+    }
+    return ids;
+}
+
+std::optional<bool> InfiniteWorldStreamer::saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const {
+    std::vector<StableId> ids = old_gate_entries_locked(w, c);
+    if (w.Dcal.door_states.contains(gate_entry_id(c))) ids.push_back(gate_entry_id(c));
+    if (ids.empty()) return std::nullopt;
+    return std::any_of(ids.begin(), ids.end(), [&](StableId id) { return w.Dcal.door_states.at(id); });
+}
+
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (spawned_entity_chunks_.count(plan.coord)) return;
     const std::int64_t r =
@@ -228,9 +278,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     const std::int64_t gcx = c.x + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t gcy = c.y + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t gcz = c.z + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis);
-    const std::uint64_t id_base = (static_cast<std::uint64_t>(gcx & 0xFFFF) << 32) ^
-                                  (static_cast<std::uint64_t>(gcy & 0xFFFF) << 16) ^
-                                  static_cast<std::uint64_t>(gcz & 0xFFFF);
+    const std::uint64_t id_base = entity_id_base(c);
 
     // 1. Culturally-authentic NPC Surveyor / Miner / Warden across archetypes
     const bool landmark =
@@ -519,14 +567,18 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (plan.archetype == ChunkArchetype::AncientDungeon) {
         if (plan.has_portcullis_gate) {
             WorldInteractiveEntity lev{};
-            lev.id = StableId{0xC000ull, id_base + 30u};
             lev.home_chunk = c;
             lev.kind = InteractiveKind::PortcullisLever;
             lev.name = "Counterweight Portcullis Lever";
             lev.speech_or_lore = "Raises or lowers the forged-iron sanctum portcullis.";
-            lev.pos_mm = lev.base_mm = chunk_local_f_to_mm(c, plan.portal_n_u - 2.3f, plan.floor_ly, 6.8f);
-            lev.toggled = gate_open_states_.count(c) ? gate_open_states_[c] : true;
-            entities_.push_back(lev);
+            lev.toggled = gate_open_locked(c);
+            for (std::size_t side = 0; side < plan.gate_levers_mm.size(); ++side) { // One on each side of the gate
+                lev.id = StableId{(side == 0u) ? kSouthLeverIds : kNorthLeverIds, id_base + 30u};
+                const Vec3Mm at = plan.gate_levers_mm[side];
+                lev.pos_mm = lev.base_mm =
+                    Vec3Mm{c.x * kChunkExtentMm + at.x, c.y * kChunkExtentMm + at.y, c.z * kChunkExtentMm + at.z};
+                entities_.push_back(lev);
+            }
         }
         WorldInteractiveEntity item{};
         item.id = StableId{0xD000ull, id_base + 40u};
@@ -576,14 +628,13 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 }
                 return {def_lx, def_ly, def_lz};
             };
-            const std::uint8_t cur_mask = dungeon_unlocked_gate_mask_.count(c) ? dungeon_unlocked_gate_mask_[c] : 0u;
             for (std::size_t li = 0; li < plan.dungeon_plan.lock_plan.placements.size(); ++li) {
                 const auto& lkp = plan.dungeon_plan.lock_plan.placements[li];
                 const auto rp = room_floor_local(lkp.placed_in_room, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f,
                                                  plan.floor_ly, plan.hub_lz + 2.2f);
                 if (lkp.mechanism == generation::constructed::GateMechanismKind::KeyRingEmblem) {
                     WorldInteractiveEntity emb{};
-                    emb.id = StableId{0xD0C0ull, id_base + 46u + li};
+                    emb.id = StableId{kEmblemIds, id_base + 46u + li};
                     emb.home_chunk = c;
                     emb.kind = InteractiveKind::CollectibleArtifact;
                     emb.subtype = lkp.gate_bit;
@@ -604,7 +655,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                     lev.speech_or_lore =
                         "Non-consumable counterweight lever placed in room " + std::to_string(lkp.placed_in_room) + ".";
                     lev.pos_mm = lev.base_mm = chunk_local_f_to_mm(c, rp[0] + 0.8f, rp[1], rp[2]);
-                    lev.toggled = (cur_mask & static_cast<std::uint8_t>(1u << (lkp.gate_bit & 3u))) != 0u;
+                    lev.toggled = gate_open_locked(c);
                     entities_.push_back(lev);
                 }
             }
@@ -922,10 +973,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             if (e.home_chunk != c) continue;
             if (auto dit = attached_world_->Dcal.door_states.find(e.id);
                 dit != attached_world_->Dcal.door_states.end()) {
-                e.toggled = dit->second;
-                if (e.kind == InteractiveKind::PortcullisLever) {
-                    gate_open_states_[e.home_chunk] = e.toggled;
-                }
+                if (e.kind != InteractiveKind::PortcullisLever) e.toggled = dit->second;
             }
             for (const auto& we : attached_world_->E.entities) {
                 if (we.id == e.id && we.health_hp <= 0) {
@@ -934,6 +982,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 }
             }
         }
+        if (const auto open = saved_gate_open_locked(*attached_world_, c)) set_gate_open_locked(c, *open);
     }
 }
 

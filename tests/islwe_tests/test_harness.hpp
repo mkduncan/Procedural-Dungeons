@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <set>
@@ -37,6 +39,8 @@ void gate_7_media_audio_klatt_bidi();
 #ifndef ISLWE_HEADLESS_ONLY
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures);
 #endif
+std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, bool every_load);
+void gates_of_older_saves();
 bool run_async_streaming_stress_loops(int loops, int stop_after_failures);
 
 } // namespace islwe::tests

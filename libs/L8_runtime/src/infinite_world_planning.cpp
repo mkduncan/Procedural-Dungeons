@@ -687,6 +687,52 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
     return plan;
 }
 
+namespace {
+
+// Where the lever of a portcullis stands on one side of it (§10.2): beside the way through the passage `way`, free on
+// the evaluated floor, and in reach of a player who has walked up to the gate. `toward` is +1 south of the gate and -1
+// north of it, `way_z_mm` the origin of the chunk that the passage belongs to.
+template <typename RockFn, typename FreeFn>
+Vec3Mm place_gate_lever_mm(const SdfCapsule3f& way, std::int64_t way_z_mm, std::int64_t toward, RockFn&& rock_mm,
+                           FreeFn&& stands_free) {
+    constexpr std::int64_t kGateZMm = 3'200LL;
+    auto on_way = [&](std::int64_t z_mm) -> Vec3Mm {
+        const double az = static_cast<double>(way.az) * 1000.0, bz = static_cast<double>(way.bz) * 1000.0;
+        const double t = std::clamp((static_cast<double>(z_mm - way_z_mm) - az) / (bz - az), 0.0, 1.0);
+        const double x = static_cast<double>(way.ax) + static_cast<double>(way.bx - way.ax) * t;
+        const double y = static_cast<double>(way.floor_a) + static_cast<double>(way.floor_b - way.floor_a) * t;
+        return {std::llround(x * 1000.0), std::llround(y * 1000.0), z_mm};
+    };
+    for (const std::int64_t apart_mm : {1'800LL, 1'500LL, 2'100LL, 2'400LL, 1'200LL}) {
+        const Vec3Mm way_mm = on_way(kGateZMm + toward * apart_mm);
+        for (const std::int64_t aside_mm : {1'900LL, 1'600LL, 1'300LL, 1'000LL, 700LL}) {
+            for (const std::int64_t side : {-1LL, 1LL}) {
+                Vec3Mm at{way_mm.x + side * aside_mm, way_mm.y + 1'000LL, way_mm.z};
+                std::int64_t open_y = at.y;
+                double d = rock_mm(at);
+                while (d > 0.0 && at.y > way_mm.y - 900LL) {
+                    open_y = at.y;
+                    at.y -= std::max<std::int64_t>(20LL, static_cast<std::int64_t>(d * 0.4));
+                    d = rock_mm(at);
+                }
+                if (d > 0.0 || open_y == way_mm.y + 1'000LL) continue; // No floor, or it starts inside the rock
+                while (open_y - at.y > 1LL) {
+                    const Vec3Mm mid{at.x, (open_y + at.y) / 2LL, at.z};
+                    if (rock_mm(mid) > 0.0)
+                        open_y = mid.y;
+                    else
+                        at.y = mid.y;
+                }
+                const Vec3Mm floor{at.x, open_y, at.z};
+                if (stands_free(floor)) return floor;
+            }
+        }
+    }
+    return on_way(kGateZMm + toward * 1'800LL);
+}
+
+} // namespace
+
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int64_t cx, std::int64_t cy,
                                                                         std::int64_t cz, const AabbMm* speleo_domain_mm,
                                                                         bool size_gate) {
@@ -2277,6 +2323,34 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                     break;
                 }
             }
+        }
+
+        auto rock_mm = [&](Vec3Mm at) noexcept -> double {
+            return ChunkEvalAccelerator::eval_plans_mm_d(
+                world_key_, macro_shift_, Vec3Mm{gate_orig_mm.x + at.x, gate_orig_mm.y + at.y, gate_orig_mm.z + at.z},
+                gate_nb, nullptr, {}, false);
+        };
+        auto stands_free = [&](Vec3Mm floor) -> bool {
+            for (const std::int64_t up_mm : {450LL, 900LL, 1'250LL}) {
+                const Vec3Mm at{floor.x, floor.y + up_mm, floor.z};
+                if (rock_mm(at) < 300.0) return false;
+                for (const ChunkPlan* p : {static_cast<const ChunkPlan*>(plan.get()), north_plan.get()}) {
+                    const Vec3Mm rel{at.x, at.y, at.z + ((p == plan.get()) ? 0LL : kChunkExtentMm)};
+                    for (const auto& col : p->prop_colliders)
+                        if (eval_collider_mm_d(col, rel) < 300.0) return false;
+                }
+            }
+            return true;
+        };
+        const std::array<std::pair<const ChunkPlan*, float>, 2> ways = {
+            {{plan.get(), -3.2f}, {north_plan.get(), kChunkM + 3.2f}}};
+        for (std::size_t side = 0; side < ways.size(); ++side) {
+            const auto& capsules = ways[side].first->horiz_capsules;
+            const auto way = std::find_if(capsules.begin(), capsules.end(),
+                                          [&](const SdfCapsule3f& c) { return c.bz == ways[side].second; });
+            if (way == capsules.end()) continue;
+            plan->gate_levers_mm[side] = place_gate_lever_mm(*way, (side == 0u) ? 0LL : -kChunkExtentMm,
+                                                             (side == 0u) ? 1LL : -1LL, rock_mm, stands_free);
         }
     }
 

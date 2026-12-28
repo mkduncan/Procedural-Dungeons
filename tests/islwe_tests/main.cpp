@@ -27,13 +27,15 @@ int main(int argc, char** argv) try {
     bool skip_gpu = false;
     int stress_async_loops = 0;
     int stress_stop_after_failures = 0;
+    std::uint64_t gates_first_seed = 0u, gates_last_seed = 0u;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help" || arg == "-h") {
-            std::cout << "islwe_tests " << kEngineVersion << "\n"
-                      << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu] "
-                         "[--stress-async-streaming <N>] [--stop-after-failures <K>]\n";
+            std::cout
+                << "islwe_tests " << kEngineVersion << "\n"
+                << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu] "
+                   "[--stress-async-streaming <N>] [--stop-after-failures <K>] [--gates <first seed> <last seed>]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -63,6 +65,13 @@ int main(int argc, char** argv) try {
                 return 2;
             }
             stress_stop_after_failures = static_cast<int>(k_long);
+        } else if (arg == "--gates" && i + 2 < argc) {
+            gates_first_seed = std::strtoull(argv[++i], nullptr, 10);
+            gates_last_seed = std::strtoull(argv[++i], nullptr, 10);
+            if (gates_first_seed == 0u || gates_last_seed < gates_first_seed || gates_last_seed > 10'000u) {
+                std::cerr << "Invalid --gates seeds (expected 1 <= first <= last <= 10000)\n";
+                return 2;
+            }
         } else if (arg == "--gate" && i + 1 < argc) {
             char* end = nullptr;
             const long g_long = std::strtol(argv[++i], &end, 10);
@@ -77,6 +86,11 @@ int main(int argc, char** argv) try {
 
     if (stress_async_loops > 0) {
         return run_async_streaming_stress_loops(stress_async_loops, stress_stop_after_failures) ? 0 : 1;
+    }
+
+    if (gates_first_seed != 0u) {
+        (void)gates_and_levers(gates_first_seed, gates_last_seed, true);
+        return g_failures == 0 ? 0 : 1;
     }
 
     auto should_run = [&](int gate_num) -> bool { return selected_gates.empty() || selected_gates.contains(gate_num); };
