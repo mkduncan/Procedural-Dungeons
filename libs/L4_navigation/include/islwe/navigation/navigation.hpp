@@ -90,6 +90,8 @@ public:
     // ALG-NAV-VOLUME-SPARSE3D-v3: local A* over 512 mm cells inside resident chunk(s) & optional macro corridor
     // (§12.3). On the ground 14 moves: one step may rise 450 mm, a drop may be 2,048 mm deep, crawling needs 680 mm of
     // height. Flying and swimming use all 26 neighbours (cost 10, 14 or 17) and stay in the air or in the water.
+    // Optional sign_sdf_mm_fn: faster predicate evaluator that must preserve (> 0 vs <= 0) for walkers
+    // and (> SparseVolumeTree::kSolidMm vs <= kSolidMm) when Swim/Dive/Fly capabilities are set.
     [[nodiscard]] static LocalPathResult
     find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask,
                        const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm = -1'000'000LL,

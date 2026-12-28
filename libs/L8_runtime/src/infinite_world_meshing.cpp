@@ -2589,6 +2589,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             next_plans[shifted_c] = PlanCacheSlot{std::move(copy), v.last_used_frame, v.last_access_seq};
         }
         plans_ = std::move(next_plans);
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
     }
     {
         std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> next_meshes;
