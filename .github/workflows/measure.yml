@@ -64,7 +64,7 @@ jobs:
           CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         run: |
           set -euo pipefail
-          HEAD_REV="$(git rev-parse HEAD~1)"
+          HEAD_REV="5b9febe"
           echo "MEASURING head=$HEAD_REV pre_item2=6a1eb56 v340=$(git rev-parse v3.4.0^{commit}) base=0439c01 v333=$(git rev-parse v3.3.3^{commit})"
           for v in v333:v3.3.3 base:0439c01 v340:v3.4.0 pre_item2:6a1eb56 "head:${HEAD_REV}"; do
             name="${v%%:*}"
@@ -164,4 +164,175 @@ jobs:
               print("NOTE: seed 108 fight median still above 1.20x 0439c01; inspect breakdown.", flush=True)
               sys.exit(2)
           print("ALL_CHECKS_PASSED: hashes match 6a1eb56 and seed 108 fight <= 1.20x 0439c01!", flush=True)
+          PY
+
+      - name: Diagnostic awake counts on 0439c01 and sub-stage breakdown on head
+        if: ${{ !cancelled() }}
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re, statistics, subprocess
+
+          T = pathlib.Path(os.environ["RUNNER_TEMP"])
+
+          # 1. Count awake & alerted creatures in 0439c01 (base)
+          ent_base = T / "src-base/libs/L8_runtime/src/infinite_world_entities.cpp"
+          txt = ent_base.read_text()
+          anchor = "    for (auto& e : ents_work) {"
+          assert anchor in txt
+          patch_before = (
+              "    std::size_t diag_npc = 0, diag_pred = 0, diag_fauna = 0, diag_alerted = 0;\n"
+              + anchor
+          )
+          txt = txt.replace(anchor, patch_before, 1)
+          txt = txt.replace(
+              "        if (e.kind == InteractiveKind::NpcExplorer) {",
+              "        if (e.kind == InteractiveKind::NpcExplorer) {\n            ++diag_npc;",
+              1,
+          )
+          txt = txt.replace(
+              "        } else if (e.kind == InteractiveKind::HostilePredator) {",
+              "        } else if (e.kind == InteractiveKind::HostilePredator) {\n            ++diag_pred;",
+              1,
+          )
+          txt = txt.replace(
+              "        } else if (e.kind == InteractiveKind::FaunaCreature) {",
+              "        } else if (e.kind == InteractiveKind::FaunaCreature) {\n            ++diag_fauna;",
+              1,
+          )
+          end_anchor = "    // Advance continuous Flash-Flood Sluice"
+          assert end_anchor in txt
+          txt = txt.replace(
+              end_anchor,
+              "    for (const auto& de : ents_work) {\n"
+              "        if (!de.active) continue;\n"
+              "        const auto dr = std::max({std::llabs(de.home_chunk.x - cur_origin.x), std::llabs(de.home_chunk.y - cur_origin.y), std::llabs(de.home_chunk.z - cur_origin.z)});\n"
+              "        if (dr <= 1 && (de.kind == InteractiveKind::NpcExplorer || de.kind == InteractiveKind::HostilePredator || de.kind == InteractiveKind::FaunaCreature) && de.alert_hold_s > 0.0f) ++diag_alerted;\n"
+              "    }\n"
+              "    std::fprintf(stderr, \"BASE_STEP awake=%zu npc=%zu pred=%zu fauna=%zu alerted=%zu\\n\", diag_npc + diag_pred + diag_fauna, diag_npc, diag_pred, diag_fauna, diag_alerted);\n"
+              + end_anchor,
+              1,
+          )
+          ent_base.write_text(txt)
+          subprocess.run(["cmake", "--build", str(T / "src-base/build"), "--target", "islwe_game"], check=True)
+          for script, seed in [("fight", "108"), ("walk", "42"), ("fight", "777")]:
+              p = subprocess.run(
+                  [str(T / "src-base/build/apps/islwe_game/islwe_game"), "--play-loop-bench", "--script", script, "--frames", "600", "--seed", seed, "--tier", "low", "--threads", "4"],
+                  capture_output=True, text=True, check=True,
+              )
+              aw, npc, pred, fau, al = [], [], [], [], []
+              for ln in p.stderr.splitlines():
+                  m = re.match(r"BASE_STEP awake=(\d+) npc=(\d+) pred=(\d+) fauna=(\d+) alerted=(\d+)", ln)
+                  if m:
+                      aw.append(int(m.group(1))); npc.append(int(m.group(2))); pred.append(int(m.group(3))); fau.append(int(m.group(4))); al.append(int(m.group(5)))
+              print(
+                  f"DIAG_0439c01 {script} {seed}: n={len(aw)} awake_p50={int(statistics.median(aw))} awake_max={max(aw)} "
+                  f"npc_p50={int(statistics.median(npc))} pred_p50={int(statistics.median(pred))} fauna_p50={int(statistics.median(fau))} alerted_p50={int(statistics.median(al))}",
+                  flush=True,
+              )
+
+          # 2. Sub-stage microsecond breakdown inside head (5b9febe)
+          ent_head = T / "src-head/libs/L8_runtime/src/infinite_world_entities.cpp"
+          ht = ent_head.read_text()
+          ht = "#include <chrono>\n" + ht
+          a0 = "    ScopedDeterministicFp fp_guard;"
+          assert a0 in ht
+          ht = ht.replace(
+              a0,
+              a0 + "\n"
+              "    auto diag_now_us = []() noexcept -> std::int64_t {\n"
+              "        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();\n"
+              "    };\n"
+              "    const std::int64_t dt_start = diag_now_us();\n"
+              "    std::int64_t dt_setup = 0, dt_sroom = 0, dt_npc = 0, dt_pred = 0, dt_pred_route = 0, dt_fauna_sense = 0, dt_fauna_swim = 0, dt_fauna_walk = 0, dt_post = 0;\n"
+              "    std::size_t dn_pred_routes = 0, dn_vol_routes = 0, dn_swim = 0, dn_wfauna = 0, dn_pred = 0, dn_npc = 0;\n",
+              1,
+          )
+          a_sroom = "        if (next) {"
+          assert a_sroom in ht
+          ht = ht.replace(
+              a_sroom,
+              "        dt_setup = diag_now_us() - dt_start;\n        const std::int64_t dt_sr0 = diag_now_us();\n" + a_sroom,
+              1,
+          )
+          a_after_sr = "    auto room_of = [](Vec3Mm p) {"
+          assert a_after_sr in ht
+          ht = ht.replace("    }\n" + a_after_sr, "        dt_sroom = diag_now_us() - dt_sr0;\n    }\n" + a_after_sr, 1)
+          # Wrap plan_smooth_entity_path body time
+          a_pr = "        e.nav_waypoints_mm.clear();\n        e.nav_wp_idx = 0;"
+          assert a_pr in ht
+          ht = ht.replace(a_pr, "        const std::int64_t dt_pr0 = diag_now_us();\n        ++dn_pred_routes;\n" + a_pr, 1)
+          a_pr_end = "        } else {\n            e.nav_waypoints_mm.push_back(goal_mm);\n        }\n    };"
+          assert a_pr_end in ht
+          ht = ht.replace(a_pr_end, "        } else {\n            e.nav_waypoints_mm.push_back(goal_mm);\n        }\n        dt_pred_route += diag_now_us() - dt_pr0;\n    };", 1)
+          # Count volume routes
+          a_vr = "                volume_route_used = true;"
+          assert a_vr in ht
+          ht = ht.replace(a_vr, "                volume_route_used = true;\n                ++dn_vol_routes;", 1)
+          # Entity loop timings
+          a_npc = "        if (e.kind == InteractiveKind::NpcExplorer) {"
+          a_pred = "        } else if (e.kind == InteractiveKind::HostilePredator) {"
+          a_fau = "        } else if (e.kind == InteractiveKind::FaunaCreature) {"
+          assert a_npc in ht and a_pred in ht and a_fau in ht
+          ht = ht.replace(a_npc, "        const std::int64_t dt_e0 = diag_now_us();\n" + a_npc + "\n            ++dn_npc;", 1)
+          ht = ht.replace(a_pred, "            dt_npc += diag_now_us() - dt_e0;\n" + a_pred + "\n            ++dn_pred;", 1)
+          ht = ht.replace(a_fau, "            dt_pred += diag_now_us() - dt_e0;\n" + a_fau, 1)
+          a_fau_move = "            if (e.subtype == 0u || e.subtype == 1u) {"
+          assert a_fau_move in ht
+          ht = ht.replace(
+              a_fau_move,
+              "            const std::int64_t dt_fs1 = diag_now_us();\n            dt_fauna_sense += dt_fs1 - dt_e0;\n" + a_fau_move + "\n                ++dn_swim;",
+              1,
+          )
+          a_fau_w = "            } else if (e.subtype == 2u || e.subtype == 3u) {"
+          assert a_fau_w in ht
+          ht = ht.replace(a_fau_w, "                dt_fauna_swim += diag_now_us() - dt_fs1;\n" + a_fau_w + "\n                ++dn_wfauna;", 1)
+          a_fau_b = "            } else if (e.subtype == 4u) {"
+          assert a_fau_b in ht
+          ht = ht.replace(a_fau_b, "                dt_fauna_walk += diag_now_us() - dt_fs1;\n" + a_fau_b + "\n                ++dn_swim;", 1)
+          a_bat_end = "                    e.vocal_cooldown_s = 6.2f + static_cast<float>(e.id.lo & 3u);\n                }\n            }\n        } else if (e.kind == InteractiveKind::Minecart) {"
+          assert a_bat_end in ht
+          ht = ht.replace(
+              a_bat_end,
+              "                    e.vocal_cooldown_s = 6.2f + static_cast<float>(e.id.lo & 3u);\n                }\n                dt_fauna_swim += diag_now_us() - dt_fs1;\n            }\n        } else if (e.kind == InteractiveKind::Minecart) {",
+              1,
+          )
+          a_post = "    std::stable_sort(beliefs.begin(), beliefs.end(),"
+          assert a_post in ht
+          ht = ht.replace(a_post, "    const std::int64_t dt_p0 = diag_now_us();\n" + a_post, 1)
+          a_end = "    }\n}\n\n} // namespace islwe::runtime"
+          assert a_end in ht
+          ht = ht.replace(
+              a_end,
+              "    }\n"
+              "    dt_post = diag_now_us() - dt_p0;\n"
+              "    const std::int64_t dt_tot = diag_now_us() - dt_start;\n"
+              "    std::fprintf(stderr, \"HEAD_STEP tot=%lld setup=%lld sroom=%lld npc=%lld pred=%lld proute=%lld fsense=%lld fswim=%lld fwalk=%lld post=%lld prn=%zu vrn=%zu lines=%zu samp=%zu pstep=%zu swim=%zu wf=%zu predn=%zu npcn=%zu\\n\",\n"
+              "        (long long)dt_tot, (long long)dt_setup, (long long)dt_sroom, (long long)dt_npc, (long long)dt_pred, (long long)dt_pred_route,\n"
+              "        (long long)dt_fauna_sense, (long long)dt_fauna_swim, (long long)dt_fauna_walk, (long long)dt_post,\n"
+              "        dn_pred_routes, dn_vol_routes, last_perception_.work.lines, last_perception_.work.distance_samples, last_perception_.work.path_steps,\n"
+              "        dn_swim, dn_wfauna, dn_pred, dn_npc);\n"
+              "}\n\n} // namespace islwe::runtime",
+              1,
+          )
+          ent_head.write_text(ht)
+          subprocess.run(["cmake", "--build", str(T / "src-head/build"), "--target", "islwe_game"], check=True)
+          for script, seed in [("fight", "108"), ("walk", "42")]:
+              p = subprocess.run(
+                  [str(T / "src-head/build/apps/islwe_game/islwe_game"), "--play-loop-bench", "--script", script, "--frames", "600", "--seed", seed, "--tier", "low", "--threads", "4"],
+                  capture_output=True, text=True, check=True,
+              )
+              cols = {}
+              for ln in p.stderr.splitlines():
+                  if not ln.startswith("HEAD_STEP "):
+                      continue
+                  for tok in ln.split()[1:]:
+                      k, v = tok.split("=")
+                      cols.setdefault(k, []).append(int(v))
+              p50 = {k: int(statistics.median(vs)) for k, vs in cols.items()}
+              mean = {k: round(sum(vs) / len(vs), 1) for k, vs in cols.items()}
+              print(f"DIAG_HEAD_P50  {script} {seed}: {p50}", flush=True)
+              print(f"DIAG_HEAD_MEAN {script} {seed}: {mean}", flush=True)
           PY
