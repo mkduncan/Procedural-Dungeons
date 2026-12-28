@@ -2528,7 +2528,7 @@ struct ChunkEvalAccelerator {
             if constexpr (SignOnly || EarlyNegSolid) {
                 constexpr double kPad = SafeMmRoundMargin ? 0.0021 : 1e-4;
                 const double rel_bound =
-                    ((best_mat == 1u) ? 0.155 : ((best_mat == 7u) ? 0.88 : 1.13)) * near_floor_damp + kPad;
+                    ((best_mat == 1u) ? 0.165 : ((best_mat == 7u) ? 0.90 : 1.15)) * near_floor_damp + kPad;
                 if constexpr (SignOnly) {
                     if (d_world > pos_early_m + rel_bound) {
                         if (is_exact_out) *is_exact_out = false;
@@ -3283,8 +3283,8 @@ struct ChunkEvalAccelerator {
 
     // Exact for all values in (0, pos_early_m]; returns > pos_early_m*1000 when strictly above pos_early_m and
     // returns <= 0 whenever exact <= 0 (skipping relief noise and trailing primitives away from the threshold).
-    [[nodiscard]] double eval_mm_d_thresh(Vec3Mm p_mm, double pos_early_m,
-                                          ReliefAxisMemo* memo = nullptr) const noexcept {
+    [[nodiscard]] double eval_mm_d_thresh(Vec3Mm p_mm, double pos_early_m, ReliefAxisMemo* memo = nullptr,
+                                          bool* is_exact_out = nullptr) const noexcept {
         if (use_grid_masks_ && grid_domain_mm_.contains(p_mm)) {
             const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
             const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
@@ -3292,17 +3292,19 @@ struct ChunkEvalAccelerator {
             const auto cell_idx = static_cast<std::size_t>((bz * 16 + by) * 16 + bx);
             ensure_cell_pruned(cell_idx, bx, by, bz);
             const double max_rel =
-                uniform_mat ? ((single_mat_id == 1u) ? 0.158 : ((single_mat_id == 7u) ? 0.883 : 1.135)) : 1.135;
+                uniform_mat ? ((single_mat_id == 1u) ? 0.170 : ((single_mat_id == 7u) ? 0.905 : 1.155)) : 1.155;
             return eval_mm_d_with_masks<true, false, false, true, false, true>(
-                p_mm, cell_masks_[cell_idx], nullptr, {}, memo, nullptr, pos_early_m + max_rel, pos_early_m);
+                p_mm, cell_masks_[cell_idx], nullptr, {}, memo, is_exact_out, pos_early_m + max_rel, pos_early_m);
         }
+        if (is_exact_out) *is_exact_out = true;
         return eval_mm_d_impl<true>(p_mm, nullptr, {});
     }
 
     // Preserves llround(d_mm) > 0 vs <= 0 bit-identically while skipping relief noise & trailing primitives away from
     // the surface (for pure sign checks such as midpoint clearance and floor binary search).
-    [[nodiscard]] double eval_mm_d_sign(Vec3Mm p_mm, ReliefAxisMemo* memo = nullptr) const noexcept {
-        return eval_mm_d_thresh(p_mm, 0.0, memo);
+    [[nodiscard]] double eval_mm_d_sign(Vec3Mm p_mm, ReliefAxisMemo* memo = nullptr,
+                                        bool* is_exact_out = nullptr) const noexcept {
+        return eval_mm_d_thresh(p_mm, 0.0, memo, is_exact_out);
     }
 
     // Returns the 16x16x16 prop collider bitmask for p_mm (valid for queries needing only colliders within 600 mm).
@@ -3322,12 +3324,12 @@ struct ChunkEvalAccelerator {
 
     [[nodiscard]] double max_relief_bound_for_masks(const CellMasks& cm) const noexcept {
         if (uniform_mat) {
-            return (single_mat_id == 1u) ? 0.156 : ((single_mat_id == 7u) ? 0.881 : 1.131);
+            return (single_mat_id == 1u) ? 0.166 : ((single_mat_id == 7u) ? 0.901 : 1.151);
         }
-        double b = 0.156;
+        double b = 0.166;
         auto fold = [&](std::uint16_t mid) noexcept {
             if (mid == 1u) return;
-            b = std::max(b, (mid == 7u) ? 0.881 : 1.131);
+            b = std::max(b, (mid == 7u) ? 0.901 : 1.151);
         };
         for (std::uint32_t m = cm.chambers; m != 0u; m &= (m - 1u))
             fold(chambers[static_cast<std::size_t>(std::countr_zero(m))].mat_id);

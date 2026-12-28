@@ -4,9 +4,84 @@
 #include <cstdlib>
 #include <map>
 #include <queue>
-#include <unordered_map>
+#include <vector>
 
 namespace islwe::navigation {
+
+namespace {
+
+template <typename V> class FlatCellMap {
+    struct Slot {
+        GridCell key{};
+        V val{};
+        bool used{false};
+    };
+    std::vector<Slot> slots_;
+    std::size_t mask_{0};
+    std::size_t size_{0};
+
+    static std::size_t hash_cell(const GridCell& c) noexcept {
+        const std::uint64_t ux = static_cast<std::uint64_t>(c.x) * 0x9E3779B97F4A7C15ull;
+        const std::uint64_t uy = static_cast<std::uint64_t>(c.y) * 0xBF58476D1CE4E5B9ull;
+        const std::uint64_t uz = static_cast<std::uint64_t>(c.z) * 0x94D049BB133111EBull;
+        std::uint64_t h = ux ^ (uy >> 1) ^ (uz << 1);
+        h ^= h >> 33;
+        h *= 0xFF51AFD7ED558CCDull;
+        h ^= h >> 33;
+        return static_cast<std::size_t>(h);
+    }
+
+    void grow(std::size_t new_cap) {
+        std::vector<Slot> next(new_cap);
+        const std::size_t next_mask = new_cap - 1u;
+        for (const auto& s : slots_) {
+            if (!s.used) continue;
+            std::size_t idx = hash_cell(s.key) & next_mask;
+            while (next[idx].used)
+                idx = (idx + 1u) & next_mask;
+            next[idx] = s;
+        }
+        slots_ = std::move(next);
+        mask_ = next_mask;
+    }
+
+public:
+    void reserve(std::size_t expected_items) {
+        std::size_t need = (expected_items * 10u) / 7u + 8u;
+        std::size_t cap = 64u;
+        while (cap < need)
+            cap <<= 1u;
+        if (cap > slots_.size()) grow(cap);
+    }
+
+    [[nodiscard]] V* find(const GridCell& key) noexcept {
+        if (slots_.empty()) return nullptr;
+        std::size_t idx = hash_cell(key) & mask_;
+        while (slots_[idx].used) {
+            if (slots_[idx].key == key) return &slots_[idx].val;
+            idx = (idx + 1u) & mask_;
+        }
+        return nullptr;
+    }
+
+    std::pair<V*, bool> try_emplace(const GridCell& key, const V& val) {
+        if (slots_.empty()) {
+            grow(64u);
+        } else if ((size_ + 1u) * 10u >= slots_.size() * 7u) {
+            grow(slots_.size() << 1u);
+        }
+        std::size_t idx = hash_cell(key) & mask_;
+        while (slots_[idx].used) {
+            if (slots_[idx].key == key) return {&slots_[idx].val, false};
+            idx = (idx + 1u) & mask_;
+        }
+        slots_[idx] = Slot{key, val, true};
+        ++size_;
+        return {&slots_[idx].val, true};
+    }
+};
+
+} // namespace
 
 LocalPathResult NavigationRuntime::find_local_path_3d(
     Vec3Mm start_mm, Vec3Mm goal_mm, std::uint16_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
@@ -67,28 +142,19 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
     const bool can_dive = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Dive)) != 0u;
     const bool can_fly = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Fly)) != 0u;
 
-    struct GridCellHash {
-        std::size_t operator()(const GridCell& c) const noexcept {
-            const std::uint64_t ux = static_cast<std::uint64_t>(c.x) * 0x9E3779B97F4A7C15ull;
-            const std::uint64_t uy = static_cast<std::uint64_t>(c.y) * 0xBF58476D1CE4E5B9ull;
-            const std::uint64_t uz = static_cast<std::uint64_t>(c.z) * 0x94D049BB133111EBull;
-            return static_cast<std::size_t>(ux ^ (uy >> 1) ^ (uz << 1));
-        }
-    };
-
     const bool use_tree = (sdf_steepness > 0);
     SparseVolumeTree tree(sdf_mm_fn, sdf_steepness);
-    std::unordered_map<GridCell, std::int64_t, GridCellHash> flat_cell_sdf;
-    if (!use_tree) flat_cell_sdf.reserve(std::min<std::size_t>(max_expansions * 8u, 16384u));
+    FlatCellMap<std::int64_t> flat_cell_sdf;
+    if (!use_tree) flat_cell_sdf.reserve(std::min<std::size_t>(max_expansions * 6u, 8192u));
     std::size_t flat_samples = 0;
     const LocalSdfMmFn& sign_fn = sign_sdf_mm_fn ? sign_sdf_mm_fn : sdf_mm_fn;
     std::size_t extra_samples = 0; // Between the middles of cells
     auto sample_cell_sdf = [&](GridCell cell) -> std::int64_t {
         if (use_tree) return tree.sample(cell);
-        if (const auto it = flat_cell_sdf.find(cell); it != flat_cell_sdf.end()) return it->second;
+        if (const auto* hit = flat_cell_sdf.find(cell)) return *hit;
         ++flat_samples;
         const std::int64_t d = sdf_mm_fn(to_mm(cell));
-        flat_cell_sdf.emplace(cell, d);
+        flat_cell_sdf.try_emplace(cell, d);
         return d;
     };
     auto sample_at = [&](Vec3Mm p) -> std::int64_t {
@@ -108,12 +174,14 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
         return -1;
     };
 
+    const bool uses_volume = can_fly || can_swim || can_dive;
+
     // Exact SDF floor elevation (mm) to enforce PhysicsWorld::move_character's 450 mm max step-up (§12.1, 2.13)
     constexpr std::int64_t kMaxWalkStepUpMm = 450LL;
-    std::unordered_map<GridCell, std::int64_t, GridCellHash> floor_y_cache;
-    floor_y_cache.reserve(std::min<std::size_t>(max_expansions * 2u, 4096u));
+    FlatCellMap<std::int64_t> floor_y_cache;
+    if (!uses_volume) floor_y_cache.reserve(std::min<std::size_t>(max_expansions * 2u, 2048u));
     auto find_floor_y_mm = [&](GridCell cell, int floor_k) -> std::int64_t {
-        if (auto it = floor_y_cache.find(cell); it != floor_y_cache.end()) return it->second;
+        if (const auto* hit = floor_y_cache.find(cell)) return *hit;
         const Vec3Mm c_mm = to_mm(cell);
         std::int64_t lo = c_mm.y - static_cast<std::int64_t>(std::max(1, floor_k)) * kCellMm - (kCellMm / 2LL);
         std::int64_t hi = c_mm.y;
@@ -129,7 +197,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
             }
             ans = lo;
         }
-        floor_y_cache.emplace(cell, ans);
+        floor_y_cache.try_emplace(cell, ans);
         return ans;
     };
 
@@ -141,10 +209,10 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
     };
 
     // Room to crawl: nothing between the floor and 680 mm above it (cached per cell, testing ceiling first).
-    std::unordered_map<GridCell, bool, GridCellHash> crawl_ok_cache;
-    crawl_ok_cache.reserve(std::min<std::size_t>(max_expansions * 2u, 4096u));
+    FlatCellMap<bool> crawl_ok_cache;
+    if (!uses_volume) crawl_ok_cache.reserve(std::min<std::size_t>(max_expansions * 2u, 2048u));
     auto has_crawl_clearance = [&](GridCell cell, int floor_k) -> bool {
-        if (const auto it = crawl_ok_cache.find(cell); it != crawl_ok_cache.end()) return it->second;
+        if (const auto* hit = crawl_ok_cache.find(cell)) return *hit;
         const Vec3Mm c_mm = to_mm(cell);
         const std::int64_t top = find_floor_y_mm(cell, floor_k) + kCrawlHeightMm - 1LL;
         bool ok = (sample_at(Vec3Mm{c_mm.x, top, c_mm.z}) > 0LL);
@@ -157,11 +225,10 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
                 }
             }
         }
-        crawl_ok_cache.emplace(cell, ok);
+        crawl_ok_cache.try_emplace(cell, ok);
         return ok;
     };
 
-    const bool uses_volume = can_fly || can_swim || can_dive;
     auto heuristic = [uses_volume](GridCell a, GridCell b) noexcept -> std::int64_t {
         const std::int64_t dx = std::llabs(a.x - b.x), dy = std::llabs(a.y - b.y), dz = std::llabs(a.z - b.z);
         if (!uses_volume) return std::max(dx + dz, dy) * 10LL;
@@ -185,14 +252,17 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
         std::int64_t g{};
         GridCell parent{};
     };
-    std::priority_queue<OpenItem, std::vector<OpenItem>, std::greater<OpenItem>> open;
     const std::size_t reserve_n = std::min<std::size_t>(max_expansions * 4u, 8192u);
-    std::unordered_map<GridCell, NodeState, GridCellHash> nodes;
+    std::vector<OpenItem> open_buf;
+    open_buf.reserve(std::min<std::size_t>(max_expansions * 3u, 8192u));
+    std::priority_queue<OpenItem, std::vector<OpenItem>, std::greater<OpenItem>> open(std::greater<OpenItem>{},
+                                                                                      std::move(open_buf));
+    FlatCellMap<NodeState> nodes;
     nodes.reserve(reserve_n);
-    std::unordered_map<GridCell, bool, GridCellHash> half_open_cache;
+    FlatCellMap<bool> half_open_cache;
     if (uses_volume) half_open_cache.reserve(reserve_n);
 
-    nodes.emplace(s, NodeState{0, s});
+    nodes.try_emplace(s, NodeState{0, s});
     open.push(OpenItem{heuristic(s, g), 0, s});
 
     // 6 cardinal moves + 4 diagonal 1-cell step-ups + 4 diagonal 1-cell step-downs for stairs, ramps & ledges
@@ -205,16 +275,16 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
 
     auto relax = [&](GridCell from, std::int64_t from_g, GridCell to, std::int64_t step_cost) {
         const std::int64_t ng = from_g + step_cost;
-        const auto [it, inserted] = nodes.try_emplace(to, NodeState{ng, from});
+        const auto [ptr, inserted] = nodes.try_emplace(to, NodeState{ng, from});
         if (!inserted) {
-            if (ng >= it->second.g) return;
-            it->second.g = ng;
-            it->second.parent = from;
+            if (ng >= ptr->g) return;
+            ptr->g = ng;
+            ptr->parent = from;
         }
         open.push(OpenItem{ng + heuristic(to, g), ng, to});
     };
     auto way_to = [&](GridCell end) {
-        for (GridCell p = end; !(p == s); p = nodes.at(p).parent)
+        for (GridCell p = end; !(p == s); p = nodes.find(p)->parent)
             res.waypoints_mm.push_back(to_mm(p));
         res.waypoints_mm.push_back(start_mm);
         std::reverse(res.waypoints_mm.begin(), res.waypoints_mm.end());
@@ -233,8 +303,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
             way_to(g);
             return res;
         }
-        auto git = nodes.find(cur.c);
-        if (git != nodes.end() && cur.g > git->second.g) continue;
+        if (const auto* git = nodes.find(cur.c); git != nullptr && cur.g > git->g) continue;
         if (const OpenItem here{cur.f - cur.g, cur.g, cur.c}; nearest > here) nearest = here;
 
         const Vec3Mm cur_mm = to_mm(cur.c);
@@ -270,7 +339,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
                 if (axes == 0) continue;
                 const GridCell nb{cur.c.x + dx, cur.c.y + dy, cur.c.z + dz};
                 const std::int64_t step_cost = (axes == 1) ? 10LL : ((axes == 2) ? 14LL : 17LL);
-                if (const auto it = nodes.find(nb); it != nodes.end() && cur.g + step_cost >= it->second.g) continue;
+                if (const auto* it = nodes.find(nb); it != nullptr && cur.g + step_cost >= it->g) continue;
                 const Vec3Mm p_mm = to_mm(nb);
                 if (!chunk_allowed(p_mm)) continue;
                 const bool swimming = p_mm.y < water_y_mm;
@@ -282,12 +351,12 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
                 if (axes > 1 && cuts_corner_cached(dx, dy, dz)) continue;
                 const GridCell half_key{cur.c.x + nb.x, cur.c.y + nb.y, cur.c.z + nb.z};
                 bool half_ok = false;
-                if (const auto hit = half_open_cache.find(half_key); hit != half_open_cache.end()) {
-                    half_ok = hit->second;
+                if (const auto* hit = half_open_cache.find(half_key)) {
+                    half_ok = *hit;
                 } else {
                     const Vec3Mm half{(cur_mm.x + p_mm.x) / 2, (cur_mm.y + p_mm.y) / 2, (cur_mm.z + p_mm.z) / 2};
                     half_ok = (sample_at(half) > SparseVolumeTree::kSolidMm);
-                    half_open_cache.emplace(half_key, half_ok);
+                    half_open_cache.try_emplace(half_key, half_ok);
                 }
                 if (!half_ok) continue;
                 relax(cur.c, cur.g, nb, step_cost);
@@ -300,11 +369,18 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
             if (cached_cur_fd == -2) cached_cur_fd = floor_depth_cells(cur.c, support_reach);
             return cached_cur_fd;
         };
+        std::int8_t cached_cur_headroom = -1;
+        auto cur_headroom_open = [&]() -> bool {
+            if (cached_cur_headroom < 0) {
+                cached_cur_headroom = (sample_cell_sdf(GridCell{cur.c.x, cur.c.y + 1, cur.c.z}) > 100LL) ? 1 : 0;
+            }
+            return cached_cur_headroom != 0;
+        };
 
         for (const auto& d : kMoves) {
             const GridCell nb{cur.c.x + d[0], cur.c.y + d[1], cur.c.z + d[2]};
             const std::int64_t min_step_cost = (d[1] != 0) ? 14LL : 10LL;
-            if (const auto it = nodes.find(nb); it != nodes.end() && cur.g + min_step_cost >= it->second.g) continue;
+            if (const auto* it = nodes.find(nb); it != nullptr && cur.g + min_step_cost >= it->g) continue;
             const Vec3Mm p_mm = to_mm(nb);
 
             // Cheap capability / water / resident checks BEFORE expensive SDF evaluation
@@ -348,9 +424,9 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
                 } else if (horiz && d[1] > 0) {
                     // 1-cell step-up (stairs/ramp/ledge): requires supported upper tread, headroom
                     // AND actual floor rise <= 450 mm when non-climbing (matches PhysicsWorld::move_character, 2.13)
+                    if (!cur_headroom_open()) continue;
                     fdepth = floor_depth_cells(nb, support_reach);
                     if (fdepth < 0) continue;
-                    if (sample_cell_sdf(GridCell{cur.c.x, cur.c.y + 1, cur.c.z}) <= 100LL) continue;
                     if (!can_climb) {
                         const int cur_fd = get_cur_fd();
                         if (cur_fd < 0) continue;
