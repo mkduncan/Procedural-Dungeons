@@ -1,6 +1,6 @@
-# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`)
+# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`).
 
 ## §12.1 Six-Mode Millimetre Character Controller, Siphon Diving & Thermoregulation (`L4_physics`)
 
@@ -10,6 +10,7 @@
 | `12.1-R2a` | `§12.1` | Item 8: a bite that the player survives adds `4,800 mm/s`, horizontally away from the predator, to the player's own movement | `libs/L8_runtime/src/infinite_world_entities.cpp`, `libs/L4_physics/src/physics.cpp` (`push_character`) | `gate_3` `3.32g` (a spider's bite moves the player at least `0.3 m` on level ground), `gate_4` `4.25 H` (adds up with walking) | `verified` |
 | `12.1-R2b` | `§12.1` | Item 8: friction brakes the push by `mu * g` (`mu = 0.70` dry rock, `mu = 0.08` ice) | `libs/L4_physics/src/physics.cpp` (`move_character`) | `gate_4` `4.25 H` (exactly `1,626 mm` on rock; on ice exactly as far as a body that ran at the same speed) | `verified` |
 | `12.1-R2c` | `§12.1` | Item 8: a wall ends the push on the axis it blocks and is never passed; `Mantle`, free flight, respawn, placement and loading end it | `libs/L4_physics/src/physics.cpp`, `libs/L8_runtime/src/infinite_world_{physics,meshing}.cpp` | `gate_3` `3.32g` (`0.2 m` wall `0.6 m` behind the player; loading, respawn), `gate_4` `4.25 H` (wall, `Mantle`, free flight) | `verified` |
+| `12.1-R2d` | `§12.1` | Item 8: firedamp deflagration within `10 m` on a clear line throws a surviving player at `min(6,000, 12,000 / d) mm/s` via `push_character` (blocked by walls), and an active sluice surge adds a water current in `step_fps_controller` | `libs/L8_runtime/src/infinite_world_{entities,physics}.cpp`, `libs/L4_physics/src/physics.cpp` | `gate_4` `4.41` (sluice surge current) & `4.42` (firedamp 6 m/s cap, dry-rock slide, wall block, back wall; CI `52194122998`) | `verified` |
 
 ## §12.2 Living `R4` Character & Creature Animation (Skeletal Skinning, Terrain IK, Motion Blending & Jolt Ragdoll)
 

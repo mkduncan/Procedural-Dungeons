@@ -174,6 +174,425 @@ void smell_on_the_wind() {
     std::cout << "[INFO] 4.39 " << smell_o << "; " << on_scent << " still follow it when the origin moves\n";
 }
 
+// 4.40 A shut portcullis gate must block every movement the player has (Stand, Crouch, Crawl, Climb, Mantle, Swim,
+// Dive) in a box around the gate across 200 seeds without live worlds; opening the gate restores passage.
+void shut_gates_are_shut_200_seeds() {
+    constexpr std::array<ChunkCoord3D, 2> kProbeChunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, 2}};
+    constexpr std::int64_t kCellMm = 250LL;
+    constexpr std::int64_t kZMinMm = 200LL;
+    constexpr std::int64_t kZMaxMm = 4'200LL;
+    constexpr int kNz = static_cast<int>((kZMaxMm - kZMinMm) / kCellMm) + 1; // 17 slices (z=0.2..4.2 m)
+    constexpr int kGateIz = static_cast<int>((3'200LL - kZMinMm) / kCellMm); // Exact gate plane z=3.2 m
+
+    std::size_t gated_rooms = 0u;
+    std::size_t shut_breached = 0u;
+    std::size_t open_tested = 0u;
+    std::size_t open_passed = 0u;
+    std::string breach_info;
+
+    for (std::uint64_t s = 1ull; s <= 200ull; ++s) {
+        runtime::InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 0u, 32u);
+        for (const ChunkCoord3D& cc : kProbeChunks) {
+            const auto plan = st.ensure_plan(cc.x, cc.y, cc.z);
+            if (!plan || !plan->has_portcullis_gate) continue;
+            const auto north_plan = st.ensure_plan(cc.x, cc.y, cc.z - 1);
+            ++gated_rooms;
+            const Vec3Mm orig_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
+            const std::int64_t portal_u_mm = std::llround(static_cast<double>(plan->portal_n_u) * 1000.0);
+            std::int64_t gate_lo_x = portal_u_mm - 6'400LL;
+            std::int64_t gate_hi_x = portal_u_mm + 6'400LL;
+            for (const auto& col : plan->prop_colliders) {
+                if (col.is_gate) {
+                    gate_lo_x = std::min(gate_lo_x, col.local_mm.x - col.half_extents_mm.x);
+                    gate_hi_x = std::max(gate_hi_x, col.local_mm.x + col.half_extents_mm.x);
+                    break;
+                }
+            }
+            const std::int64_t x_min_mm = std::max<std::int64_t>(0LL, ((gate_lo_x - 500LL) / kCellMm) * kCellMm);
+            const std::int64_t x_max_mm =
+                std::min<std::int64_t>(kChunkExtentMm - kCellMm, ((gate_hi_x + 500LL) / kCellMm + 1LL) * kCellMm);
+            const float floor_lo = north_plan ? std::min(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
+            const float floor_hi = north_plan ? std::max(plan->floor_ly, north_plan->floor_ly) : plan->floor_ly;
+            const std::int64_t y_min_mm = std::max<std::int64_t>(
+                0LL, ((std::llround(static_cast<double>(floor_lo) * 1000.0) - 500LL) / kCellMm) * kCellMm);
+            const std::int64_t y_max_mm = std::min<std::int64_t>(
+                kChunkExtentMm - 600LL,
+                ((std::llround(static_cast<double>(floor_hi) * 1000.0) + 9'500LL) / kCellMm + 1LL) * kCellMm);
+            const int kNx = static_cast<int>((x_max_mm - x_min_mm) / kCellMm) + 1;
+            const int kNy = static_cast<int>((y_max_mm - y_min_mm) / kCellMm) + 1;
+
+            runtime::InfiniteWorldStreamer::CollisionSurroundings around{};
+            around.may_use_prepared = true;
+            around.has_box_domain = true;
+            around.box_domain_mm =
+                AabbMm{Vec3Mm{orig_mm.x + x_min_mm, orig_mm.y + y_min_mm, orig_mm.z + kZMinMm},
+                       Vec3Mm{orig_mm.x + x_max_mm, orig_mm.y + y_max_mm + 600LL, orig_mm.z + kZMaxMm}};
+
+            Vec3Mm last_breach_loc{};
+            auto box_bfs_crosses = [&](bool gate_open) -> bool {
+                st.set_portcullis_open_state(cc, gate_open);
+                // Every non-Fly movement mode in PhysicsWorld::move_character requires at least Crawl clearance
+                // (h=680 mm, r=320 mm -> margin 160 mm at y+350, y+340, y+560).
+                auto eval_cell = [&](int ix, int iy, int iz) -> bool {
+                    const std::int64_t gx = orig_mm.x + x_min_mm + static_cast<std::int64_t>(ix) * kCellMm;
+                    const std::int64_t gy = orig_mm.y + y_min_mm + static_cast<std::int64_t>(iy) * kCellMm;
+                    const std::int64_t gz = orig_mm.z + kZMinMm + static_cast<std::int64_t>(iz) * kCellMm;
+                    return st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 350LL, gz}, around) >= 160LL &&
+                           st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 560LL, gz}, around) >= 160LL &&
+                           st.eval_collision_sdf_mm(Vec3Mm{gx, gy + 340LL, gz}, around) >= 160LL;
+                };
+                // Any 6-connected path from iz=0 (z=0.2 m) to iz=kNz-1 (z=4.2 m) must cross the gate plane
+                // iz=kGateIz (z=3.2 m) through a passable cell. Check the gate plane first; only if a passable
+                // cell exists there, run 3D BFS to verify whether its component reaches both z=0.2 m and z=4.2 m.
+                std::vector<std::pair<int, int>> plane_open;
+                for (int iy = 0; iy < kNy; ++iy) {
+                    for (int ix = 0; ix < kNx; ++ix) {
+                        if (eval_cell(ix, iy, kGateIz)) plane_open.emplace_back(ix, iy);
+                    }
+                }
+                if (plane_open.empty()) return false;
+
+                // 0 = unknown, 1 = solid, 2 = crawl-passable, 3 = visited
+                std::vector<std::uint8_t> state(
+                    static_cast<std::size_t>(kNx) * static_cast<std::size_t>(kNy) * static_cast<std::size_t>(kNz), 0u);
+                auto lin = [&](int ix, int iy, int iz) -> std::size_t {
+                    return (static_cast<std::size_t>(iz) * static_cast<std::size_t>(kNy) +
+                            static_cast<std::size_t>(iy)) *
+                               static_cast<std::size_t>(kNx) +
+                           static_cast<std::size_t>(ix);
+                };
+                for (int iy = 0; iy < kNy; ++iy) {
+                    for (int ix = 0; ix < kNx; ++ix) {
+                        state[lin(ix, iy, kGateIz)] = 1u;
+                    }
+                }
+                for (const auto& [px, py] : plane_open) {
+                    state[lin(px, py, kGateIz)] = 2u;
+                }
+                auto cell_passable = [&](int ix, int iy, int iz) -> bool {
+                    const std::size_t idx = lin(ix, iy, iz);
+                    if (state[idx] >= 2u) return true;
+                    if (state[idx] == 1u) return false;
+                    const bool ok = eval_cell(ix, iy, iz);
+                    state[idx] = ok ? 2u : 1u;
+                    return ok;
+                };
+                static constexpr std::array<std::array<int, 3>, 6> kDirs = {
+                    {{{1, 0, 0}}, {{-1, 0, 0}}, {{0, 1, 0}}, {{0, -1, 0}}, {{0, 0, 1}}, {{0, 0, -1}}}};
+                std::vector<std::array<int, 3>> q;
+                for (const auto& [px, py] : plane_open) {
+                    const std::size_t seed_idx = lin(px, py, kGateIz);
+                    if (state[seed_idx] == 3u) continue;
+                    q.clear();
+                    state[seed_idx] = 3u;
+                    q.push_back({px, py, kGateIz});
+                    bool hit_north = false;
+                    bool hit_south = false;
+                    for (std::size_t qi = 0; qi < q.size(); ++qi) {
+                        const auto cur = q[qi];
+                        if (cur[2] == 0) hit_north = true;
+                        if (cur[2] == kNz - 1) hit_south = true;
+                        if (hit_north && hit_south) {
+                            last_breach_loc = Vec3Mm{x_min_mm + static_cast<std::int64_t>(px) * kCellMm,
+                                                     y_min_mm + static_cast<std::int64_t>(py) * kCellMm, 3'200LL};
+                            return true;
+                        }
+                        for (const auto& d : kDirs) {
+                            const int nx = cur[0] + d[0];
+                            const int ny = cur[1] + d[1];
+                            const int nz = cur[2] + d[2];
+                            if (nx < 0 || nx >= kNx || ny < 0 || ny >= kNy || nz < 0 || nz >= kNz) continue;
+                            const std::size_t nidx = lin(nx, ny, nz);
+                            if (state[nidx] == 3u) continue;
+                            if (cell_passable(nx, ny, nz)) {
+                                state[nidx] = 3u;
+                                q.push_back({nx, ny, nz});
+                            }
+                        }
+                    }
+                }
+                return false;
+            };
+
+            if (box_bfs_crosses(false)) {
+                ++shut_breached;
+                if (shut_breached <= 5u) {
+                    breach_info += " [seed=" + std::to_string(s) + " chunk=(" + std::to_string(cc.x) + "," +
+                                   std::to_string(cc.y) + "," + std::to_string(cc.z) + ") at=(" +
+                                   std::to_string(last_breach_loc.x) + "," + std::to_string(last_breach_loc.y) + "," +
+                                   std::to_string(last_breach_loc.z) + ")]";
+                }
+            }
+            if (open_tested < 5u) {
+                ++open_tested;
+                if (box_bfs_crosses(true)) ++open_passed;
+            }
+        }
+    }
+
+    const std::string summary = std::to_string(gated_rooms) +
+                                " gated rooms across 200 seeds: " + std::to_string(shut_breached) +
+                                " breached while shut, " + std::to_string(open_passed) + "/" +
+                                std::to_string(open_tested) + " passable when open" + breach_info;
+    CHECK_MSG(gated_rooms >= 40u && shut_breached == 0u && open_passed == open_tested && open_tested >= 5u,
+              "4.40: " + summary);
+
+    // Direct controller check on pinned chunk (0, 0, 2) (same seed as 3.32h): walking, crawling, and climbing
+    // against the shut gate cannot cross z = 3.2 m; opening the gate lets the player walk straight through.
+    {
+        constexpr ChunkCoord3D kGateChunk{0, 0, 2};
+        runtime::InfiniteWorldStreamer st_ctrl(seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull), 1u, 0u,
+                                               320u);
+        const auto gp = st_ctrl.ensure_plan(kGateChunk.x, kGateChunk.y, kGateChunk.z);
+        CHECK_MSG(gp && gp->has_portcullis_gate, "4.40: expected portcullis in chunk (0,0,2)");
+        if (gp && gp->has_portcullis_gate) {
+            const float r_use = std::max(3.3f, gp->portal_n_r);
+            const float end_y = std::max(gp->floor_ly + 2.2f, gp->portal_n_v);
+            const float end_fl = std::max(gp->floor_ly, end_y - r_use * 0.62f);
+            float lz = 5.4f;
+            const float t_start = std::clamp((gp->hub_lz - lz) / (gp->hub_lz + 3.2f), 0.0f, 1.0f);
+            float lx = gp->hub_lx + (gp->portal_n_u - gp->hub_lx) * t_start;
+            float ly = gp->floor_ly + (end_fl - gp->floor_ly) * t_start + 1.93f;
+            const float dir_x = gp->portal_n_u - gp->hub_lx;
+            const float dir_z = -3.2f - gp->hub_lz;
+            const float dir_l = std::max(std::hypot(dir_x, dir_z), 1e-3f);
+            const float wx = dir_x / dir_l;
+            const float wz = dir_z / dir_l;
+            st_ctrl.teleport_to_chunk(kGateChunk.x, kGateChunk.y, kGateChunk.z, lx, ly, lz, false);
+            st_ctrl.set_portcullis_open_state(kGateChunk, false);
+            lx = gp->hub_lx + (gp->portal_n_u - gp->hub_lx) * t_start;
+            ly = gp->floor_ly + (end_fl - gp->floor_ly) * t_start + 1.93f;
+            lz = 5.4f;
+            runtime::FpsControllerState ctrl{};
+            ctrl.grounded = true;
+            st_ctrl.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
+            // Walk, crawl, and jump/climb north along the passage toward z = 0 against the shut gate
+            for (int step = 0; step < 120; ++step) {
+                const bool crawl = (step >= 40 && step < 80);
+                const bool climb = (step >= 80);
+                st_ctrl.step_fps_controller(lx, ly, lz, ctrl, wx, wz, 0.0f, false, climb, false, crawl, 1.0f / 60.0f,
+                                            0.0f, 0.0f);
+            }
+            const std::int64_t shut_z_mm =
+                st_ctrl.authoritative_character_body().pos.z_mm - kGateChunk.z * kChunkExtentMm;
+            CHECK_MSG(shut_z_mm > 3'200LL && shut_z_mm < 4'600LL,
+                      "4.40: player must reach and stop at shut portcullis in (0,0,2), z_mm=" +
+                          std::to_string(shut_z_mm));
+
+            st_ctrl.set_portcullis_open_state(kGateChunk, true);
+            for (int step = 0; step < 180; ++step) {
+                st_ctrl.step_fps_controller(lx, ly, lz, ctrl, wx, wz, 0.0f, false, false, false, false, 1.0f / 60.0f,
+                                            0.0f, 0.0f);
+            }
+            const std::int64_t open_z_mm =
+                st_ctrl.authoritative_character_body().pos.z_mm - kGateChunk.z * kChunkExtentMm;
+            CHECK_MSG(open_z_mm < 2'600LL,
+                      "4.40: player could not pass open portcullis in (0,0,2), z_mm=" + std::to_string(open_z_mm));
+        }
+    }
+    std::cout << "[INFO] 4.40 " << summary << "\n";
+}
+
+// 4.41 Flash-flood sluice surge is a water current in step_fps_controller: a standing player in water drifts with the
+// rising (+X/+Z) and draining (-X/-Z) wave, stops drifting extra once settled, and dry rock is unaffected.
+void flash_flood_surge_carries_player() {
+    const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+    constexpr ChunkCoord3D kWaterChunk{1, 0, -1}; // Pinned settlement river channel (same as 3.14)
+
+    auto run_water_case = [&](int mode) -> std::pair<float, float> {
+        // mode 0 = calm, 1 = rising surge (+0.46 m), 2 = draining surge (-0.34 m after rise), 3 = dry rock + surge
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        st.teleport_to_chunk(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z, lx, ly, lz, false);
+        const auto plan = st.ensure_plan(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z);
+        CHECK(plan && plan->has_water);
+        if (mode == 3) {
+            lx = plan->hub_lx - 4.8f;
+            lz = plan->hub_lz + 4.8f; // Dry settlement embankment above millrace
+            ly = plan->floor_ly + 1.68f;
+        } else {
+            lx = plan->hub_lx - 4.8f;
+            lz = plan->hub_lz;
+            ly = (plan->water_ly - 0.65f) + 1.68f;
+        }
+        runtime::FpsControllerState ctrl{};
+        ctrl.lantern_lit = false;
+        st.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
+        if (mode == 1 || mode == 3) {
+            st.toggle_nearest_sluice(lx, ly, lz);
+        } else if (mode == 2) {
+            st.toggle_nearest_sluice(lx, ly, lz); // +0.46
+            st.toggle_nearest_sluice(lx, ly, lz); // -0.34 (draining from 0)
+        }
+        for (int step = 0; step < 20; ++step) {
+            for (int sub = 0; sub < 3; ++sub) {
+                st.step_fps_controller(lx, ly, lz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
+            }
+            st.step_living_entities(lx, ly, lz, ctrl, 0.05f);
+        }
+        return {lx, lz};
+    };
+
+    const auto [x_calm, z_calm] = run_water_case(0);
+    const auto [x_rise, z_rise] = run_water_case(1);
+    const auto [x_drain, z_drain] = run_water_case(2);
+    const auto [x_dry, z_dry] = run_water_case(3);
+    runtime::InfiniteWorldStreamer st_ref(seed, 1u, 0u, 320u);
+    const auto p_ref = st_ref.ensure_plan(kWaterChunk.x, kWaterChunk.y, kWaterChunk.z);
+    const float dry_start_x = p_ref->hub_lx - 4.8f;
+    const float dry_start_z = p_ref->hub_lz + 4.8f;
+
+    CHECK_MSG(x_rise > x_calm + 0.15f && z_rise > z_calm + 0.12f,
+              "4.41: rising sluice surge must carry standing player in +X/+Z (calm=" + std::to_string(x_calm) + "," +
+                  std::to_string(z_calm) + " rise=" + std::to_string(x_rise) + "," + std::to_string(z_rise) + ")");
+    CHECK_MSG(x_drain < x_calm - 0.10f && z_drain < z_calm - 0.10f,
+              "4.41: draining sluice surge must pull standing player in -X/-Z (calm=" + std::to_string(x_calm) + "," +
+                  std::to_string(z_calm) + " drain=" + std::to_string(x_drain) + "," + std::to_string(z_drain) + ")");
+    CHECK_MSG(std::fabs(x_dry - dry_start_x) < 0.05f && std::fabs(z_dry - dry_start_z) < 0.05f,
+              "4.41: sluice surge must not move a player standing on dry rock");
+    std::cout << "[INFO] 4.41 surge drift: calm=(" << x_calm << "," << z_calm << ") rise=(" << x_rise << "," << z_rise
+              << ") drain=(" << x_drain << "," << z_drain << ")\n";
+}
+
+// 4.42 Firedamp CH4 deflagration throws the player via PhysicsWorld::push_character, capped at 6 m/s (~2.6 m on dry
+// rock), only when the line from blast to player is clear, and never through a wall behind the player (§12.1).
+void firedamp_explosion_throws_player() {
+    const Seed128 seed = seed128_from_u64(42ull, 0ull);
+    auto rules = config::resolve_rule_stack("default", seed);
+    CHECK(rules.has_value());
+    constexpr ChunkCoord3D kChunk{0, 0, 0};
+
+    auto make_explosive_world = [&](world::World& w, runtime::InfiniteWorldStreamer& st, float& lx, float& ly,
+                                    float& lz) {
+        st.set_attached_world(&w);
+        st.teleport_to_chunk(kChunk.x, kChunk.y, kChunk.z, lx, ly, lz, false);
+        st.flush_streaming();
+        st.sync_chunk_to_world(w, kChunk);
+        bool patched_ch = false;
+        for (auto& ch : w.Hcal.chambers) {
+            if (ch.chunk == kChunk) {
+                for (std::size_t z = 0; z < 3u; ++z) {
+                    ch.gas_umol[z].fill(0LL);
+                    ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::N2)] = 710'000'000LL;
+                    ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] = 200'000'000LL;
+                    ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] = 90'000'000LL; // 9% CH4 explosive
+                }
+                patched_ch = true;
+            }
+        }
+        CHECK_MSG(patched_ch, "4.42: expected synced Hcal chamber for chunk (0,0,0)");
+        const auto plan = st.ensure_plan(kChunk.x, kChunk.y, kChunk.z);
+        lx = plan->hub_lx;
+        ly = plan->floor_ly + 1.68f;
+        lz = plan->hub_lz;
+        // Level dry masonry deck so slide distance is measured on flat dry rock (mu = 0.70)
+        geometry::SdfEditDelta deck{};
+        deck.kind = geometry::SdfEditKind::PlaceMasonry;
+        deck.local_center_mm = Vec3Mm{std::llround(static_cast<double>(lx - 1.5f) * 1000.0),
+                                      std::llround(static_cast<double>(plan->floor_ly - 0.10f) * 1000.0),
+                                      std::llround(static_cast<double>(lz) * 1000.0)};
+        deck.half_extents_mm = Vec3Mm{4'000LL, 100LL, 2'000LL};
+        deck.mat_id = 1u;
+        deck.tick = 100LL * kTicksPerMillisecond;
+        st.apply_chunk_edit(kChunk, deck);
+    };
+
+    // (a) Close clear-line blast (~0.7 m away): push capped at 6,000 mm/s, slides ~2.6 m on dry rock (not 0 m, not 42
+    // m)
+    {
+        world::World w = world::World::create(seed, *rules);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        make_explosive_world(w, st, lx, ly, lz);
+        runtime::FpsControllerState ctrl{};
+        ctrl.grounded = true;
+        st.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
+        const std::int64_t start_x_mm = st.authoritative_character_body().pos.x_mm;
+        const float hp0 = ctrl.health_hp;
+        st.throw_flare_or_stone(lx + 0.15f, ly, lz, 1.0f, 0.0f, 0.0f, true);
+        runtime::LivingWorldAudioEvents ev{};
+        st.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, &ev);
+        const Vec3Mm push_mm_s = st.authoritative_character_body().push_mm_s;
+        const std::int64_t push_mag = static_cast<std::int64_t>(
+            isqrt64(static_cast<std::uint64_t>(push_mm_s.x * push_mm_s.x + push_mm_s.z * push_mm_s.z)));
+        CHECK_MSG(ev.firedamp_deflagration && ctrl.health_hp < hp0,
+                  "4.42a: close firedamp blast on clear line must detonate and damage player");
+        CHECK_MSG(push_mm_s.x <= -5'500LL && push_mag <= 6'001LL,
+                  "4.42a: blast push must be capped at 6,000 mm/s away from blast (got vx=" +
+                      std::to_string(push_mm_s.x) + " mag=" + std::to_string(push_mag) + ")");
+        for (int sub = 0; sub < 90; ++sub) {
+            st.step_fps_controller(lx, ly, lz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
+        }
+        const std::int64_t slide_mm = start_x_mm - st.authoritative_character_body().pos.x_mm;
+        CHECK_MSG(slide_mm >= 1'900LL && slide_mm <= 3'000LL,
+                  "4.42a: capped 6 m/s blast must throw player ~2.6 m on dry rock (got " + std::to_string(slide_mm) +
+                      " mm)");
+        st.set_attached_world(nullptr);
+    }
+
+    // (b) Masonry wall between blast and player: blast detonates, but player takes zero damage and zero throw
+    {
+        world::World w = world::World::create(seed, *rules);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        make_explosive_world(w, st, lx, ly, lz);
+        const auto plan = st.ensure_plan(kChunk.x, kChunk.y, kChunk.z);
+        geometry::SdfEditDelta wall{};
+        wall.kind = geometry::SdfEditKind::PlaceMasonry;
+        wall.local_center_mm = Vec3Mm{std::llround(static_cast<double>(lx + 1.0f) * 1000.0),
+                                      std::llround(static_cast<double>(plan->floor_ly + 1.6f) * 1000.0),
+                                      std::llround(static_cast<double>(lz) * 1000.0)};
+        wall.half_extents_mm = Vec3Mm{180LL, 2'000LL, 2'000LL};
+        wall.mat_id = 1u;
+        wall.tick = 120LL * kTicksPerMillisecond;
+        st.apply_chunk_edit(kChunk, wall);
+        runtime::FpsControllerState ctrl{};
+        ctrl.grounded = true;
+        st.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
+        const float hp0 = ctrl.health_hp;
+        st.throw_flare_or_stone(lx + 1.6f, ly, lz, 1.0f, 0.0f, 0.0f, true);
+        runtime::LivingWorldAudioEvents ev{};
+        st.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, &ev);
+        CHECK_MSG(ev.firedamp_deflagration, "4.42b: flare behind wall must still ignite explosive CH4 pocket");
+        CHECK_MSG(st.authoritative_character_body().push_mm_s == Vec3Mm{} && ctrl.health_hp == hp0,
+                  "4.42b: blast behind solid wall must neither push nor damage player");
+        st.set_attached_world(nullptr);
+    }
+
+    // (c) Wall 0.6 m behind player stops the throw
+    {
+        world::World w = world::World::create(seed, *rules);
+        runtime::InfiniteWorldStreamer st(seed, 1u, 0u, 320u);
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        make_explosive_world(w, st, lx, ly, lz);
+        const auto plan = st.ensure_plan(kChunk.x, kChunk.y, kChunk.z);
+        geometry::SdfEditDelta back_wall{};
+        back_wall.kind = geometry::SdfEditKind::PlaceMasonry;
+        back_wall.local_center_mm = Vec3Mm{std::llround(static_cast<double>(lx - 0.70f) * 1000.0),
+                                           std::llround(static_cast<double>(plan->floor_ly + 1.6f) * 1000.0),
+                                           std::llround(static_cast<double>(lz) * 1000.0)};
+        back_wall.half_extents_mm = Vec3Mm{100LL, 2'000LL, 2'000LL};
+        back_wall.mat_id = 1u;
+        back_wall.tick = 120LL * kTicksPerMillisecond;
+        st.apply_chunk_edit(kChunk, back_wall);
+        runtime::FpsControllerState ctrl{};
+        ctrl.grounded = true;
+        st.sync_authoritative_body_from_local(lx, ly, lz, ctrl);
+        const std::int64_t start_x_mm = st.authoritative_character_body().pos.x_mm;
+        st.throw_flare_or_stone(lx + 0.15f, ly, lz, 1.0f, 0.0f, 0.0f, true);
+        runtime::LivingWorldAudioEvents ev{};
+        st.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, &ev);
+        CHECK_MSG(ev.firedamp_deflagration, "4.42c: expected firedamp blast");
+        for (int sub = 0; sub < 60; ++sub) {
+            st.step_fps_controller(lx, ly, lz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 1.0f / 60.0f);
+        }
+        const std::int64_t back_mm = start_x_mm - st.authoritative_character_body().pos.x_mm;
+        CHECK_MSG(back_mm >= 100LL && back_mm <= 600LL - 160LL,
+                  "4.42c: back wall must stop blast throw (back=" + std::to_string(back_mm) + " mm)");
+        st.set_attached_world(nullptr);
+    }
+}
+
 } // namespace
 
 // =============================================================================
@@ -10242,6 +10661,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     }
 
     smell_on_the_wind();
+    shut_gates_are_shut_200_seeds();
+    flash_flood_surge_carries_player();
+    firedamp_explosion_throws_player();
 }
 
 } // namespace islwe::tests

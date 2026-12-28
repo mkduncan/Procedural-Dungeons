@@ -397,17 +397,42 @@ void InfiniteWorldStreamer::build_render_scene(
         const float ch_oz = static_cast<float>(sc.dz) * kChunkM;
         if (plan->has_portcullis_gate) {
             const bool is_open = gate_states_snap.count(sc.c) ? gate_states_snap.at(sc.c) : false;
-            const float gx_l = ch_ox + plan->portal_n_u;
-            const float gz_l = ch_oz + 3.2f;
-            const float gy_base = ch_oy + plan->floor_ly + (is_open ? 3.85f : 0.0f);
-            if (should_emit(gx_l, gy_base + 2.15f, gz_l, 4.5f, true)) {
-                append_box_mesh(verts_out, indices_out, gx_l, gy_base + 4.1f, gz_l, 3.1f, 0.14f, 0.14f, 3u, 0.36f,
-                                0.38f, 0.42f, 0.15f);
-                append_box_mesh(verts_out, indices_out, gx_l, gy_base + 1.4f, gz_l, 3.1f, 0.10f, 0.12f, 3u, 0.36f,
-                                0.38f, 0.42f, 0.15f);
-                for (int bi = -4; bi <= 4; ++bi) {
-                    append_box_mesh(verts_out, indices_out, gx_l + static_cast<float>(bi) * 0.68f, gy_base + 2.15f,
-                                    gz_l, 0.055f, 2.15f, 0.055f, 3u, 0.40f, 0.42f, 0.46f, 0.15f);
+            const auto gate_it = std::find_if(plan->prop_colliders.begin(), plan->prop_colliders.end(),
+                                              [](const SolidColliderMm& c) { return c.is_gate; });
+            const float gx_l =
+                ch_ox + ((gate_it != plan->prop_colliders.end()) ? static_cast<float>(gate_it->local_mm.x) * 0.001f
+                                                                 : plan->portal_n_u);
+            const float gz_l =
+                ch_oz +
+                ((gate_it != plan->prop_colliders.end()) ? static_cast<float>(gate_it->local_mm.z) * 0.001f : 3.2f);
+            const float ghx = (gate_it != plan->prop_colliders.end())
+                                  ? static_cast<float>(gate_it->half_extents_mm.x) * 0.001f
+                                  : 3.1f;
+            const float ghy = (gate_it != plan->prop_colliders.end())
+                                  ? static_cast<float>(gate_it->half_extents_mm.y) * 0.001f
+                                  : 2.15f;
+            const float gy_shut_mid =
+                ch_oy + ((gate_it != plan->prop_colliders.end()) ? static_cast<float>(gate_it->local_mm.y) * 0.001f
+                                                                 : (plan->floor_ly + 2.15f));
+            const float lift = is_open ? std::max(3.85f, 2.0f * ghy - 0.35f) : 0.0f;
+            const float gy_mid = gy_shut_mid + lift;
+            const float cull_r = std::max(4.5f, det_hypot_f(ghx, ghy) + 0.5f);
+            if (should_emit(gx_l, gy_mid, gz_l, cull_r, true)) {
+                const float bar_hx = std::max(0.5f, ghx - 0.08f);
+                append_box_mesh(verts_out, indices_out, gx_l, gy_mid + ghy - 0.14f, gz_l, bar_hx, 0.14f, 0.14f, 3u,
+                                0.36f, 0.38f, 0.42f, 0.15f);
+                const int cross_n = std::max(1, static_cast<int>(std::floor((2.0f * ghy) / 2.4f)));
+                for (int ci = 0; ci < cross_n; ++ci) {
+                    const float frac = static_cast<float>(ci + 1) / static_cast<float>(cross_n + 1);
+                    const float cy_bar = (gy_mid - ghy) + frac * (2.0f * ghy);
+                    append_box_mesh(verts_out, indices_out, gx_l, cy_bar, gz_l, bar_hx, 0.10f, 0.12f, 3u, 0.36f, 0.38f,
+                                    0.42f, 0.15f);
+                }
+                const int half_bars = std::max(4, static_cast<int>(std::floor((bar_hx - 0.10f) / 0.68f)));
+                const float bar_step = (bar_hx - 0.10f) / static_cast<float>(half_bars);
+                for (int bi = -half_bars; bi <= half_bars; ++bi) {
+                    append_box_mesh(verts_out, indices_out, gx_l + static_cast<float>(bi) * bar_step, gy_mid, gz_l,
+                                    0.055f, ghy, 0.055f, 3u, 0.40f, 0.42f, 0.46f, 0.15f);
                 }
             }
         }

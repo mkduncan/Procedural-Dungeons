@@ -1,6 +1,6 @@
-# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`)
+# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.12`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`).
 
 ## §11.1 Finite Genesis Envelope & Lazy `HistoricalFrontier` Civilizations (`Theta`, `Sigma`)
 
@@ -27,8 +27,8 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `11.4-R1a` | `§11.4` | Vision (`ALG-PERCEPTION-VISION-v3`): the reach follows the light on the target and the line of sight; without light a sighted creature sees nothing, a blind one hunts on | `libs/L5_simulation/src/perception.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5b`; `5.5e` in five worlds: seen exactly when a line of its own finds no rock, nothing in the dark; `gate_3` `3.32m`: bites need a clear line, and it goes to the last place it knew | `verified` |
-| `11.4-R1b` | `§11.4` | Hearing (`ALG-PERCEPTION-HEARING-v3`): sound power per band through the openings of the rock, weakened by bends, doors and walls, carried by `mycelial_cord` | `libs/L5_simulation/src/perception.cpp`, `libs/L8_runtime/src/infinite_world_sound.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5c`; `5.5f` in five worlds: round bends and through passages, never through rock, and a creature learns only the last bend; `gate_3` `3.32n` and `gate_5` `5.5g`: `18 dB` at a shut gate, also inside its room | `verified` |
+| `11.4-R1a` | `§11.4` | Vision (`ALG-PERCEPTION-VISION-v3`): reach follows light and line of sight (`0 m` in dark for sighted); chasing sighted predator slows to `2.6 m/s` only when seeing a lit lamp (else `4.4 m/s`, blind `4.2 m/s`); flare dazzle within `6.5 m` needs clear line | `libs/L5_simulation/src/perception.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5b`, `5.5e`, `5.5h` (lamp speed), `5.5i` (clear-line flare dazzle); `gate_3` `3.32m` | `verified` |
+| `11.4-R1b` | `§11.4` | Hearing (`ALG-PERCEPTION-HEARING-v3`): sound power per band through openings, weakened by bends, shut gates and walls, carried by `mycelial_cord`; blind stalker mimicry within `24 m` needs an open-air sound way | `libs/L5_simulation/src/perception.cpp`, `libs/L8_runtime/src/infinite_world_sound.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5c`, `5.5f`, `5.5g`, `5.5j` (no mimicry through sealed rock); `gate_3` `3.32n` | `verified` |
 | `11.4-R1c` | `§11.4` | Smell (`ALG-PERCEPTION-CHEMICAL-v3`): scent carried downwind by the airflow of `Hcal` | `libs/L5_simulation/src/perception.cpp`, `libs/L5_simulation/src/hydro_gas_fire.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5d`: only downwind, never stronger than its source; `gate_4` `4.39`: a stalker follows it upwind, and learns nothing when the wind blows the other way | `verified` |
 | `11.4-R1d` | `§11.4` | Parchment maps hold what their author believes, also where a collapse or flood has changed the way since | `libs/L5_simulation/src/living_world.cpp` | `gate_5` shows a map outdated by a moved artifact, not by a collapse or flood (Phase 6) | `open` |
 | `11.4-R1e` | `§11.4` | An overdue guild party is followed by a rescue expedition with lamp, piton, rope and medicine along the filed route | `libs/L5_simulation/src/living_world.cpp` | `gate_5`: sent from the stock of the hold and moved from chunk to chunk of the filed list, whether or not a way leads there (Phase 6) | `open` |

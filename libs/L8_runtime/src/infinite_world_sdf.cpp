@@ -156,18 +156,52 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
     const std::int64_t cy = floor_div(g_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(g_mm.z, kChunkExtentMm);
 
-    if (!around.serves_whole_chunk || around.chunk != ChunkCoord3D{cx, cy, cz}) {
-        const AabbMm probe_dom{g_mm, g_mm};
+    const bool in_box = around.has_box_domain && around.box_domain_mm.contains(g_mm);
+    const bool cached_here =
+        (around.chunk == ChunkCoord3D{cx, cy, cz}) && (around.serves_whole_chunk || (in_box && around.plans[13]));
+    if (!cached_here) {
         around.chunk = ChunkCoord3D{cx, cy, cz};
-        around.plans = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
-        around.serves_whole_chunk = std::all_of(around.plans.begin(), around.plans.end(),
-                                                [](const auto& plan) { return plan && plan->speleothems_ready; });
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        const auto it = sparse_edits_.find(around.chunk);
-        around.edit = (it != sparse_edits_.end()) ? it->second : nullptr;
-        around.prepared = (around.may_use_prepared && around.serves_whole_chunk)
-                              ? find_terrain_accel(around.chunk, macro_shift_, around.plans)
-                              : nullptr;
+        if (in_box) {
+            constexpr std::int64_t kExpandMm = 10'500LL;
+            around.plans.fill(nullptr);
+            int idx = 0;
+            for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dx = -1; dx <= 1; ++dx, ++idx) {
+                        const std::int64_t nx = cx + dx, ny = cy + dy, nz = cz + dz;
+                        const AabbMm nb_exp{Vec3Mm{nx * kChunkExtentMm - kExpandMm, ny * kChunkExtentMm - kExpandMm,
+                                                   nz * kChunkExtentMm - kExpandMm},
+                                            Vec3Mm{(nx + 1) * kChunkExtentMm + kExpandMm,
+                                                   (ny + 1) * kChunkExtentMm + kExpandMm,
+                                                   (nz + 1) * kChunkExtentMm + kExpandMm}};
+                        if (idx == 13 || nb_exp.intersects(around.box_domain_mm)) {
+                            around.plans[static_cast<std::size_t>(idx)] =
+                                ensure_plan_impl(nx, ny, nz, &around.box_domain_mm);
+                        }
+                    }
+                }
+            }
+            around.serves_whole_chunk = false;
+        } else {
+            const AabbMm probe_dom{g_mm, g_mm};
+            around.plans = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
+            around.serves_whole_chunk = std::all_of(around.plans.begin(), around.plans.end(),
+                                                    [](const auto& plan) { return plan && plan->speleothems_ready; });
+        }
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            const auto it = sparse_edits_.find(around.chunk);
+            around.edit = (it != sparse_edits_.end()) ? it->second : nullptr;
+        }
+        if (around.may_use_prepared && around.serves_whole_chunk) {
+            around.prepared = find_terrain_accel(around.chunk, macro_shift_, around.plans);
+        } else if (around.may_use_prepared && in_box) {
+            auto built = std::make_shared<ChunkEvalAccelerator>();
+            built->build(world_key_, macro_shift_, around.plans, around.box_domain_mm);
+            around.prepared = built->same_as_plans ? std::move(built) : nullptr;
+        } else {
+            around.prepared = nullptr;
+        }
         if (around.prepared && !around.prepared->same_as_plans) around.prepared = nullptr;
     }
     const auto& nb = around.plans;
