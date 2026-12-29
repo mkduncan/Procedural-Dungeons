@@ -111,8 +111,7 @@ static void edits_leave_what_they_define() {
             beyond += static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(qx * qx + qy * qy + qz * qz)));
             if (dig.kind == geometry::SdfEditKind::ChalkBlaze) {
                 if (beyond <= 0) v.mat = dig.mat_id;
-            } else if (dig.kind == geometry::SdfEditKind::CarveSphere ||
-                       dig.kind == geometry::SdfEditKind::CarveBox) {
+            } else if (dig.kind == geometry::SdfEditKind::CarveSphere || dig.kind == geometry::SdfEditKind::CarveBox) {
                 if (-beyond > v.d && dig.mat_id != 0u) v.mat = dig.mat_id;
                 v.d = std::max(v.d, -beyond);
             } else if (beyond < v.d) {
