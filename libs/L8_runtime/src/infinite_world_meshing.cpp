@@ -2753,8 +2753,12 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                                   origin_mm.z + kChunkExtentMm + 256LL}});
                 // The bricks that the edit touches
                 const std::int64_t reach = std::max({ex, ey, ez}) + kEditPadMm + kBrickExtentMm;
-                const auto from = [&](std::int64_t mid) { return std::clamp(mid - reach, 0LL, kChunkExtentMm - 1LL); };
-                const auto to = [&](std::int64_t mid) { return std::clamp(mid + reach, 0LL, kChunkExtentMm - 1LL); };
+                const auto from = [&](std::int64_t mid) {
+                    return std::clamp<std::int64_t>(mid - reach, 0LL, kChunkExtentMm - 1LL);
+                };
+                const auto to = [&](std::int64_t mid) {
+                    return std::clamp<std::int64_t>(mid + reach, 0LL, kChunkExtentMm - 1LL);
+                };
                 const Vec3Mm& mid = translated.local_center_mm;
                 edit_accel.prune_cells_in(
                     AabbMm{Vec3Mm{origin_mm.x + from(mid.x), origin_mm.y + from(mid.y), origin_mm.z + from(mid.z)},

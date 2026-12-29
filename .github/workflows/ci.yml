@@ -2047,8 +2047,14 @@ jobs:
               --head-bin "$HEAD_BIN" \
               --frames 600 --seed 42 --tier low --threads 4 --max-ratio 1.25 \
               --json-out play-loop-bench-comparison.json | tee play-loop-bench.txt
+            python3 scripts/compare_play_loop_bench.py \
+              --base-bin "$BASE_BIN" \
+              --head-bin "$HEAD_BIN" \
+              --script fight --turns 5 \
+              --frames 600 --seed 108 --tier low --threads 4 --max-ratio 1.15 \
+              --json-out play-loop-fight-comparison.json | tee -a play-loop-bench.txt
             {
-              echo "### Play-Loop Benchmark (Same-Job 1.25x Gate)"
+              echo "### Play-Loop Benchmark (Same-Job Gates: Walk 1.25x, Fight 1.15x)"
               echo ""
               echo '```text'
               cat play-loop-bench.txt
