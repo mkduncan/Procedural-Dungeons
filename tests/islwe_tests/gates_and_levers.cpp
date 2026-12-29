@@ -248,8 +248,8 @@ bool walk_to(InfiniteWorldStreamer& st, const GatedRoom& room, int toward, Playe
         }
         // One second straight ahead, then to one side, to the other, and further out each time
         const int turn = stuck / 60;
-        const float aside_m =
-            (turn == 0) ? 0.0f : ((turn % 2 == 0) ? 0.9f : -0.9f) * static_cast<float>((turn + 1) / 2);
+        const int steps_out = (turn + 1) / 2;
+        const float aside_m = ((turn % 2 == 0) ? 0.9f : -0.9f) * static_cast<float>(steps_out);
         const float dx = (*at_gate)[0] + aside_m - p.lx;
         float wx = std::clamp(dx, -1.0f, 1.0f);
         float wz = -static_cast<float>(toward) * ((turn > 0 && std::fabs(dx) > 0.2f) ? 0.2f : 1.0f);
@@ -388,7 +388,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
             if (wrong.empty())
                 ++n.kept;
             else
-                n.wrong += who + " loaded " + what + ":" + wrong;
+                n.wrong.append(who).append(" loaded ").append(what).append(":").append(wrong);
         }
     };
 

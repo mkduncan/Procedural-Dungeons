@@ -603,6 +603,8 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROBE-342c` | 2026-12-28 | `9d0830a` | `gates-probe.yml` (temporary) | x64, ARM64, ASan, TSan | PASS 5/5: 128 gates of 200 seeds from both sides, 109 from the south and 128 from the north on foot; Gate 4 in 148 s under TSan | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52412519108 | The workflow is deleted; the job *Tests over 200 Seeds* takes over. |
 | `PERF-342b` | 2026-12-28 | `9d0830a` | `fight-probe.yml` (temporary) | EPYC 9V74, Xeon 6975P-C, Xeon 6973P-C | PASS: fight 108 1.20, 1.18, 1.15 times `0439c01` at the median, 1.03, 1.26, 1.28 in the slowest 1% | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52412519188 | Figures of the notes of 3.4.2. The workflow is deleted. |
 | `PROOF-342a` | 2026-12-28 | `90271d1` | `proof-342.yml` (never merged) | Linux | Failed as intended: 3.39 with a wrong bearing, 4.43 to 4.45 with the gates of `v3.4.1`, 4.41 on `v3.4.0`; `fuzz_local_path` finds a planted fault after 28 s and 1 s | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52413944886 | Counter-tests of 3.4.2. |
+| `PROOF-342b` | 2026-12-28 | `fe4db81` | `proof-342.yml` (never merged) | Linux | PASS: digging with every thread leaves the digests of five scripts as they were, on 2 and 4 threads; the levers of 3.4.2 change three of them | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52415705034 | PR #182. |
+| `CI-180a` | 2026-12-29 | `39c1c7b` | `ci.yml` PR #180 (draft) | Linux | FAIL: `clang-tidy`, six findings in three test files; the builds did not start | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52417720235 | Fixed in the next commit. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -738,6 +740,9 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `proof/3.4.1-what-hits-you` | `refs/pull/177/head` | #177 | Closed unmerged; counter-tests of Item 1 on `v3.4.0` (6/6 failed as intended) + ARM64/ASan/TSan gate timings. Deleted. |
 | `feat/3.4.1-what-hits-you-moves-you` | `02b7c4a` | #176 | Merged into `main` as `6a1eb56` (`CI-176` `52217877759` `13/13`, `CI-176m` `52223526351` dedup); deleted. |
 | `proof/3.4.1-measure-fights` | `refs/pull/178/head` | #178 | Closed unmerged; same-machine 5-turn fight measurements (`PERF-341a`–`PERF-341d`, accepted at `52247354017`). Deleted. |
+| `perf/3.4.1-fight-budget` | `a52909d` | #179 | Merged into `main` as `9cfff86` (`v3.4.1`, `CI-179d` `52266876913`); deleted. |
+| `proof/3.4.2-tests` | `refs/pull/181/head` | #181 | Closed unmerged; counter-tests of 3.4.2 (`PROOF-342a`). Deleted. |
+| `proof/3.4.2-digest` | `refs/pull/182/head` | #182 | Closed unmerged; final states with and without the new levers (`PROOF-342b`). Deleted. |
 ---
 
 ## Architectural Notes & Deferrals

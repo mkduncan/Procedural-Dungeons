@@ -245,7 +245,7 @@ void check_hit_mark_reference(const BmpStats& right, const BmpStats& wrong, std:
         for (std::uint32_t y = y0; y < y0 + kMarkH; ++y) {
             const auto row =
                 st.rgb.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(h - 1u - y) * w + x0) * 3u);
-            out.insert(out.end(), row, row + static_cast<std::ptrdiff_t>(kMarkW * 3u));
+            out.insert(out.end(), row, row + static_cast<std::ptrdiff_t>(kMarkW) * 3);
         }
         return out;
     };

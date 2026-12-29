@@ -186,13 +186,13 @@ void bites() {
             p.ctrl.footstep_db = 60;
             runtime::LivingWorldAudioEvents ev{};
             st.step_living_entities(p.lx, p.ly, p.lz, p.ctrl, 0.05f, nullptr, nullptr, &ev);
-            if (!ev.player_attacked) continue;
+            if (!ev.player_attacked || !now) continue;
             ++bitten;
             const std::string what = "bite " + std::to_string(k * 45) + " deg";
             check_points_at(p, st, now->pos_mm, yaw, what);
             const std::string side = game::new_hit_side(p.ctrl, runtime::HitKind::Bite, p.eye_mm(st), yaw);
             CHECK_MSG(side.starts_with("from "),
-                      "3.39: " + what + ": the caption must name the side, got '" + side + "'");
+                      std::string("3.39: ").append(what).append(": the caption must name the side, got ").append(side));
             turn_through_the_second(p, st, now->pos_mm, yaw, (k % 2 == 0) ? 0.07f : -0.05f, what);
             break;
         }
