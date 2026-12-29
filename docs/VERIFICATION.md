@@ -606,6 +606,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROOF-342b` | 2026-12-28 | `fe4db81` | `proof-342.yml` (never merged) | Linux | PASS: digging with every thread leaves the digests of five scripts as they were, on 2 and 4 threads; the levers of 3.4.2 change three of them | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52415705034 | PR #182. |
 | `CI-180a` | 2026-12-29 | `39c1c7b` | `ci.yml` PR #180 (draft) | Linux | FAIL: `clang-tidy`, six findings in three test files; the builds did not start | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52417720235 | Fixed in the next commit. |
 | `CI-180b` | 2026-12-29 | `6ae5297` | `ci.yml` PR #180 (draft) | Win + Linux | FAIL: Linux passes all 8 gates (`247,626/4,071`) and stops at the old counts in `README`/`STATUS`; Windows does not compile two shadowing names in a test | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52419554971 | Fixed in the next two commits. |
+| `CI-180c` | 2026-12-29 | `97fe4a0` | `ci.yml` PR #180 (draft) | Win + Linux | FAIL: Linux and the format job pass; on Windows gate 3 crashes, because its function took 885 of the 1,024 KB of stack | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52423792949 | Fixed in the next commit: it takes 556 KB. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
