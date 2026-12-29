@@ -1622,31 +1622,31 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         geometry::SparseChunkVolume alone, together;
         JobSystem four_threads(4u);
         for (int k = 0; k < 40; ++k) {
-            geometry::SdfEditDelta ed{};
-            ed.kind = static_cast<geometry::SdfEditKind>(k % 5);
-            ed.local_center_mm = random_place(-500, 17'000);
-            ed.half_extents_mm = random_place(200, 1'500);
-            ed.radius_mm = static_cast<std::int32_t>(random_in(300, 2'000));
-            ed.mat_id = static_cast<std::uint16_t>((k % 3 == 0) ? 0 : k);
-            alone.apply_edit(ed, uneven_base);
-            together.apply_edit(ed, uneven_base, &four_threads);
+            geometry::SdfEditDelta dig{};
+            dig.kind = static_cast<geometry::SdfEditKind>(k % 5);
+            dig.local_center_mm = random_place(-500, 17'000);
+            dig.half_extents_mm = random_place(200, 1'500);
+            dig.radius_mm = static_cast<std::int32_t>(random_in(300, 2'000));
+            dig.mat_id = static_cast<std::uint16_t>((k % 3 == 0) ? 0 : k);
+            alone.apply_edit(dig, uneven_base);
+            together.apply_edit(dig, uneven_base, &four_threads);
             const bool is_box =
-                ed.kind == geometry::SdfEditKind::CarveBox || ed.kind == geometry::SdfEditKind::PlaceMasonry;
-            const Vec3Mm half = ed.half_extents_mm, mid = ed.local_center_mm;
-            const std::int64_t pad = 256 + (is_box ? std::max({half.x, half.y, half.z}) : ed.radius_mm);
+                dig.kind == geometry::SdfEditKind::CarveBox || dig.kind == geometry::SdfEditKind::PlaceMasonry;
+            const Vec3Mm half = dig.half_extents_mm, dig_center = dig.local_center_mm;
+            const std::int64_t pad = 256 + (is_box ? std::max({half.x, half.y, half.z}) : dig.radius_mm);
             for (Voxel& v : voxels) {
                 const auto in_touched_brick = [&](std::int64_t at, std::int64_t middle) {
                     return floor_div(middle - pad, 2'048LL) <= floor_div(at, 2'048LL) &&
                            floor_div(at, 2'048LL) <= std::max(floor_div(middle + pad, 2'048LL), std::int64_t{0});
                 };
-                if (!in_touched_brick(v.at.x, mid.x) || !in_touched_brick(v.at.y, mid.y) ||
-                    !in_touched_brick(v.at.z, mid.z)) {
+                if (!in_touched_brick(v.at.x, dig_center.x) || !in_touched_brick(v.at.y, dig_center.y) ||
+                    !in_touched_brick(v.at.z, dig_center.z)) {
                     continue;
                 }
                 if (!v.touched) v.d = uneven_base(v.at);
                 v.touched = true;
-                std::int64_t qx = std::llabs(v.at.x - mid.x), qy = std::llabs(v.at.y - mid.y),
-                             qz = std::llabs(v.at.z - mid.z), beyond = -ed.radius_mm;
+                std::int64_t qx = std::llabs(v.at.x - dig_center.x), qy = std::llabs(v.at.y - dig_center.y),
+                             qz = std::llabs(v.at.z - dig_center.z), beyond = -dig.radius_mm;
                 if (is_box) {
                     qx -= half.x, qy -= half.y, qz -= half.z;
                     beyond = std::min(std::max({qx, qy, qz}), std::int64_t{0});
@@ -1654,15 +1654,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     qz = std::max(qz, std::int64_t{0});
                 }
                 beyond += static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(qx * qx + qy * qy + qz * qz)));
-                if (ed.kind == geometry::SdfEditKind::ChalkBlaze) {
-                    if (beyond <= 0) v.mat = ed.mat_id;
-                } else if (ed.kind == geometry::SdfEditKind::CarveSphere ||
-                           ed.kind == geometry::SdfEditKind::CarveBox) {
-                    if (-beyond > v.d && ed.mat_id != 0u) v.mat = ed.mat_id;
+                if (dig.kind == geometry::SdfEditKind::ChalkBlaze) {
+                    if (beyond <= 0) v.mat = dig.mat_id;
+                } else if (dig.kind == geometry::SdfEditKind::CarveSphere ||
+                           dig.kind == geometry::SdfEditKind::CarveBox) {
+                    if (-beyond > v.d && dig.mat_id != 0u) v.mat = dig.mat_id;
                     v.d = std::max(v.d, -beyond);
                 } else if (beyond < v.d) {
                     v.d = beyond;
-                    v.mat = ed.mat_id;
+                    v.mat = dig.mat_id;
                 }
             }
         }

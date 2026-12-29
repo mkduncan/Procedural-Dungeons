@@ -330,6 +330,7 @@ jobs:
         run: |
           cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON -DISLWE_PREBUILT_VENDOR_DIR=C:\islwe-vendor-msvc -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build --preset determinism
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir C:\islwe-vendor-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ccache -s
