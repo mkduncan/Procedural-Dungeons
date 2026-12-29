@@ -261,6 +261,39 @@ inline double eval_collider_mm_d(const SolidColliderMm& c, Vec3Mm rel_mm) noexce
     return eval_box_d(dx, dy, dz, 0.0, 0.0, 0.0, hx, hy, hz);
 }
 
+constexpr std::int64_t kGateWayUs = 1'500'000; // From shut to fully open
+
+// How far a portcullis hangs above its shut place. A part of it stays in sight at the top when it is open.
+inline std::int64_t gate_lift_mm(const SolidColliderMm& shut, std::int64_t way_us) noexcept {
+    return std::max<std::int64_t>(3'850LL, 2LL * shut.half_extents_mm.y - 350LL) * way_us / kGateWayUs;
+}
+
+// What is left of a moving portcullis in its passage: the shut box with a raised lower edge
+inline std::optional<SolidColliderMm> raised_gate(const SolidColliderMm& shut, std::int64_t way_us) noexcept {
+    const std::int64_t half_mm = shut.half_extents_mm.y - (gate_lift_mm(shut, way_us) + 1LL) / 2LL;
+    if (half_mm <= 0LL || way_us >= kGateWayUs) return std::nullopt;
+    SolidColliderMm gate = shut;
+    gate.half_extents_mm.y = half_mm;
+    gate.local_mm.y = shut.local_mm.y + shut.half_extents_mm.y - half_mm;
+    return gate;
+}
+
+// Whether a body stands under a portcullis or in it: `reach_mm` wide around its axis, from its feet to its top
+inline bool stands_in_gate(const SolidColliderMm& shut, Vec3Mm rel_feet_mm, std::int64_t reach_mm,
+                           std::int64_t height_mm) noexcept {
+    return std::llabs(rel_feet_mm.x - shut.local_mm.x) < shut.half_extents_mm.x + reach_mm &&
+           std::llabs(rel_feet_mm.z - shut.local_mm.z) < shut.half_extents_mm.z + reach_mm &&
+           rel_feet_mm.y < shut.local_mm.y + shut.half_extents_mm.y &&
+           rel_feet_mm.y + height_mm > shut.local_mm.y - shut.half_extents_mm.y;
+}
+
+inline const SolidColliderMm* shut_gate_of(const ChunkPlan& plan) noexcept {
+    if (!plan.has_portcullis_gate) return nullptr;
+    const auto it = std::find_if(plan.prop_colliders.begin(), plan.prop_colliders.end(),
+                                 [](const SolidColliderMm& c) { return c.is_gate; });
+    return (it != plan.prop_colliders.end()) ? &*it : nullptr;
+}
+
 // All ChunkPlan geometric evaluators operate strictly in chunk-local binary64 meters relative to p.coord!
 inline double eval_chamber_shell_local_d(const ChunkPlan& p, double lx, double ly, double lz) noexcept {
     double d = 0.0;
@@ -650,7 +683,7 @@ struct ChunkEvalAccelerator {
         std::uint64_t speleothems{};
         std::int16_t uniform_mat_id{-1};
     };
-    // Stack-local per-thread evaluator cache; never shared across threads.
+    // Filled in on first use, by one thread. Several threads may evaluate where prune_cells_in() has been before.
     mutable std::vector<CellMasks> cell_masks_;
     mutable std::array<std::uint8_t, 4096> cell_pruned_{};
     AabbMm grid_domain_mm_{};
@@ -2647,6 +2680,20 @@ struct ChunkEvalAccelerator {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
             if (capsule_overlaps(speleothems[idx])) out.speleothems |= (1ull << idx);
         }
+    }
+
+    // Fills in the masks of every cell in the box. Afterwards several threads may evaluate points there at once.
+    void prune_cells_in(const AabbMm& box_mm) const noexcept {
+        if (!use_grid_masks_ || !grid_domain_mm_.contains(box_mm.min) || !grid_domain_mm_.contains(box_mm.max)) return;
+        const int x1 = grid_cell_16(box_mm.max.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int y1 = grid_cell_16(box_mm.max.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int z1 = grid_cell_16(box_mm.max.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        for (int gz = grid_cell_16(box_mm.min.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_); gz <= z1; ++gz)
+            for (int gy = grid_cell_16(box_mm.min.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_); gy <= y1;
+                 ++gy)
+                for (int gx = grid_cell_16(box_mm.min.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+                     gx <= x1; ++gx)
+                    ensure_cell_pruned(static_cast<std::size_t>((gz * 16 + gy) * 16 + gx), gx, gy, gz);
     }
 
     [[nodiscard]] bool gather_raw_box_masks(const AabbMm& box_mm, CellMasks& out) const noexcept {

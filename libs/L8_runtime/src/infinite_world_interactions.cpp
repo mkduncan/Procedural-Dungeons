@@ -450,6 +450,24 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        auto move_gate = [&](ChunkCoord3D c, bool open, const char* tag) {
+            start_gate_locked(c, open);
+            std::vector<StableId> entries{gate_entry_id(c)};
+            if (attached_world_ != nullptr) { // An entry from an older save must not contradict the gate's own
+                for (const StableId id : old_gate_entries_locked(*attached_world_, c))
+                    entries.push_back(id);
+            }
+            for (const StableId id : entries) {
+                deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                    "door",
+                                                                    static_cast<std::int64_t>(id.hi),
+                                                                    static_cast<std::int64_t>(id.lo),
+                                                                    open ? 1LL : 0LL,
+                                                                    0,
+                                                                    c,
+                                                                    tag});
+            }
+        };
         float best_score = 4.2f;
         WorldInteractiveEntity* best = nullptr;
         for (auto& e : entities_) {
@@ -482,20 +500,12 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             res.prompt_or_status = "[VOICE] " + best->name + ": \"" + best->speech_or_lore + "\"";
             if (ctrl) ctrl->lamp_oil = std::min(100.0f, ctrl->lamp_oil + 25.0f);
         } else if (best->kind == InteractiveKind::PortcullisLever) {
-            best->toggled = !best->toggled;
-            gate_open_states_[best->home_chunk] = best->toggled;
+            move_gate(best->home_chunk, !gate_open_locked(best->home_chunk), "");
             const std::uint8_t bit_mask = static_cast<std::uint8_t>(1u << (best->subtype & 3u));
             if (best->toggled)
                 dungeon_unlocked_gate_mask_[best->home_chunk] |= bit_mask;
             else
                 dungeon_unlocked_gate_mask_[best->home_chunk] &= static_cast<std::uint8_t>(~bit_mask);
-            simulation::RecordedCommand dcmd{};
-            dcmd.command_type = "door";
-            dcmd.chunk = best->home_chunk;
-            dcmd.arg0 = static_cast<std::int64_t>(best->id.hi);
-            dcmd.arg1 = static_cast<std::int64_t>(best->id.lo);
-            dcmd.arg2 = best->toggled ? 1LL : 0LL;
-            deferred_cmds.push_back(std::move(dcmd));
             res.gate_toggled = true;
             res.prompt_or_status = best->toggled ? "[MECHANISM] Portcullis raised! North sanctum archway open."
                                                  : "[MECHANISM] Portcullis lowered! Iron bars sealed.";
@@ -578,15 +588,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             if (best->kind == InteractiveKind::CollectibleArtifact && best->id.hi == 0xD0C0ull) {
                 const std::uint8_t bit_mask = static_cast<std::uint8_t>(1u << (best->subtype & 3u));
                 dungeon_unlocked_gate_mask_[best->home_chunk] |= bit_mask;
-                gate_open_states_[best->home_chunk] = true;
-                deferred_cmds.push_back(simulation::RecordedCommand{{},
-                                                                    "door",
-                                                                    static_cast<std::int64_t>(best->id.hi),
-                                                                    static_cast<std::int64_t>(best->id.lo),
-                                                                    1LL,
-                                                                    0,
-                                                                    best->home_chunk,
-                                                                    "keyring_emblem"});
+                move_gate(best->home_chunk, true, "keyring_emblem");
                 res.gate_toggled = true;
             }
             if (ctrl) {
@@ -1528,7 +1530,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 is_ceiling_strike && (breakout_world_y_mm > player_mm.y + 150LL) && (horiz_dist_m < 1.25f);
             if (hit_by_overhead_rockfall) {
                 collapse_dmg_dealt = std::clamp(24.0f * (1.0f - horiz_dist_m / 1.50f), 8.0f, 24.0f);
-                apply_player_damage(ctrl, collapse_dmg_dealt, "Hoek-Brown roof arch spall collapse");
+                apply_player_damage(ctrl, collapse_dmg_dealt, "Hoek-Brown roof arch spall collapse",
+                                    HitSource{HitKind::FallingRock, Vec3Mm{g_mm.x, breakout_world_y_mm, g_mm.z}});
                 ctrl.stagger_timer_s = 0.55f;
                 ctrl.camera_dip_vel += 3.6f;
                 ctrl.camera_roll_rad = 0.15f;
@@ -1786,7 +1789,7 @@ std::int32_t InfiniteWorldStreamer::last_baked_talus_radius_mm() const {
 
 void InfiniteWorldStreamer::set_portcullis_open_state(ChunkCoord3D c, bool open) {
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    gate_open_states_[c] = open;
+    set_gate_open_locked(c, open);
 }
 
 std::uint8_t InfiniteWorldStreamer::dungeon_unlocked_gate_mask(ChunkCoord3D c) const {
@@ -1819,7 +1822,7 @@ PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float li
     std::map<ChunkCoord3D, bool> gates_snap;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        gates_snap = gate_open_states_;
+        gates_snap = fully_open_gates_locked();
     }
 
     auto gate_closed = [&](const ChunkPlan& p) -> bool {

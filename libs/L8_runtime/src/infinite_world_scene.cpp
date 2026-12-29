@@ -92,7 +92,7 @@ void InfiniteWorldStreamer::build_render_scene(
     std::vector<TimberShoringPost> local_shoring;
     std::vector<LivePhysicsProp> local_phys_props;
     std::vector<SparkBurstParticle> local_sparks;
-    std::map<ChunkCoord3D, bool> gate_states_snap;
+    std::map<ChunkCoord3D, std::int64_t> gate_ways_snap;
     float cur_wind_vx = 0.25f, cur_wind_vy = 0.0f, cur_wind_vz = -0.18f;
     bool snap_has_bc = false;
     bool snap_beacon_on = false;
@@ -108,7 +108,8 @@ void InfiniteWorldStreamer::build_render_scene(
             drain_gpu_evictions.swap(pending_gpu_evictions_);
         }
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
-        gate_states_snap = gate_open_states_;
+        for (const auto& [gc, open] : gate_open_states_)
+            gate_ways_snap[gc] = gate_way_us_locked(gc);
         if (hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_ && !hero_lod_mesh_->indices.empty()) {
             hero_snap = hero_lod_mesh_;
         }
@@ -396,7 +397,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float ch_oy = static_cast<float>(sc.dy) * kChunkM;
         const float ch_oz = static_cast<float>(sc.dz) * kChunkM;
         if (plan->has_portcullis_gate) {
-            const bool is_open = gate_states_snap.count(sc.c) ? gate_states_snap.at(sc.c) : false;
+            const std::int64_t way_us = gate_ways_snap.count(sc.c) ? gate_ways_snap.at(sc.c) : 0LL;
             const auto gate_it = std::find_if(plan->prop_colliders.begin(), plan->prop_colliders.end(),
                                               [](const SolidColliderMm& c) { return c.is_gate; });
             const float gx_l =
@@ -414,7 +415,8 @@ void InfiniteWorldStreamer::build_render_scene(
             const float gy_shut_mid =
                 ch_oy + ((gate_it != plan->prop_colliders.end()) ? static_cast<float>(gate_it->local_mm.y) * 0.001f
                                                                  : (plan->floor_ly + 2.15f));
-            const float lift = is_open ? std::max(3.85f, 2.0f * ghy - 0.35f) : 0.0f;
+            const float lift =
+                std::max(3.85f, 2.0f * ghy - 0.35f) * (static_cast<float>(way_us) / static_cast<float>(kGateWayUs));
             const float gy_mid = gy_shut_mid + lift;
             const float cull_r = std::max(4.5f, det_hypot_f(ghx, ghy) + 0.5f);
             if (should_emit(gx_l, gy_mid, gz_l, cull_r, true)) {
@@ -1076,6 +1078,8 @@ LiveStateHashes InfiniteWorldStreamer::live_state_hashes() const {
     for (const auto& p : physics_props_) {
         put(props, p.body.id, p.body.pos_mm.x, p.body.pos_mm.y, p.body.pos_mm.z, p.active, p.lit);
     }
+    for (const auto& [c, way_us] : gates_moving_)
+        put(props, c.x, c.y, c.z, way_us);
     for (const auto& [c, count] : applied_dcal_counts_) {
         if (count > 0u) put(edits, c.x, c.y, c.z, count);
     }

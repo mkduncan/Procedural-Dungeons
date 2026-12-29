@@ -16,7 +16,8 @@ using namespace detail;
 //   Walk / Crouch / Crawl / Ladder-Rope Climb + Mantle / Buoyant Swim / Siphon Dive
 //   + Solid Prop Collisions + Hard-Surface Fall Trauma + Quadratic Water Plunge Drag.
 // =============================================================================
-void InfiniteWorldStreamer::apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause) {
+void InfiniteWorldStreamer::apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause,
+                                                std::optional<HitSource> source) {
     if (ctrl.free_fly || ctrl.is_dead || dmg_hp <= 0.0f) return;
     if (attached_world_) {
         // Scale hazard damage by GameplayConfig::hazard_lethality_u16 (32768 == 1.0x, 0 == off, AP1-C3, AP1-D4)
@@ -29,6 +30,12 @@ void InfiniteWorldStreamer::apply_player_damage(FpsControllerState& ctrl, float 
     ctrl.health_hp = std::max(0.0f, ctrl.health_hp - dmg_hp);
     ctrl.regen_delay_s = 4.5f;
     ctrl.damage_flash_s = std::min(1.0f, ctrl.damage_flash_s + std::clamp(dmg_hp / 26.0f, 0.22f, 0.95f));
+    if (source) {
+        // In place of the mark that has the least time left
+        *std::min_element(ctrl.hit_marks.begin(), ctrl.hit_marks.end(), [](const HitMark& a, const HitMark& b) {
+            return a.left_s < b.left_s;
+        }) = HitMark{*source, HitMark::kShownS};
+    }
     if (ctrl.health_hp <= 0.0f) {
         ctrl.health_hp = 0.0f;
         ctrl.is_dead = true;
@@ -68,6 +75,7 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.health_hp = ctrl.max_health_hp;
     ctrl.regen_delay_s = 0.0f;
     ctrl.damage_flash_s = 0.0f;
+    ctrl.hit_marks = {};
     ctrl.breath_o2_s = 45.0f;
     ctrl.stamina = 100.0f;
     ctrl.body_temp_mK = 310'150;
@@ -186,6 +194,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
 
     if (ctrl.regen_delay_s > 0.0f) ctrl.regen_delay_s = std::max(0.0f, ctrl.regen_delay_s - dt);
     if (ctrl.damage_flash_s > 0.0f) ctrl.damage_flash_s = std::max(0.0f, ctrl.damage_flash_s - dt * 2.2f);
+    for (HitMark& mark : ctrl.hit_marks)
+        mark.left_s = std::max(0.0f, mark.left_s - dt);
 
     // Handle fallen/dead state -> brief collapse then automatic respawn at Checkpoint.
     if (ctrl.is_dead) {

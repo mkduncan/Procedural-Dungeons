@@ -47,6 +47,92 @@
 
 namespace islwe::tests {
 
+// Edits of every kind over one another leave what their definition says, by one thread and by four.
+// A volume takes 41 KB. MSVC adds up the locals of all blocks of a function, and Windows gives a program 1 MB of stack:
+// this test has a function of its own, and the volumes of gate 3 are on the heap.
+static void edits_leave_what_they_define() {
+    std::uint64_t random_state = 342ull;
+    const auto random_in = [&](std::int64_t lo, std::int64_t hi) -> std::int64_t {
+        random_state = random_state * 6'364'136'223'846'793'005ull + 1'442'695'040'888'963'407ull;
+        return lo + static_cast<std::int64_t>((random_state >> 33u) % static_cast<std::uint64_t>(hi - lo + 1));
+    };
+    const auto random_place = [&](std::int64_t lo, std::int64_t hi) {
+        const std::int64_t x = random_in(lo, hi), y = random_in(lo, hi);
+        return Vec3Mm{x, y, random_in(lo, hi)};
+    };
+    const geometry::SparseChunkVolume::ProceduralEvalFn uneven_base = [](Vec3Mm p) noexcept -> std::int64_t {
+        return (p.x * 3 + p.y * 5 + p.z * 2) % 6'000 - 3'000;
+    };
+    struct Voxel {
+        Vec3Mm at{};
+        std::int64_t d{0};
+        std::uint16_t mat{0};
+        bool touched{false};
+    };
+    std::vector<Voxel> voxels(20'000u);
+    for (Voxel& v : voxels) {
+        const Vec3Mm cell = random_place(0, 160);
+        v.at = Vec3Mm{cell.x * 128 + 64, cell.y * 128 + 64, cell.z * 128 + 64};
+    }
+    geometry::SparseChunkVolume alone, together;
+    JobSystem four_threads(4u);
+    for (int k = 0; k < 40; ++k) {
+        geometry::SdfEditDelta dig{};
+        dig.kind = static_cast<geometry::SdfEditKind>(k % 5);
+        dig.local_center_mm = random_place(-500, 17'000);
+        dig.half_extents_mm = random_place(200, 1'500);
+        dig.radius_mm = static_cast<std::int32_t>(random_in(300, 2'000));
+        dig.mat_id = static_cast<std::uint16_t>((k % 3 == 0) ? 0 : k);
+        alone.apply_edit(dig, uneven_base);
+        together.apply_edit(dig, uneven_base, &four_threads);
+        const bool is_box =
+            dig.kind == geometry::SdfEditKind::CarveBox || dig.kind == geometry::SdfEditKind::PlaceMasonry;
+        const Vec3Mm half = dig.half_extents_mm, dig_center = dig.local_center_mm;
+        const std::int64_t pad = 256 + (is_box ? std::max({half.x, half.y, half.z}) : dig.radius_mm);
+        for (Voxel& v : voxels) {
+            const auto in_touched_brick = [&](std::int64_t at, std::int64_t middle) {
+                return floor_div(middle - pad, 2'048LL) <= floor_div(at, 2'048LL) &&
+                       floor_div(at, 2'048LL) <= std::max(floor_div(middle + pad, 2'048LL), std::int64_t{0});
+            };
+            if (!in_touched_brick(v.at.x, dig_center.x) || !in_touched_brick(v.at.y, dig_center.y) ||
+                !in_touched_brick(v.at.z, dig_center.z)) {
+                continue;
+            }
+            if (!v.touched) v.d = uneven_base(v.at);
+            v.touched = true;
+            std::int64_t qx = std::llabs(v.at.x - dig_center.x), qy = std::llabs(v.at.y - dig_center.y),
+                         qz = std::llabs(v.at.z - dig_center.z), beyond = -dig.radius_mm;
+            if (is_box) {
+                qx -= half.x, qy -= half.y, qz -= half.z;
+                beyond = std::min(std::max({qx, qy, qz}), std::int64_t{0});
+                qx = std::max(qx, std::int64_t{0}), qy = std::max(qy, std::int64_t{0});
+                qz = std::max(qz, std::int64_t{0});
+            }
+            beyond += static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(qx * qx + qy * qy + qz * qz)));
+            if (dig.kind == geometry::SdfEditKind::ChalkBlaze) {
+                if (beyond <= 0) v.mat = dig.mat_id;
+            } else if (dig.kind == geometry::SdfEditKind::CarveSphere || dig.kind == geometry::SdfEditKind::CarveBox) {
+                if (-beyond > v.d && dig.mat_id != 0u) v.mat = dig.mat_id;
+                v.d = std::max(v.d, -beyond);
+            } else if (beyond < v.d) {
+                v.d = beyond;
+                v.mat = dig.mat_id;
+            }
+        }
+    }
+    std::size_t touched_voxels = 0, wrong_voxels = 0;
+    for (const Voxel& v : voxels) {
+        std::uint16_t mat = 0;
+        const std::int64_t d = alone.sample_mm(v.at, uneven_base(v.at), &mat);
+        touched_voxels += v.touched ? 1u : 0u;
+        wrong_voxels += (d != (v.touched ? v.d : uneven_base(v.at)) || mat != v.mat) ? 1u : 0u;
+    }
+    CHECK_MSG(touched_voxels > 5'000u && wrong_voxels == 0u,
+              std::to_string(wrong_voxels) + " of " + std::to_string(touched_voxels) + " edited voxels are wrong");
+    CHECK(alone.serialize_compacted_bricks(ChunkCoord3D{0, 0, 0}) ==
+          together.serialize_compacted_bricks(ChunkCoord3D{0, 0, 0}));
+}
+
 // =============================================================================
 // GATE 3: True 3D Volumetric SDF, 6-Face Surface Nets & Proven Z^3 Portal Lattice
 // =============================================================================
@@ -69,7 +155,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     CHECK(pruned > 0); // Far spheres pruned via AABB lower bound.
 
     // 3.2 SparseChunkVolume zero-alloc unmodified bricks + CarveSphere edit delta
-    geometry::SparseChunkVolume vol;
+    const auto vol_on_heap = std::make_unique<geometry::SparseChunkVolume>();
+    geometry::SparseChunkVolume& vol = *vol_on_heap;
     CHECK(vol.materialized_brick_count() == 0u);
     geometry::SdfEditDelta ed{};
     ed.kind = geometry::SdfEditKind::CarveSphere;
@@ -1549,7 +1636,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     // 3.20 SparseChunkVolume All Edit Kinds, Clamp, Boundaries & Homogeneous Brick Collapse (AP2-C21, AP2-E30)
     {
-        geometry::SparseChunkVolume vol_col;
+        const auto vol_col_on_heap = std::make_unique<geometry::SparseChunkVolume>();
+        geometry::SparseChunkVolume& vol_col = *vol_col_on_heap;
         auto solid_base = [](Vec3Mm) noexcept -> std::int64_t { return -20'000LL; };
         // Carve a huge void sphere enclosing brick (1,1,1) [2048..4096]^3 so all voxels >= +16384 -> HomogeneousVoid!
         geometry::SdfEditDelta huge_carve{};
@@ -1585,7 +1673,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         (void)vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 0LL, &mid);
         CHECK(mid == 12u);
 
-        geometry::SparseChunkVolume vol_solid;
+        const auto vol_solid_on_heap = std::make_unique<geometry::SparseChunkVolume>();
+        geometry::SparseChunkVolume& vol_solid = *vol_solid_on_heap;
         geometry::SdfEditDelta huge_fill{};
         huge_fill.kind = geometry::SdfEditKind::DepositTalus;
         huge_fill.local_center_mm = Vec3Mm{3072, 3072, 3072};
@@ -1594,6 +1683,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         vol_solid.apply_edit(huge_fill, [](Vec3Mm) noexcept -> std::int64_t { return 500LL; });
         CHECK(vol_solid.brick_tag(1, 1, 1) == geometry::BrickTag::HomogeneousSolid);
         CHECK(vol_solid.sample_mm(Vec3Mm{3072, 3072, 3072}, 500LL) == -16'384LL);
+
+        edits_leave_what_they_define();
     }
 
     // 3.21 Surface Nets Cell-Local Seam Identity (0-ULP Positions, Normals & AO) + StreamDirector Portal Prefetch
@@ -3589,6 +3680,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "3.28B: Overhead ceiling collapse directly above player must inflict falling-stone damage! "
                           "col=" +
                               std::to_string(under_col ? 1 : 0) + " hp=" + std::to_string(under_ctrl.health_hp));
+#ifndef ISLWE_HEADLESS_ONLY
+                CHECK_MSG(rock_is_marked_overhead(under_ctrl),
+                          "3.28B: rock that falls on the player must be marked at the top edge of the picture");
+                CHECK(!rock_is_marked_overhead(safe_ctrl));
+#endif
                 st_under.set_attached_world(nullptr);
             }
 
@@ -3783,7 +3879,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
             return 5000LL - r; // +5000 void at center -> 0 at r=5000 -> -solid outside
         };
-        geometry::SparseChunkVolume cert_vol;
+        const auto cert_vol_on_heap = std::make_unique<geometry::SparseChunkVolume>();
+        geometry::SparseChunkVolume& cert_vol = *cert_vol_on_heap;
         cert_vol.certify_bricks(sph_eval);
         CHECK(cert_vol.materialized_brick_count() == 0u);
         CHECK(cert_vol.certified_solid_brick_count() > 2500u);
@@ -3815,7 +3912,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
         }
         // Interval certification variant
-        geometry::SparseChunkVolume int_vol;
+        const auto int_vol_on_heap = std::make_unique<geometry::SparseChunkVolume>();
+        geometry::SparseChunkVolume& int_vol = *int_vol_on_heap;
         int_vol.certify_bricks_interval([&](const AabbMm& b) -> std::pair<std::int64_t, std::int64_t> {
             const Vec3Mm c{(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2};
             const std::int64_t dc = sph_eval(c);
@@ -3825,7 +3923,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(int_vol.certified_void_brick_count() == cert_vol.certified_void_brick_count());
 
         // D. >64 Edit Delta-Chain Automatic Compaction preserving exact voxel state
-        geometry::SparseChunkVolume chain_vol;
+        const auto chain_vol_on_heap = std::make_unique<geometry::SparseChunkVolume>();
+        geometry::SparseChunkVolume& chain_vol = *chain_vol_on_heap;
         for (int ei = 0; ei < 64; ++ei) {
             geometry::SdfEditDelta ed_i{};
             ed_i.kind = (ei % 3 == 0) ? geometry::SdfEditKind::DepositTalus : geometry::SdfEditKind::CarveSphere;
@@ -6834,6 +6933,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             compare_streamers(st_e1, x1, y1, z1, st_e2, x2, y2, z2, "3.38c");
         }
     }
+
+#ifndef ISLWE_HEADLESS_ONLY
+    hits_show_where_they_came_from();
+#endif
 }
 
 bool run_async_streaming_stress_loops(int loops, int stop_after_failures) {

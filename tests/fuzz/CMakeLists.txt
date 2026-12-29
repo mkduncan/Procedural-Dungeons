@@ -26,3 +26,6 @@ target_link_libraries(fuzz_replay_json PRIVATE ISLWE::simulation ISLWE::core)
 
 islwe_add_fuzzer(fuzz_islwepak fuzz_islwepak.cpp)
 target_link_libraries(fuzz_islwepak PRIVATE ISLWE::tools_common ISLWE::world ISLWE::core)
+
+islwe_add_fuzzer(fuzz_local_path fuzz_local_path.cpp)
+target_link_libraries(fuzz_local_path PRIVATE ISLWE::navigation ISLWE::world ISLWE::core)

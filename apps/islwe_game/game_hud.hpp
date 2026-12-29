@@ -10,6 +10,7 @@
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/world/channels.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -43,6 +44,7 @@ struct PlayState {
     int shade_mode{0}; // 0=Lit, 1=Normals, 2=Albedo, 3=Depth, 4=LOD (F6 cycle, AP7-D17)
     std::int64_t radar_slice_dy{0};
     float hoist_sfx_cd{0.0f};
+    float gate_sfx_cd{0.0f};
     float surge_sfx_cd{0.0f};
     std::filesystem::path saves_dir;
     std::filesystem::path expedition_dir; // Empty until a new expedition is saved for the first time
@@ -110,6 +112,13 @@ struct PlayState {
         }
     }
 };
+
+[[nodiscard]] inline Vec3Mm player_mm(const runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    const ChunkCoord3D c = streamer.origin_chunk();
+    return Vec3Mm{c.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
+                  c.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
+                  c.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+}
 
 void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, const world::World& w,
                     runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,

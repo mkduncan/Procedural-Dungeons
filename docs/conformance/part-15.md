@@ -1,6 +1,6 @@
-# Part 15 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`)
+# Part 15 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.14`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.13`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.14`).
 
 ## §15.1 Physical Foley, Echolocation, Hollow-Wall Drumminess & NHPP Ambience (`L5_media::audio`)
 
@@ -31,6 +31,7 @@
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
 | `15.5-R1` | `§15.5` | `§15.5`, `§15.5.1`, `§15.5.2`: `third_party/data/ucd-16.0.0/` + `islwe_tablegen` NFC/Bidi tries (100% `BidiTest.txt`, `BidiCharacterTest.txt`, `NormalizationTest.txt`), `HarfBuzz` + `FreeType` + embedded `OFL-1.1` Noto Sans/Naskh Arabic (`assets/fonts/`) into `1024×1024` glyph atlas, commercial app state machine & RTL `1.0x–1.75x` `HudCanvas` | `libs/L6_text/src/text_shaper.cpp`, `apps/islwe_game/game_hud.cpp`, `libs/L7_render_vk/src/hud_canvas.cpp`, `libs/L7_tools_common/debug_deck_src/immediate_deck.cpp` | Repertoire-filtered Bidi passes `gate_7`; `HarfBuzz`, `FreeType`, `ucd-16.0.0`, NFC, `OFL-1.1` Noto fonts, `1024×1024` vector atlas, and Save/Local-Branch-Conflict UI browser open (Phase 9) | `open` |
+| `15.5-R2` | `§15.5` | `§15.5.3`: a mark at the edge of the picture for `1 s` that points within `15°` to the source of a bite, a blast or a dart and turns with the view, one at the top edge for falling rock, several at once, none for harm without a place; a shape per kind, and the side in words in the captions | `apps/islwe_game/{hit_marks,main}.cpp`, `libs/L8_runtime/src/infinite_world_{physics,entities}.cpp` | `gate_3` `3.39` (bite, blast and dart from eight sides each, with the camera turning during the second; two marks at once; captions) and `gate_8` reference images `20`–`23`, one per kind | `verified` |
 
 ## §15.6 Platform Windowing, Input Mapping & Audio Device Contracts (`L6_platform`)
 

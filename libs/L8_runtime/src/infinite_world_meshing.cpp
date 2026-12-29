@@ -2539,6 +2539,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sparse_edits_.clear();
         certified_volumes_.clear();
         gate_open_states_.clear();
+        gates_moving_.clear();
         sluice_water_deltas_.clear();
         sluice_target_deltas_.clear();
         sluice_built_deltas_.clear();
@@ -2613,6 +2614,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     };
     shift_chunk_map(spawned_entity_chunks_);
     shift_chunk_map(gate_open_states_);
+    shift_chunk_map(gates_moving_);
     shift_chunk_map(sluice_water_deltas_);
     shift_chunk_map(sluice_target_deltas_);
     shift_chunk_map(sluice_built_deltas_);
@@ -2749,10 +2751,25 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                     AabbMm{Vec3Mm{origin_mm.x - 256LL, origin_mm.y - 256LL, origin_mm.z - 256LL},
                            Vec3Mm{origin_mm.x + kChunkExtentMm + 256LL, origin_mm.y + kChunkExtentMm + 256LL,
                                   origin_mm.z + kChunkExtentMm + 256LL}});
-                next_vol->apply_edit(translated, [&](Vec3Mm local_mm) -> std::int64_t {
-                    const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
-                    return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d_impl<false>(g_mm)));
-                });
+                // The bricks that the edit touches
+                const std::int64_t reach = std::max({ex, ey, ez}) + kEditPadMm + kBrickExtentMm;
+                const auto from = [&](std::int64_t mid) {
+                    return std::clamp<std::int64_t>(mid - reach, 0LL, kChunkExtentMm - 1LL);
+                };
+                const auto to = [&](std::int64_t mid) {
+                    return std::clamp<std::int64_t>(mid + reach, 0LL, kChunkExtentMm - 1LL);
+                };
+                const Vec3Mm& mid = translated.local_center_mm;
+                edit_accel.prune_cells_in(
+                    AabbMm{Vec3Mm{origin_mm.x + from(mid.x), origin_mm.y + from(mid.y), origin_mm.z + from(mid.z)},
+                           Vec3Mm{origin_mm.x + to(mid.x), origin_mm.y + to(mid.y), origin_mm.z + to(mid.z)}});
+                next_vol->apply_edit(
+                    translated,
+                    [&](Vec3Mm local_mm) -> std::int64_t {
+                        const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
+                        return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d_impl<false>(g_mm)));
+                    },
+                    &jobs_);
                 staged_edits.emplace_back(ec, std::move(next_vol));
             }
         }
@@ -3109,25 +3126,13 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             }
             // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E/Gamma (AP2-D24, 2.9)
             gate_open_states_.clear();
+            gates_moving_.clear();
+            std::set<ChunkCoord3D> gated;
             for (auto& e : entities_) {
                 if (auto dit = w.Dcal.door_states.find(e.id); dit != w.Dcal.door_states.end()) {
-                    e.toggled = dit->second;
-                    if (e.kind == InteractiveKind::PortcullisLever) {
-                        gate_open_states_[e.home_chunk] = e.toggled;
-                    }
+                    if (e.kind != InteractiveKind::PortcullisLever) e.toggled = dit->second;
                 }
-                if (e.kind == InteractiveKind::PortcullisLever) {
-                    for (const auto& edge : w.Gamma.edges) {
-                        const bool in_chunk =
-                            (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == e.home_chunk) ||
-                            (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == e.home_chunk);
-                        if (in_chunk && edge.has_door && edge.blocked && !edge.door_open) {
-                            e.toggled = false;
-                            gate_open_states_[e.home_chunk] = false;
-                            break;
-                        }
-                    }
-                }
+                if (e.kind == InteractiveKind::PortcullisLever) gated.insert(e.home_chunk);
                 for (const auto& we : w.E.entities) {
                     if (we.id == e.id && we.health_hp <= 0) {
                         e.active = false;
@@ -3135,6 +3140,17 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                     }
                 }
             }
+            auto seized = [&](ChunkCoord3D c) { // The portcullis stands in the passage to the north
+                const ChunkCoord3D north{c.x, c.y, c.z - 1};
+                return std::any_of(w.Gamma.edges.begin(), w.Gamma.edges.end(), [&](const auto& edge) {
+                    if (!edge.has_door || !edge.blocked || edge.door_open) return false;
+                    if (std::max(edge.from, edge.to) >= w.Gamma.nodes.size()) return false;
+                    const ChunkCoord3D a = w.Gamma.nodes[edge.from].chunk, b = w.Gamma.nodes[edge.to].chunk;
+                    return (a == c && b == north) || (a == north && b == c);
+                });
+            };
+            for (const ChunkCoord3D c : gated)
+                set_gate_open_locked(c, saved_gate_open_locked(w, c).value_or(false) && !seized(c));
             // Restore ONLY explicitly player-placed timber shoring posts from authoritative Dcal.shoring_posts (N1).
             // Never fabricate posts from genesis/Delver-mine Rho.spans shoring_support_mm.
             for (const auto& sp : w.Dcal.shoring_posts) {
@@ -3219,6 +3235,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 }
             }
         }
+        hold_gates_over_bodies();
     }
 
     // Apply any newly appended Dcal.sdf_edits (including simulation RoofCollapse breakouts/talus, AP4-D3)
@@ -3544,6 +3561,7 @@ void InfiniteWorldStreamer::restore_authoritative_character_body(const Quantized
     auth_char_body_.mantling = false;
     last_synced_auth_feet_mm_ = Vec3Mm{pos.x_mm, pos.y_mm, pos.z_mm};
     auth_body_synced_ = true;
+    hold_gates_over_bodies();
 }
 
 bool InfiniteWorldStreamer::get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept {

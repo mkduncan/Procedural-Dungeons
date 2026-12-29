@@ -2,6 +2,7 @@
 #include "game_hud.hpp"
 #include "game_saves.hpp"
 #include "game_settings.hpp"
+#include "hit_marks.hpp"
 #include "infinite_world.hpp"
 #include "loopback_server.hpp"
 
@@ -716,6 +717,7 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.fps_ctrl.body_temp_c = static_cast<float>(st.fps_ctrl.body_temp_mK - 273'150) * 0.001f;
     st.fps_ctrl.wetness = std::clamp<float>(static_cast<float>(ps.wetness_u16) / 655.35f, 0.0f, 100.0f);
     st.fps_ctrl.lamp_oil = std::clamp<float>(static_cast<float>(ps.lamp_oil_mL) * 0.1f, 0.0f, 100.0f);
+    st.fps_ctrl.hit_marks = {};
     st.fps_ctrl.lantern_lit = ps.lantern_lit;
     st.fps_ctrl.safety_lamp_intact = ps.safety_lamp_intact;
     st.fps_ctrl.free_fly = ps.free_fly;
@@ -1675,7 +1677,10 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     }
     if (ev.firedamp_deflagration) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 1.0f, 0.0f, 6500.0f);
-        st.push_caption("[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!");
+        const std::string side =
+            game::new_hit_side(st.fps_ctrl, runtime::HitKind::Blast, game::player_mm(streamer, st), st.yaw);
+        st.push_caption("[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!" +
+                        (side.empty() ? side : " Caught by the blast, " + side + "!"));
     }
     const ChunkCoord3D cur_c = streamer.origin_chunk();
     const bool piezo_triggered = streamer.should_trigger_piezo_flash(w, cur_c);
@@ -1707,9 +1712,11 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
                                    0.95f, 84.0f, ev.predator_pos_mm, lp_cut);
         play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
                                    0.85f, 82.0f, ev.predator_pos_mm, lp_cut);
+        const std::string side =
+            game::new_hit_side(st.fps_ctrl, runtime::HitKind::Bite, game::player_mm(streamer, st), st.yaw);
         char abuf[128];
-        std::snprintf(abuf, sizeof(abuf),
-                      "[AMBUSH!] Subterranean predator struck you (-%.0f HP)! Swing Hammer (H/LMB)!", ev.attack_damage);
+        std::snprintf(abuf, sizeof(abuf), "[AMBUSH!] Bitten%s%s (-%.0f HP)! Swing Hammer (H/LMB)!",
+                      side.empty() ? "" : ", ", side.c_str(), ev.attack_damage);
         st.push_caption(abuf);
     } else if (ev.predator_shriek) {
         play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.stalker_roar,
@@ -1729,7 +1736,10 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
                                    80.0f, ev.trap_pos_mm, lp_cut);
         play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
                                    0.78f, 78.0f, ev.trap_pos_mm, lp_cut);
-        st.push_caption("[TRAP!] Stepped on protruding 35 mm pressure plate (-20 HP)! Crouch (C) or [E] to wedge!");
+        const std::string side =
+            game::new_hit_side(st.fps_ctrl, runtime::HitKind::Dart, game::player_mm(streamer, st), st.yaw);
+        st.push_caption("[TRAP!] Hit by a dart" + (side.empty() ? side : ", " + side) +
+                        " (-20 HP)! Crouch (C) past the trap or [E] to wedge it!");
     }
     st.hoist_sfx_cd = std::max(0.0f, st.hoist_sfx_cd - fixed_dt_s);
     if (ev.hoist_moving && st.hoist_sfx_cd <= 0.0f) {
@@ -1737,6 +1747,16 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
                                    0.42f, 74.0f, ev.hoist_pos_mm, lp_cut);
         st.push_caption("[ECHO] Iron counterweight hoist chains clanking in shaft.");
         st.hoist_sfx_cd = 0.55f;
+    }
+    st.gate_sfx_cd = std::max(0.0f, st.gate_sfx_cd - fixed_dt_s);
+    if (ev.gate_moving && st.gate_sfx_cd <= 0.0f) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.iron_gate,
+                                   0.55f, 74.0f, ev.gate_pos_mm, lp_cut);
+        st.gate_sfx_cd = 0.22f;
+    }
+    if (ev.gate_came_to_rest) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.80f, 78.0f, ev.gate_pos_mm, lp_cut);
     }
     st.surge_sfx_cd = std::max(0.0f, st.surge_sfx_cd - fixed_dt_s);
     if (ev.water_surge_active && st.surge_sfx_cd <= 0.0f) {

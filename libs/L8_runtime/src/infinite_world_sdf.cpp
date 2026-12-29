@@ -254,11 +254,14 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
             if (!plan_ptr->expanded_bounds_mm.contains(rel_mm)) {
                 continue;
             }
-            const bool gate_open =
-                gate_open_states_.count(plan_ptr->coord) ? gate_open_states_.at(plan_ptr->coord) : false;
+            const std::int64_t gate_way_us = plan_ptr->has_portcullis_gate ? gate_way_us_locked(plan_ptr->coord) : 0LL;
             for (const auto& col : plan_ptr->prop_colliders) {
-                if (col.is_gate && gate_open) continue;
-                const double dc_mm = eval_collider_mm_d(col, rel_mm);
+                std::optional<SolidColliderMm> lifted;
+                if (col.is_gate && gate_way_us > 0LL) {
+                    lifted = raised_gate(col, gate_way_us);
+                    if (!lifted) continue;
+                }
+                const double dc_mm = eval_collider_mm_d(lifted ? *lifted : col, rel_mm);
                 if (col.climbable) {
                     if (dc_mm < 480.0) near_climb = true;
                     continue; // Ladders guide climbing without blocking shaft interior

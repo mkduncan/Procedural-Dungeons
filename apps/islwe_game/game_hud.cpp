@@ -1,5 +1,7 @@
 #include "game_hud.hpp"
 
+#include "hit_marks.hpp"
+
 #include "islwe/text/text_shaper.hpp"
 
 #include <algorithm>
@@ -245,6 +247,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         const float a_fl = st.fps_ctrl.is_dead ? 0.52f : (st.fps_ctrl.damage_flash_s * 0.34f);
         hud.add_rect(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.72f, 0.06f, 0.06f, a_fl);
     }
+    draw_hit_marks(hud, ui_sc, st.fps_ctrl, player_mm(streamer, st), st.yaw);
     if (st.fps_ctrl.is_dead) {
         const float bw = std::min(max_hud_w, 580.0f * ui_sc);
         const float bh = 72.0f * ui_sc;

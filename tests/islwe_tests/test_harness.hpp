@@ -1,11 +1,17 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+
+namespace islwe::runtime {
+struct FpsControllerState;
+}
 
 namespace islwe::tests {
 
@@ -35,8 +41,13 @@ void gate_5_ecology_economy_epistemic_realization();
 void gate_6_persistence_crash_recovery_sandbox();
 void gate_7_media_audio_klatt_bidi();
 #ifndef ISLWE_HEADLESS_ONLY
+void hits_show_where_they_came_from();
+bool rock_is_marked_overhead(const runtime::FpsControllerState& ctrl);
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures);
 #endif
+std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, bool whole);
+void gates_of_older_saves();
+void moving_gate_is_the_same_everywhere();
 bool run_async_streaming_stress_loops(int loops, int stop_after_failures);
 
 } // namespace islwe::tests

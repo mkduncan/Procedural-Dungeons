@@ -96,7 +96,7 @@ jobs:
             EXPECT_DATE_ARGS=(--expect-date "$(date -u +%Y-%m-%d)")
           fi
           python3 scripts/generate_bench_table.py --self-test
-          python3 scripts/generate_bench_table.py --check --require-version "${TAG#v}"
+          python3 scripts/generate_bench_table.py --check --release "${TAG#v}"
           python3 scripts/extract_release_notes.py "$TAG" \
             --require-date \
             --require-figures \
