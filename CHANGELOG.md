@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.4.2] - 2026-12-29
+
+*(Gates that open, and hits you can read: a shut portcullis has a lever on each side and opens with one pull, gates rise and fall instead of jumping, a mark at the edge of the picture shows where a hit came from, and digging no longer stalls the game for as long. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.14`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `256/467` requirement lines `verified`, after `10/121` and `254/465` in `v3.4.1`; no row set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Fixed
 - **A shut portcullis can be opened from both sides, with one pull.** Since `3.4.1` a shut gate closes its whole passage, but its only lever stood on the south side, out of reach of a player who came from the north; and the first pull did nothing but shut the gate again, because the lever began as "open". Now a lever stands on each side, and one pull on either opens the gate. *What you must do:* nothing. In `3.4.1` a gate opens with two pulls of its lever, from the lever's side only.
 - **A gate that you opened with an emblem is still open after loading.** The save kept an entry for each lever and each emblem of a gate, and loading read only the levers, so such a gate was shut again and the emblem was used up. Now there is one entry per gate. A gate in an older save is open if any of its entries says so. *What you must do:* nothing.
@@ -15,8 +19,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed behaviour
 - **Gates move.** A portcullis rises and falls in 1.5 seconds, with its sound, instead of jumping. A falling gate stops above whoever stands under it, and goes on when they have gone. Creatures, their routes and sound treat it as shut until it is fully open. *What you must do:* nothing.
+- **Walks and fights near a gate end elsewhere than in `3.4.1`,** because of the levers and the moving gates. Saves load as before.
+
+### Performance
+- **Digging stalls the game for about half as long.** The rock around a cut was worked out again by one thread; now all of them share it, with the same result. The three slowest digs of the fight with seed 108 took `64`, `57` and `36` ms and take `33`, `24` and `15` ms (AMD EPYC 9V74).
+- **Fights against `0439c01`, the last commit before creatures got their senses** ([`52412519188`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52412519188), five runs of each program in turns, step time as a multiple of `0439c01`'s, median / slowest 1%):
+
+| Script | Machine | `3.4.1` | `3.4.2` |
+| :--- | :--- | :---: | :---: |
+| Fight, seed 108 | AMD EPYC 9V74 | `1.20` / `1.38` | `1.20` / `1.03` |
+| | Intel Xeon 6975P-C | `1.18` / `1.43` | `1.18` / `1.26` |
+| | Intel Xeon 6973P-C | `1.16` / `1.58` | `1.15` / `1.28` |
+| Fight, seed 2026 | AMD EPYC 9V74 | `1.04` / `1.28` | `1.06` / `1.08` |
+| | Intel Xeon 6975P-C | `1.10` / `1.11` | `1.10` / `1.01` |
+| | Intel Xeon 6973P-C | `1.07` / `1.20` | `1.07` / `1.02` |
+| Walk, seed 42 | AMD EPYC 9V74 | `0.93` / `0.90` | `0.93` / `0.84` |
+| | Intel Xeon 6975P-C | `0.90` / `0.91` | `0.91` / `0.90` |
+| | Intel Xeon 6973P-C | `0.90` / `0.90` | `0.91` / `0.88` |
+
+### Changed (specification)
+- **`SPECIFICATION.md` 3.0.14** says what §10.2.2 left open about the gates between two chunks (one state and one saved entry per gate, a lever on each side, how it moves and when it stops) and adds the marks of hits to §15.5.3. Ledger rows `10.2-R5` and `15.5-R2` are new and `verified`.
+
+### Changed (development)
+- **CI walks up to every gate of 200 seeds from both sides,** in a job of its own, and fails with fewer than 100 gates. It times the fight with seed 108 too, and fails when the median step is more than `1.15` times that of the commit before.
+- **A fuzz target compares the two searches for a way through a room,** which must agree (`fuzz_local_path`).
+- **The benchmark table in the README names the last full run and its version,** which may be the release before; the timings of a release are in its notes.
+
+### Regressions and known limitations (compared with 3.4.1)
+- **You cannot walk up to every gate.** Before `19` of the `128` gates of those 200 seeds, the ground on the south side has a step that cannot be climbed on foot. Their levers and gates work once you stand there (the test sets the player down), and all `128` can be reached from the north.
+- **Fights are still slower than before creatures got their senses:** the median step of the fight with seed 108 takes `1.15` to `1.20` times as long as in `0439c01` on the three machines above, and took `1.22` to `1.25` times as long on an AMD EPYC 9V45 ([`52407460279`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52407460279)). The slowest 1% missed the aim of `1.25` on both Intel machines (`1.26` and `1.28`).
+- **Ledger rows of the sections of this release that stay `open`:** rooms planned over a whole district instead of one chunk (`10.2-R1`), traps that show their builder and wear (`10.2-R3`), and complete scripts, fonts and menus (`15.5-R1`).
+- **A push is still not part of a save**, and the game is not tested on a hardware graphics card in CI.
 
 ## [3.4.1] - 2026-12-28
+
+> **Added on 29 December 2026:** a shut portcullis of this version opens with *two* pulls of its lever, and only from the south side, where the lever stands: the first pull shuts it again. From the north side it cannot be opened. A gate that was opened with an emblem is shut again after loading. Both are repaired in `3.4.2`. The test of shut gates over 200 seeds named below tried `63` of the `128` gates of those seeds, and pulled no lever.
 
 *(What hits you moves you, and faster fights: shut portcullis gates fit the rock so you cannot slip round or climb over them, flash-flood sluice surges carry you off in water, firedamp explosions throw you back on a clear line up to 6 m/s, predators slow for your lamp or flinch from flares only when they can see them, blind stalkers speak only where open air carries their voice, and world steps in fights and walks run substantially faster with bit-identical simulation. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.13`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `254/465` requirement lines `verified`, after `10/121` and `253/464` in `v3.4.0`; `0` rows set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
 
@@ -577,7 +614,8 @@ Every row below remains `open` with its exact gap and assigned phase (full line-
 ### Added
 - Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
 
-[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.2...HEAD
+[3.4.2]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.1...v3.4.2
 [3.4.1]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.3...v3.4.0
 [3.3.3]: https://github.com/mkduncan/Procedural-Dungeons/compare/v3.3.2...v3.3.3
