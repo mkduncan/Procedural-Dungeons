@@ -605,6 +605,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROOF-342a` | 2026-12-28 | `90271d1` | `proof-342.yml` (never merged) | Linux | Failed as intended: 3.39 with a wrong bearing, 4.43 to 4.45 with the gates of `v3.4.1`, 4.41 on `v3.4.0`; `fuzz_local_path` finds a planted fault after 28 s and 1 s | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52413944886 | Counter-tests of 3.4.2. |
 | `PROOF-342b` | 2026-12-28 | `fe4db81` | `proof-342.yml` (never merged) | Linux | PASS: digging with every thread leaves the digests of five scripts as they were, on 2 and 4 threads; the levers of 3.4.2 change three of them | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52415705034 | PR #182. |
 | `CI-180a` | 2026-12-29 | `39c1c7b` | `ci.yml` PR #180 (draft) | Linux | FAIL: `clang-tidy`, six findings in three test files; the builds did not start | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52417720235 | Fixed in the next commit. |
+| `CI-180b` | 2026-12-29 | `6ae5297` | `ci.yml` PR #180 (draft) | Win + Linux | FAIL: Linux passes all 8 gates (`247,626/4,071`) and stops at the old counts in `README`/`STATUS`; Windows does not compile two shadowing names in a test | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52419554971 | Fixed in the next two commits. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
