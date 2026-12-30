@@ -71,7 +71,7 @@ jobs:
 
         for s in 15 55 57 64 69 98 105; do mkdir -p dump/$s; WALK_DUMP=dump/$s "$T" --walkers $s $s 2>&1 | grep "no way" | sort -u | cut -c1-300; done
 
-        "$T" 4 2>&1 | grep "4\.5[4-8]\|Suite" | cut -c1-500 || true
+        "$T" --gate 4 2>&1 | grep "4\.5[4-8]\|Suite" | cut -c1-500 || true
 
         '
     - name: Keep the ground
