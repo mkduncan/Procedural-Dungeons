@@ -1,0 +1,113 @@
+name: exp-asan-time
+'on':
+  push:
+    branches:
+    - exp/3.5.0-asan-time
+permissions:
+  contents: read
+jobs:
+  asan:
+    name: ASan ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Cache apt archives (linux-sanitizers)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
+          '
+    - name: Install Clang 18, libc++ 18, lld-18, GCC 14 libstdc++, Vulkan 1.3 Lavapipe, Wayland, XCB, ALSA, Ninja, and CMake
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \\\n  g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev \\\n  mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev\nclang++-18 --version\nld.lld-18 --version\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (linux-sanitizers)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/linux-sanitizers
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (linux-sanitizers)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
+          '
+    - name: Configure and build full suite (including Wayland, XCB & Vulkan renderer) with ASan + UBSan
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "test \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset sanitize \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-sanitizers\" \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++\" \\\n  -DISLWE_HEADLESS_ONLY=OFF \\\n  -DISLWE_ENABLE_GPU_TESTS=ON\ncmake --build --preset sanitize\npython3 scripts/export_vendor_cache.py --export --build-dir build/sanitize --cache-dir \"$HOME/.cache/islwe-vendor/linux-sanitizers\"\nccache -s\n"
+    - name: Run Gates 1-7 under ASan + LSan + UBSan
+      env:
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      run: 'ctest --preset sanitize -E gate_8 --output-on-failure
+
+        '
+      if: 'false'
+    - name: Run Gate 8 (Vulkan 1.3 on Mesa Lavapipe) under ASan + LSan (driver-scoped suppressions) + UBSan
+      env:
+        LP_NUM_THREADS: '2'
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_lavapipe.supp:print_suppressions=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      run: "LVP_LIB=\"$(python3 -c \"import glob, json; paths = sorted(glob.glob('/usr/share/vulkan/icd.d/lvp_icd*.json')); libs = [json.load(open(p)).get('ICD', {}).get('library_path', '') for p in paths]; print(next((x for x in libs if x), ''))\")\"\nif [ -z \"$LVP_LIB\" ] || [ ! -f \"$LVP_LIB\" ]; then\n  LVP_LIB=\"$(find /usr/lib /usr/lib64 -name 'libvulkan_lvp.so' 2>/dev/null | head -n 1)\"\nfi\necho \"Preloading Lavapipe ICD to retain driver symbols across vkDestroyInstance() dlclose: $LVP_LIB\"\ntest -n \"$LVP_LIB\" && test -f \"$LVP_LIB\"\nLD_PRELOAD=\"$LVP_LIB\" ctest --preset sanitize -R gate_8 --output-on-failure\n"
+      if: 'false'
+    - name: Build and smoke-run libFuzzer targets (7 parsers and containers, and the local search, 15 s each)
+      env:
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "LIBSTDCXX=\"$(readlink -f \"$(g++-14 -print-file-name=libstdc++.so.6)\")\"\necho \"Linking libFuzzer runtime against $LIBSTDCXX via ld.lld-18\"\ntest -f \"$LIBSTDCXX\"\ncmake -B build/fuzz -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Dev \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++ -fuse-ld=/usr/bin/ld.lld-18\" \\\n  -DCMAKE_CXX_STANDARD_LIBRARIES=\"-Wl,--no-as-needed ${LIBSTDCXX} -Wl,--as-needed\" \\\n  -DISLWE_HEADLESS_ONLY=ON \\\n  -DISLWE_SANITIZE=ON \\\n  -DISLWE_BUILD_FUZZERS=ON\ncmake --build build/fuzz --target \\\n  fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path\nccache -s\nfor tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path; do\n  CORPUS=\"tests/fuzz/corpus/$tgt\"\n  mkdir -p \"$CORPUS\"\n  echo \"=== Running libFuzzer smoke: $tgt ===\"\n  \"./build/fuzz/tests/fuzz/$tgt\" \"$CORPUS\" -max_total_time=15 -max_len=65536 -print_final_stats=1\ndone\n"
+      if: 'false'
+    - name: Save ccache (linux-sanitizers)
+      if: 'false'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+    - name: Gates 4 to 7
+      env:
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      run: lscpu | grep "Model name"; ctest --preset sanitize -R "gate_[4-7]" --output-on-failure
+    env:
+      DETERMINISM_SEEDS: 42 108 777 2026 99999
+      VULKAN_SDK_VERSION: 1.4.363.1
+      VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+      VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+      MESA_LAVAPIPE_VERSION: 26.3.2
+      MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+      GLSLANG_VERSION: 16.7.0
+    strategy:
+      fail-fast: false
+      matrix:
+        copy:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
