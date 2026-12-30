@@ -620,8 +620,11 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROBE-350d` | 2026-12-30 | `a162608` | `exp-gates.yml` (never merged) | Linux | With all neighbours compared: 7,830 of 55,116 things of 150 seeds have an id of a neighbour's with the code of `v3.4.2`, none with the repair | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52664980079 | Two doors and an open shaft are left. |
 | `PROBE-350e` | 2026-12-30 | `3f0138a` | `exp-gates.yml` (never merged) | Linux | PASS: 128 of 128 gates from both sides on foot, no id twice, no two things within 1.5 m, 200 seeds; new terrain hashes | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52667826886 | `v350_gates_hashes.md`. |
 | `CI-183a` | 2026-12-30 | `f9b5e73` | `ci.yml` PR #183 (draft) | Linux, Windows | **FAIL**: Gate 8 pictures 12, 19, and 21 on Linux; the other gates and the static analysis passed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52670544620 | The places in them have changed: a lever stands before the gate of picture 12, and the plants of 19 and 21 stand elsewhere. |
-| `CI-183b` | 2026-12-30 | `e8f01e2` | `ci.yml` PR #183 (draft) | Linux, Windows | **FAIL**: all 8 gates pass on both (`247,628/4,073`); `README.md` still had the old subtotal of Gates 1–7 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52674345734 |
+| `CI-183b` | 2026-12-30 | `e8f01e2` | `ci.yml` PR #183 (draft) | Linux, Windows | **FAIL**: all 8 gates pass on both (`247,628/4,073`); `README.md` still had the old subtotal of Gates 1–7 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52674345734 | Fixed in `dce1e7d`. |
 | `REF-12` | 2026-12-30 | `f9b5e73` | `regen-gate8-refs.yml` for these three pictures, on a branch that is never merged | Linux Lavapipe | PASS: drew them on Mesa 25.2.8 Lavapipe; Gate 8 passes with them | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52673269655 | Looked at beside the old ones; committed alone in `bd37519`. |
+| `CI-183c` | 2026-12-30 | `dce1e7d` | `ci.yml` PR #183 (draft) | Linux, Windows | Cancelled when the pull request was marked ready | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52679361375 | The full set follows. |
+| `CI-183d` | 2026-12-30 | `dce1e7d` | `ci.yml` PR #183 | Win + Linux + ARM64 | PASS 14/14: `247,628/4,073`; four targets agree on every hash; 128 gates of 200 seeds on foot from both sides | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52679368815 | The full set before the merge; figures of the benchmark table. |
+| `CI-183m` | 2026-12-30 | `aa39355` | `ci.yml` push to `main` | plan job | PASS: tree already tested in `52679368815`, other jobs skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52684068736 | Merge of #183. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -760,6 +763,8 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `perf/3.4.1-fight-budget` | `a52909d` | #179 | Merged into `main` as `9cfff86` (`v3.4.1`, `CI-179d` `52266876913`); deleted. |
 | `proof/3.4.2-tests` | `refs/pull/181/head` | #181 | Closed unmerged; counter-tests of 3.4.2 (`PROOF-342a`). Deleted. |
 | `proof/3.4.2-digest` | `refs/pull/182/head` | #182 | Closed unmerged; final states with and without the new levers (`PROOF-342b`). Deleted. |
+| `fix/3.5.0-gates` | `dce1e7d` | #183 | Merged into `main` as `aa39355` (`v3.4.3`, `CI-183d` `52679368815`); deleted. |
+| `proof/3.4.3-gates` (contains `exp/3.5.0-gates`, `-gates-2`, `-gates-3`, `-refs`) | `refs/pull/184/head` | #184 | Closed unmerged; experiments of 3.4.3 (`PROBE-350a`–`PROBE-350e`, `REF-12`). Deleted. |
 ---
 
 ## Architectural Notes & Deferrals
