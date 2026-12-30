@@ -3,6 +3,7 @@
 #include "islwe/navigation/walk_mesh.hpp"
 
 #include <Recast.h>
+#include <RecastAlloc.h>
 
 #include <algorithm>
 #include <bitset>
@@ -516,6 +517,75 @@ bool give_away_tiny_regions(rcCompactHeightfield& chf, const rcContourSet& conto
     return any;
 }
 
+// Recast makes the outline of each region simpler on its own. Where only one of two regions meets a third thing at a
+// point of their common edge, that point is a corner for this one alone. Then they have no edge in common, and no way
+// leads from one to the other. So both get the corners of both. False: no memory
+bool match_common_edges(rcContourSet& contours) {
+    struct Corner {
+        int x{0}, y{0}, z{0};
+    };
+    const auto region_of = [](const int* v) { return v[3] & RC_CONTOUR_REG_MASK; };
+    // The corners of a region's edge with another one, by (region, other)
+    std::map<std::pair<int, int>, std::vector<Corner>> corners;
+    for (int c = 0; c < contours.nconts; ++c) {
+        const rcContour& contour = contours.conts[c];
+        for (int i = 0; i < contour.nverts; ++i) {
+            const int* v = &contour.verts[i * 4];
+            const int* next = &contour.verts[(i + 1) % contour.nverts * 4];
+            if (region_of(v) == 0) continue;
+            auto& of_edge = corners[{contour.reg, region_of(v)}];
+            of_edge.push_back({v[0], v[1], v[2]});
+            of_edge.push_back({next[0], next[1], next[2]});
+        }
+    }
+    // The points between two corners of a region, along its outline before that was made simpler
+    const auto between = [&](int region, const int* from, const int* to) {
+        std::vector<Corner> points;
+        for (int c = 0; c < contours.nconts; ++c) {
+            const rcContour& raw = contours.conts[c];
+            if (raw.reg != region) continue;
+            for (int i = 0; i < raw.nrverts; ++i) {
+                const int* v = &raw.rverts[i * 4];
+                if (v[0] != from[0] || v[2] != from[2]) continue;
+                points.clear();
+                for (int step = 1; step <= raw.nrverts; ++step) {
+                    v = &raw.rverts[(i + step) % raw.nrverts * 4];
+                    if (region_of(v) != region_of(from)) break; // The region beyond the edge that ends here
+                    if (v[0] == to[0] && v[2] == to[2]) return points;
+                    points.push_back({v[0], v[1], v[2]});
+                }
+            }
+        }
+        points.clear();
+        return points;
+    };
+    for (int c = 0; c < contours.nconts; ++c) {
+        rcContour& contour = contours.conts[c];
+        std::vector<int> verts;
+        for (int i = 0; i < contour.nverts; ++i) {
+            const int* v = &contour.verts[i * 4];
+            verts.insert(verts.end(), v, v + 4);
+            const auto others = corners.find({region_of(v), contour.reg});
+            if (region_of(v) == 0 || others == corners.end()) continue;
+            for (const Corner& at : between(contour.reg, v, &contour.verts[(i + 1) % contour.nverts * 4])) {
+                const auto other = std::find_if(others->second.begin(), others->second.end(), [&](const Corner& o) {
+                    return o.x == at.x && o.z == at.z && std::abs(o.y - at.y) <= kP.max_climb_cells;
+                });
+                if (other != others->second.end())
+                    verts.insert(verts.end(), {other->x, other->y, other->z, v[3] & ~RC_BORDER_VERTEX});
+            }
+        }
+        if (verts.size() == static_cast<std::size_t>(contour.nverts) * 4u) continue;
+        auto* more = static_cast<int*>(rcAlloc(verts.size() * sizeof(int), RC_ALLOC_PERM));
+        if (more == nullptr) return false;
+        std::copy(verts.begin(), verts.end(), more);
+        rcFree(contour.verts);
+        contour.verts = more;
+        contour.nverts = static_cast<int>(verts.size() / 4u);
+    }
+    return true;
+}
+
 // The floor of a column of the chunk that a polygon lies on. When Recast removes a corner, it joins polygons of several
 // regions and no longer says which; their floor is the one at their height.
 const rcCompactSpan* floor_of(const rcCompactHeightfield& chf, const WalkTile& tile, const WalkTile::Polygon& p,
@@ -680,11 +750,11 @@ std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGr
         !build_contours()) {
         return nullptr;
     }
-    if (give_away_tiny_regions(*chf, *contours)) {
+    while (give_away_tiny_regions(*chf, *contours)) {
         contours.reset(rcAllocContourSet());
         if (!build_contours()) return nullptr;
     }
-    if (!rcBuildPolyMesh(&ctx, *contours, kP.max_verts_per_poly, *mesh) ||
+    if (!match_common_edges(*contours) || !rcBuildPolyMesh(&ctx, *contours, kP.max_verts_per_poly, *mesh) ||
         !rcBuildPolyMeshDetail(&ctx, *mesh, *chf, static_cast<float>(kP.detail_sample_dist_cells), sample_error,
                                *detail)) {
         return nullptr;
