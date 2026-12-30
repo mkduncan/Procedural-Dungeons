@@ -29,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Regressions and known limitations (compared with 3.4.3)
 - **Not on the map:** ways that need climbing, a ladder, a rope or a hoist, and slopes that go through the level between two layers of rooms (every 32.768 m). There, and in the first seconds in a new place, creatures use the search of earlier releases, which knows only a coarse grid of the rock.
-- **Creatures do not crawl** through low holes, although the map shows them.
+- **Creatures do not crawl** through low holes, although the map shows them. The edge of such a place on the map may lie up to 333 mm inside it, so a way can lead a creature that far in. It comes no nearer to the rock than 300 mm, and looks for another way when it gets no farther.
 - **The slowest steps of the game take a little longer.** A step has 50 ms. At that pace, on a CI computer with four threads, one step in a hundred took more than 15.7 to 17.0 ms in one world (14.8 to 16.1 ms in `3.4.3`) and more than 22.9 to 26.1 ms in a busier one (21.4 to 22.2 ms). The median and the slowest step hardly changed, and no step waited for the map.
 - **A computer that draws the map too slowly makes the game wait for it.** A new part has 3 seconds and a changed one 0.6; the CI computer needed about one second at most. A run without pauses between steps, such as the benchmark, does wait, for up to 0.8 seconds.
 - **Fights are still slower than before creatures got their senses** (see 3.4.2).

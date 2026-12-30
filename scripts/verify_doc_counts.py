@@ -778,6 +778,7 @@ def main() -> int:
                 errors.append(res.stderr.strip() or f"{helper} failed with exit code {res.returncode}")
 
     bench_data = repo_root / "docs" / "benchmarks" / "ci_benchmarks.json"
+    version = re.search(r"project\(ISLWE\s+VERSION\s+(\d+\.\d+\.\d+)", (repo_root / "CMakeLists.txt").read_text(encoding="utf-8"))
     if bench_data.exists():
         res = subprocess.run(
             [
@@ -788,6 +789,7 @@ def main() -> int:
                 str(bench_data),
                 "--readme",
                 str(repo_root / "README.md"),
+                *(["--release", version.group(1)] if version else []),
             ],
             capture_output=True,
             text=True,
