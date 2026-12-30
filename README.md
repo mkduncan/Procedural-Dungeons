@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
-![Version: 3.4.3](https://img.shields.io/badge/Version-3.4.3-2ea44f.svg)
+![Version: 3.5.0](https://img.shields.io/badge/Version-3.5.0-2ea44f.svg)
 
 *(GitHub Actions CI runs 14 jobs on full runs — with 4 quick-check jobs on draft PRs, doc-only checks on `*.md`/`docs/`, and tree-SHA deduplication on `main`/tags — across standard free `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm` runners covering Windows MSVC x64, Linux GCC 14 x64, Linux Clang 18 x64, and Linux GCC 14 ARM64, opening the packaged game window on Mesa Lavapipe on both Linux and Windows and running the 600-frame same-job play-loop benchmark, and taking every gate of 200 seeds from both sides — plus weekly ASan+UBSan `fuzz.yml` runs; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
 
@@ -54,6 +54,7 @@ All nine gallery captures below were generated deterministically at **`1280×720
 ### 2. Authoritative 6-Mode Physics, Conservation Laws, Parallel Simulation & Epistemic Separation
 - **Authoritative Millimetre Physics & 6-DOF XPBD Props:** Player motion runs through `PhysicsWorld::move_character` (`Stand`, `Crouch`, `Crawl` `0.68 m`, `Climb`/`Mantle`, `Swim`, `SubmergedDive`) over pure IEEE-754 `binary64` shared terrain SDF (`ChunkEvalAccelerator::eval_mm_d` / `eval_world_sdf_mm_exact`) and exact integer-millimetre collider primitives (`SolidColliderMm`, `radius_mm`, `half_h_mm`) in `eval_collision_sdf_mm` with no floating-point master override, coupled with `FlashFloodGrid` surge drag, thermoregulation (`35.0 °C` hypothermia onset), timber shoring (`Key 4`, persisted in `WLD5` `Dcal.shoring_posts`), attached `World::Hcal` gas sampling, and 6-DOF integer-quaternion rigid bodies (`QuatQ16`, exact sphere buoyancy, Coulomb friction, XPBD ceiling-tethered hanging lanterns, and `r × J` torque impulses). Note: transient streamer-owned creatures, props, and talus mounds still live outside `World::E`; full `3.0` channel and entity ownership migration (`§4.1` / `§11.4`) remains open in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
 - **Conservation & Parallel Living-World Ticks (`1T == NT`):** Exact millilitre `HydroGraph` + coupled hydrostatic pipe `FlashFloodGrid`, 3-zone & `16×3×16` `SpatialGasGrid` (`1 µmol` exact across `R0 <-> R4` tier transitions, bulk `N2`/`O2` exempt from buoyant demixing, Boyle's-law air-bells, `5.0%–15.0% CH4` deflagration), Hoek-Brown roof mechanics & rockbursts, 12-species sunlight-free ecology (`0 mg` ledger conservation), 18-good / 12-recipe gram-balanced economy with `ActiveRecipeJob`s & physical trade caravans, `R0`–`R4` realization tiers, finite-speed `RumorPacket`s, and fixed `20 Hz` `ClockSession` ticks invariant across `30/60/144 FPS` and `1..N` worker threads.
+- **Creatures on the Real Ground (`ALG-NAV-WALK-RECAST-v3`):** One map of walkable floors per chunk, made by `Recast` from the evaluated rock, the player's digging and all fixed colliders; ways in whole millimetres over bridges, stairs, slopes and rubble, round minecarts, and by another way when one closes. Built beside the running world, with the same result on every target and thread count.
 - **Strict $\Theta$ vs. $\mathcal{K}$ Epistemic Split:** Objective world history ($\Theta$) is strictly separated from per-agent subjective beliefs ($\mathcal{K}$), finite-speed rumors, and NPC-authored parchment maps (`P` in-game).
 
 ### 3. Vulkan 1.3 Renderer, 48 kHz Cavern Acoustics, Quality Tiers & Accessibility
@@ -148,7 +149,7 @@ See [`docs/CONTROLS.md`](docs/CONTROLS.md) for full gameplay, CLI, QA Workbench,
 
 ## Executable Suite & Verification
 
-All 8 executables report version `3.4.3` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex (`0x`-prefixed or `a-f`) or 64-bit decimal `--seed` values:
+All 8 executables report version `3.5.0` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex (`0x`-prefixed or `a-f`) or 64-bit decimal `--seed` values:
 
 | Executable | Purpose | Verified Command Example |
 | :--- | :--- | :--- |

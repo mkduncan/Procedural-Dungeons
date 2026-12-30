@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-30
+
+*(Creatures walk on the real ground: over stairs, bridges, slopes and rubble, round what stands in their way, and by another way when you close one. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.15`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `258/469` requirement lines `verified`, after `10/121` and `256/467` in `v3.4.3`; no row set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
+### Added
+- **Creatures find their way over the ground as it is.** The game now draws a map of all floors that one can walk on, from the rock, your digging, and every bridge, stair, pillar and heap of rubble. Predators and explorers follow the ways on it: over a bridge and its stairs, up and down slopes, across rubble, and on the right one of two floors that lie over each other. In 200 worlds, 14,639 of them had a goal that they could reach, for 762,457 seconds in all, and none stood still for more than ten seconds. They crossed 7,786 slopes, 1,781 stairs and 252 heaps of rubble that lay in the way.
+- **They go round what stands in their way,** such as a minecart, and look for another way when they get no farther.
+- **Close a way, and they take another.** When you dig, bring rock down, or a gate falls, the way is shut for them in the same moment. When you open one, they use it a moment later.
+
+### Changed behaviour
+- **Creatures no longer walk straight at a goal that they cannot reach.** One that hunts you stops when there is no way to you; one that goes about its business tries the next place. *What you must do:* nothing, but expect to be followed over bridges and rubble where you were safe before.
+- **Walks and fights end elsewhere than in `3.4.3`,** because creatures take other ways. Worlds, their rock and saves are the same.
+
+### Changed (specification)
+- **`SPECIFICATION.md` 3.0.15** states the measures of the map in whole cells, where §12.3.1 gave two values for one thing in four places, and says how the map is made, what a way costs, how gates and changes of the ground close and open it, and what is not linked. The search over the map is the engine's own: `Detour` adds up costs in fractions, and breaks ties by the order in memory. Ledger rows `12.3-R2c` and `ALG-27` are `verified`; what is left of them is in the new rows `12.3-R2f` and `ALG-27b`.
+
+### Changed (development)
+- **`recastdetour 1.6.0` is vendored** (only its `Recast` part, zlib licence, see [`THIRD_PARTY_NOTICES.md`](third_party/THIRD_PARTY_NOTICES.md)). One of its files is changed, and each change is marked: its sorting has a complete order, so that the C library of a machine decides nothing. The map of a pinned world has the same hash on all four targets.
+- **CI lets the creatures of 200 seeds walk,** and of 20 under ThreadSanitizer. It fails when one stands for more than ten seconds with a goal that it can reach, when a flood over the same ground finds a way that the search does not (114,100 pairs of places), when a changed part of the map differs from one drawn anew, or when a step of the game waits more than 5 ms for the map.
+- **A release starts at most 10% slower than the one before.** `release.yml` starts both packages in turn, five times each, and compares the medians.
+
+### Regressions and known limitations (compared with 3.4.3)
+- **Not on the map:** ways that need climbing, a ladder, a rope or a hoist, and slopes that go through the level between two layers of rooms (every 32.768 m). There, and in the first seconds in a new place, creatures use the search of earlier releases, which knows only a coarse grid of the rock.
+- **Creatures do not crawl** through low holes, although the map shows them.
+- **The slowest steps of the game take a little longer.** A step has 50 ms. At that pace, on a CI computer with four threads, one step in a hundred took more than 15.7 to 17.0 ms in one world (14.8 to 16.1 ms in `3.4.3`) and more than 22.9 to 26.1 ms in a busier one (21.4 to 22.2 ms). The median and the slowest step hardly changed, and no step waited for the map.
+- **A computer that draws the map too slowly makes the game wait for it.** A new part has 3 seconds and a changed one 0.6; the CI computer needed about one second at most. A run without pauses between steps, such as the benchmark, does wait, for up to 0.8 seconds.
+- **Fights are still slower than before creatures got their senses** (see 3.4.2).
+
 ## [3.4.3] - 2026-12-30
 
 *(Every portcullis can be reached on foot from both sides, a lever or an emblem acts only on its own gate, and things of use no longer stand in one another. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.14`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `256/467` requirement lines `verified`, as in `v3.4.2`; no row set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
