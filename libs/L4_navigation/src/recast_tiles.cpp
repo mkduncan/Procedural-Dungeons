@@ -5,6 +5,9 @@
 #include <Recast.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <string>
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
@@ -621,8 +624,26 @@ void take_over(const rcCompactHeightfield& chf, const rcPolyMesh& mesh, const rc
 std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGround& ground, const WalkBuild& how) {
     auto tile = std::make_shared<WalkTile>();
     tile->chunk = chunk;
-    const GroundField field(chunk, ground, how);
+    WalkRock dumped;
+    WalkBuild how2 = how;
+    if (how2.rock_out == nullptr) how2.rock_out = &dumped;
+    const GroundField field(chunk, ground, how2);
     if (field.stopped()) return nullptr;
+    if (const char* dir = std::getenv("WALK_DUMP")) {
+        std::ofstream f(std::string(dir) + "/" + std::to_string(chunk.x) + "_" + std::to_string(chunk.y) + "_" + std::to_string(chunk.z) + ".bin", std::ios::binary);
+        const auto put = [&f](std::int64_t v) { f.write(reinterpret_cast<const char*>(&v), 8); };
+        const WalkRock& r = *how2.rock_out;
+        put(static_cast<std::int64_t>(r.first.size()));
+        f.write(reinterpret_cast<const char*>(r.first.data()), static_cast<std::streamsize>(r.first.size() * 4u));
+        put(static_cast<std::int64_t>(r.runs.size()));
+        f.write(reinterpret_cast<const char*>(r.runs.data()), static_cast<std::streamsize>(r.runs.size() * sizeof(WalkRock::Run)));
+        put(static_cast<std::int64_t>(ground.solids.size()));
+        for (const WalkSolid& q : ground.solids)
+            for (const std::int64_t v : {static_cast<std::int64_t>(q.shape), q.center_mm.x, q.center_mm.y, q.center_mm.z, q.half_mm.x, q.half_mm.y, q.half_mm.z, static_cast<std::int64_t>(q.gate)}) put(v);
+        for (std::int64_t z = 0; z < 136; ++z)
+            for (std::int64_t x = 0; x < 136; ++x)
+                put(ground.water_y_mm ? ground.water_y_mm({chunk.x * kP.tile_extent_mm + (x - 4) * 256 + 128, chunk.y * kP.tile_extent_mm + 16'000, chunk.z * kP.tile_extent_mm + (z - 4) * 256 + 128}) : INT64_MIN);
+    }
     const std::vector<Floor>& floors = field.floors();
     if (how.floors_out != nullptr) {
         how.floors_out->assign(static_cast<std::size_t>(kInner) * kInner, {});
