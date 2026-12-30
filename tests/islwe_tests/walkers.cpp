@@ -192,7 +192,9 @@ private:
             const bool busy = e.kind == InteractiveKind::NpcExplorer
                                   ? e.idle_pause_s > 0.0f || e.alert_hold_s > 0.0f
                                   : aside_mm(e.pos_mm, player) < 2'600 && std::llabs(e.pos_mm.y - player.y) < 2'600;
-            if (busy || aside_mm(e.pos_mm, e.nav_goal_mm) < 1'500 || !way(e.pos_mm, e.nav_goal_mm)) {
+            std::vector<Vec3Mm> points;
+            if (busy || aside_mm(e.pos_mm, e.nav_goal_mm) < 1'500 || !way(e.pos_mm, e.nav_goal_mm, &points) ||
+                is_beside(points.back(), e.pos_mm)) {
                 w.since = e.pos_mm;
                 w.still_s = 0;
                 continue;
@@ -214,6 +216,11 @@ private:
                             ", player " + text_of(player) + beside(all, e);
             }
         }
+    }
+
+    // Has got as near to a goal above or below it as one can walk
+    [[nodiscard]] static bool is_beside(Vec3Mm end, Vec3Mm at) {
+        return aside_mm(end, at) < 1'000 && std::llabs(end.y - at.y) < 1'000;
     }
 
     // What else is near a creature that stands
@@ -445,7 +452,7 @@ void walk_tile_of_the_world() {
     InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 1u, 0u, 256u);
     const auto tile = st.build_walk_tile(st.walk_ground_of({0, 0, 0}));
     const std::string hash = hex_encode(tile->hash());
-    CHECK_MSG(hash == "GOLDEN_WORLD",
+    CHECK_MSG(hash == "c1dced91cd0a3fdc9ec63463779e7e55b52d37623e2bc36cea1ac5733dcf0f53",
               "4.58 the tile with " + std::to_string(tile->polygons.size()) + " polygons is " + hash);
 }
 
