@@ -644,6 +644,16 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROBE-351k` | 2026-12-30 | `16f5fe249a39` | `exp-walkers.yml` (never merged) | Linux | Cancelled: the experiment did not compile | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52773503646 | - |
 | `PROBE-351l` | 2026-12-30 | `139bd8721b7c` | `exp-walkers.yml` (never merged) | Linux | Wrote out which tiles seed 112 waits for | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52773897791 | As `PROBE-351j`. |
 | `PROBE-351m` | 2026-12-30 | `f2aaf18e59f2` | `exp-walkers.yml` (never merged) | Win + Linux + ARM64 | PASS: no creature of 200 seeds (GCC 14), of 30 (Clang 18), of 20 (ThreadSanitizer) and of 8 (MSVC, ARM64) stands for more than 10 s | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52776018649 | After `66ba271`. |
+| `PROBE-351n` | 2026-12-30 | `d570b8cdf5ab` | `exp-probe.yml` (never merged) | Linux | **FAIL**: ThreadSanitizer, gate 4 reached its 180 s; the rest passed; median steps 1.006 and 1.094 times `3.4.3` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52780911733 | See `PROBE-351p`. |
+| `PROBE-351o` | 2026-12-30 | `aa8fbd1a68ef` | `exp-pace.yml` (never merged) | Linux | PASS: how fast creatures get to their goals | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52786562678 | After `66ba271`. |
+| `PROBE-351p` | 2026-12-30 | `9d9f362696df` | `exp-tsan-time.yml` (never merged) | Linux | PASS: ThreadSanitizer, five times: gate 4 to 228.38 s, gate 5 to 165.63 s; gate 3 once, 607.16 s | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52788663466 | Limits 343 s, 249 s. |
+| `PROBE-351q1` | 2026-12-30 | `dcead67262b9` | `exp-asan-time.yml` (never merged) | Linux | **FAIL**: the build stopped at a check that reads `ci.yml`, which the experiment had removed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52794302725 | Repeated as `PROBE-351q`. |
+| `PROBE-351q` | 2026-12-30 | `4213c90fa8d2` | `exp-asan-time.yml` (never merged) | Linux | PASS: AddressSanitizer, five times: gate 4 95.44–164.23 s | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52800124323 | New limit 247 s, 1.5 times the slowest. |
+| `PROBE-351r1` | 2026-12-30 | `a417edd41126` | `exp-tsan-gate3.yml` (never merged) | Linux | Cancelled: `ci.yml` was missing, as in `PROBE-351q1` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52799852133 | Repeated as `PROBE-351r`. |
+| `PROBE-351r` | 2026-12-30 | `09e02566e8fa` | `exp-tsan-gate3.yml` (never merged) | Linux | PASS: ThreadSanitizer, gate 3 five times: 388.61–587.03 s | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52800130710 | With the run of `PROBE-351p`: new limit 911 s, 1.5 times the slowest. |
+| `PROBE-351s` | 2026-12-30 | `4bc91a2a4a0c` | `exp-dev-time.yml` (never merged) | Linux | PASS: no optimization, five times: gate 4 to 528.35 s; whole job once, 34 min | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52805191562 | Limits 793 s, job 60 min. |
+| `CI-186a` | 2026-12-30 | `33796fd` | `ci.yml` PR #186, quick checks | Win + Linux | **FAIL**: five findings of clang-tidy | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52791683342 | Fixed in `6b4d74c`. |
+| `CI-186b` | 2026-12-30 | `6b4d74c` | `ci.yml` PR #186, quick checks | Win + Linux | **FAIL**: `README.md` and `STATUS.md` named the old counts; the tests passed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52794567964 | Fixed in the next commit. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -785,6 +795,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `fix/3.5.0-gates` | `dce1e7d` | #183 | Merged into `main` as `aa39355` (`v3.4.3`, `CI-183d` `52679368815`); deleted. |
 | `proof/3.4.3-gates` (contains `exp/3.5.0-gates`, `-gates-2`, `-gates-3`, `-refs`) | `refs/pull/184/head` | #184 | Closed unmerged; experiments of 3.4.3 (`PROBE-350a`–`PROBE-350e`, `REF-12`). Deleted. |
 | `release/3.4.3` | `12d0354` | #185 | Merged into `main` as `5fae102` (`v3.4.3`, `CI-185` `52717582071`); deleted. |
+| `proof/3.5.0-walkers` (contains `exp/3.5.0-tiles`, `-walkers`, `-walkers-200`, `-walkers-200b`, `-walkers-trace`, `-walkers-trace-2`, `-walkers-trace-3`, `-before-full`, `-pace`, `-tsan-time`, `-tsan-gate3`, `-asan-time`, `-dev-time`) | `refs/pull/187/head` | #187 | Closed unmerged; experiments of 3.5.0 (`PROBE-351a`–`PROBE-351s`). Deleted. |
 ---
 
 ## Architectural Notes & Deferrals
