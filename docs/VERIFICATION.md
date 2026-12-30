@@ -655,6 +655,10 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-186a` | 2026-12-30 | `33796fd` | `ci.yml` PR #186, quick checks | Win + Linux | **FAIL**: five findings of clang-tidy | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52791683342 | Fixed in `6b4d74c`. |
 | `CI-186b` | 2026-12-30 | `6b4d74c` | `ci.yml` PR #186, quick checks | Win + Linux | **FAIL**: `README.md` and `STATUS.md` named the old counts; the tests passed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52794567964 | Fixed in the next commit. |
 | `CI-186c` | 2026-12-30 | `e3f3444` | `ci.yml` PR #186 | Win + Linux + ARM64 | Cancelled by the next push | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52812195772 | The review found that a goal on the same shut floor as the start counted as reached (`4.54`, `4.55`). |
+| `CI-186` | 2026-12-30 | `e74d44c` | `ci.yml` PR #186 | Win + Linux + ARM64 | PASS 15/15; `247,722` assertions / `4,097` sites; 14,639 creatures of 200 seeds, none stood | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52816912644 | Same tree as the merge commit `87667f8`; its push run `52824898349` found this run. |
+| `FUZZ-19` | 2026-12-30 | `87667f8` | `fuzz.yml` manual | Clang 18 | PASS: all 8 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52824934541 | After the merge of #186. |
+| `REL-350a` | 2026-12-30 | `87667f8` | `release.yml` dry run | Win + Linux | **FAIL**: the gate refused the benchmark table, which was from `3.4.2`; both packages were built and passed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52825019840 | The table is from `CI-186` now, and the document check of each push compares its version. |
+| `CI-188a` | 2026-12-30 | `53a6a65` | `ci.yml` PR #188 | Linux | **FAIL**: the document check compared the version of the table with that of the measured commit, which a clone of depth 1 does not have | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52830012235 | That job has the whole history now. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
