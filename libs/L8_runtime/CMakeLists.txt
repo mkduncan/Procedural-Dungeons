@@ -9,6 +9,7 @@ add_library(islwe_runtime STATIC
     src/infinite_world_meshing.cpp
     src/infinite_world_scene.cpp
     src/infinite_world_sound.cpp
+    src/infinite_world_walk.cpp
     src/loopback_server.cpp
 )
 add_library(ISLWE::runtime ALIAS islwe_runtime)

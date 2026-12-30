@@ -367,6 +367,8 @@ int main(int argc, char** argv) try {
         out["lod0_tris"] = report.lod_tris[0];
         out["lod1_tris"] = report.lod_tris[1];
         out["lod2_tris"] = report.lod_tris[2];
+        out["walk_tile_hash"] = hex_encode(report.walk_tile_hash);
+        out["walk_polygons"] = report.walk_polygons;
         std::cout << out.to_canonical_json() << "\n";
         return 0;
     }

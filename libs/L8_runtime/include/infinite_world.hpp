@@ -13,6 +13,7 @@
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/media/geometry_assets.hpp"
 #include "islwe/navigation/navigation.hpp"
+#include "islwe/navigation/walk_mesh.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -488,6 +489,16 @@ struct ChunkPlan {
     std::vector<WorldLightPoint> lights;
 };
 
+// The ground of a chunk and around it at one moment, to build its walkable tile on any thread (§12.3.1)
+struct WalkGroundSnapshot {
+    ChunkCoord3D chunk{};
+    MacroCoord macro_shift{};
+    AabbMm domain_mm{};
+    std::array<std::shared_ptr<const ChunkPlan>, 27> plans{};
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> edits{};
+    std::array<std::int64_t, 27> water_mm{};
+};
+
 // Sealed rock bulkhead cap closing an outer-frontier portal when its neighbor mesh isn't resident
 struct PortalBulkheadCap {
     std::vector<render::GpuPresentationVertex> vertices;
@@ -830,6 +841,10 @@ public:
     [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const {
         return static_cast<float>(effective_chunk_water_mm(plan)) * 0.001f;
     }
+
+    [[nodiscard]] WalkGroundSnapshot walk_ground_of(ChunkCoord3D chunk);
+    [[nodiscard]] std::shared_ptr<const navigation::WalkTile>
+    build_walk_tile(const WalkGroundSnapshot& ground, navigation::WalkFloors* floors_out = nullptr) const;
 
     // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma, water plunge & surge drag.
     void step_fps_controller(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl, float wish_x,
@@ -1391,6 +1406,8 @@ struct WorldGeometryHashReport {
     std::array<Blake3Hash, 3> lod_mesh_hashes{};
     std::array<std::int64_t, 3> lod_verts{0, 0, 0};
     std::array<std::int64_t, 3> lod_tris{0, 0, 0};
+    Blake3Hash walk_tile_hash{};
+    std::int64_t walk_polygons{0};
 };
 
 [[nodiscard]] Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh);
