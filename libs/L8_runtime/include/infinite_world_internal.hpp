@@ -278,6 +278,10 @@ inline std::optional<SolidColliderMm> raised_gate(const SolidColliderMm& shut, s
     return gate;
 }
 
+inline ChunkCoord3D chunk_at(Vec3Mm p) noexcept {
+    return ChunkCoord3D{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm), floor_div(p.z, kChunkExtentMm)};
+}
+
 // Whether a body stands under a portcullis or in it: `reach_mm` wide around its axis, from its feet to its top
 inline bool stands_in_gate(const SolidColliderMm& shut, Vec3Mm rel_feet_mm, std::int64_t reach_mm,
                            std::int64_t height_mm) noexcept {

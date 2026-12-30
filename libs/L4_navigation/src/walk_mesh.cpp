@@ -17,7 +17,10 @@ constexpr std::array<ChunkCoord3D, 4> kBeside = {{{-1, 0, 0}, {0, 0, 1}, {1, 0, 
 
 // How far a place may be from where a creature stands, and from where it wants to go
 constexpr std::int64_t kStartSideMm = 1'280, kStartUpMm = 768, kStartDownMm = 1'536;
-constexpr std::int64_t kGoalSideMm = 1'536, kGoalUpMm = 1'024, kGoalDownMm = 2'048;
+constexpr std::int64_t kGoalSideMm = 1'536, kGoalUpMm = 3'072, kGoalDownMm = 6'144;
+
+// What a change of the ground can take away from a floor: up to here above it, and so much below it
+constexpr std::int64_t kClosedAboveMm = 2'048, kClosedBelowMm = 512;
 
 constexpr ChunkCoord3D beside(ChunkCoord3D c, std::size_t side) noexcept {
     return {c.x + kBeside[side].x, c.y, c.z + kBeside[side].z};
@@ -64,6 +67,20 @@ constexpr std::int64_t weight(WalkArea a) noexcept {
 
 Vec3Mm local(const WalkTile::Vertex& v) noexcept {
     return {v.x * kP.cs_mm, v.y_mm, v.z * kP.cs_mm};
+}
+
+struct Bounds {
+    Vec3Mm min{INT64_MAX, INT64_MAX, INT64_MAX}, max{INT64_MIN, INT64_MIN, INT64_MIN};
+};
+
+Bounds bounds_of(const WalkTile& tile, const WalkTile::Polygon& p) noexcept {
+    Bounds b;
+    for (std::size_t j = 0; j < p.vertices; ++j) {
+        const Vec3Mm v = local(tile.vertices[p.vertex[j]]);
+        b.min = {std::min(b.min.x, v.x), std::min(b.min.y, v.y), std::min(b.min.z, v.z)};
+        b.max = {std::max(b.max.x, v.x), std::max(b.max.y, v.y), std::max(b.max.z, v.z)};
+    }
+    return b;
 }
 
 // The point of the polygon that is nearest to `at`, seen from above
@@ -226,8 +243,27 @@ void WalkMesh::relink(ChunkCoord3D chunk) {
 void WalkMesh::set_tile(std::shared_ptr<const WalkTile> tile) {
     if (!tile) return;
     const ChunkCoord3D chunk = tile->chunk;
-    tiles_[chunk].tile = std::move(tile);
+    Resident& resident = tiles_[chunk];
+    resident.tile = std::move(tile);
+    resident.closed.clear();
     relink(chunk);
+}
+
+void WalkMesh::close(ChunkCoord3D chunk, const AabbMm& box_mm) {
+    const auto it = tiles_.find(chunk);
+    if (it == tiles_.end()) return;
+    const WalkTile& tile = *it->second.tile;
+    const Vec3Mm o = corner(chunk);
+    for (std::size_t i = 0; i < tile.polygons.size(); ++i) {
+        const Bounds b = bounds_of(tile, tile.polygons[i]);
+        if (o.x + b.max.x < box_mm.min.x || o.x + b.min.x > box_mm.max.x || o.z + b.max.z < box_mm.min.z ||
+            o.z + b.min.z > box_mm.max.z || o.y + b.max.y + kClosedAboveMm < box_mm.min.y ||
+            o.y + b.min.y - kClosedBelowMm > box_mm.max.y) {
+            continue;
+        }
+        it->second.closed.resize(tile.polygons.size());
+        it->second.closed[i] = true;
+    }
 }
 
 void WalkMesh::remove_tile(ChunkCoord3D chunk) {
@@ -263,15 +299,10 @@ std::optional<WalkPlace> WalkMesh::find_place(Vec3Mm feet_mm, std::int64_t side_
                 const Vec3Mm at{feet_mm.x - o.x, feet_mm.y - o.y, feet_mm.z - o.z};
                 for (std::size_t i = 0; i < tile.polygons.size(); ++i) {
                     const WalkTile::Polygon& p = tile.polygons[i];
-                    if (p.area == WalkArea::None) continue;
-                    Vec3Mm min{INT64_MAX, 0, INT64_MAX}, max{INT64_MIN, 0, INT64_MIN};
-                    for (std::size_t j = 0; j < p.vertices; ++j) {
-                        const Vec3Mm v = local(tile.vertices[p.vertex[j]]);
-                        min = {std::min(min.x, v.x), 0, std::min(min.z, v.z)};
-                        max = {std::max(max.x, v.x), 0, std::max(max.z, v.z)};
-                    }
-                    if (at.x < min.x - side_mm || at.x > max.x + side_mm || at.z < min.z - side_mm ||
-                        at.z > max.z + side_mm) {
+                    if (p.area == WalkArea::None || it->second.is_closed(i)) continue;
+                    const Bounds b = bounds_of(tile, p);
+                    if (at.x < b.min.x - side_mm || at.x > b.max.x + side_mm || at.z < b.min.z - side_mm ||
+                        at.z > b.max.z + side_mm) {
                         continue;
                     }
                     const Vec3Mm q = nearest_on(tile, p, at);
@@ -292,11 +323,11 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
     WalkWay out;
     const auto start = find_place(q.start_mm, kStartSideMm, kStartUpMm, kStartDownMm);
     const auto goal = find_place(q.goal_mm, kGoalSideMm, kGoalUpMm, kGoalDownMm);
-    if (!start || !goal) return out;
+    if (!start) return out;
 
     const Vec3Mm origin = corner(start->chunk);
     const auto from_origin = [origin](Vec3Mm p) { return Vec3Mm{p.x - origin.x, p.y - origin.y, p.z - origin.z}; };
-    const Vec3Mm goal_at = from_origin(goal->feet_mm);
+    const Vec3Mm goal_at = from_origin(goal ? goal->feet_mm : q.goal_mm);
 
     struct Slot {
         ChunkCoord3D chunk{};
@@ -350,8 +381,8 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
     const auto usable = [&](const Slot& s, std::uint32_t polygon) {
         const WalkTile& tile = *s.resident->tile;
         const WalkTile::Polygon& p = tile.polygons[polygon];
-        if (p.area == WalkArea::None || (p.area == WalkArea::Crouch && !q.may_crouch) ||
-            (p.area == WalkArea::Crawl && !q.may_crawl)) {
+        if (p.area == WalkArea::None || s.resident->is_closed(polygon) ||
+            (p.area == WalkArea::Crouch && !q.may_crouch) || (p.area == WalkArea::Crawl && !q.may_crawl)) {
             return false;
         }
         if (!p.gate) return true;
@@ -387,7 +418,7 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
         ++out.nodes;
         const Node here = nodes[top.node];
         if (std::pair{here.rest, name(here)} < std::pair{nodes[best].rest, name(nodes[best])}) best = top.node;
-        if (slots[here.slot].chunk == goal->chunk && here.polygon == goal->polygon) {
+        if (goal && slots[here.slot].chunk == goal->chunk && here.polygon == goal->polygon) {
             best = top.node;
             out.found = true;
             break;

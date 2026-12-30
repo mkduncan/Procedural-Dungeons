@@ -131,6 +131,9 @@ public:
         return false;
     }
 
+    // Whether edits say the same about the ground of a brick in both volumes, or nothing in both
+    [[nodiscard]] bool same_edited_ground(const SparseChunkVolume& other, int bx, int by, int bz) const noexcept;
+
     [[nodiscard]] const std::vector<SdfEditDelta>& edit_log() const noexcept { return edit_log_; }
     [[nodiscard]] std::shared_ptr<SparseChunkVolume> clone() const;
     [[nodiscard]] std::vector<std::uint8_t> serialize_compacted_bricks(ChunkCoord3D chunk) const;

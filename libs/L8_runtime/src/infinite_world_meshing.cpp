@@ -2457,6 +2457,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
 void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state) {
     if (dmx == 0 && dmy == 0 && dmz == 0) return;
     if (cancel_token_) cancel_token_->request_stop();
+    forget_walk_tiles();
     jobs_.wait_idle();
     cancel_token_ = std::make_shared<CancellationToken>();
     macro_shift_.x += dmx;
@@ -2651,6 +2652,9 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         e.base_mm = shift_mm(e.base_mm);
         e.last_target_mm = shift_mm(e.last_target_mm);
         e.scent_goal_mm = shift_mm(e.scent_goal_mm);
+        e.last_seen_feet_mm = shift_mm(e.last_seen_feet_mm);
+        e.nav_goal_mm = shift_mm(e.nav_goal_mm);
+        e.nav_from_mm = shift_mm(e.nav_from_mm);
         if (e.kind == InteractiveKind::HoistLift) {
             e.rail_min_mm -= dy_mm;
             e.rail_max_mm -= dy_mm;
@@ -3015,6 +3019,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                                                        bool deterministic_defer) {
     if (force_reset) {
         flush_streaming();
+        forget_walk_tiles();
         {
             std::lock_guard<std::mutex> flk(fracture_mtx_);
             active_fracture_debris_.clear();

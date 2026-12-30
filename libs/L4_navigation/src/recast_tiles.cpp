@@ -81,14 +81,19 @@ struct Floor {
 
 class GroundField {
 public:
-    GroundField(ChunkCoord3D chunk, const WalkGround& ground)
+    GroundField(ChunkCoord3D chunk, const WalkGround& ground, const WalkBuild& how)
         : ground_(ground),
-          origin_{chunk.x * kP.tile_extent_mm, chunk.y * kP.tile_extent_mm, chunk.z * kP.tile_extent_mm} {
+          origin_{chunk.x * kP.tile_extent_mm, chunk.y * kP.tile_extent_mm, chunk.z * kP.tile_extent_mm},
+          fresh_(static_cast<std::size_t>(kColumns), true) {
+        if (how.before != nullptr && how.changed_mm != nullptr) take_unchanged(*how.before, *how.changed_mm);
         constexpr std::int64_t kCube = 4'096;
         for (std::int64_t z = -kCube; z <= kP.tile_extent_mm; z += kCube)
-            for (std::int64_t y = -kCube; y <= kP.tile_extent_mm; y += kCube)
-                for (std::int64_t x = -kCube; x <= kP.tile_extent_mm; x += kCube)
-                    fill(Vec3Mm{x, y, z}, kCube);
+            for (std::int64_t x = -kCube; x <= kP.tile_extent_mm; x += kCube)
+                for (std::int64_t y = -kCube; y <= kP.tile_extent_mm; y += kCube)
+                    if (!stopped()) fill(Vec3Mm{x, y, z}, kCube);
+        if (stopped()) return;
+        find_rock(how.before);
+        if (how.rock_out != nullptr) *how.rock_out = found_;
         all_ = rock_;
         for (const WalkSolid& s : ground.solids)
             if (!s.gate) add_solid(s);
@@ -104,8 +109,57 @@ public:
     [[nodiscard]] const std::vector<Floor>& floors() const noexcept { return floors_; }
     [[nodiscard]] int first(int column) const noexcept { return first_[static_cast<std::size_t>(column)]; }
     [[nodiscard]] bool solid(int column, int level) const noexcept { return all_.at(column, level); }
+    [[nodiscard]] bool stopped() const { return ground_.stop && ground_.stop(); }
 
 private:
+    void take_unchanged(const WalkRock& before, const std::vector<AabbMm>& changed_mm) {
+        for (int column = 0; column < kColumns; ++column) {
+            const Vec3Mm at = world(center_xz(column % kWidth), 0, center_xz(column / kWidth));
+            const auto c = static_cast<std::size_t>(column);
+            fresh_[c] = std::any_of(changed_mm.begin(), changed_mm.end(), [&](const AabbMm& b) {
+                return at.x >= b.min.x && at.x <= b.max.x && at.z >= b.min.z && at.z <= b.max.z;
+            });
+            if (fresh_[c]) continue;
+            for (std::uint32_t i = before.first[c]; i < before.first[c + 1u]; ++i)
+                for (int y = before.runs[i].from; y < before.runs[i].to; ++y)
+                    rock_.set(column, y);
+        }
+    }
+
+    // The runs of rock in every column, and their surfaces to within 2 mm
+    void find_rock(const WalkRock* before) {
+        found_.first.reserve(static_cast<std::size_t>(kColumns) + 1u);
+        for (int column = 0; column < kColumns; ++column) {
+            const auto c = static_cast<std::size_t>(column);
+            found_.first.push_back(static_cast<std::uint32_t>(found_.runs.size()));
+            if (!fresh_[c]) {
+                found_.runs.insert(found_.runs.end(), before->runs.begin() + before->first[c],
+                                   before->runs.begin() + before->first[c + 1u]);
+                continue;
+            }
+            for (int y = 0; y < kLevels; ++y) {
+                if (!rock_.at(column, y)) continue;
+                WalkRock::Run run;
+                run.from = static_cast<std::int16_t>(y);
+                while (y < kLevels && rock_.at(column, y))
+                    ++y;
+                run.to = static_cast<std::int16_t>(y);
+                if (y < kLevels) {
+                    const std::int64_t below = center_y(y - 1);
+                    std::int64_t rock = below, open = center_y(y);
+                    while (open - rock > kHeightErrorMm) {
+                        const std::int64_t mid = rock + (open - rock) / 2;
+                        const Vec3Mm at = world(center_xz(column % kWidth), mid, center_xz(column / kWidth));
+                        (ground_.rock_mm(at) > 0 ? open : rock) = mid;
+                    }
+                    run.top_mm = static_cast<std::int16_t>(open - below);
+                }
+                found_.runs.push_back(run);
+            }
+        }
+        found_.first.push_back(static_cast<std::uint32_t>(found_.runs.size()));
+    }
+
     [[nodiscard]] Vec3Mm world(std::int64_t x, std::int64_t y, std::int64_t z) const noexcept {
         return Vec3Mm{origin_.x + x, origin_.y + y, origin_.z + z};
     }
@@ -118,6 +172,11 @@ private:
         const int z1 = std::min(kWidth, static_cast<int>((low.z + size) / kCs) + kBorder);
         const int y1 = std::min(kLevels, static_cast<int>((low.y + size) / kCh) + kBelow);
         if (x0 >= x1 || y0 >= y1 || z0 >= z1) return;
+        bool any_fresh = false;
+        for (int z = z0; z < z1 && !any_fresh; ++z)
+            for (int x = x0; x < x1 && !any_fresh; ++x)
+                any_fresh = fresh_[static_cast<std::size_t>(column_of(x, z))];
+        if (!any_fresh) return;
 
         const WalkGround::Block block =
             ground_.block
@@ -127,7 +186,7 @@ private:
         if (block == WalkGround::Block::Solid) {
             for (int z = z0; z < z1; ++z)
                 for (int x = x0; x < x1; ++x)
-                    for (int y = y0; y < y1; ++y)
+                    for (int y = y0; y < y1 && fresh_[static_cast<std::size_t>(column_of(x, z))]; ++y)
                         rock_.set(column_of(x, z), y);
             return;
         }
@@ -139,6 +198,7 @@ private:
         }
         for (int z = z0; z < z1; ++z) {
             for (int x = x0; x < x1; ++x) {
+                if (!fresh_[static_cast<std::size_t>(column_of(x, z))]) continue;
                 for (int y = y1 - 1; y >= y0;) {
                     const std::int64_t d = ground_.rock_mm(world(center_xz(x), center_y(y), center_xz(z)));
                     if (d <= 0) {
@@ -212,14 +272,9 @@ private:
         const std::int64_t below = center_y(f.y - 1);
         const std::int64_t above = center_y(f.y);
         f.height_mm = below;
-        if (rock_.at(column, f.y - 1)) {
-            const std::int64_t x = center_xz(column % kWidth), z = center_xz(column / kWidth);
-            std::int64_t rock = below, open = above;
-            while (open - rock > kHeightErrorMm) {
-                const std::int64_t mid = rock + (open - rock) / 2;
-                (ground_.rock_mm(world(x, mid, z)) > 0 ? open : rock) = mid;
-            }
-            f.height_mm = open;
+        for (std::uint32_t i = found_.first[static_cast<std::size_t>(column)];
+             i < found_.first[static_cast<std::size_t>(column) + 1u]; ++i) {
+            if (found_.runs[i].to == f.y) f.height_mm = below + found_.runs[i].top_mm;
         }
         for (auto it = tops_begin; it != tops_end; ++it) {
             if (it->y_mm < below || it->y_mm >= above || it->y_mm < f.height_mm) continue;
@@ -333,6 +388,8 @@ private:
 
     const WalkGround& ground_;
     Vec3Mm origin_{};
+    std::vector<bool> fresh_; // By column: not taken from an earlier build
+    WalkRock found_;
     Bits rock_;
     Bits all_;
     std::vector<Top> tops_;
@@ -561,19 +618,20 @@ void take_over(const rcCompactHeightfield& chf, const rcPolyMesh& mesh, const rc
 
 } // namespace
 
-std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGround& ground, WalkFloors* floors_out) {
+std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGround& ground, const WalkBuild& how) {
     auto tile = std::make_shared<WalkTile>();
     tile->chunk = chunk;
-    const GroundField field(chunk, ground);
+    const GroundField field(chunk, ground, how);
+    if (field.stopped()) return nullptr;
     const std::vector<Floor>& floors = field.floors();
-    if (floors_out != nullptr) {
-        floors_out->assign(static_cast<std::size_t>(kInner) * kInner, {});
+    if (how.floors_out != nullptr) {
+        how.floors_out->assign(static_cast<std::size_t>(kInner) * kInner, {});
         for (int z = 0; z < kInner; ++z)
             for (int x = 0; x < kInner; ++x)
                 for (int i = field.first(column_of(x + kBorder, z + kBorder));
                      i < field.first(column_of(x + kBorder, z + kBorder) + 1); ++i) {
                     const Floor& f = floors[static_cast<std::size_t>(i)];
-                    (*floors_out)[static_cast<std::size_t>(z * kInner + x)].push_back(
+                    (*how.floors_out)[static_cast<std::size_t>(z * kInner + x)].push_back(
                         {static_cast<std::int16_t>(f.y - kBelow), static_cast<std::int16_t>(f.clear), f.area, f.gate});
                 }
     }

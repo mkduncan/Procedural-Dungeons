@@ -47,6 +47,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 #endif
 std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, bool whole);
 void gates_of_older_saves();
+void walkers(std::uint64_t first_seed, std::uint64_t last_seed);
+void walk_tiles_come_in_time();
 void moving_gate_is_the_same_everywhere();
 bool run_async_streaming_stress_loops(int loops, int stop_after_failures);
 

@@ -67,7 +67,19 @@ struct WalkGround {
     std::function<std::int64_t(Vec3Mm)> rock_mm;    // Above 0: open, and not nearer to rock than half of it
     std::function<Block(const AabbMm&)> block;      // Empty: Mixed everywhere
     std::function<std::int64_t(Vec3Mm)> water_y_mm; // Empty: no water
+    std::function<bool()> stop;                     // Asked now and then. True: the tile is not wanted any more
     std::vector<WalkSolid> solids;
+};
+
+// The rock in the columns of a tile, which takes nearly all of the time. With it a tile is built again after a part of
+// its ground has changed.
+struct WalkRock {
+    struct Run {
+        std::int16_t from{0}, to{0}; // Levels that are rock: from, and up to but without
+        std::int16_t top_mm{0};      // Its surface, from the middle of its last level
+    };
+    std::vector<std::uint32_t> first; // By column, and the number of all
+    std::vector<Run> runs;
 };
 
 // One floor of one column of a tile, for tests and for finding places
@@ -126,8 +138,16 @@ struct WalkTile {
 // Floors of the 128 x 128 columns of a chunk after all rules but before Recast, for tests
 using WalkFloors = std::vector<std::vector<WalkFloor>>;
 
+struct WalkBuild {
+    const WalkRock* before{nullptr}; // Of the same tile, when only the ground in `changed_mm` is different
+    const std::vector<AabbMm>* changed_mm{nullptr};
+    WalkRock* rock_out{nullptr};
+    WalkFloors* floors_out{nullptr};
+};
+
+// Null when it was stopped
 [[nodiscard]] std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGround& ground,
-                                                              WalkFloors* floors_out = nullptr);
+                                                              const WalkBuild& how = {});
 
 struct WalkPlace {
     ChunkCoord3D chunk{};
@@ -145,7 +165,9 @@ struct WalkQuery {
 };
 
 struct WalkWay {
-    bool found{false}; // Otherwise the way leads to the reached place that is nearest to the goal
+    // Otherwise the way leads to the reached place that is nearest to the goal, or there is none, because no polygon is
+    // near the start
+    bool found{false};
     std::vector<Vec3Mm> feet_mm;
     std::int64_t cost{0};
     std::uint32_t nodes{0};
@@ -157,6 +179,9 @@ class WalkMesh {
 public:
     void set_tile(std::shared_ptr<const WalkTile> tile);
     void remove_tile(ChunkCoord3D chunk);
+    void clear() { tiles_.clear(); }
+    // Nothing walks over the polygons in and below a box until their tile is replaced.
+    void close(ChunkCoord3D chunk, const AabbMm& box_mm);
     [[nodiscard]] const WalkTile* tile(ChunkCoord3D chunk) const;
     [[nodiscard]] std::size_t tiles() const noexcept { return tiles_.size(); }
     [[nodiscard]] std::vector<ChunkCoord3D> chunks() const;
@@ -177,6 +202,8 @@ private:
     struct Resident {
         std::shared_ptr<const WalkTile> tile;
         std::array<std::vector<Link>, 4> links; // By side, ordered by (polygon, edge, from)
+        std::vector<bool> closed;               // By polygon. Empty: none
+        [[nodiscard]] bool is_closed(std::size_t polygon) const { return !closed.empty() && closed[polygon]; }
     };
     static std::vector<Link> link(const WalkTile& a, const WalkTile& b, std::uint8_t side);
     void relink(ChunkCoord3D chunk);

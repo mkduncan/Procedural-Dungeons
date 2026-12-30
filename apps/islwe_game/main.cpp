@@ -972,6 +972,7 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
         streamer_ptr.reset();
         streamer_ptr =
             std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads, mesh_cap, plan_cap);
+        streamer_ptr->set_walk_tiles(true);
         streamer_ptr->set_attached_world(&w);
         if (recording_replay) {
             streamer_ptr->set_world_command_sink(
@@ -2413,6 +2414,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
+    streamer.set_walk_tiles(true);
     streamer.set_attached_world(&w);
     streamer.set_async_worker_delay_us(worker_delay_us);
     streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
@@ -3112,6 +3114,7 @@ int run_play(const tools::CliArgs& args) {
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
     auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, stream_threads,
                                                                          init_mesh_cap, init_plan_cap);
+    streamer_ptr->set_walk_tiles(true);
     streamer_ptr->set_attached_world(&w);
     if (recording_replay) {
         streamer_ptr->set_world_command_sink(
