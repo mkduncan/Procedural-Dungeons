@@ -14,6 +14,17 @@
         "22_hit_blast_144x96.ppm",
         "23_hit_falling_rock_144x96.ppm"
       ]
+    },
+    {
+      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=f9b5e734f339840e06f748f857105bc7d34d4d05; run_id=52673269655)",
+      "generated_utc": "2026-12-30T03:48:41Z",
+      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+      "references": [
+        "12_npc_tools_256x144.ppm",
+        "19_settlement_256x144.ppm",
+        "21_hit_dart_144x96.ppm"
+      ]
     }
   ],
   "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
