@@ -371,6 +371,55 @@ struct GateCounts {
     std::string wrong;
 };
 
+void probe_ground(InfiniteWorldStreamer& st, const GatedRoom& room, const Player& p, const std::string& who) {
+    const Vec3Mm o = origin_of(room.chunk);
+    const QuantizedWorldPoint f = st.authoritative_character_body().pos;
+    std::string t = "[PROBE]" + who + " stopped z=" + std::to_string(f.z_mm - o.z) +
+                    " x=" + std::to_string(f.x_mm - o.x) + " y=" + std::to_string(f.y_mm - o.y) +
+                    " climbing=" + std::to_string(p.ctrl.climbing) + "\n";
+    auto say = [&](const char* name, const ChunkPlan& q, float dz) {
+        t += std::string("  ") + name + " floor_ly=" + std::to_string(q.floor_ly) + " hub=" + std::to_string(q.hub_lx) +
+             "," + std::to_string(q.hub_lz + dz) + " arch=" + std::to_string(static_cast<int>(q.archetype)) +
+             " down=" + std::to_string(q.portal_down) + " " + std::to_string(q.down_shaft_lx) + "," +
+             std::to_string(q.down_shaft_lz + dz) + " r" + std::to_string(q.down_shaft_r) +
+             " up=" + std::to_string(q.portal_up) + " " + std::to_string(q.up_shaft_lx) + "," +
+             std::to_string(q.up_shaft_lz + dz) + "\n";
+        for (const auto& c : q.horiz_capsules)
+            t += "    way a=" + std::to_string(c.ax) + "," + std::to_string(c.az + dz) + " b=" + std::to_string(c.bx) +
+                 "," + std::to_string(c.bz + dz) + " r=" + std::to_string(c.ra) + " floor " +
+                 std::to_string(c.floor_a) + " to " + std::to_string(c.floor_b) + "\n";
+        for (const auto& c : q.prop_colliders)
+            if (std::llabs(c.local_mm.z + static_cast<std::int64_t>(dz * 1000.0f) - 5'000LL) < 4'000LL)
+                t += "    collider " + std::to_string(c.local_mm.x) + "," + std::to_string(c.local_mm.y) + "," +
+                     std::to_string(c.local_mm.z + static_cast<std::int64_t>(dz * 1000.0f)) + " half " +
+                     std::to_string(c.half_extents_mm.x) + "," + std::to_string(c.half_extents_mm.y) + "," +
+                     std::to_string(c.half_extents_mm.z) + (c.is_gate ? " gate" : "") + "\n";
+    };
+    say("south", *room.plan, 0.0f);
+    say("north", *room.north, -kChunkM);
+    for (float apart = 6.0f; apart > -3.0f; apart -= 0.25f) {
+        const auto w = room.on_the_way(1, apart);
+        if (!w) break;
+        t += "  " + std::to_string(static_cast<int>(apart * 1000.0f)) +
+             " way=" + std::to_string(static_cast<int>((*w)[1] * 1000.0f)) + ":";
+        for (const float aside : {-2.4f, -1.6f, -0.8f, 0.0f, 0.8f, 1.6f, 2.4f}) {
+            Vec3Mm at{o.x + static_cast<std::int64_t>(((*w)[0] + aside) * 1000.0f),
+                      o.y + static_cast<std::int64_t>((*w)[1] * 1000.0f) + 1'500LL,
+                      o.z + static_cast<std::int64_t>((*w)[2] * 1000.0f)};
+            const std::int64_t top = at.y;
+            if (st.eval_collision_sdf_mm(at) < 0) {
+                t += " rock";
+                continue;
+            }
+            while (at.y > top - 8'000LL && st.eval_collision_sdf_mm(at) >= 0)
+                at.y -= 25LL;
+            t += " " + std::to_string(at.y - top + 1'500LL);
+        }
+        t += "\n";
+    }
+    std::cout << t;
+}
+
 // 4.43 A player who walks up to a shut gate opens it with one use of the key, from either side (§10.2).
 void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
     const Seed128 seed = seed128_from_u64(room.seed, 0ull);
@@ -402,6 +451,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         } else if (side == 0u) {
             // The floor before the gate lies too deep to climb out of on foot. That is not the gate's doing.
             ++n.set_down;
+            probe_ground(st, room, p, who);
             p = stand_at(st, room, toward, 0.7f);
         } else {
             n.wrong += who + from + " stopped " + std::to_string(apart) + " mm away";
