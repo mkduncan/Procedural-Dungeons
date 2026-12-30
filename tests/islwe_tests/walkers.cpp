@@ -1,4 +1,5 @@
 #include "test_harness.hpp"
+#include "walk_flood.hpp"
 
 #include "infinite_world.hpp"
 #include "infinite_world_internal.hpp"
@@ -74,9 +75,6 @@ struct WalkCounts {
     std::size_t slopes{0};    // Rose or came down by a metre over rock in five seconds
     std::size_t stairs{0};    // Went over the seven risers of a bridge
     std::size_t rubble{0};    // Passed a mound of rubble that lay in the way
-    std::size_t pairs{0};     // of places,
-    std::size_t flooded{0};   // of which so many are joined for a flood,
-    std::size_t found{0};     // and for so many of these there is a way
     std::size_t rebuilt{0};   // Tiles that joined again after a change,
     std::size_t same{0};      // the same as a new one
     std::string wrong;
@@ -401,122 +399,54 @@ private:
     Vec3Mm mound_way_{};
 };
 
-// S02: over the floors of 2 x 2 x 2 chunks, a way is found wherever a flood through the same cells gets.
-void compare_with_flood(std::uint64_t seed, int pairs, WalkCounts& n) {
-    struct Cell {
-        int chunk{0}, x{0}, z{0}, floor{0};
-        auto operator<=>(const Cell&) const = default;
-    };
-    constexpr int kCells = WalkTile::kCells;
+// S02: over the floors of 2 x 2 x 2 chunks
+void flood_of_the_world(std::uint64_t seed, int pairs, FloodCounts& n) {
     InfiniteWorldStreamer st(seed128_from_u64(0ull, seed), 1u, 0u, 256u);
-    std::vector<ChunkCoord3D> chunks;
-    for (std::int64_t y = -1; y <= 0; ++y)
-        for (std::int64_t z = 0; z < 2; ++z)
-            for (std::int64_t x = 0; x < 2; ++x)
-                chunks.push_back(ChunkCoord3D{x, y, z});
-    std::vector<WalkFloors> floors(chunks.size());
+    std::map<ChunkCoord3D, WalkFloors> floors;
     WalkMesh mesh;
-    for (std::size_t i = 0; i < chunks.size(); ++i) {
-        runtime::WalkTileBuild how;
-        how.floors_out = &floors[i];
-        mesh.set_tile(st.build_walk_tile(st.walk_ground_of(chunks[i]), how));
-    }
-    const auto column = [&](const Cell& c) -> const std::vector<navigation::WalkFloor>& {
-        return floors[static_cast<std::size_t>(c.chunk)][static_cast<std::size_t>(c.z * kCells + c.x)];
-    };
-    const auto at = [&](const Cell& c) -> const navigation::WalkFloor& {
-        return column(c)[static_cast<std::size_t>(c.floor)];
-    };
-    std::map<Cell, int> area;
-    std::vector<Cell> places;
-    int areas = 0;
-    for (int chunk = 0; chunk < static_cast<int>(chunks.size()); ++chunk) {
-        for (int i = 0; i < kCells * kCells; ++i) {
-            const Cell first{chunk, i % kCells, i / kCells, 0};
-            for (int f = 0; f < static_cast<int>(column(first).size()); ++f) {
-                Cell start = first;
-                start.floor = f;
-                if (at(start).area == WalkArea::None || area.contains(start)) continue;
-                std::vector<Cell> reached{start};
-                area[start] = areas;
-                for (std::size_t k = 0; k < reached.size(); ++k) {
-                    const Cell here = reached[k];
-                    const auto& me = at(here);
-                    for (const auto& [dx, dz] :
-                         {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
-                        Cell next{here.chunk, here.x + dx, here.z + dz, 0};
-                        const std::int64_t cx =
-                            chunks[static_cast<std::size_t>(here.chunk)].x + floor_div(next.x, kCells);
-                        const std::int64_t cz =
-                            chunks[static_cast<std::size_t>(here.chunk)].z + floor_div(next.z, kCells);
-                        if (cx < 0 || cx > 1 || cz < 0 || cz > 1) continue;
-                        next.x = (next.x + kCells) % kCells;
-                        next.z = (next.z + kCells) % kCells;
-                        next.chunk = here.chunk / 4 * 4 + static_cast<int>(cz * 2 + cx);
-                        for (next.floor = 0; next.floor < static_cast<int>(column(next).size()); ++next.floor) {
-                            const auto& other = at(next);
-                            // Gates are shut.
-                            if (other.area == WalkArea::None || std::abs(other.y - me.y) > 3 || other.gate != me.gate ||
-                                std::min(other.y + other.clear, me.y + me.clear) - std::max(other.y, me.y) < 6) {
-                                continue;
-                            }
-                            if (area.emplace(next, areas).second) reached.push_back(next);
-                        }
-                    }
-                }
-                // The profile leaves out small regions.
-                if (reached.size() >= 30u && !at(start).gate)
-                    places.insert(places.end(), reached.begin(), reached.end());
-                ++areas;
+    for (std::int64_t y = -1; y <= 0; ++y) {
+        for (std::int64_t z = 0; z < 2; ++z) {
+            for (std::int64_t x = 0; x < 2; ++x) {
+                const ChunkCoord3D c{x, y, z};
+                runtime::WalkTileBuild how;
+                how.floors_out = &floors[c];
+                mesh.set_tile(st.build_walk_tile(st.walk_ground_of(c), how));
             }
         }
     }
-    const auto feet = [&](const Cell& c) {
-        const Vec3Mm o = corner_of(chunks[static_cast<std::size_t>(c.chunk)]);
-        return Vec3Mm{o.x + c.x * 256 + 128, o.y + at(c).y * 128, o.z + c.z * 256 + 128};
-    };
-    std::uint32_t r = static_cast<std::uint32_t>(seed);
-    const auto random = [&] {
-        r = r * 1'664'525u + 1'013'904'223u;
-        return static_cast<std::size_t>(r >> 8u);
-    };
-    for (int i = 0; i < pairs && !places.empty(); ++i) {
-        const Cell a = places[random() % places.size()], b = places[random() % places.size()];
-        ++n.pairs;
-        if (area[a] != area[b]) continue;
-        ++n.flooded;
-        WalkQuery q;
-        q.start_mm = feet(a);
-        q.goal_mm = feet(b);
-        if (const auto found = mesh.find_way(q); found.found)
-            ++n.found;
-        else
-            n.wrong += "\n  seed " + std::to_string(seed) + ": no way from " + text_of(q.start_mm) + " to " +
-                       text_of(q.goal_mm) + ", " + std::to_string(found.nodes) + " polygons" +
-                       (found.feet_mm.empty() ? std::string{} : ", at " + text_of(found.feet_mm.back()));
-    }
+    compare_with_flood("seed " + std::to_string(seed), floors, mesh, static_cast<std::uint32_t>(seed), pairs, n);
 }
 
 } // namespace
 
 void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
     WalkCounts n{};
+    FloodCounts flood{};
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
         Hunt(s, n).run();
-        compare_with_flood(s, 200, n);
+        flood_of_the_world(s, 200, flood);
     }
-    const std::string summary = std::to_string(n.creatures) + " creatures had a goal that they could reach, for " +
-                                std::to_string(n.seconds) + " s, " + std::to_string(n.still) +
-                                " stood for more than 10 s; crossed slopes=" + std::to_string(n.slopes) +
-                                " stairs=" + std::to_string(n.stairs) + " rubble=" + std::to_string(n.rubble) + "; " +
-                                std::to_string(n.chases) + " chases, " + std::to_string(n.bites) + " bites, " +
-                                std::to_string(n.local) + " s by the local search; " + std::to_string(n.found) + "/" +
-                                std::to_string(n.flooded) + " of " + std::to_string(n.pairs) + " pairs as the flood; " +
-                                std::to_string(n.same) + "/" + std::to_string(n.rebuilt) + " changed tiles as new ones";
+    const std::string summary =
+        std::to_string(n.creatures) + " creatures had a goal that they could reach, for " + std::to_string(n.seconds) +
+        " s, " + std::to_string(n.still) + " stood for more than 10 s; crossed slopes=" + std::to_string(n.slopes) +
+        " stairs=" + std::to_string(n.stairs) + " rubble=" + std::to_string(n.rubble) + "; " +
+        std::to_string(n.chases) + " chases, " + std::to_string(n.bites) + " bites, " + std::to_string(n.local) +
+        " s by the local search; " + std::to_string(flood.found) + "/" + std::to_string(flood.flooded) + " of " +
+        std::to_string(flood.pairs) + " pairs as the flood; " + std::to_string(n.same) + "/" +
+        std::to_string(n.rebuilt) + " changed tiles as new ones";
     std::cout << "[INFO] 4.50 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     CHECK_MSG(n.creatures > 0u && n.still == 0u, "4.50 walkers: " + summary + n.wrong);
-    CHECK_MSG(n.flooded > 0u && n.found == n.flooded, "4.51 flood: " + summary + n.wrong);
+    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded, "4.51 flood: " + summary + flood.wrong);
     CHECK_MSG(n.rebuilt > 0u && n.same == n.rebuilt, "4.52 changed tiles: " + summary + n.wrong);
+}
+
+// The tile of a chunk is the same on every target.
+void walk_tile_of_the_world() {
+    InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 1u, 0u, 256u);
+    const auto tile = st.build_walk_tile(st.walk_ground_of({0, 0, 0}));
+    const std::string hash = hex_encode(tile->hash());
+    CHECK_MSG(hash == "GOLDEN_WORLD",
+              "4.58 the tile with " + std::to_string(tile->polygons.size()) + " polygons is " + hash);
 }
 
 // At the pace of the game no step waits for a tile.
