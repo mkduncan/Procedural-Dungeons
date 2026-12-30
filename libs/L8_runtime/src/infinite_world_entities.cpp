@@ -912,8 +912,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 all.push_back(g_chunk);
                 for (const ChunkCoord3D c : all)
                     std::printf(" (%d,%d,%d)%s%s", (int)c.x, (int)c.y, (int)c.z, walk_residents_.contains(c) ? "joined" : "-", walk_wanted_.contains(c) ? "wanted" : "");
-                std::printf(" wanted %d joined %d lane %s due %llu
-", (int)walk_wanted_.size(), (int)walk_residents_.size(),
+                std::printf(" wanted %d joined %d lane %s due %llu\n", (int)walk_wanted_.size(), (int)walk_residents_.size(),
                             walk_lanes_[0].task ? "busy" : "free", walk_lanes_[0].task ? (unsigned long long)walk_lanes_[0].task->due_step : 0ull);
             }
             if (!walk_residents_.contains(s_chunk) || !walk_residents_.contains(g_chunk)) return false;
