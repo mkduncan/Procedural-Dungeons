@@ -422,6 +422,10 @@ struct ChunkPlan {
     bool gas_hazard{false};
     bool has_portcullis_gate{false};
     std::array<Vec3Mm, 2> gate_levers_mm{}; // South and north of the portcullis, chunk-local, on the evaluated floor
+    // The things of the lock plan, chunk-local, each on a free place of the evaluated floor
+    std::vector<Vec3Mm> lock_things_mm{}; // In the order of lock_plan.placements
+    Vec3Mm sluice_wheel_mm{};
+    std::vector<Vec3Mm> room_traps_mm{}; // In the order of the rooms with a trap
     bool has_secret_vault{false};
     float secret_vault_lx{0.0f}, secret_vault_ly{0.0f}, secret_vault_lz{0.0f}, secret_vault_r{2.85f};
     bool has_settlement{false};
@@ -1134,7 +1138,9 @@ private:
     friend struct GateTestAccess;
     [[nodiscard]] bool creature_in_gate_locked(const SolidColliderMm& shut, ChunkCoord3D c) const;
     void hold_gates_over_bodies();
-    [[nodiscard]] std::vector<StableId> old_gate_entries_locked(const world::World& w, ChunkCoord3D c) const;
+    [[nodiscard]] static StableId id_before_3_5(StableId id) noexcept;
+    [[nodiscard]] static bool is_gate_emblem(const WorldInteractiveEntity& e) noexcept;
+    static void restore_saved_state(const world::World& w, WorldInteractiveEntity& e);
     [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
     void sort_canonical_entities_and_props_locked();

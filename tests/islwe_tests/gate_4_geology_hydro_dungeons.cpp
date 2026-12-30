@@ -8023,12 +8023,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 bool found_lev = false;
                 for (const auto& e : dng_st.snapshot_entities()) {
                     if (!e.active || !(e.home_chunk == dc)) continue;
-                    if (!found_emb && e.kind == runtime::InteractiveKind::CollectibleArtifact && e.id.hi == 0xD0C0ull) {
+                    if (!found_emb && e.kind == runtime::InteractiveKind::CollectibleArtifact &&
+                        (e.id.hi & 0xFFFFull) == 0xD0C0ull) {
                         emb_pos = e.pos_mm;
                         emb_subtype = e.subtype;
                         found_emb = true;
                     } else if (!found_lev && e.kind == runtime::InteractiveKind::PortcullisLever &&
-                               e.id.hi == 0xC0C0ull) {
+                               (e.id.hi & 0xFFFFull) == 0xC0C0ull) {
                         lev_pos = e.pos_mm;
                         lev_subtype = e.subtype;
                         found_lev = true;

@@ -689,6 +689,31 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
 
 namespace {
 
+// The evaluated floor under `near_floor`, searched from one metre above it to 0.9 m below, if a thing can stand there.
+template <typename RockFn, typename FreeFn>
+std::optional<Vec3Mm> free_floor_mm(Vec3Mm near_floor, RockFn&& rock_mm, FreeFn&& stands_free) {
+    Vec3Mm at{near_floor.x, near_floor.y + 1'000LL, near_floor.z};
+    std::int64_t open_y = at.y;
+    double d = rock_mm(at);
+    while (d > 0.0 && at.y > near_floor.y - 900LL) {
+        open_y = at.y;
+        at.y -= std::max<std::int64_t>(20LL, static_cast<std::int64_t>(d * 0.4));
+        d = rock_mm(at);
+    }
+    if (d > 0.0 || open_y == near_floor.y + 1'000LL) return std::nullopt; // No floor, or it starts inside the rock
+    while (open_y - at.y > 1LL) {
+        const Vec3Mm mid{at.x, (open_y + at.y) / 2LL, at.z};
+        if (rock_mm(mid) > 0.0)
+            open_y = mid.y;
+        else
+            at.y = mid.y;
+    }
+    const Vec3Mm floor{at.x, open_y, at.z};
+    if (rock_mm(Vec3Mm{at.x, open_y - 200LL, at.z}) > -60.0) return std::nullopt; // A thin lip over a pit
+    if (!stands_free(floor)) return std::nullopt;
+    return floor;
+}
+
 // Where the lever of a portcullis stands on one side of it (§10.2): beside the way through the passage `way`, free on
 // the evaluated floor, and in reach of a player who has walked up to the gate. `toward` is +1 south of the gate and -1
 // north of it, `way_z_mm` the origin of the chunk that the passage belongs to.
@@ -707,29 +732,96 @@ Vec3Mm place_gate_lever_mm(const SdfCapsule3f& way, std::int64_t way_z_mm, std::
         const Vec3Mm way_mm = on_way(kGateZMm + toward * apart_mm);
         for (const std::int64_t aside_mm : {1'900LL, 1'600LL, 1'300LL, 1'000LL, 700LL}) {
             for (const std::int64_t side : {-1LL, 1LL}) {
-                Vec3Mm at{way_mm.x + side * aside_mm, way_mm.y + 1'000LL, way_mm.z};
-                std::int64_t open_y = at.y;
-                double d = rock_mm(at);
-                while (d > 0.0 && at.y > way_mm.y - 900LL) {
-                    open_y = at.y;
-                    at.y -= std::max<std::int64_t>(20LL, static_cast<std::int64_t>(d * 0.4));
-                    d = rock_mm(at);
-                }
-                if (d > 0.0 || open_y == way_mm.y + 1'000LL) continue; // No floor, or it starts inside the rock
-                while (open_y - at.y > 1LL) {
-                    const Vec3Mm mid{at.x, (open_y + at.y) / 2LL, at.z};
-                    if (rock_mm(mid) > 0.0)
-                        open_y = mid.y;
-                    else
-                        at.y = mid.y;
-                }
-                const Vec3Mm floor{at.x, open_y, at.z};
-                if (rock_mm(Vec3Mm{at.x, open_y - 200LL, at.z}) > -60.0) continue; // A thin lip over a pit
-                if (stands_free(floor)) return floor;
+                const Vec3Mm beside{way_mm.x + side * aside_mm, way_mm.y, way_mm.z};
+                if (const auto floor = free_floor_mm(beside, rock_mm, stands_free)) return *floor;
             }
         }
     }
     return on_way(kGateZMm + toward * 1'800LL);
+}
+
+struct CarvedRoom {
+    std::uint32_t id{0};
+    Vec3Mm center_mm{}, half_mm{};
+    std::int64_t lowest_mm{0}; // Nothing is carved below it
+    [[nodiscard]] std::int64_t floor_mm() const { return std::max(lowest_mm, center_mm.y - half_mm.y); }
+};
+
+// Whether a point is so near to the end of a passage of a neighbouring chunk that this passage shapes the rock there.
+bool beside_neighbours_passage(const ChunkPlan& plan, float lx, float ly, float lz) {
+    auto beside = [&](bool open, float px, float py, float pz, float pr) -> bool {
+        if (!open) return false;
+        const float r_use = std::max(3.3f, pr);
+        const float end_y = std::max(plan.floor_ly + 2.2f, py);
+        if (ly < plan.floor_ly - 1.5f || ly > end_y + r_use + 2.5f) return false;
+        return det_hypot_f(lx - px, lz - pz) < (r_use + 3.5f);
+    };
+    return beside(plan.portal_w, 3.2f, plan.portal_w_v, plan.portal_w_u, plan.portal_w_r) ||
+           beside(plan.portal_e, kChunkM - 3.2f, plan.portal_e_v, plan.portal_e_u, plan.portal_e_r) ||
+           beside(plan.portal_n, plan.portal_n_u, plan.portal_n_v, 3.2f, plan.portal_n_r) ||
+           beside(plan.portal_s, plan.portal_s_u, plan.portal_s_v, kChunkM - 3.2f, plan.portal_s_r);
+}
+
+// Gives every thing of the lock plan a free place of its own on the evaluated floor of its room, or of the hall when
+// the room was not carved (§10.2).
+template <typename RockFn, typename FreeFn>
+void place_lock_plan_mm(ChunkPlan& plan, const std::vector<CarvedRoom>& rooms, RockFn&& rock_mm, FreeFn&& stands_free) {
+    constexpr std::int64_t kStepMm = 1'500LL;
+    auto in_hall = [&](float dx, float dz) -> Vec3Mm {
+        return {std::llround(static_cast<double>(plan.hub_lx + dx) * 1000.0),
+                std::llround(static_cast<double>(plan.floor_ly) * 1000.0),
+                std::llround(static_cast<double>(plan.hub_lz + dz) * 1000.0)};
+    };
+    // What stands in the hall already: the relief, a trap, the grove, the crates, the sentinel and a predator
+    std::vector<Vec3Mm> taken{in_hall(3.4f, -3.2f),   in_hall(-2.8f, 3.6f), in_hall(-5.8f, -4.6f),
+                              in_hall(-5.15f, 2.15f), in_hall(2.6f, -2.4f), in_hall(-1.6f, -1.4f),
+                              in_hall(4.5f, 4.2f)};
+    if (plan.has_portcullis_gate) taken.insert(taken.end(), plan.gate_levers_mm.begin(), plan.gate_levers_mm.end());
+    auto try_at = [&](Vec3Mm near_floor) -> std::optional<Vec3Mm> {
+        const auto floor = free_floor_mm(near_floor, rock_mm, stands_free);
+        if (!floor) return std::nullopt;
+        // The rock is known here without the neighbours, and must not change with them
+        if (beside_neighbours_passage(plan, static_cast<float>(floor->x) * 0.001f,
+                                      static_cast<float>(floor->y) * 0.001f, static_cast<float>(floor->z) * 0.001f))
+            return std::nullopt;
+        for (const Vec3Mm& t : taken) {
+            const std::int64_t dx = t.x - floor->x, dz = t.z - floor->z;
+            if (dx * dx + dz * dz < kStepMm * kStepMm && std::llabs(t.y - floor->y) < 2'500LL) return std::nullopt;
+        }
+        return floor;
+    };
+    // The places of a square ring around `center`, `ring` steps out
+    auto ring_of = [&](Vec3Mm center, Vec3Mm half, std::int64_t ring) -> std::optional<Vec3Mm> {
+        for (std::int64_t iz = -ring; iz <= ring; ++iz) {
+            for (std::int64_t ix = -ring; ix <= ring; ++ix) {
+                if (std::max(std::llabs(ix), std::llabs(iz)) != ring) continue;
+                const std::int64_t dx = ix * kStepMm, dz = iz * kStepMm;
+                if (std::llabs(dx) > half.x - 600LL || std::llabs(dz) > half.z - 600LL) continue;
+                if (const auto floor = try_at(Vec3Mm{center.x + dx, center.y, center.z + dz})) return floor;
+            }
+        }
+        return std::nullopt;
+    };
+    auto place_in = [&](std::uint32_t room_id) -> Vec3Mm {
+        std::optional<Vec3Mm> found;
+        for (const CarvedRoom& room : rooms) {
+            if (room.id != room_id) continue;
+            for (std::int64_t ring = 0; ring <= 2 && !found; ++ring)
+                found = ring_of(Vec3Mm{room.center_mm.x, room.floor_mm(), room.center_mm.z}, room.half_mm, ring);
+        }
+        for (std::int64_t ring = 2; ring <= 5 && !found; ++ring)
+            found = ring_of(in_hall(0.0f, 0.0f), Vec3Mm{8'200LL, 0LL, 8'200LL}, ring);
+        const Vec3Mm place = found.value_or(in_hall(0.0f, 2.2f));
+        taken.push_back(place);
+        return place;
+    };
+    const auto& locks = plan.dungeon_plan.lock_plan;
+    if (locks.has_water_puzzle) plan.sluice_wheel_mm = place_in(locks.sluice_wheel_room);
+    for (const auto& thing : locks.placements)
+        plan.lock_things_mm.push_back(place_in(thing.placed_in_room));
+    for (const auto& room : plan.dungeon_plan.rooms) {
+        if (room.has_fair_trap && plan.room_traps_mm.size() < 4u) plan.room_traps_mm.push_back(place_in(room.id));
+    }
 }
 
 } // namespace
@@ -1514,6 +1606,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
     }
 
+    std::vector<CarvedRoom> carved_rooms;
     // Build chunk-local AABB-pruned SdfGraph CSG geometry driven directly by the active planner (§7.1, AP2-D22,
     // AP3-D1..D4)
     {
@@ -1564,8 +1657,26 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                     static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lx) * 1000.0));
                 const std::int64_t svz_mm =
                     static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lz) * 1000.0));
-                std::vector<std::pair<std::uint32_t, Vec3Mm>> carved_centers;
-                carved_centers.reserve(plan->dungeon_plan.rooms.size());
+                carved_rooms.reserve(plan->dungeon_plan.rooms.size());
+                // The floor of the way from the hall to the portcullis, every 200 mm: no room and no door that crosses
+                // the way may cut it lower, or nobody could walk up to the gate. A door that climbed through it would
+                // leave a pit, so the rooms of such a door are raised to the way.
+                std::vector<Vec3Mm> gate_way_mm;
+                if (plan->has_portcullis_gate) {
+                    const auto way = std::find_if(plan->horiz_capsules.begin(), plan->horiz_capsules.end(),
+                                                  [](const SdfCapsule3f& c) { return c.bz == -3.2f; });
+                    if (way != plan->horiz_capsules.end()) {
+                        const Vec3Mm end{std::llround(static_cast<double>(way->bx) * 1000.0),
+                                         std::llround(static_cast<double>(way->floor_b) * 1000.0),
+                                         std::llround(static_cast<double>(way->bz) * 1000.0)};
+                        const std::int64_t long_mm = hub_z_mm - end.z;
+                        for (std::int64_t on = 0; on <= long_mm; on += 200LL) {
+                            gate_way_mm.push_back(Vec3Mm{hub_x_mm + (end.x - hub_x_mm) * on / long_mm,
+                                                         floor_mm + (end.y - floor_mm) * on / long_mm, hub_z_mm - on});
+                        }
+                    }
+                }
+                constexpr std::int64_t kGateWayHalfMm = 1'500LL;
                 for (std::size_t ri = 0; ri < plan->dungeon_plan.rooms.size(); ++ri) {
                     const auto& rm = plan->dungeon_plan.rooms[ri];
                     if (rm.id == plan->dungeon_plan.secret_vault_room ||
@@ -1591,13 +1702,25 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                         overlaps_hub ? std::min<std::int64_t>(kChunkExtentMm - 3'000LL, floor_mm + 5'800LL)
                                      : (kChunkExtentMm - 3'000LL);
                     const std::int64_t max_y_lo = overlaps_hub ? floor_mm : (kChunkExtentMm - 6'400LL);
-                    const Vec3Mm rmin{
-                        raw_min_x, std::clamp<std::int64_t>(rm.bounds.min.y - oy_g, min_y_clamp, max_y_lo), raw_min_z};
-                    const Vec3Mm rmax{raw_max_x,
-                                      std::clamp<std::int64_t>(rm.bounds.max.y - oy_g, rmin.y + 3'200LL, max_y_clamp),
-                                      raw_max_z};
-                    const Vec3Mm ctr{(rmin.x + rmax.x) / 2, (rmin.y + rmax.y) / 2, (rmin.z + rmax.z) / 2};
-                    const Vec3Mm he{hx, std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2), hz};
+                    Vec3Mm rmin{raw_min_x, std::clamp<std::int64_t>(rm.bounds.min.y - oy_g, min_y_clamp, max_y_lo),
+                                raw_min_z};
+                    Vec3Mm rmax{raw_max_x,
+                                std::clamp<std::int64_t>(rm.bounds.max.y - oy_g, rmin.y + 3'200LL, max_y_clamp),
+                                raw_max_z};
+                    Vec3Mm ctr{(rmin.x + rmax.x) / 2, (rmin.y + rmax.y) / 2, (rmin.z + rmax.z) / 2};
+                    Vec3Mm he{hx, std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2), hz};
+                    std::int64_t way_high_mm = rmin.y;
+                    for (const Vec3Mm& w : gate_way_mm) {
+                        if (std::llabs(w.x - ctr.x) < he.x + kGateWayHalfMm &&
+                            std::llabs(w.z - ctr.z) < he.z + kGateWayHalfMm && ctr.y + he.y > w.y - 600LL)
+                            way_high_mm = std::max(way_high_mm, w.y);
+                    }
+                    if (way_high_mm > rmin.y) {
+                        rmin.y = way_high_mm;
+                        rmax.y = std::max<std::int64_t>(rmax.y, rmin.y + 3'200LL);
+                        ctr.y = (rmin.y + rmax.y) / 2;
+                        he.y = std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2);
+                    }
                     if (plan->has_secret_vault) {
                         const std::int64_t dx_sv = std::llabs(ctr.x - svx_mm);
                         const std::int64_t dz_sv = std::llabs(ctr.z - svz_mm);
@@ -1605,38 +1728,80 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                     }
                     if (conflicts_with_vertical_access(ctr, std::max(he.x, he.z))) continue;
                     const std::int64_t room_floor = std::max<std::int64_t>(overlaps_hub ? floor_mm : 2'400LL, rmin.y);
-                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), room_floor);
-                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, room_floor - 1200, ctr.z - he.z - 800},
-                                            Vec3Mm{ctr.x + he.x + 800, ctr.y + he.y + 800, ctr.z + he.z + 800}});
-                    carved_centers.emplace_back(rm.id, ctr);
+                    carved_rooms.push_back(CarvedRoom{rm.id, ctr, he, room_floor});
                 }
-                for (const auto& ed : plan->dungeon_plan.edges) {
-                    if (ed.concealed_secret_wall) continue;
-                    const Vec3Mm *ca = nullptr, *cb = nullptr;
-                    for (const auto& [rid, rctr] : carved_centers) {
-                        if (rid == ed.from) ca = &rctr;
-                        if (rid == ed.to) cb = &rctr;
+                struct Door {
+                    CarvedRoom *from{nullptr}, *to{nullptr};
+                    bool overlaps_hub{false};
+                };
+                auto door_of = [&](const auto& ed) -> std::optional<Door> {
+                    if (ed.concealed_secret_wall) return std::nullopt;
+                    Door door;
+                    for (CarvedRoom& room : carved_rooms) {
+                        if (room.id == ed.from) door.from = &room;
+                        if (room.id == ed.to) door.to = &room;
                     }
-                    if (!ca || !cb) continue;
-                    const Vec3Mm mid{(ca->x + cb->x) / 2, (ca->y + cb->y) / 2, (ca->z + cb->z) / 2};
+                    if (door.from == nullptr || door.to == nullptr) return std::nullopt;
+                    const Vec3Mm a = door.from->center_mm, b = door.to->center_mm;
+                    const Vec3Mm mid{(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2};
                     if (plan->has_secret_vault && std::llabs(mid.x - svx_mm) < 4'500LL &&
                         std::llabs(mid.z - svz_mm) < 4'500LL) {
-                        continue;
+                        return std::nullopt;
                     }
-                    const bool door_overlaps_hub =
+                    door.overlaps_hub =
                         (std::llabs(mid.x - hub_x_mm) < 6'500LL) && (std::llabs(mid.z - hub_z_mm) < 6'500LL);
-                    if (door_overlaps_hub && (mid.y > floor_mm + 5'400LL || mid.y < floor_mm + 600LL)) {
-                        continue;
+                    if (door.overlaps_hub && (mid.y > floor_mm + 5'400LL || mid.y < floor_mm + 600LL)) {
+                        return std::nullopt;
                     }
-                    if (conflicts_with_vertical_access(mid, 1'800LL)) continue;
-                    const std::int64_t min_df = door_overlaps_hub ? floor_mm : 2'400LL;
-                    const auto door = sg->add_capsule(*ca, *cb, 1'450LL, 1'450LL, true,
-                                                      std::max<std::int64_t>(min_df, ca->y - 1'450LL),
-                                                      std::max<std::int64_t>(min_df, cb->y - 1'450LL));
-                    unite_node(door, AabbMm{Vec3Mm{std::min(ca->x, cb->x) - 2'000, std::min(ca->y, cb->y) - 2'000,
-                                                   std::min(ca->z, cb->z) - 2'000},
-                                            Vec3Mm{std::max(ca->x, cb->x) + 2'000, std::max(ca->y, cb->y) + 2'000,
-                                                   std::max(ca->z, cb->z) + 2'000}});
+                    if (conflicts_with_vertical_access(mid, 1'800LL)) return std::nullopt;
+                    return door;
+                };
+                for (bool raised = !gate_way_mm.empty(); raised;) {
+                    raised = false;
+                    for (const auto& ed : plan->dungeon_plan.edges) {
+                        const auto door = door_of(ed);
+                        if (!door) continue;
+                        const Vec3Mm a = door->from->center_mm, b = door->to->center_mm;
+                        const std::int64_t run_x = b.x - a.x, run_z = b.z - a.z;
+                        const std::int64_t run2 = std::max<std::int64_t>(run_x * run_x + run_z * run_z, 1LL);
+                        std::int64_t way_high_mm = 0LL;
+                        for (const Vec3Mm& w : gate_way_mm) {
+                            const std::int64_t along =
+                                std::clamp<std::int64_t>((w.x - a.x) * run_x + (w.z - a.z) * run_z, 0LL, run2);
+                            const std::int64_t aside_x = a.x + run_x * along / run2 - w.x;
+                            const std::int64_t aside_z = a.z + run_z * along / run2 - w.z;
+                            constexpr std::int64_t kApartMm = 1'450LL + kGateWayHalfMm;
+                            if (aside_x * aside_x + aside_z * aside_z < kApartMm * kApartMm &&
+                                std::max(a.y, b.y) + 1'450LL > w.y - 600LL)
+                                way_high_mm = std::max(way_high_mm, w.y);
+                        }
+                        for (CarvedRoom* room : {door->from, door->to}) {
+                            const std::int64_t up_mm = way_high_mm - room->floor_mm();
+                            if (up_mm <= 0LL) continue;
+                            room->center_mm.y += up_mm;
+                            room->lowest_mm += up_mm;
+                            raised = true;
+                        }
+                    }
+                }
+                for (const CarvedRoom& room : carved_rooms) {
+                    const Vec3Mm ctr = room.center_mm, he = room.half_mm;
+                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), room.lowest_mm);
+                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, room.lowest_mm - 1200, ctr.z - he.z - 800},
+                                            Vec3Mm{ctr.x + he.x + 800, ctr.y + he.y + 800, ctr.z + he.z + 800}});
+                }
+                for (const auto& ed : plan->dungeon_plan.edges) {
+                    const auto ends = door_of(ed);
+                    if (!ends) continue;
+                    const Vec3Mm a = ends->from->center_mm, b = ends->to->center_mm;
+                    const std::int64_t min_df = ends->overlaps_hub ? floor_mm : 2'400LL;
+                    const auto door =
+                        sg->add_capsule(a, b, 1'450LL, 1'450LL, true, std::max<std::int64_t>(min_df, a.y - 1'450LL),
+                                        std::max<std::int64_t>(min_df, b.y - 1'450LL));
+                    unite_node(door, AabbMm{Vec3Mm{std::min(a.x, b.x) - 2'000, std::min(a.y, b.y) - 2'000,
+                                                   std::min(a.z, b.z) - 2'000},
+                                            Vec3Mm{std::max(a.x, b.x) + 2'000, std::max(a.y, b.y) + 2'000,
+                                                   std::max(a.z, b.z) + 2'000}});
                 }
             }
         } else if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan) {
@@ -2214,18 +2379,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
-    // Size the shut portcullis from the evaluated rock in its plane (z = 3.2 m), including the north neighbour's
-    // south passage that ends in the same plane.
-    if (plan->has_portcullis_gate && size_gate) {
+    if (plan->archetype == ChunkArchetype::AncientDungeon && size_gate) {
         std::shared_ptr<const ChunkPlan> north_plan;
         const ChunkCoord3D north_key{cx, cy, cz - 1};
-        {
+        if (plan->has_portcullis_gate) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             if (const auto it = plans_.find(north_key); it != plans_.end() && it->second.plan) {
                 north_plan = it->second.plan;
             }
         }
-        if (!north_plan) {
+        if (plan->has_portcullis_gate && !north_plan) {
             const AabbMm no_speleo{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
             north_plan = build_plan_core(cx, cy, cz - 1, &no_speleo, false);
         }
@@ -2233,95 +2396,103 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         gate_nb[4] = north_plan;
         gate_nb[13] = plan;
         const Vec3Mm gate_orig_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
-        auto rock_open_in_plane = [&](std::int64_t lx_mm, std::int64_t ly_mm) noexcept -> bool {
-            const double d_mid = ChunkEvalAccelerator::eval_plans_mm_d(
-                world_key_, macro_shift_,
-                Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'200LL}, gate_nb, nullptr, {},
-                false);
-            if (d_mid > -200.0) return true;
-            if (d_mid <= -650.0) return false;
-            const double d_n = ChunkEvalAccelerator::eval_plans_mm_d(
-                world_key_, macro_shift_,
-                Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 2'980LL}, gate_nb, nullptr, {},
-                false);
-            if (d_n > -200.0) return true;
-            const double d_s = ChunkEvalAccelerator::eval_plans_mm_d(
-                world_key_, macro_shift_,
-                Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'420LL}, gate_nb, nullptr, {},
-                false);
-            return d_s > -200.0;
-        };
-        constexpr std::int64_t kGateStepMm = 200LL;
-        constexpr int kGateNx = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
-        constexpr int kGateNy = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
-        std::vector<std::uint8_t> gate_seen(static_cast<std::size_t>(kGateNx) * static_cast<std::size_t>(kGateNy), 0u);
-        std::vector<std::pair<int, int>> gate_queue;
-        auto push_open_cell = [&](int ix, int iy) {
-            if (ix < 0 || ix >= kGateNx || iy < 0 || iy >= kGateNy) return;
-            const std::size_t idx =
-                static_cast<std::size_t>(iy) * static_cast<std::size_t>(kGateNx) + static_cast<std::size_t>(ix);
-            if (gate_seen[idx] != 0u) return;
-            if (rock_open_in_plane(static_cast<std::int64_t>(ix) * kGateStepMm,
-                                   static_cast<std::int64_t>(iy) * kGateStepMm)) {
-                gate_seen[idx] = 1u;
-                gate_queue.emplace_back(ix, iy);
+        // Size the shut portcullis from the evaluated rock in its plane (z = 3.2 m), including the north neighbour's
+        // south passage that ends in the same plane.
+        if (plan->has_portcullis_gate) {
+            auto rock_open_in_plane = [&](std::int64_t lx_mm, std::int64_t ly_mm) noexcept -> bool {
+                const double d_mid = ChunkEvalAccelerator::eval_plans_mm_d(
+                    world_key_, macro_shift_,
+                    Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'200LL}, gate_nb, nullptr,
+                    {}, false);
+                if (d_mid > -200.0) return true;
+                if (d_mid <= -650.0) return false;
+                const double d_n = ChunkEvalAccelerator::eval_plans_mm_d(
+                    world_key_, macro_shift_,
+                    Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 2'980LL}, gate_nb, nullptr,
+                    {}, false);
+                if (d_n > -200.0) return true;
+                const double d_s = ChunkEvalAccelerator::eval_plans_mm_d(
+                    world_key_, macro_shift_,
+                    Vec3Mm{gate_orig_mm.x + lx_mm, gate_orig_mm.y + ly_mm, gate_orig_mm.z + 3'420LL}, gate_nb, nullptr,
+                    {}, false);
+                return d_s > -200.0;
+            };
+            constexpr std::int64_t kGateStepMm = 200LL;
+            constexpr int kGateNx = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
+            constexpr int kGateNy = static_cast<int>(kChunkExtentMm / kGateStepMm) + 1;
+            std::vector<std::uint8_t> gate_seen(static_cast<std::size_t>(kGateNx) * static_cast<std::size_t>(kGateNy),
+                                                0u);
+            std::vector<std::pair<int, int>> gate_queue;
+            auto push_open_cell = [&](int ix, int iy) {
+                if (ix < 0 || ix >= kGateNx || iy < 0 || iy >= kGateNy) return;
+                const std::size_t idx =
+                    static_cast<std::size_t>(iy) * static_cast<std::size_t>(kGateNx) + static_cast<std::size_t>(ix);
+                if (gate_seen[idx] != 0u) return;
+                if (rock_open_in_plane(static_cast<std::int64_t>(ix) * kGateStepMm,
+                                       static_cast<std::int64_t>(iy) * kGateStepMm)) {
+                    gate_seen[idx] = 1u;
+                    gate_queue.emplace_back(ix, iy);
+                }
+            };
+            const double here_x = static_cast<double>(plan->hub_lx) +
+                                  (static_cast<double>(plan->portal_n_u) - static_cast<double>(plan->hub_lx)) *
+                                      (static_cast<double>(plan->hub_lz) - 3.2) /
+                                      (static_cast<double>(plan->hub_lz) + 3.2);
+            const double min_sx = std::max(0.0, std::min(here_x, static_cast<double>(plan->portal_n_u)) - 6.0);
+            const double max_sx =
+                std::min(static_cast<double>(kChunkM), std::max(here_x, static_cast<double>(plan->portal_n_u)) + 6.0);
+            const double max_sy =
+                std::min(static_cast<double>(kChunkM),
+                         std::max({static_cast<double>(plan->floor_ly + 10.5f),
+                                   static_cast<double>(north_plan->floor_ly + 10.5f),
+                                   static_cast<double>(plan->portal_n_v) +
+                                       static_cast<double>(std::max(3.3f, plan->portal_n_r)) * 1.3 + 2.0}));
+            const double min_sy =
+                std::max(0.0, static_cast<double>(std::min(plan->floor_ly, north_plan->floor_ly)) - 1.5);
+            const int ix0 =
+                std::clamp(static_cast<int>(min_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
+            const int ix1 =
+                std::clamp(static_cast<int>(max_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
+            const int iy0 =
+                std::clamp(static_cast<int>(min_sy * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNy - 1);
+            const int iy1 =
+                std::clamp(static_cast<int>(max_sy * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNy - 1);
+            for (int iy = iy0; iy <= iy1; iy += 2) {
+                for (int ix = ix0; ix <= ix1; ix += 2) {
+                    push_open_cell(ix, iy);
+                }
             }
-        };
-        const double here_x = static_cast<double>(plan->hub_lx) +
-                              (static_cast<double>(plan->portal_n_u) - static_cast<double>(plan->hub_lx)) *
-                                  (static_cast<double>(plan->hub_lz) - 3.2) / (static_cast<double>(plan->hub_lz) + 3.2);
-        const double min_sx = std::max(0.0, std::min(here_x, static_cast<double>(plan->portal_n_u)) - 6.0);
-        const double max_sx =
-            std::min(static_cast<double>(kChunkM), std::max(here_x, static_cast<double>(plan->portal_n_u)) + 6.0);
-        const double max_sy = std::min(
-            static_cast<double>(kChunkM),
-            std::max({static_cast<double>(plan->floor_ly + 10.5f), static_cast<double>(north_plan->floor_ly + 10.5f),
-                      static_cast<double>(plan->portal_n_v) +
-                          static_cast<double>(std::max(3.3f, plan->portal_n_r)) * 1.3 + 2.0}));
-        const double min_sy = std::max(0.0, static_cast<double>(std::min(plan->floor_ly, north_plan->floor_ly)) - 1.5);
-        const int ix0 =
-            std::clamp(static_cast<int>(min_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
-        const int ix1 =
-            std::clamp(static_cast<int>(max_sx * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNx - 1);
-        const int iy0 =
-            std::clamp(static_cast<int>(min_sy * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNy - 1);
-        const int iy1 =
-            std::clamp(static_cast<int>(max_sy * 1000.0 / static_cast<double>(kGateStepMm)), 0, kGateNy - 1);
-        for (int iy = iy0; iy <= iy1; iy += 2) {
-            for (int ix = ix0; ix <= ix1; ix += 2) {
-                push_open_cell(ix, iy);
+            std::int64_t g_min_x_mm = kChunkExtentMm;
+            std::int64_t g_max_x_mm = 0LL;
+            std::int64_t g_min_y_mm = kChunkExtentMm;
+            std::int64_t g_max_y_mm = 0LL;
+            for (std::size_t qi = 0; qi < gate_queue.size(); ++qi) {
+                const auto [gix, giy] = gate_queue[qi];
+                const std::int64_t lx_mm = static_cast<std::int64_t>(gix) * kGateStepMm;
+                const std::int64_t ly_mm = static_cast<std::int64_t>(giy) * kGateStepMm;
+                g_min_x_mm = std::min(g_min_x_mm, lx_mm);
+                g_max_x_mm = std::max(g_max_x_mm, lx_mm);
+                g_min_y_mm = std::min(g_min_y_mm, ly_mm);
+                g_max_y_mm = std::max(g_max_y_mm, ly_mm);
+                static constexpr std::array<std::pair<int, int>, 4> kGateDirs = {{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+                for (const auto& [gd_x, gd_y] : kGateDirs) {
+                    push_open_cell(gix + gd_x, giy + gd_y);
+                }
             }
-        }
-        std::int64_t g_min_x_mm = kChunkExtentMm;
-        std::int64_t g_max_x_mm = 0LL;
-        std::int64_t g_min_y_mm = kChunkExtentMm;
-        std::int64_t g_max_y_mm = 0LL;
-        for (std::size_t qi = 0; qi < gate_queue.size(); ++qi) {
-            const auto [gix, giy] = gate_queue[qi];
-            const std::int64_t lx_mm = static_cast<std::int64_t>(gix) * kGateStepMm;
-            const std::int64_t ly_mm = static_cast<std::int64_t>(giy) * kGateStepMm;
-            g_min_x_mm = std::min(g_min_x_mm, lx_mm);
-            g_max_x_mm = std::max(g_max_x_mm, lx_mm);
-            g_min_y_mm = std::min(g_min_y_mm, ly_mm);
-            g_max_y_mm = std::max(g_max_y_mm, ly_mm);
-            static constexpr std::array<std::pair<int, int>, 4> kGateDirs = {{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-            for (const auto& [gd_x, gd_y] : kGateDirs) {
-                push_open_cell(gix + gd_x, giy + gd_y);
-            }
-        }
-        if (!gate_queue.empty()) {
-            constexpr std::int64_t kGatePadMm = 400LL;
-            const std::int64_t gx_mm = (g_min_x_mm + g_max_x_mm) / 2LL;
-            const std::int64_t gy_mm = (g_min_y_mm + g_max_y_mm) / 2LL;
-            const std::int64_t hx_mm =
-                std::max<std::int64_t>(3'200LL, (g_max_x_mm - g_min_x_mm + 1LL) / 2LL + kGatePadMm);
-            const std::int64_t hy_mm =
-                std::max<std::int64_t>(2'400LL, (g_max_y_mm - g_min_y_mm + 1LL) / 2LL + kGatePadMm);
-            for (auto& col : plan->prop_colliders) {
-                if (col.is_gate) {
-                    col.local_mm = Vec3Mm{gx_mm, gy_mm, 3'200LL};
-                    col.half_extents_mm = Vec3Mm{hx_mm, hy_mm, 220LL};
-                    break;
+            if (!gate_queue.empty()) {
+                constexpr std::int64_t kGatePadMm = 400LL;
+                const std::int64_t gx_mm = (g_min_x_mm + g_max_x_mm) / 2LL;
+                const std::int64_t gy_mm = (g_min_y_mm + g_max_y_mm) / 2LL;
+                const std::int64_t hx_mm =
+                    std::max<std::int64_t>(3'200LL, (g_max_x_mm - g_min_x_mm + 1LL) / 2LL + kGatePadMm);
+                const std::int64_t hy_mm =
+                    std::max<std::int64_t>(2'400LL, (g_max_y_mm - g_min_y_mm + 1LL) / 2LL + kGatePadMm);
+                for (auto& col : plan->prop_colliders) {
+                    if (col.is_gate) {
+                        col.local_mm = Vec3Mm{gx_mm, gy_mm, 3'200LL};
+                        col.half_extents_mm = Vec3Mm{hx_mm, hy_mm, 220LL};
+                        break;
+                    }
                 }
             }
         }
@@ -2336,6 +2507,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                 const Vec3Mm at{floor.x, floor.y + up_mm, floor.z};
                 if (rock_mm(at) < 300.0) return false;
                 for (const ChunkPlan* p : {static_cast<const ChunkPlan*>(plan.get()), north_plan.get()}) {
+                    if (p == nullptr) continue;
                     const Vec3Mm rel{at.x, at.y, at.z + ((p == plan.get()) ? 0LL : kChunkExtentMm)};
                     for (const auto& col : p->prop_colliders)
                         if (eval_collider_mm_d(col, rel) < 300.0) return false;
@@ -2345,7 +2517,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         };
         const std::array<std::pair<const ChunkPlan*, float>, 2> ways = {
             {{plan.get(), -3.2f}, {north_plan.get(), kChunkM + 3.2f}}};
-        for (std::size_t side = 0; side < ways.size(); ++side) {
+        for (std::size_t side = 0; plan->has_portcullis_gate && side < ways.size(); ++side) {
             const auto& capsules = ways[side].first->horiz_capsules;
             const auto way = std::find_if(capsules.begin(), capsules.end(),
                                           [&](const SdfCapsule3f& c) { return c.bz == ways[side].second; });
@@ -2353,6 +2525,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             plan->gate_levers_mm[side] = place_gate_lever_mm(*way, (side == 0u) ? 0LL : -kChunkExtentMm,
                                                              (side == 0u) ? 1LL : -1LL, rock_mm, stands_free);
         }
+        if (plan->has_dungeon_plan) place_lock_plan_mm(*plan, carved_rooms, rock_mm, stands_free);
     }
 
     plan->speleothem_bounds_mm = compute_conservative_speleothem_bounds_mm(*plan);
@@ -2805,23 +2978,7 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
                 ly > kChunkM - 3.5f) {
                 return false;
             }
-            // Reject sockets inside a neighboring chunk's symmetric +3.2 m horizontal portal stub + smooth-max blend
-            auto hits_nb_portal = [&](bool open, float px, float py, float pz, float pr) -> bool {
-                if (!open) return false;
-                const float r_use = std::max(3.3f, pr);
-                const float end_y = std::max(plan->floor_ly + 2.2f, py);
-                if (ly < plan->floor_ly - 1.5f || ly > end_y + r_use + 2.5f) return false;
-                return det_hypot_f(lx - px, lz - pz) < (r_use + 3.5f);
-            };
-            if (hits_nb_portal(plan->portal_w, 3.2f, plan->portal_w_v, plan->portal_w_u, plan->portal_w_r))
-                return false;
-            if (hits_nb_portal(plan->portal_e, kChunkM - 3.2f, plan->portal_e_v, plan->portal_e_u, plan->portal_e_r))
-                return false;
-            if (hits_nb_portal(plan->portal_n, plan->portal_n_u, plan->portal_n_v, 3.2f, plan->portal_n_r))
-                return false;
-            if (hits_nb_portal(plan->portal_s, plan->portal_s_u, plan->portal_s_v, kChunkM - 3.2f, plan->portal_s_r))
-                return false;
-            return true;
+            return !beside_neighbours_passage(*plan, lx, ly, lz);
         };
         for (const auto& sp : speleos) {
             if (!speleo_socket_safe(sp.anchor_mm)) continue;
