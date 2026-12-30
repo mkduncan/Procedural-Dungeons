@@ -31,7 +31,7 @@ if(ISLWE_PREBUILT_VENDOR_DIR)
         string(STRIP "${_islwe_cached_stamp}" _islwe_cached_stamp)
         if(_islwe_cached_stamp STREQUAL _islwe_vendor_stamp)
             set(_islwe_use_prebuilt ON)
-            foreach(_vt IN ITEMS zstd meshoptimizer manifold jolt)
+            foreach(_vt IN ITEMS zstd meshoptimizer manifold jolt recastdetour)
                 if(MSVC)
                     set(_vlib_${_vt} "${_islwe_vendor_cache_dir}/islwe_vendor_${_vt}.lib")
                 else()
@@ -81,6 +81,14 @@ if(ISLWE_PREBUILT_VENDOR_DIR)
             INTERFACE_COMPILE_DEFINITIONS "${_jolt_defs}"
         )
         add_library(ISLWE::vendor_jolt ALIAS islwe_vendor_jolt)
+
+        add_library(islwe_vendor_recastdetour STATIC IMPORTED GLOBAL)
+        set_target_properties(islwe_vendor_recastdetour PROPERTIES
+            IMPORTED_LOCATION "${_vlib_recastdetour}"
+            INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include;${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Include"
+            INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include;${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Include"
+        )
+        add_library(ISLWE::vendor_recastdetour ALIAS islwe_vendor_recastdetour)
 
         file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/vendor_expected_stamp.txt")
         return()
@@ -334,6 +342,63 @@ else()
         )
     else()
         target_compile_options(islwe_vendor_jolt PRIVATE
+            $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all;-fno-omit-frame-pointer>
+        )
+    endif()
+endif()
+
+# Ring-1 Recast & Detour v1.6.0 (Zlib, tiles for walking, L4_navigation adapter only, §1.4 #6)
+file(GLOB _recastdetour_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Source/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Source/*.cpp"
+)
+
+add_library(islwe_vendor_recastdetour STATIC
+    ${_recastdetour_sources}
+)
+add_library(ISLWE::vendor_recastdetour ALIAS islwe_vendor_recastdetour)
+
+set_target_properties(islwe_vendor_recastdetour PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+)
+
+target_include_directories(islwe_vendor_recastdetour
+    SYSTEM PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Include"
+)
+
+if(MSVC)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(islwe_vendor_recastdetour PRIVATE /fp:strict /w /WX- /utf-8 -clang:-ffp-contract=off)
+    else()
+        target_compile_options(islwe_vendor_recastdetour PRIVATE /fp:strict /w /WX- /utf-8)
+    endif()
+    if(_islwe_sanitize_active)
+        target_compile_options(islwe_vendor_recastdetour PRIVATE /fsanitize=address)
+    else()
+        target_compile_options(islwe_vendor_recastdetour PRIVATE $<$<CONFIG:Sanitize>:/fsanitize=address>)
+    endif()
+else()
+    target_compile_options(islwe_vendor_recastdetour PRIVATE
+        -ffp-contract=off
+        -fno-fast-math
+        -fno-associative-math
+        -fno-reciprocal-math
+        -w
+        -Wno-error
+    )
+    if(_islwe_sanitize_active)
+        target_compile_options(islwe_vendor_recastdetour PRIVATE
+            -fsanitize=address,undefined
+            -fno-sanitize-recover=all
+            -fno-omit-frame-pointer
+        )
+    else()
+        target_compile_options(islwe_vendor_recastdetour PRIVATE
             $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all;-fno-omit-frame-pointer>
         )
     endif()

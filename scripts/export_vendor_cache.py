@@ -15,6 +15,7 @@ VENDOR_TARGETS = (
     "islwe_vendor_meshoptimizer",
     "islwe_vendor_manifold",
     "islwe_vendor_jolt",
+    "islwe_vendor_recastdetour",
 )
 
 STAMP_FILENAME = "vendor_stamp.txt"

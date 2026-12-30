@@ -45,7 +45,7 @@ static int compareItemX(const void* va, const void* vb)
 		return -1;
 	if (a->bmin[0] > b->bmin[0])
 		return 1;
-	return 0;
+	return a->i - b->i; // ISLWE change: qsort leaves the order of equal elements to the C library.
 }
 
 static int compareItemY(const void* va, const void* vb)
@@ -56,7 +56,7 @@ static int compareItemY(const void* va, const void* vb)
 		return -1;
 	if (a->bmin[1] > b->bmin[1])
 		return 1;
-	return 0;
+	return a->i - b->i; // ISLWE change: qsort leaves the order of equal elements to the C library.
 }
 
 static int compareItemZ(const void* va, const void* vb)
@@ -67,7 +67,7 @@ static int compareItemZ(const void* va, const void* vb)
 		return -1;
 	if (a->bmin[2] > b->bmin[2])
 		return 1;
-	return 0;
+	return a->i - b->i; // ISLWE change: qsort leaves the order of equal elements to the C library.
 }
 
 static void calcExtends(BVItem* items, const int /*nitems*/, const int imin, const int imax,

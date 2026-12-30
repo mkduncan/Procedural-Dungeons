@@ -100,6 +100,7 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
             "third_party/vendor/zstd/",
             "third_party/vendor/Manifold/",
             "third_party/vendor/JoltPhysics/",
+            "third_party/vendor/RecastDetour/",
         ))
         if not (is_first_party or is_vendor):
             continue

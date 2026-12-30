@@ -702,6 +702,11 @@ static int compareHoles(const void* va, const void* vb)
 		if (a->minx > b->minx)
 			return 1;
 	}
+	// ISLWE change: qsort leaves the order of equal elements to the C library.
+	if (a->contour < b->contour) // Both in rcContourSet::conts
+		return -1;
+	if (a->contour > b->contour)
+		return 1;
 	return 0;
 }
 
@@ -713,6 +718,11 @@ static int compareDiagDist(const void* va, const void* vb)
 	if (a->dist < b->dist)
 		return -1;
 	if (a->dist > b->dist)
+		return 1;
+	// ISLWE change: qsort leaves the order of equal elements to the C library.
+	if (a->vert < b->vert)
+		return -1;
+	if (a->vert > b->vert)
 		return 1;
 	return 0;
 }
@@ -777,7 +787,8 @@ static void mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
 			for (int j = 0; j < ndiags; j++)
 			{
 				const int* pt = &outline->verts[diags[j].vert*4];
-				bool intersect = intersectSegContour(pt, corner, diags[i].vert, outline->nverts, outline->verts);
+				// ISLWE change: diags[j] instead of diags[i], which may not have been written yet.
+				bool intersect = intersectSegContour(pt, corner, diags[j].vert, outline->nverts, outline->verts);
 				for (int k = i; k < region.nholes && !intersect; k++)
 					intersect |= intersectSegContour(pt, corner, -1, region.holes[k].contour->nverts, region.holes[k].contour->verts);
 				if (!intersect)
