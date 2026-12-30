@@ -181,7 +181,8 @@ private:
         ++steps_;
         const Vec3Mm player = feet();
         const ChunkCoord3D here = st_.origin_chunk();
-        for (const auto& e : st_.snapshot_entities()) {
+        const std::vector<WorldInteractiveEntity> all = st_.snapshot_entities();
+        for (const auto& e : all) {
             if (!e.active || (e.kind != InteractiveKind::HostilePredator && e.kind != InteractiveKind::NpcExplorer))
                 continue;
             const ChunkCoord3D h = e.home_chunk;
@@ -212,9 +213,21 @@ private:
                             std::to_string(e.nav_wp_idx) + " of " + std::to_string(e.nav_waypoints_mm.size()) +
                             (e.nav_wp_idx < e.nav_waypoints_mm.size() ? " " + text_of(e.nav_waypoints_mm[e.nav_wp_idx])
                                                                       : std::string{}) +
-                            ", player " + text_of(player);
+                            ", player " + text_of(player) + beside(all, e);
             }
         }
+    }
+
+    // What else is near a creature that stands
+    [[nodiscard]] static std::string beside(const std::vector<WorldInteractiveEntity>& all,
+                                            const WorldInteractiveEntity& e) {
+        std::string out;
+        for (const auto& o : all) {
+            if (!o.active || o.id == e.id || std::llabs(o.pos_mm.y - e.pos_mm.y) > 3'000) continue;
+            if (const std::int64_t mm = aside_mm(o.pos_mm, e.pos_mm); mm < 2'500)
+                out += ", " + o.name + " " + std::to_string(mm) + " mm away";
+        }
+        return out;
     }
 
     void count_ground(const WorldInteractiveEntity& e, Watched& w) {

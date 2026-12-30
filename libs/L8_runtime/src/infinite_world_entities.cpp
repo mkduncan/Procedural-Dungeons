@@ -992,7 +992,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         float lz = olp[2] + e.vz * dt;
 
         const float col_r = 0.42f;
-        const float col_y = e.nav_on_tiles ? 0.90f : 0.72f; // On tiles above a step of 450 mm
+        const float col_y = walk_tiles_on_ ? 0.90f : 0.72f; // Above a step of 450 mm
         for (int iter = 0; iter < 2; ++iter) {
             const float d_w = static_cast<float>(fast_collision_sdf_mm_thresh(
                                   chunk_local_f_to_mm(cur_origin, lx, ly + col_y, lz), 0.43, e.id)) *
@@ -1076,7 +1076,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         }
-        if (e.nav_on_tiles) {
+        if (walk_tiles_on_) {
             // On top of things too
             const auto top = solid_top_mm(chunk_local_f_to_mm(cur_origin, lx, ly, lz));
             if (top) target_ly = std::max(target_ly, static_cast<float>(*top - cur_origin.y * kChunkExtentMm) * 0.001f);
