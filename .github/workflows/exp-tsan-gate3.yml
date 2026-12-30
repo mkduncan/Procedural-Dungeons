@@ -1,0 +1,103 @@
+name: exp-tsan-gate3
+'on':
+  push:
+    branches:
+    - exp/3.5.0-tsan-gate3
+permissions:
+  contents: read
+jobs:
+  tsan:
+    name: TSan ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Cache apt archives (linux-tsan)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
+          '
+    - name: Install Clang 18, libc++ 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \\\n  cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \\\n  wayland-protocols libxcb1-dev libasound2-dev python3\nclang++-18 --version\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (linux-tsan)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/linux-tsan
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (linux-tsan)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
+          '
+    - name: Configure and build full suite with ThreadSanitizer
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "test \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake -B build/tsan -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-tsan\" \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++ -fsanitize=thread\" \\\n  -DISLWE_HEADLESS_ONLY=OFF \\\n  -DISLWE_ENABLE_GPU_TESTS=OFF\ncmake --build build/tsan\npython3 scripts/export_vendor_cache.py --export --build-dir build/tsan --cache-dir \"$HOME/.cache/islwe-vendor/linux-tsan\"\nccache -s\n"
+    - name: Save ccache (linux-tsan)
+      if: 'false'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+    - name: Run Gates 1-7 and multi-threaded determinism workloads under TSan
+      env:
+        TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+      run: 'ctest --test-dir build/tsan --output-on-failure
+
+        ./build/tsan/apps/islwe_game/islwe_game --determinism-check --seed 42 --threads 4
+
+        ./build/tsan/apps/islwe_game/islwe_game --play --no-gpu --frames 20 --seed 42 --threads 4
+
+        ./build/tsan/apps/islwe_headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
+
+        ./build/tsan/tests/islwe_tests/islwe_tests --stress-async-streaming 5
+
+        '
+      if: 'false'
+    - name: Let the creatures of 20 seeds walk under TSan
+      env:
+        TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+      run: "pids=()\nfor part in 0 1 2 3; do\n  ./build/tsan/tests/islwe_tests/islwe_tests --walkers $((part * 5 + 1)) $((part * 5 + 5)) > \"walkers_$part.log\" 2>&1 & pids+=($!)\ndone\nrc=0\nfor pid in \"${pids[@]}\"; do wait \"$pid\" || rc=1; done\ncat walkers_*.log\ntest \"$rc\" -eq 0\n"
+      if: 'false'
+    - name: Gate 3
+      env:
+        TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+      run: ctest --test-dir build/tsan --output-on-failure -R "gate_3"
+    env:
+      DETERMINISM_SEEDS: 42 108 777 2026 99999
+      VULKAN_SDK_VERSION: 1.4.363.1
+      VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+      VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+      MESA_LAVAPIPE_VERSION: 26.3.2
+      MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+      GLSLANG_VERSION: 16.7.0
+    strategy:
+      fail-fast: false
+      matrix:
+        copy:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
