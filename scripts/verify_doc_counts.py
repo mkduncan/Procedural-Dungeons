@@ -779,6 +779,10 @@ def main() -> int:
 
     bench_data = repo_root / "docs" / "benchmarks" / "ci_benchmarks.json"
     version = re.search(r"project\(ISLWE\s+VERSION\s+(\d+\.\d+\.\d+)", (repo_root / "CMakeLists.txt").read_text(encoding="utf-8"))
+    # Only a complete clone has the tags and the commit that was measured. In CI that is the job "Format & Static Analysis".
+    shallow = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, check=False
+    ).stdout.strip()
     if bench_data.exists():
         res = subprocess.run(
             [
@@ -789,7 +793,7 @@ def main() -> int:
                 str(bench_data),
                 "--readme",
                 str(repo_root / "README.md"),
-                *(["--release", version.group(1)] if version else []),
+                *(["--release", version.group(1)] if version and shallow == "false" else []),
             ],
             capture_output=True,
             text=True,
