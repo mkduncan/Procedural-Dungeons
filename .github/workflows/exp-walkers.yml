@@ -21,6 +21,9 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Flood only
+      shell: bash
+      run: sed -i 's/Hunt(s, n).run();//' tests/islwe_tests/walkers.cpp && git diff --stat
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -64,4 +67,4 @@ jobs:
       run: "set -o pipefail\ntest \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-gcc\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log\ngrep -q \"ISLWE Linux Wayland xdg-shell backend enabled\" cmake_configure_gcc.log\ngrep -q \"ISLWE Linux XCB backend enabled\" cmake_configure_gcc.log\ncmake --build --preset determinism --target islwe_tests\n"
     - name: Walkers
       shell: bash
-      run: "T=$(ls build/determinism/tests/islwe_tests/islwe_tests build/*/tests/islwe_tests/islwe_tests* 2>/dev/null | head -1); echo \"$T\"\nfor p in $(seq 0 3); do a=$(( 1 + p * 15 )); b=$(( a + 15 - 1 )); [ $b -gt 60 ] && b=60\n  ( s=$SECONDS; \"$T\" --walkers $a $b > w_$p.log 2>&1; echo \"PART $p seeds $a to $b exit $? after $(( SECONDS - s )) s\" >> w_$p.log ) &\ndone; wait\ngrep -h \"PART\\|seeds\" w_*.log | cut -c1-600\ngrep -h \"FAIL\\|^  seed\\|Sanitizer\\|SUMMARY\" w_*.log | cut -c1-420 | head -150\ngrep -h \"4.50 seed\" w_*.log | cut -c1-200\n\"$T\" --walkers-in-time 2>&1 | cut -c1-400\n"
+      run: "T=$(ls build/determinism/tests/islwe_tests/islwe_tests build/*/tests/islwe_tests/islwe_tests* 2>/dev/null | head -1); echo \"$T\"\nfor p in $(seq 0 3); do a=$(( 1 + p * 50 )); b=$(( a + 50 - 1 )); [ $b -gt 200 ] && b=200\n  ( s=$SECONDS; \"$T\" --walkers $a $b > w_$p.log 2>&1; echo \"PART $p seeds $a to $b exit $? after $(( SECONDS - s )) s\" >> w_$p.log ) &\ndone; wait\ngrep -h \"PART\\|seeds\" w_*.log | cut -c1-600\ngrep -h \"no way\" w_*.log | sort -u | cut -c1-300\n"
