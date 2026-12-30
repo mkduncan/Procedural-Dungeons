@@ -488,11 +488,12 @@ void compare_with_flood(std::uint64_t seed, int pairs, WalkCounts& n) {
         WalkQuery q;
         q.start_mm = feet(a);
         q.goal_mm = feet(b);
-        if (mesh.find_way(q).found)
+        if (const auto found = mesh.find_way(q); found.found)
             ++n.found;
         else
             n.wrong += "\n  seed " + std::to_string(seed) + ": no way from " + text_of(q.start_mm) + " to " +
-                       text_of(q.goal_mm);
+                       text_of(q.goal_mm) + ", " + std::to_string(found.nodes) + " polygons" +
+                       (found.feet_mm.empty() ? std::string{} : ", at " + text_of(found.feet_mm.back()));
     }
 }
 
