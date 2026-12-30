@@ -8,6 +8,7 @@
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <tuple>
 
 // Tiles of ALG-NAV-WALK-RECAST-v3 (§12.3.1). The height field is filled in whole numbers: a point in the middle of each
@@ -27,7 +28,7 @@ constexpr int kBelow = 8;  // Cells under the chunk: a floor at its lower edge n
 constexpr int kAbove = 24; // Cells over it: a floor at its upper edge needs its room
 constexpr int kLevels = kBelow + 256 + kAbove;
 constexpr int kWords = (kLevels + 63) / 64;
-constexpr std::int64_t kHeightErrorMm = 2; // Of the height of a floor
+constexpr std::int64_t kHeightErrorMm = 2;           // Of the height of a floor
 constexpr std::uint8_t kGateBit = 32u;               // Of an area number of Recast
 constexpr std::array<int, 4> kStepX = {-1, 0, 1, 0}; // As in Recast
 constexpr std::array<int, 4> kStepZ = {0, 1, 0, -1};
@@ -396,6 +397,68 @@ std::vector<std::uint8_t> number_layers(const rcCompactHeightfield& chf, WalkTil
     return layer_of;
 }
 
+// A region of one or two cells can have a contour of fewer than three corners. It gets no polygon then, and ways that
+// lead over it would be missing. So it becomes a part of a region beside it. Returns whether there was one.
+bool give_away_tiny_regions(rcCompactHeightfield& chf, const rcContourSet& contours) {
+    const auto inside = [](std::uint16_t region) { return region != 0u && (region & RC_BORDER_REG) == 0u; };
+    std::vector<bool> has_contour(static_cast<std::size_t>(chf.maxRegions) + 1u, false);
+    for (int i = 0; i < contours.nconts; ++i)
+        has_contour[contours.conts[i].reg] = true;
+    struct Cell {
+        int column{0};
+        unsigned span{0};
+    };
+    std::map<std::uint16_t, std::vector<Cell>> tiny;
+    for (int column = 0; column < kColumns; ++column) {
+        const rcCompactCell& c = chf.cells[column];
+        for (unsigned i = c.index; i < c.index + static_cast<unsigned>(c.count); ++i)
+            if (inside(chf.spans[i].reg) && !has_contour[chf.spans[i].reg])
+                tiny[chf.spans[i].reg].push_back({column, i});
+    }
+    struct Beside {
+        int same_area{0}; // Cells at the common edge
+        int cells{0};
+        std::uint8_t area{RC_NULL_AREA};
+    };
+    bool any = false;
+    for (const auto& [region, cells] : tiny) {
+        std::map<std::uint16_t, Beside> beside;
+        for (const Cell& cell : cells) {
+            for (std::size_t d = 0; d < 4; ++d) {
+                const int con = rcGetCon(chf.spans[cell.span], static_cast<int>(d));
+                if (con == RC_NOT_CONNECTED) continue;
+                const unsigned other =
+                    chf.cells[cell.column + kStepX[d] + kStepZ[d] * kWidth].index + static_cast<unsigned>(con);
+                const std::uint16_t r = chf.spans[other].reg;
+                if (!inside(r) || !has_contour[r]) continue;
+                if (((chf.areas[other] ^ chf.areas[cell.span]) & kGateBit) != 0u) continue;
+                Beside& b = beside[r];
+                b.same_area += chf.areas[other] == chf.areas[cell.span] ? 1 : 0;
+                ++b.cells;
+                b.area = chf.areas[other];
+            }
+        }
+        std::uint16_t best = 0;
+        for (const auto& [r, b] : beside) {
+            const bool over = std::any_of(cells.begin(), cells.end(), [&](const Cell& cell) {
+                const rcCompactCell& c = chf.cells[cell.column];
+                return std::any_of(&chf.spans[c.index], &chf.spans[c.index] + c.count,
+                                   [&](const rcCompactSpan& s) { return s.reg == r; });
+            });
+            if (over) continue;
+            const Beside& most = beside[best == 0u ? r : best];
+            if (best == 0u || std::pair{b.same_area, b.cells} > std::pair{most.same_area, most.cells}) best = r;
+        }
+        if (best == 0u) continue;
+        for (const Cell& cell : cells) {
+            chf.spans[cell.span].reg = best;
+            chf.areas[cell.span] = beside[best].area;
+        }
+        any = true;
+    }
+    return any;
+}
+
 // The floor of a column of the chunk that a polygon lies on. When Recast removes a corner, it joins polygons of several
 // regions and no longer says which; their floor is the one at their height.
 const rcCompactSpan* floor_of(const rcCompactHeightfield& chf, const WalkTile& tile, const WalkTile::Polygon& p,
@@ -520,10 +583,10 @@ std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGr
     rcContext ctx(false);
     const std::unique_ptr<rcHeightfield, Freed<rcFreeHeightField>> hf(rcAllocHeightfield());
     const std::unique_ptr<rcCompactHeightfield, Freed<rcFreeCompactHeightfield>> chf(rcAllocCompactHeightfield());
-    const std::unique_ptr<rcContourSet, Freed<rcFreeContourSet>> contours(rcAllocContourSet());
+    std::unique_ptr<rcContourSet, Freed<rcFreeContourSet>> contours(rcAllocContourSet());
     const std::unique_ptr<rcPolyMesh, Freed<rcFreePolyMesh>> mesh(rcAllocPolyMesh());
     const std::unique_ptr<rcPolyMeshDetail, Freed<rcFreePolyMeshDetail>> detail(rcAllocPolyMeshDetail());
-    if (!hf || !chf || !contours || !mesh || !detail) return nullptr;
+    if (!hf || !chf || !mesh || !detail) return nullptr;
 
     // One unit is a cell of 256 mm; a level of 128 mm is half of one.
     constexpr float kLevel = static_cast<float>(kCh) / static_cast<float>(kCs);
@@ -549,12 +612,21 @@ std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGr
             }
         }
     }
+    const auto build_contours = [&] {
+        return contours && rcBuildContours(&ctx, *chf, kP.max_simplification_error, kP.max_edge_len_cells, *contours);
+    };
     const float sample_error = static_cast<float>(kP.detail_sample_max_err_cells) * kLevel;
     if (!rcBuildCompactHeightfield(&ctx, kP.crawl_height_cells, kP.max_climb_cells, *hf, *chf) ||
         !rcBuildDistanceField(&ctx, *chf) ||
         !rcBuildRegions(&ctx, *chf, kBorder, kP.min_region_area_cells, kP.merge_region_area_cells) ||
-        !rcBuildContours(&ctx, *chf, kP.max_simplification_error, kP.max_edge_len_cells, *contours) ||
-        !rcBuildPolyMesh(&ctx, *contours, kP.max_verts_per_poly, *mesh) ||
+        !build_contours()) {
+        return nullptr;
+    }
+    if (give_away_tiny_regions(*chf, *contours)) {
+        contours.reset(rcAllocContourSet());
+        if (!build_contours()) return nullptr;
+    }
+    if (!rcBuildPolyMesh(&ctx, *contours, kP.max_verts_per_poly, *mesh) ||
         !rcBuildPolyMeshDetail(&ctx, *mesh, *chf, static_cast<float>(kP.detail_sample_dist_cells), sample_error,
                                *detail)) {
         return nullptr;
