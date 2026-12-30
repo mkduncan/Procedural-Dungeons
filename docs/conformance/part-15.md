@@ -1,6 +1,6 @@
-# Part 15 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.14`)
+# Part 15 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.15`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.14`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.15`).
 
 ## §15.1 Physical Foley, Echolocation, Hollow-Wall Drumminess & NHPP Ambience (`L5_media::audio`)
 
