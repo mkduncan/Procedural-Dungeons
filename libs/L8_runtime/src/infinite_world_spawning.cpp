@@ -425,6 +425,25 @@ void InfiniteWorldStreamer::restore_saved_state(const world::World& w, WorldInte
     }
 }
 
+namespace {
+
+bool lies_in_place(InteractiveKind kind) {
+    switch (kind) {
+    case InteractiveKind::CollectibleArtifact:
+    case InteractiveKind::CollectibleMap:
+    case InteractiveKind::CollectibleOre:
+    case InteractiveKind::CollectibleOil:
+    case InteractiveKind::HarvestableFlora:
+    case InteractiveKind::PressureTrap:
+    case InteractiveKind::SluiceWheel:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (spawned_entity_chunks_.count(plan.coord)) return;
     const std::int64_t r =
@@ -1099,6 +1118,48 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             bld.body.pos_mm = Vec3Mm{base_b.x, base_b.y + 310LL, base_b.z};
             bld.body.prev_pos_mm = bld.body.pos_mm;
             physics_props_.push_back(bld);
+        }
+    }
+
+    // Nothing that is taken or used where it lies hangs over the drop shaft: it goes to the floor beside it
+    if (plan.portal_down) {
+        const std::shared_ptr<const ChunkPlan> self(std::shared_ptr<const ChunkPlan>{}, &plan);
+        std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
+        only_this[13] = self;
+        auto is_open = [&](Vec3Mm at) {
+            return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, at, only_this, nullptr, {}, false) >
+                   300.0;
+        };
+        for (std::size_t ei = first_new_entity; ei < entities_.size(); ++ei) {
+            auto& e = entities_[ei];
+            if (!(e.home_chunk == c) || !lies_in_place(e.kind)) continue;
+            const float x = static_cast<float>(e.pos_mm.x - c.x * kChunkExtentMm) * 0.001f;
+            const float z = static_cast<float>(e.pos_mm.z - c.z * kChunkExtentMm) * 0.001f;
+            const float off_x = x - plan.down_shaft_lx, off_z = z - plan.down_shaft_lz;
+            const float off = det_hypot_f(off_x, off_z);
+            if (off >= plan.down_shaft_r) continue;
+            const float ux = (off > 1e-3f) ? off_x / off : 1.0f, uz = (off > 1e-3f) ? off_z / off : 0.0f;
+            const float above_floor =
+                static_cast<float>(e.pos_mm.y - c.y * kChunkExtentMm) * 0.001f - eval_chamber_floor_ly(plan, x, z);
+            for (int turn = 0; turn < 12; ++turn) { // Straight away from the shaft, or up to half a turn to each side
+                const float angle = static_cast<float>((turn % 2 == 0) ? turn / 2 : -(turn + 1) / 2) * (kPiF / 6.0f);
+                const float ca = det_cos_f(angle), sa = det_sin_f(angle);
+                const float nx = plan.down_shaft_lx + (ux * ca - uz * sa) * (plan.down_shaft_r + 0.9f);
+                const float nz = plan.down_shaft_lz + (ux * sa + uz * ca) * (plan.down_shaft_r + 0.9f);
+                const Vec3Mm place = chunk_local_f_to_mm(c, nx, eval_chamber_floor_ly(plan, nx, nz) + above_floor, nz);
+                const bool beside_another =
+                    std::any_of(entities_.begin() + static_cast<std::ptrdiff_t>(first_new_entity), entities_.end(),
+                                [&](const auto& o) {
+                                    const std::int64_t dx = o.pos_mm.x - place.x, dz = o.pos_mm.z - place.z;
+                                    return &o != &e &&
+                                           (lies_in_place(o.kind) || o.kind == InteractiveKind::HoistLift ||
+                                            o.kind == InteractiveKind::PortcullisLever) &&
+                                           dx * dx + dz * dz < 1'600LL * 1'600LL;
+                                });
+                if (beside_another || !is_open(Vec3Mm{place.x, place.y + 700LL, place.z})) continue;
+                e.pos_mm = e.base_mm = place;
+                break;
+            }
         }
     }
 

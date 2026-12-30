@@ -743,8 +743,24 @@ Vec3Mm place_gate_lever_mm(const SdfCapsule3f& way, std::int64_t way_z_mm, std::
 struct CarvedRoom {
     std::uint32_t id{0};
     Vec3Mm center_mm{}, half_mm{};
-    std::int64_t floor_mm{0};
+    std::int64_t lowest_mm{0}; // Nothing is carved below it
+    [[nodiscard]] std::int64_t floor_mm() const { return std::max(lowest_mm, center_mm.y - half_mm.y); }
 };
+
+// Whether a point is so near to the end of a passage of a neighbouring chunk that this passage shapes the rock there.
+bool beside_neighbours_passage(const ChunkPlan& plan, float lx, float ly, float lz) {
+    auto beside = [&](bool open, float px, float py, float pz, float pr) -> bool {
+        if (!open) return false;
+        const float r_use = std::max(3.3f, pr);
+        const float end_y = std::max(plan.floor_ly + 2.2f, py);
+        if (ly < plan.floor_ly - 1.5f || ly > end_y + r_use + 2.5f) return false;
+        return det_hypot_f(lx - px, lz - pz) < (r_use + 3.5f);
+    };
+    return beside(plan.portal_w, 3.2f, plan.portal_w_v, plan.portal_w_u, plan.portal_w_r) ||
+           beside(plan.portal_e, kChunkM - 3.2f, plan.portal_e_v, plan.portal_e_u, plan.portal_e_r) ||
+           beside(plan.portal_n, plan.portal_n_u, plan.portal_n_v, 3.2f, plan.portal_n_r) ||
+           beside(plan.portal_s, plan.portal_s_u, plan.portal_s_v, kChunkM - 3.2f, plan.portal_s_r);
+}
 
 // Gives every thing of the lock plan a free place of its own on the evaluated floor of its room, or of the hall when
 // the room was not carved (§10.2).
@@ -756,12 +772,18 @@ void place_lock_plan_mm(ChunkPlan& plan, const std::vector<CarvedRoom>& rooms, R
                 std::llround(static_cast<double>(plan.floor_ly) * 1000.0),
                 std::llround(static_cast<double>(plan.hub_lz + dz) * 1000.0)};
     };
-    // What stands in the hall already: the relief, a trap and the grove
-    std::vector<Vec3Mm> taken{in_hall(3.4f, -3.2f), in_hall(-2.8f, 3.6f), in_hall(-5.8f, -4.6f)};
+    // What stands in the hall already: the relief, a trap, the grove, the crates, the sentinel and a predator
+    std::vector<Vec3Mm> taken{in_hall(3.4f, -3.2f),   in_hall(-2.8f, 3.6f), in_hall(-5.8f, -4.6f),
+                              in_hall(-5.15f, 2.15f), in_hall(2.6f, -2.4f), in_hall(-1.6f, -1.4f),
+                              in_hall(4.5f, 4.2f)};
     if (plan.has_portcullis_gate) taken.insert(taken.end(), plan.gate_levers_mm.begin(), plan.gate_levers_mm.end());
     auto try_at = [&](Vec3Mm near_floor) -> std::optional<Vec3Mm> {
         const auto floor = free_floor_mm(near_floor, rock_mm, stands_free);
         if (!floor) return std::nullopt;
+        // The rock is known here without the neighbours, and must not change with them
+        if (beside_neighbours_passage(plan, static_cast<float>(floor->x) * 0.001f,
+                                      static_cast<float>(floor->y) * 0.001f, static_cast<float>(floor->z) * 0.001f))
+            return std::nullopt;
         for (const Vec3Mm& t : taken) {
             const std::int64_t dx = t.x - floor->x, dz = t.z - floor->z;
             if (dx * dx + dz * dz < kStepMm * kStepMm && std::llabs(t.y - floor->y) < 2'500LL) return std::nullopt;
@@ -785,7 +807,7 @@ void place_lock_plan_mm(ChunkPlan& plan, const std::vector<CarvedRoom>& rooms, R
         for (const CarvedRoom& room : rooms) {
             if (room.id != room_id) continue;
             for (std::int64_t ring = 0; ring <= 2 && !found; ++ring)
-                found = ring_of(Vec3Mm{room.center_mm.x, room.floor_mm, room.center_mm.z}, room.half_mm, ring);
+                found = ring_of(Vec3Mm{room.center_mm.x, room.floor_mm(), room.center_mm.z}, room.half_mm, ring);
         }
         for (std::int64_t ring = 2; ring <= 5 && !found; ++ring)
             found = ring_of(in_hall(0.0f, 0.0f), Vec3Mm{8'200LL, 0LL, 8'200LL}, ring);
@@ -1637,7 +1659,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                     static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lz) * 1000.0));
                 carved_rooms.reserve(plan->dungeon_plan.rooms.size());
                 // The floor of the way from the hall to the portcullis, every 200 mm: no room and no door that crosses
-                // the way may cut it lower, or nobody could walk up to the gate.
+                // the way may cut it lower, or nobody could walk up to the gate. A door that climbed through it would
+                // leave a pit, so the rooms of such a door are raised to the way.
                 std::vector<Vec3Mm> gate_way_mm;
                 if (plan->has_portcullis_gate) {
                     const auto way = std::find_if(plan->horiz_capsules.begin(), plan->horiz_capsules.end(),
@@ -1705,55 +1728,80 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                     }
                     if (conflicts_with_vertical_access(ctr, std::max(he.x, he.z))) continue;
                     const std::int64_t room_floor = std::max<std::int64_t>(overlaps_hub ? floor_mm : 2'400LL, rmin.y);
-                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), room_floor);
-                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, room_floor - 1200, ctr.z - he.z - 800},
-                                            Vec3Mm{ctr.x + he.x + 800, ctr.y + he.y + 800, ctr.z + he.z + 800}});
-                    carved_rooms.push_back(CarvedRoom{rm.id, ctr, he, std::max(room_floor, ctr.y - he.y)});
+                    carved_rooms.push_back(CarvedRoom{rm.id, ctr, he, room_floor});
                 }
-                for (const auto& ed : plan->dungeon_plan.edges) {
-                    if (ed.concealed_secret_wall) continue;
-                    std::optional<Vec3Mm> ca, cb;
-                    for (const CarvedRoom& room : carved_rooms) {
-                        if (room.id == ed.from) ca = room.center_mm;
-                        if (room.id == ed.to) cb = room.center_mm;
+                struct Door {
+                    CarvedRoom *from{nullptr}, *to{nullptr};
+                    bool overlaps_hub{false};
+                };
+                auto door_of = [&](const auto& ed) -> std::optional<Door> {
+                    if (ed.concealed_secret_wall) return std::nullopt;
+                    Door door;
+                    for (CarvedRoom& room : carved_rooms) {
+                        if (room.id == ed.from) door.from = &room;
+                        if (room.id == ed.to) door.to = &room;
                     }
-                    if (!ca || !cb) continue;
-                    const Vec3Mm mid{(ca->x + cb->x) / 2, (ca->y + cb->y) / 2, (ca->z + cb->z) / 2};
+                    if (door.from == nullptr || door.to == nullptr) return std::nullopt;
+                    const Vec3Mm a = door.from->center_mm, b = door.to->center_mm;
+                    const Vec3Mm mid{(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2};
                     if (plan->has_secret_vault && std::llabs(mid.x - svx_mm) < 4'500LL &&
                         std::llabs(mid.z - svz_mm) < 4'500LL) {
-                        continue;
+                        return std::nullopt;
                     }
-                    const bool door_overlaps_hub =
+                    door.overlaps_hub =
                         (std::llabs(mid.x - hub_x_mm) < 6'500LL) && (std::llabs(mid.z - hub_z_mm) < 6'500LL);
-                    if (door_overlaps_hub && (mid.y > floor_mm + 5'400LL || mid.y < floor_mm + 600LL)) {
-                        continue;
+                    if (door.overlaps_hub && (mid.y > floor_mm + 5'400LL || mid.y < floor_mm + 600LL)) {
+                        return std::nullopt;
                     }
-                    if (conflicts_with_vertical_access(mid, 1'800LL)) continue;
-                    const std::int64_t min_df = door_overlaps_hub ? floor_mm : 2'400LL;
-                    // Where the door crosses the way to the gate it runs level with it, or higher
-                    std::int64_t lift_mm = 0LL;
-                    const std::int64_t run_x = cb->x - ca->x, run_z = cb->z - ca->z;
-                    const std::int64_t run2 = std::max<std::int64_t>(run_x * run_x + run_z * run_z, 1LL);
-                    for (const Vec3Mm& w : gate_way_mm) {
-                        const std::int64_t along =
-                            std::clamp<std::int64_t>((w.x - ca->x) * run_x + (w.z - ca->z) * run_z, 0LL, run2);
-                        const std::int64_t aside_x = ca->x + run_x * along / run2 - w.x;
-                        const std::int64_t aside_z = ca->z + run_z * along / run2 - w.z;
-                        constexpr std::int64_t kApartMm = 1'450LL + kGateWayHalfMm;
-                        if (aside_x * aside_x + aside_z * aside_z >= kApartMm * kApartMm) continue;
-                        const std::int64_t axis_y = ca->y + (cb->y - ca->y) * along / run2;
-                        if (axis_y + 1'450LL > w.y - 600LL)
-                            lift_mm = std::max<std::int64_t>(lift_mm, w.y - (axis_y - 1'450LL));
+                    if (conflicts_with_vertical_access(mid, 1'800LL)) return std::nullopt;
+                    return door;
+                };
+                for (bool raised = !gate_way_mm.empty(); raised;) {
+                    raised = false;
+                    for (const auto& ed : plan->dungeon_plan.edges) {
+                        const auto door = door_of(ed);
+                        if (!door) continue;
+                        const Vec3Mm a = door->from->center_mm, b = door->to->center_mm;
+                        const std::int64_t run_x = b.x - a.x, run_z = b.z - a.z;
+                        const std::int64_t run2 = std::max<std::int64_t>(run_x * run_x + run_z * run_z, 1LL);
+                        std::int64_t way_high_mm = 0LL;
+                        for (const Vec3Mm& w : gate_way_mm) {
+                            const std::int64_t along =
+                                std::clamp<std::int64_t>((w.x - a.x) * run_x + (w.z - a.z) * run_z, 0LL, run2);
+                            const std::int64_t aside_x = a.x + run_x * along / run2 - w.x;
+                            const std::int64_t aside_z = a.z + run_z * along / run2 - w.z;
+                            constexpr std::int64_t kApartMm = 1'450LL + kGateWayHalfMm;
+                            if (aside_x * aside_x + aside_z * aside_z < kApartMm * kApartMm &&
+                                std::max(a.y, b.y) + 1'450LL > w.y - 600LL)
+                                way_high_mm = std::max(way_high_mm, w.y);
+                        }
+                        for (CarvedRoom* room : {door->from, door->to}) {
+                            const std::int64_t up_mm = way_high_mm - room->floor_mm();
+                            if (up_mm <= 0LL) continue;
+                            room->center_mm.y += up_mm;
+                            room->lowest_mm += up_mm;
+                            raised = true;
+                        }
                     }
-                    ca->y += lift_mm;
-                    cb->y += lift_mm;
-                    const auto door = sg->add_capsule(*ca, *cb, 1'450LL, 1'450LL, true,
-                                                      std::max<std::int64_t>(min_df, ca->y - 1'450LL),
-                                                      std::max<std::int64_t>(min_df, cb->y - 1'450LL));
-                    unite_node(door, AabbMm{Vec3Mm{std::min(ca->x, cb->x) - 2'000, std::min(ca->y, cb->y) - 2'000,
-                                                   std::min(ca->z, cb->z) - 2'000},
-                                            Vec3Mm{std::max(ca->x, cb->x) + 2'000, std::max(ca->y, cb->y) + 2'000,
-                                                   std::max(ca->z, cb->z) + 2'000}});
+                }
+                for (const CarvedRoom& room : carved_rooms) {
+                    const Vec3Mm ctr = room.center_mm, he = room.half_mm;
+                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), room.lowest_mm);
+                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, room.lowest_mm - 1200, ctr.z - he.z - 800},
+                                            Vec3Mm{ctr.x + he.x + 800, ctr.y + he.y + 800, ctr.z + he.z + 800}});
+                }
+                for (const auto& ed : plan->dungeon_plan.edges) {
+                    const auto ends = door_of(ed);
+                    if (!ends) continue;
+                    const Vec3Mm a = ends->from->center_mm, b = ends->to->center_mm;
+                    const std::int64_t min_df = ends->overlaps_hub ? floor_mm : 2'400LL;
+                    const auto door =
+                        sg->add_capsule(a, b, 1'450LL, 1'450LL, true, std::max<std::int64_t>(min_df, a.y - 1'450LL),
+                                        std::max<std::int64_t>(min_df, b.y - 1'450LL));
+                    unite_node(door, AabbMm{Vec3Mm{std::min(a.x, b.x) - 2'000, std::min(a.y, b.y) - 2'000,
+                                                   std::min(a.z, b.z) - 2'000},
+                                            Vec3Mm{std::max(a.x, b.x) + 2'000, std::max(a.y, b.y) + 2'000,
+                                                   std::max(a.z, b.z) + 2'000}});
                 }
             }
         } else if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan) {
@@ -2930,23 +2978,7 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
                 ly > kChunkM - 3.5f) {
                 return false;
             }
-            // Reject sockets inside a neighboring chunk's symmetric +3.2 m horizontal portal stub + smooth-max blend
-            auto hits_nb_portal = [&](bool open, float px, float py, float pz, float pr) -> bool {
-                if (!open) return false;
-                const float r_use = std::max(3.3f, pr);
-                const float end_y = std::max(plan->floor_ly + 2.2f, py);
-                if (ly < plan->floor_ly - 1.5f || ly > end_y + r_use + 2.5f) return false;
-                return det_hypot_f(lx - px, lz - pz) < (r_use + 3.5f);
-            };
-            if (hits_nb_portal(plan->portal_w, 3.2f, plan->portal_w_v, plan->portal_w_u, plan->portal_w_r))
-                return false;
-            if (hits_nb_portal(plan->portal_e, kChunkM - 3.2f, plan->portal_e_v, plan->portal_e_u, plan->portal_e_r))
-                return false;
-            if (hits_nb_portal(plan->portal_n, plan->portal_n_u, plan->portal_n_v, 3.2f, plan->portal_n_r))
-                return false;
-            if (hits_nb_portal(plan->portal_s, plan->portal_s_u, plan->portal_s_v, kChunkM - 3.2f, plan->portal_s_r))
-                return false;
-            return true;
+            return !beside_neighbours_passage(*plan, lx, ly, lz);
         };
         for (const auto& sp : speleos) {
             if (!speleo_socket_safe(sp.anchor_mm)) continue;

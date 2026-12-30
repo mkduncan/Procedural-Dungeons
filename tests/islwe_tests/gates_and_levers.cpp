@@ -44,9 +44,12 @@ struct GateTestAccess {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
         st.reconcile_spawn_window_locked();
     }
-    static void send_predators_away(InfiniteWorldStreamer& st) {
+    static void send_creatures_away(InfiniteWorldStreamer& st) {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
-        std::erase_if(st.entities_, [](const auto& e) { return e.kind == InteractiveKind::HostilePredator; });
+        std::erase_if(st.entities_, [](const auto& e) {
+            return e.kind == InteractiveKind::HostilePredator || e.kind == InteractiveKind::NpcExplorer ||
+                   e.kind == InteractiveKind::FaunaCreature;
+        });
     }
 };
 
@@ -375,7 +378,7 @@ std::string wrong_after_loading(const world::World& w, const GatedRoom& room, bo
 
 struct GateCounts {
     std::size_t rooms{0}, shut{0}, passable{0}, free_levers{0}, levers{0};
-    std::size_t things{0}, own_ids{0}, usable{0}, own_places{0}, lock_things{0}, free_lock_things{0};
+    std::size_t things{0}, own_ids{0}, usable{0}, own_places{0}, over_shafts{0}, lock_things{0}, free_lock_things{0};
     std::array<std::size_t, 2> reached{}, opened{}, walked{}, shut_again{};
     std::size_t loads{0}, kept{0}, emblems{0}, emblem_opened{0};
     std::size_t watched{0}, rose{0}, spared_player{0}, spared_creature{0}, held_loads{0}, held{0};
@@ -405,7 +408,7 @@ std::string named(const WorldInteractiveEntity& e) {
 }
 
 // 4.46 Every thing in a room and in the rooms around it, in all three directions, has an id of its own, and every
-// thing that is used where it stands a place of its own.
+// thing that is used where it stands a place of its own, on the floor and not over a shaft.
 void check_things(std::uint64_t seed, GateCounts& n) {
     InfiniteWorldStreamer st(seed128_from_u64(seed, 0ull), 1u, 0u, 256u);
     for (std::int64_t x = -1; x <= 1; ++x)
@@ -424,6 +427,14 @@ void check_things(std::uint64_t seed, GateCounts& n) {
             n.wrong += who + " one id:" + named(*twin) + " and" + named(*e);
         if (!is_used_in_place(*e)) continue;
         ++n.usable;
+        const auto plan = st.ensure_plan(e->home_chunk.x, e->home_chunk.y, e->home_chunk.z);
+        const Vec3Mm o = origin_of(e->home_chunk);
+        if (plan->portal_down && e->kind != InteractiveKind::HoistLift &&
+            std::hypot(static_cast<float>(e->pos_mm.x - o.x) * 0.001f - plan->down_shaft_lx,
+                       static_cast<float>(e->pos_mm.z - o.z) * 0.001f - plan->down_shaft_lz) < plan->down_shaft_r) {
+            ++n.over_shafts;
+            n.wrong += who + " over an open shaft:" + named(*e);
+        }
         const auto near = std::find_if(things.begin(), e, [&](const auto& o) {
             const std::int64_t dx = o.pos_mm.x - e->pos_mm.x, dz = o.pos_mm.z - e->pos_mm.z;
             return is_used_in_place(o) && dx * dx + dz * dz < 1'500LL * 1'500LL &&
@@ -436,8 +447,10 @@ void check_things(std::uint64_t seed, GateCounts& n) {
     }
 }
 
-// The things of a lock plan stand on the floor, not in the rock and not in the air.
+// The things of a lock plan stand on the floor, not in the rock and not in the air. A creature that comes by is
+// neither.
 void check_lock_things(InfiniteWorldStreamer& st, ChunkCoord3D c, const std::string& who, GateCounts& n) {
+    GateTestAccess::send_creatures_away(st);
     for (const auto& e : st.snapshot_entities()) {
         const std::uint64_t kind = kind_id(e);
         if (!(e.home_chunk == c) || (kind != 0xC0C0ull && kind != 0xC0D0ull && kind != 0xD0C0ull)) continue;
@@ -575,7 +588,7 @@ void watch_gate_move(const GatedRoom& room, bool with_load, GateCounts& n) {
     const std::string who = " " + name_of(room.seed, c);
     const auto way = [&] { return GateTestAccess::way_us(st, c); };
     const auto pull = [&](Player& p) {
-        GateTestAccess::send_predators_away(st);
+        GateTestAccess::send_creatures_away(st);
         const auto lever = lever_for(st, room, 1);
         return lever && look_and_use(st, p, *lever).result.gate_toggled;
     };
@@ -774,14 +787,16 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
         std::to_string(n.held) + "/" + std::to_string(n.held_loads) + " hung above a loaded player; " +
         std::to_string(n.own_ids) + "/" + std::to_string(n.things) + " things with an id of their own, " +
         std::to_string(n.own_places) + "/" + std::to_string(n.usable) + " with a place of their own, " +
-        std::to_string(n.free_lock_things) + "/" + std::to_string(n.lock_things) + " of the lock plans on free floor";
+        std::to_string(n.over_shafts) + " over an open shaft, " + std::to_string(n.free_lock_things) + "/" +
+        std::to_string(n.lock_things) + " of the lock plans on free floor";
     std::cout << "[INFO] 4.40/4.43/4.45 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     const auto everywhere = [&](const std::array<std::size_t, 2>& a) { return a[0] == n.rooms && a[1] == n.rooms; };
     CHECK_MSG(n.rooms > 0u && n.shut == n.rooms && n.passable == n.rooms, "4.40: " + summary + n.wrong);
     CHECK_MSG(n.levers == 2u * n.rooms && n.free_levers == n.levers, "4.43 places: " + summary + n.wrong);
     CHECK_MSG(everywhere(n.reached) && everywhere(n.opened) && everywhere(n.shut_again),
               "4.43 pulls: " + summary + n.wrong);
-    CHECK_MSG(n.things > 0u && n.own_ids == n.things && n.own_places == n.usable, "4.46 ids: " + summary + n.wrong);
+    CHECK_MSG(n.things > 0u && n.own_ids == n.things && n.own_places == n.usable && n.over_shafts == 0u,
+              "4.46 ids: " + summary + n.wrong);
     CHECK_MSG(n.lock_things > 0u && n.free_lock_things == n.lock_things, "4.46 places: " + summary + n.wrong);
     CHECK_MSG(everywhere(n.walked), "4.43 walks: " + summary + n.wrong);
     CHECK_MSG(n.kept == n.loads && n.emblems > 0u && n.emblem_opened == n.emblems, "4.43 saves: " + summary + n.wrong);
