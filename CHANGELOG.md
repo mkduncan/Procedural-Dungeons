@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.4.3] - 2026-12-30
+
+*(Every portcullis can be reached on foot from both sides, a lever or an emblem acts only on its own gate, and things of use no longer stand in one another. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.14`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `256/467` requirement lines `verified`, as in `v3.4.2`; no row set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Changed behaviour
 - **Some rooms are different.** Around the ways to portcullises the floors of rooms and doors lie higher than in `3.4.2`, and some levers, emblems, wheels, crates and loose things stand elsewhere. In the five worlds that the tests pin, the rock near the start changes with seeds 777 and 2026, and only far away with 42, 108 and 99999. Saves load as before, but the rock you did not dig yourself takes its new shape. *What you must do:* nothing. If you saved while standing beside a gate and are now shut in, dig your way out.
 
