@@ -30,6 +30,8 @@
 
 // Zero-GPU / Zero-Window Headless Simulation & World Tool:
 // genesis, simulate, stats, region, audit, replay (§2.2, §16.2.2)
+int run_walk_probe(int first, int last, int threads, int pairs_each);
+
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;
@@ -52,6 +54,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     const std::string cmd = args.command.empty() ? "genesis" : args.command;
+    if (cmd == "walk-probe") return run_walk_probe(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]), std::atoi(argv[5]));
 
     auto emit_cli_error = [](const std::string& msg) -> int {
         JsonValue err = JsonValue::object();
