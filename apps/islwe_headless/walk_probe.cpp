@@ -1,3 +1,16 @@
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Weverything"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wold-style-cast"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wfloat-conversion"
+#pragma GCC diagnostic ignored "-Wuseless-cast"
+#elif defined(_MSC_VER)
+#pragma warning(disable : 4244 4267 4365 4018 4389 4456 4457 4458 4459 4242 4245 4305)
+#endif
 // Experiment, never merged: tiles of real chunks. walk-probe <first seed> <last seed> <threads> <pairs>
 #include "infinite_world.hpp"
 #include "islwe/core/crypto.hpp"
@@ -208,7 +221,7 @@ int run_walk_probe(int first, int last, int threads, int pairs_each) {
     std::fprintf(stderr,
                  "SUM tiles %ld: ground %.1f ms, build %.1f ms each, most %.0f; most layers %d, regions left out %ld; pairs %ld: both %ld, flood only "
                  "%ld, way only %ld; %.0f us a way, most nodes %u; rooms without a place %ld; passages %ld, ways %ld, and %ld with open gates\n",
-                 tiles, snap_ms / tiles, build_ms / tiles, most_ms, most_layers, beyond, pairs, both, flood_only, way_only, way_us / std::max(ways, 1l),
+                 tiles, snap_ms / tiles, build_ms / tiles, most_ms, most_layers, beyond, pairs, both, flood_only, way_only, way_us / static_cast<double>(std::max(ways, 1l)),
                  most_nodes, no_hub, hubs, hub_ways, hub_floods);
     return 0;
 }
