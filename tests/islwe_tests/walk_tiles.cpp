@@ -1,6 +1,7 @@
 #include "test_harness.hpp"
 #include "walk_flood.hpp"
 
+#include "islwe/core/checked_math.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/navigation/walk_mesh.hpp"
@@ -141,6 +142,45 @@ void floors_and_gates_of_one_tile() {
     CHECK_MSG(m.find_way(q).found, "4.55 an open gate");
     m.close(kHere, {{12'000, 0, 0}, {13'000, 5'000, 40'000}});
     CHECK_MSG(!m.find_way(q).found, "4.55 the ground before the gate has changed");
+}
+
+// Things that are not in the tiles, in a passage 3 m wide
+void things_in_the_way() {
+    const WalkMesh m =
+        mesh_of(room_with({{{8'000, 0, 0}, {24'000, 20'000, 14'500}}, {{8'000, 0, 17'500}, {24'000, 20'000, 40'000}}}));
+    WalkQuery q;
+    q.goal_mm = {28'000, 1'024, 16'000};
+    std::int64_t z = 0, radius = 0;
+    const auto to_thing = [&](Vec3Mm p) {
+        const std::int64_t dx = p.x - 13'000, dz = p.z - z;
+        return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz))) - radius;
+    };
+    q.room = [&](Vec3Mm feet) { return to_thing(feet) >= 300; };
+    for (const Vec3Mm from :
+         {Vec3Mm{10'500, 1'024, 16'000}, Vec3Mm{11'700, 1'024, 15'600}, Vec3Mm{11'900, 1'024, 17'200}}) {
+        q.start_mm = from;
+        for (z = 14'600; z <= 17'400; z += 400) {
+            radius = std::llabs(z - 16'000) >= 1'000 ? 1'200 : 550;
+            if (!q.room(from)) continue;
+            const WalkWay w = m.find_way(q);
+            std::int64_t nearest = INT64_MAX;
+            for (std::size_t i = 1; i < w.feet_mm.size(); ++i) {
+                const Vec3Mm a = w.feet_mm[i - 1u], b = w.feet_mm[i];
+                for (int t = 0; t <= 50; ++t)
+                    nearest = std::min(nearest, to_thing({a.x + (b.x - a.x) * t / 50, 0, a.z + (b.z - a.z) * t / 50}));
+            }
+            CHECK_MSG(w.found && nearest >= 200 && w.feet_mm.back() == q.goal_mm,
+                      "4.59 from " + text_of(from) + " past a thing at " + std::to_string(z) + ": " +
+                          std::to_string(nearest) + " mm");
+        }
+        z = 16'000;
+        radius = 1'500;
+        if (!q.room(from)) continue;
+        const WalkWay shut = m.find_way(q);
+        WalkQuery without = q;
+        without.room = {};
+        CHECK_MSG(shut.found && shut.feet_mm == m.find_way(without).feet_mm, "4.59 no room at any side");
+    }
 }
 
 // Hills under a roof that follows them, in whole numbers
@@ -333,6 +373,7 @@ void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, W
 void walk_tiles() {
     heights_of_one_tile();
     floors_and_gates_of_one_tile();
+    things_in_the_way();
     seams_and_floods();
     a_change_of_one_tile();
 }

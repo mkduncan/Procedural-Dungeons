@@ -18,9 +18,16 @@ constexpr std::array<ChunkCoord3D, 4> kBeside = {{{-1, 0, 0}, {0, 0, 1}, {1, 0, 
 // How far a place may be from where a creature stands, and from where it wants to go
 constexpr std::int64_t kStartSideMm = 1'280, kStartUpMm = 768, kStartDownMm = 1'536;
 constexpr std::int64_t kGoalSideMm = 1'536, kGoalUpMm = 3'072, kGoalDownMm = 6'144;
+// Where two tiles meet over each other, a creature stands on the floors of both.
+constexpr std::int64_t kSamePlaceMm = 512;
 
 // What a change of the ground can take away from a floor: up to here above it, and so much below it
 constexpr std::int64_t kClosedAboveMm = 2'048, kClosedBelowMm = 512;
+
+// A way leads around things in steps of this size, and looks so many of them ahead.
+constexpr std::int64_t kAroundMm = 256;
+constexpr int kAroundSteps = 16;
+constexpr std::int64_t kAroundClimbMm = 512; // From one step to the next
 
 constexpr ChunkCoord3D beside(ChunkCoord3D c, std::size_t side) noexcept {
     return {c.x + kBeside[side].x, c.y, c.z + kBeside[side].z};
@@ -83,17 +90,24 @@ Bounds bounds_of(const WalkTile& tile, const WalkTile::Polygon& p) noexcept {
     return b;
 }
 
+bool is_over(const WalkTile& tile, const WalkTile::Polygon& p, Vec3Mm at) noexcept {
+    bool left = true, right = true;
+    for (std::size_t j = 0; j < p.vertices; ++j) {
+        const std::int64_t side =
+            turn(local(tile.vertices[p.vertex[j]]), local(tile.vertices[p.vertex[(j + 1u) % p.vertices]]), at);
+        left &= side >= 0;
+        right &= side <= 0;
+    }
+    return left || right;
+}
+
 // The point of the polygon that is nearest to `at`, seen from above
 Vec3Mm nearest_on(const WalkTile& tile, const WalkTile::Polygon& p, Vec3Mm at) noexcept {
-    bool left = true, right = true;
     std::int64_t nearest = INT64_MAX;
     Vec3Mm best = at;
     for (std::size_t j = 0; j < p.vertices; ++j) {
         const Vec3Mm a = local(tile.vertices[p.vertex[j]]);
         const Vec3Mm b = local(tile.vertices[p.vertex[(j + 1u) % p.vertices]]);
-        const std::int64_t side = turn(a, b, at);
-        left &= side >= 0;
-        right &= side <= 0;
         const std::int64_t dx = b.x - a.x, dz = b.z - a.z;
         const std::int64_t whole = dx * dx + dz * dz;
         if (whole == 0) continue; // Two corners over each other
@@ -104,7 +118,7 @@ Vec3Mm nearest_on(const WalkTile& tile, const WalkTile::Polygon& p, Vec3Mm at) n
         nearest = d;
         best = q;
     }
-    if (left || right) best = at;
+    if (is_over(tile, p, at)) best = at;
     best.y = tile.height_mm(p, best.x, best.z);
     return best;
 }
@@ -285,10 +299,15 @@ std::vector<ChunkCoord3D> WalkMesh::chunks() const {
 
 std::optional<WalkPlace> WalkMesh::find_place(Vec3Mm feet_mm, std::int64_t side_mm, std::int64_t up_mm,
                                               std::int64_t down_mm) const {
+    const auto places = find_places(feet_mm, side_mm, up_mm, down_mm);
+    return places.empty() ? std::nullopt : std::optional{places.front()};
+}
+
+std::vector<WalkPlace> WalkMesh::find_places(Vec3Mm feet_mm, std::int64_t side_mm, std::int64_t up_mm,
+                                             std::int64_t down_mm) const {
     const ChunkCoord3D low = chunk_of({feet_mm.x - side_mm, feet_mm.y - down_mm, feet_mm.z - side_mm});
     const ChunkCoord3D high = chunk_of({feet_mm.x + side_mm, feet_mm.y + up_mm, feet_mm.z + side_mm});
-    std::optional<WalkPlace> best;
-    std::int64_t nearest = INT64_MAX;
+    std::vector<WalkPlace> places;
     for (std::int64_t x = low.x; x <= high.x; ++x) {
         for (std::int64_t y = low.y; y <= high.y; ++y) {
             for (std::int64_t z = low.z; z <= high.z; ++z) {
@@ -297,6 +316,8 @@ std::optional<WalkPlace> WalkMesh::find_place(Vec3Mm feet_mm, std::int64_t side_
                 const WalkTile& tile = *it->second.tile;
                 const Vec3Mm o = corner(it->first);
                 const Vec3Mm at{feet_mm.x - o.x, feet_mm.y - o.y, feet_mm.z - o.z};
+                std::optional<WalkPlace> best;
+                std::int64_t nearest = INT64_MAX;
                 for (std::size_t i = 0; i < tile.polygons.size(); ++i) {
                     const WalkTile::Polygon& p = tile.polygons[i];
                     if (p.area == WalkArea::None || it->second.is_closed(i)) continue;
@@ -313,21 +334,200 @@ std::optional<WalkPlace> WalkMesh::find_place(Vec3Mm feet_mm, std::int64_t side_
                     nearest = d;
                     best = WalkPlace{it->first, static_cast<std::uint32_t>(i), {q.x + o.x, q.y + o.y, q.z + o.z}};
                 }
+                if (best) places.push_back(*best);
             }
         }
     }
-    return best;
+    std::stable_sort(places.begin(), places.end(), [&](const WalkPlace& a, const WalkPlace& b) {
+        return square(a.feet_mm, feet_mm) < square(b.feet_mm, feet_mm);
+    });
+    return places;
+}
+
+bool WalkMesh::usable(const WalkQuery& q, ChunkCoord3D chunk, const Resident& resident, std::size_t polygon) {
+    const WalkTile& tile = *resident.tile;
+    const WalkTile::Polygon& p = tile.polygons[polygon];
+    if (p.area == WalkArea::None || resident.is_closed(polygon) || (p.area == WalkArea::Crouch && !q.may_crouch) ||
+        (p.area == WalkArea::Crawl && !q.may_crawl)) {
+        return false;
+    }
+    if (!p.gate) return true;
+    if (!q.gate_open) return false;
+    Vec3Mm sum{};
+    for (std::size_t j = 0; j < p.vertices; ++j) {
+        const Vec3Mm v = local(tile.vertices[p.vertex[j]]);
+        sum = {sum.x + v.x, sum.y + v.y, sum.z + v.z};
+    }
+    const Vec3Mm o = corner(chunk);
+    return q.gate_open(chunk, {o.x + sum.x / p.vertices, o.y + sum.y / p.vertices, o.z + sum.z / p.vertices});
+}
+
+std::vector<Vec3Mm> WalkMesh::lead_around(const WalkQuery& q, std::vector<Vec3Mm> feet_mm) const {
+    std::vector<Vec3Mm> way = {q.start_mm};
+    way.insert(way.end(), feet_mm.begin(), feet_mm.end());
+
+    // The way, step by step
+    struct Ahead {
+        Vec3Mm at{};
+        std::size_t next{0}; // Corner of `way`
+    };
+    std::vector<Ahead> ahead;
+    std::int64_t step = kAroundMm;
+    for (std::size_t i = 1; i < way.size() && ahead.size() < static_cast<std::size_t>(kAroundSteps); ++i) {
+        const Vec3Mm a = way[i - 1u], b = way[i];
+        const std::int64_t length = distance({a.x, 0, a.z}, {b.x, 0, b.z});
+        for (; step <= length && ahead.size() < static_cast<std::size_t>(kAroundSteps); step += kAroundMm)
+            ahead.push_back({{a.x + (b.x - a.x) * step / length, a.y + (b.y - a.y) * step / length,
+                              a.z + (b.z - a.z) * step / length},
+                             i});
+        step -= length;
+        if (i + 1u == way.size() && ahead.size() < static_cast<std::size_t>(kAroundSteps)) ahead.push_back({b, i});
+    }
+    std::size_t blocked = 0;
+    while (blocked < ahead.size() && q.room(ahead[blocked].at))
+        ++blocked;
+    if (blocked == ahead.size()) return feet_mm;
+
+    constexpr int kSide = 2 * kAroundSteps + 1;
+    struct Cell {
+        enum class State : std::uint8_t { Unknown, Shut, Open, Done };
+        State state{State::Unknown};
+        bool beside_mesh{false};
+        std::int16_t from{-1};
+        std::int16_t leads_to{-1}; // Index in `ahead`
+        std::int64_t cost{INT64_MAX};
+        std::int64_t y{0};
+    };
+    std::vector<Cell> cells(static_cast<std::size_t>(kSide * kSide));
+    const auto cell_at = [](int i, int k) { return (k + kAroundSteps) * kSide + i + kAroundSteps; };
+    const auto place_of = [&](int cell, std::int64_t y) {
+        return Vec3Mm{q.start_mm.x + (cell % kSide - kAroundSteps) * kAroundMm, y,
+                      q.start_mm.z + (cell / kSide - kAroundSteps) * kAroundMm};
+    };
+    bool leads_on = false;
+    for (std::size_t m = blocked + 1u; m < ahead.size(); ++m) {
+        if (!q.room(ahead[m].at)) continue;
+        const std::int64_t i = floor_div(ahead[m].at.x - q.start_mm.x + kAroundMm / 2, kAroundMm);
+        const std::int64_t k = floor_div(ahead[m].at.z - q.start_mm.z + kAroundMm / 2, kAroundMm);
+        if (std::max(std::llabs(i), std::llabs(k)) > kAroundSteps) continue;
+        cells[static_cast<std::size_t>(cell_at(static_cast<int>(i), static_cast<int>(k)))].leads_to =
+            static_cast<std::int16_t>(m);
+        leads_on = true;
+    }
+    if (!leads_on) return feet_mm;
+
+    // The floors there
+    struct Floor {
+        const WalkTile* tile{nullptr};
+        const WalkTile::Polygon* polygon{nullptr};
+        Vec3Mm corner_mm{};
+        Bounds bounds;
+    };
+    std::vector<Floor> floors;
+    constexpr std::int64_t kReach = kAroundSteps * kAroundMm;
+    const ChunkCoord3D low = chunk_of({q.start_mm.x - kReach, q.start_mm.y - kReach, q.start_mm.z - kReach});
+    const ChunkCoord3D high = chunk_of({q.start_mm.x + kReach, q.start_mm.y + kReach, q.start_mm.z + kReach});
+    for (const auto& [chunk, resident] : tiles_) {
+        if (chunk.x < low.x || chunk.x > high.x || chunk.y < low.y || chunk.y > high.y || chunk.z < low.z ||
+            chunk.z > high.z) {
+            continue;
+        }
+        const Vec3Mm o = corner(chunk);
+        for (std::size_t i = 0; i < resident.tile->polygons.size(); ++i) {
+            const WalkTile::Polygon& p = resident.tile->polygons[i];
+            const Bounds b = bounds_of(*resident.tile, p);
+            if (o.x + b.max.x < q.start_mm.x - kReach || o.x + b.min.x > q.start_mm.x + kReach ||
+                o.z + b.max.z < q.start_mm.z - kReach || o.z + b.min.z > q.start_mm.z + kReach ||
+                !usable(q, chunk, resident, i)) {
+                continue;
+            }
+            floors.push_back({resident.tile.get(), &p, o, b});
+        }
+    }
+    const auto floor_at = [&](Vec3Mm at) -> std::optional<std::int64_t> {
+        std::optional<std::int64_t> best;
+        for (const Floor& f : floors) {
+            const Vec3Mm in{at.x - f.corner_mm.x, 0, at.z - f.corner_mm.z};
+            if (in.x < f.bounds.min.x || in.x > f.bounds.max.x || in.z < f.bounds.min.z || in.z > f.bounds.max.z ||
+                !is_over(*f.tile, *f.polygon, in)) {
+                continue;
+            }
+            const std::int64_t y = f.corner_mm.y + f.tile->height_mm(*f.polygon, in.x, in.z);
+            if (std::llabs(y - at.y) <= kAroundClimbMm && (!best || std::llabs(y - at.y) < std::llabs(*best - at.y)))
+                best = y;
+        }
+        return best;
+    };
+
+    using Open = std::pair<std::int64_t, int>; // Cost, cell
+    std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
+    const int first = cell_at(0, 0);
+    Cell& here = cells[static_cast<std::size_t>(first)];
+    here.state = Cell::State::Open;
+    here.cost = 0;
+    here.y = q.start_mm.y;
+    here.leads_to = -1;
+    here.beside_mesh = !floor_at(q.start_mm);
+    open.push({0, first});
+    while (!open.empty()) {
+        const int at = open.top().second;
+        open.pop();
+        Cell& c = cells[static_cast<std::size_t>(at)];
+        if (c.state == Cell::State::Done) continue;
+        c.state = Cell::State::Done;
+        if (c.leads_to >= 0) {
+            std::vector<int> back;
+            for (int i = at; i != first; i = cells[static_cast<std::size_t>(i)].from)
+                back.push_back(i);
+            std::vector<Vec3Mm> out = {q.start_mm};
+            for (std::size_t i = back.size(); i-- > 0u;) {
+                const int before = i + 1u < back.size() ? back[i + 1u] : first;
+                if (i > 0u && back[i] - before == back[i - 1u] - back[i]) continue; // Straight on
+                out.push_back(place_of(back[i], cells[static_cast<std::size_t>(back[i])].y));
+            }
+            for (std::size_t i = ahead[static_cast<std::size_t>(c.leads_to)].next; i < way.size(); ++i)
+                out.push_back(way[i]);
+            return out;
+        }
+        for (int dk = -1; dk <= 1; ++dk) {
+            for (int di = -1; di <= 1; ++di) {
+                const int i = at % kSide + di, k = at / kSide + dk;
+                if ((di == 0 && dk == 0) || i < 0 || i >= kSide || k < 0 || k >= kSide) continue;
+                const int to = k * kSide + i;
+                Cell& n = cells[static_cast<std::size_t>(to)];
+                if (n.state == Cell::State::Unknown) {
+                    // One that stands beside the floors gets back to them.
+                    const auto y = floor_at(place_of(to, c.y));
+                    n.beside_mesh = !y;
+                    n.y = y.value_or(c.y);
+                    n.state = (y || c.beside_mesh) && q.room(place_of(to, n.y)) ? Cell::State::Open : Cell::State::Shut;
+                }
+                const std::int64_t cost = c.cost + (di != 0 && dk != 0 ? 14 : 10);
+                if (n.state != Cell::State::Open || cost >= n.cost) continue;
+                n.cost = cost;
+                n.from = static_cast<std::int16_t>(at);
+                open.push({cost, to});
+            }
+        }
+    }
+    return feet_mm;
 }
 
 WalkWay WalkMesh::find_way(const WalkQuery& q) const {
     WalkWay out;
-    const auto start = find_place(q.start_mm, kStartSideMm, kStartUpMm, kStartDownMm);
-    const auto goal = find_place(q.goal_mm, kGoalSideMm, kGoalUpMm, kGoalDownMm);
-    if (!start) return out;
+    const auto near_the_first = [](std::vector<WalkPlace> places, Vec3Mm at) {
+        std::erase_if(places, [&](const WalkPlace& p) {
+            return distance(p.feet_mm, at) > distance(places.front().feet_mm, at) + kSamePlaceMm;
+        });
+        return places;
+    };
+    const auto starts = near_the_first(find_places(q.start_mm, kStartSideMm, kStartUpMm, kStartDownMm), q.start_mm);
+    const auto goals = near_the_first(find_places(q.goal_mm, kGoalSideMm, kGoalUpMm, kGoalDownMm), q.goal_mm);
+    if (starts.empty()) return out;
 
-    const Vec3Mm origin = corner(start->chunk);
+    const Vec3Mm origin = corner(starts.front().chunk);
     const auto from_origin = [origin](Vec3Mm p) { return Vec3Mm{p.x - origin.x, p.y - origin.y, p.z - origin.z}; };
-    const Vec3Mm goal_at = from_origin(goal ? goal->feet_mm : q.goal_mm);
+    Vec3Mm goal_at = from_origin(goals.empty() ? q.goal_mm : goals.front().feet_mm);
 
     struct Slot {
         ChunkCoord3D chunk{};
@@ -378,36 +578,19 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
     };
     std::priority_queue<Open, std::vector<Open>, decltype(later)> open(later);
 
-    const auto usable = [&](const Slot& s, std::uint32_t polygon) {
-        const WalkTile& tile = *s.resident->tile;
-        const WalkTile::Polygon& p = tile.polygons[polygon];
-        if (p.area == WalkArea::None || s.resident->is_closed(polygon) ||
-            (p.area == WalkArea::Crouch && !q.may_crouch) || (p.area == WalkArea::Crawl && !q.may_crawl)) {
-            return false;
-        }
-        if (!p.gate) return true;
-        if (!q.gate_open) return false;
-        Vec3Mm sum{};
-        for (std::size_t j = 0; j < p.vertices; ++j) {
-            const Vec3Mm v = local(tile.vertices[p.vertex[j]]);
-            sum = {sum.x + v.x, sum.y + v.y, sum.z + v.z};
-        }
-        const Vec3Mm o = corner(s.chunk);
-        return q.gate_open(s.chunk, {o.x + sum.x / p.vertices, o.y + sum.y / p.vertices, o.z + sum.z / p.vertices});
-    };
-
-    const std::uint32_t start_slot = slot_of(start->chunk);
-    if (slots[start_slot].resident == nullptr) return out;
-    {
+    for (const WalkPlace& start : starts) {
         Node n;
-        n.slot = start_slot;
-        n.polygon = start->polygon;
-        n.at = from_origin(start->feet_mm);
+        n.slot = slot_of(start.chunk);
+        if (slots[n.slot].resident == nullptr) continue;
+        n.polygon = start.polygon;
+        n.at = from_origin(start.feet_mm);
         n.rest = distance(n.at, goal_at);
+        const auto number = static_cast<std::uint32_t>(nodes.size());
         nodes.push_back(n);
-        slots[start_slot].node_of[start->polygon] = 0;
-        open.push({n.rest * kLeastWeight, 0, 0});
+        slots[n.slot].node_of[start.polygon] = static_cast<std::int32_t>(number);
+        open.push({n.rest * kLeastWeight, 0, number});
     }
+    if (nodes.empty()) return out;
 
     std::uint32_t best = 0;
     while (!open.empty() && !out.found) {
@@ -418,8 +601,12 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
         ++out.nodes;
         const Node here = nodes[top.node];
         if (std::pair{here.rest, name(here)} < std::pair{nodes[best].rest, name(nodes[best])}) best = top.node;
-        if (goal && slots[here.slot].chunk == goal->chunk && here.polygon == goal->polygon) {
+        const auto goal = std::find_if(goals.begin(), goals.end(), [&](const WalkPlace& p) {
+            return slots[here.slot].chunk == p.chunk && here.polygon == p.polygon;
+        });
+        if (goal != goals.end()) {
             best = top.node;
+            goal_at = from_origin(goal->feet_mm);
             out.found = true;
             break;
         }
@@ -437,7 +624,10 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
             const std::int64_t cost = here.cost + distance(here.at, at) * weight(p.area);
             std::int32_t& known = slots[slot].node_of[polygon];
             if (known < 0) {
-                if (nodes.size() >= static_cast<std::size_t>(kP.max_nodes) || !usable(slots[slot], polygon)) return;
+                if (nodes.size() >= static_cast<std::size_t>(kP.max_nodes) ||
+                    !usable(q, slots[slot].chunk, *slots[slot].resident, polygon)) {
+                    return;
+                }
                 known = static_cast<std::int32_t>(nodes.size());
                 Node n;
                 n.slot = slot;
@@ -505,10 +695,11 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
     std::vector<Portal> portals;
     for (std::size_t i = 1; i < chain.size(); ++i)
         portals.push_back(nodes[chain[i]].portal);
-    out.feet_mm = pull_string(from_origin(start->feet_mm), out.found ? goal_at : last.at, std::move(portals));
+    out.feet_mm = pull_string(nodes[chain.front()].at, out.found ? goal_at : last.at, std::move(portals));
     if (out.found && !(out.feet_mm.back() == goal_at)) out.found = false;
     for (Vec3Mm& p : out.feet_mm)
         p = {p.x + origin.x, p.y + origin.y, p.z + origin.z};
+    if (q.room) out.feet_mm = lead_around(q, std::move(out.feet_mm));
     return out;
 }
 

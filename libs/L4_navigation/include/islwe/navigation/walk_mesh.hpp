@@ -162,6 +162,9 @@ struct WalkQuery {
     bool may_crawl{true};
     const std::vector<ChunkCoord3D>* corridor{nullptr};  // Chunks that the way may use; none: all
     std::function<bool(ChunkCoord3D, Vec3Mm)> gate_open; // Given a point under the gate; empty: shut
+    // Whether there is room for feet at a place, among things that are not in the tiles. The first 4 m of a way lead
+    // around such things. Empty: room everywhere
+    std::function<bool(Vec3Mm)> room;
 };
 
 struct WalkWay {
@@ -207,6 +210,11 @@ private:
     };
     static std::vector<Link> link(const WalkTile& a, const WalkTile& b, std::uint8_t side);
     void relink(ChunkCoord3D chunk);
+    // The nearest place in each tile, the nearest of all first
+    [[nodiscard]] std::vector<WalkPlace> find_places(Vec3Mm feet_mm, std::int64_t side_mm, std::int64_t up_mm,
+                                                     std::int64_t down_mm) const;
+    static bool usable(const WalkQuery& q, ChunkCoord3D chunk, const Resident& resident, std::size_t polygon);
+    [[nodiscard]] std::vector<Vec3Mm> lead_around(const WalkQuery& q, std::vector<Vec3Mm> feet_mm) const;
 
     std::map<ChunkCoord3D, Resident> tiles_;
 };
