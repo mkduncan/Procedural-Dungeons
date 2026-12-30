@@ -8,6 +8,9 @@
 
 namespace islwe::runtime {
 
+StableId g_trace_walker{};
+int g_trace_left = 0;
+
 using namespace detail;
 
 // =============================================================================
@@ -762,6 +765,80 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return walker_distance_m({feet_mm.x, feet_mm.y + kChestMm, feet_mm.z}, walker) >= walker_room_m;
     };
 
+
+    auto trace_place = [&](const WorldInteractiveEntity& e) {
+        const Vec3Mm at = e.pos_mm;
+        std::printf("TRACE map of 5 m around (%lld,%lld,%lld): room at 0.9 m, floor of tiles\n", (long long)at.x,
+                    (long long)at.y, (long long)at.z);
+        for (int k = -10; k <= 10; ++k) {
+            std::string a, b;
+            for (int i = -10; i <= 10; ++i) {
+                const Vec3Mm p{at.x + i * 250, at.y, at.z + k * 250};
+                const auto place = walk_mesh_.find_place(p, 10, 1'500, 1'500);
+                const std::int64_t y = place ? place->feet_mm.y : p.y;
+                const std::int64_t v = std::llround(walker_distance_m({p.x, y + 900, p.z}, e.id) * 1000.0f);
+                a += i == 0 && k == 0 ? '@' : v <= 0 ? '#' : v >= 300 ? '.' : static_cast<char>('0' + v / 40);
+                const std::int64_t dy = (y - at.y) / 100;
+                b += !place ? ' ' : dy < 0 ? static_cast<char>('a' - 1 - std::max<std::int64_t>(dy, -25))
+                                           : static_cast<char>('0' + std::min<std::int64_t>(dy, 9));
+            }
+            std::printf("TRACE %s  |%s|\n", a.c_str(), b.c_str());
+        }
+        for (int h = 100; h <= 1800; h += 100)
+            std::printf("%s%d:%lld/%lld", h == 100 ? "TRACE heights rock/all " : " ", h,
+                        (long long)std::llround(fast_terrain_sdf_m({at.x, at.y + h, at.z}) * 1000.0f),
+                        (long long)fast_collision_sdf_mm({at.x, at.y + h, at.z}, e.id));
+        std::printf("\n");
+        const auto& cache = get_chunk_col_cache(chunk_at(at));
+        for (const auto& pg : cache.terr->accel->prop_groups)
+            for (const auto& c : pg.colliders) {
+                const Vec3Mm m{pg.origin_mm.x + c.local_mm.x - at.x, pg.origin_mm.y + c.local_mm.y - at.y,
+                               pg.origin_mm.z + c.local_mm.z - at.z};
+                if (std::llabs(m.x) - c.half_extents_mm.x > 2500 || std::llabs(m.y) - c.half_extents_mm.y > 2000 ||
+                    std::llabs(m.z) - std::max(c.half_extents_mm.x, c.half_extents_mm.z) > 2500)
+                    continue;
+                std::printf("TRACE fixed shape %d gate %d at (%lld,%lld,%lld) half (%lld,%lld,%lld)\n", (int)c.shape,
+                            (int)c.is_gate, (long long)m.x, (long long)m.y, (long long)m.z,
+                            (long long)c.half_extents_mm.x, (long long)c.half_extents_mm.y,
+                            (long long)c.half_extents_mm.z);
+            }
+        for (const auto idx : cache.nearby_solid_ent_idx) {
+            const auto& o = solid_ents_snap[idx];
+            const Vec3Mm m{o.pos_mm.x - at.x, o.pos_mm.y - at.y, o.pos_mm.z - at.z};
+            if (o.id == e.id || std::max(std::llabs(m.x), std::llabs(m.z)) > 3500) continue;
+            std::printf("TRACE entity kind %d at (%lld,%lld,%lld) radius %lld half height %lld\n", (int)o.kind,
+                        (long long)m.x, (long long)m.y, (long long)m.z, (long long)o.radius_mm, (long long)o.half_h_mm);
+        }
+        for (const auto idx : cache.nearby_talus_idx) {
+            const auto& o = talus_snap[idx];
+            const Vec3Mm m{o.pos_mm.x - at.x, o.pos_mm.y - at.y, o.pos_mm.z - at.z};
+            if (std::max(std::llabs(m.x), std::llabs(m.z)) > 3500) continue;
+            std::printf("TRACE talus at (%lld,%lld,%lld) radius %lld\n", (long long)m.x, (long long)m.y,
+                        (long long)m.z, (long long)o.radius_mm);
+        }
+        for (const auto idx : cache.nearby_shoring_idx) {
+            const auto& o = shoring_snap[idx];
+            const Vec3Mm m{o.base_mm.x - at.x, o.base_mm.y - at.y, o.base_mm.z - at.z};
+            if (std::max(std::llabs(m.x), std::llabs(m.z)) > 3500) continue;
+            std::printf("TRACE shoring at (%lld,%lld,%lld)\n", (long long)m.x, (long long)m.y, (long long)m.z);
+        }
+        for (const auto idx : cache.nearby_prop_idx) {
+            const auto& o = phys_props_snap[idx];
+            const Vec3Mm m{o.body.pos_mm.x - at.x, o.body.pos_mm.y - at.y, o.body.pos_mm.z - at.z};
+            if (std::max(std::llabs(m.x), std::llabs(m.z)) > 3500) continue;
+            std::printf("TRACE prop at (%lld,%lld,%lld) half (%lld,%lld,%lld)\n", (long long)m.x, (long long)m.y,
+                        (long long)m.z, (long long)o.body.half_extents_mm.x, (long long)o.body.half_extents_mm.y,
+                        (long long)o.body.half_extents_mm.z);
+        }
+    };
+    auto trace_way = [&](const char* what, const WorldInteractiveEntity& e, const std::vector<Vec3Mm>& way) {
+        std::string out;
+        for (const Vec3Mm& p : way)
+            out += " (" + std::to_string(p.x - e.pos_mm.x) + "," + std::to_string(p.y - e.pos_mm.y) + "," +
+                   std::to_string(p.z - e.pos_mm.z) + ")";
+        std::printf("TRACE %s, %d points:%s\n", what, (int)way.size(), out.substr(0, 420).c_str());
+    };
+
     // Helper: a way over the walkable tiles (§12.3.1), or where those have none, A* local 3D path planner +
     // line-of-sight string-pulling in exact integer mm. `feet_goal_mm`: the goal at its own height, for the tiles
     auto plan_smooth_entity_path = [&](WorldInteractiveEntity& e, Vec3Mm goal_mm, Vec3Mm feet_goal_mm,
@@ -835,6 +912,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             q.gate_open = gate_lets_through;
             q.room = [&](Vec3Mm feet_mm) { return has_room(feet_mm, e.id); };
             auto way = walk_mesh_.find_way(q);
+            if (g_trace_left > 0 && e.id == g_trace_walker) {
+                trace_way(way.found ? "tiles: found" : "tiles: NOT found", e, way.feet_mm);
+                q.room = nullptr;
+                trace_way("tiles without things", e, walk_mesh_.find_way(q).feet_mm);
+            }
             if (!way.found) return false;
             e.nav_on_tiles = true;
             e.nav_waypoints_mm = std::move(way.feet_mm);
@@ -862,6 +944,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 0, sign_sdf_fn);
         }
 
+        if (g_trace_left > 0 && e.id == g_trace_walker) {
+            trace_way(astar.found ? "local: found" : "local: NOT found", e, astar.waypoints_mm);
+        }
         // A search that ends early gives the way to the nearest place it reached, so that the next one starts there.
         if (astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;
@@ -1036,6 +1121,17 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         float ly = olp[1];
         float lz = olp[2] + e.vz * dt;
 
+        const bool tr = g_trace_left > 0 && e.id == g_trace_walker;
+        if (tr) {
+            if (g_trace_left % 100 == 0) trace_place(e);
+            --g_trace_left;
+            std::printf("TRACE at (%lld,%lld,%lld) wish (%.2f,%.2f) v (%.2f,%.2f) tiles %d point %d/%d stuck %d off %.2f "
+                        "follow %.2f again %.2f",
+                        (long long)e.pos_mm.x, (long long)e.pos_mm.y, (long long)e.pos_mm.z, (double)wish_vx,
+                        (double)wish_vz, (double)e.vx, (double)e.vz, (int)e.nav_on_tiles, (int)e.nav_wp_idx,
+                        (int)e.nav_waypoints_mm.size(), (int)e.nav_stuck, (double)e.nav_off_tiles_s,
+                        (double)e.nav_follow_s, (double)e.nav_repath_timer_s);
+        }
         const float col_y = walk_tiles_on_ ? static_cast<float>(kChestMm) * 0.001f : 0.72f;
         for (int iter = 0; iter < 2; ++iter) {
             const float d_w = walker_distance_m(chunk_local_f_to_mm(cur_origin, lx, ly + col_y, lz), e.id);
@@ -1045,6 +1141,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             if (nh <= 1e-3f) break;
             const float nx = n[0] / nh, nz = n[2] / nh;
             const float pen = std::min(walker_room_m - d_w, 3.0f * dt);
+            if (tr) std::printf(" [d %.2f n (%.2f,%.2f,%.2f)]", (double)d_w, (double)n[0], (double)n[1], (double)n[2]);
             lx += nx * pen;
             lz += nz * pen;
             const float vn = e.vx * nx + e.vz * nz;
@@ -1133,6 +1230,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         ly += std::clamp(target_ly - ly, -4.5f * dt, 4.5f * dt);
 
         e.pos_mm = chunk_local_f_to_mm(cur_origin, lx, ly, lz);
+        if (tr) std::printf(" ground %.2f\n", (double)(target_ly - ly));
 
         const float horiz_spd = det_hypot_f(e.vx, e.vz);
         float tgt_yaw = e.yaw;
