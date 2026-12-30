@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -24,6 +25,11 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+namespace islwe::runtime {
+extern StableId g_trace_walker;
+extern int g_trace_left;
+} // namespace islwe::runtime
 
 namespace islwe::tests {
 
@@ -206,6 +212,11 @@ private:
                 w.since = e.pos_mm;
                 w.still_s = 0;
             } else if (++w.still_s == 11) {
+                runtime::g_trace_walker = e.id;
+                runtime::g_trace_left = 200;
+                std::printf("TRACE ==== seed %d %s goal (%lld,%lld,%lld)\n", (int)seed_, e.name.c_str(),
+                            (long long)(e.nav_goal_mm.x - e.pos_mm.x), (long long)(e.nav_goal_mm.y - e.pos_mm.y),
+                            (long long)(e.nav_goal_mm.z - e.pos_mm.z));
                 ++n_.still;
                 n_.wrong += "\n  seed " + std::to_string(seed_) + " step " + std::to_string(steps_) + ": " + e.name +
                             " stands at " + text_of(e.pos_mm) + ", goal " + text_of(e.nav_goal_mm) +
