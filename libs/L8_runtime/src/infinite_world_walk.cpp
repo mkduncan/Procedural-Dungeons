@@ -18,7 +18,7 @@ namespace {
 constexpr std::int64_t kWalkSideMm = 1'024;
 constexpr std::int64_t kWalkBelowMm = 1'024;
 constexpr std::int64_t kWalkAboveMm = 3'072;
-constexpr std::int64_t kBrickMm = geometry::kBrickExtentMm;
+constexpr std::int64_t kBrickMm = kBrickExtentMm;
 
 ChunkCoord3D chunk_at(Vec3Mm p) noexcept {
     return ChunkCoord3D{floor_div(p.x, kChunkExtentMm), floor_div(p.y, kChunkExtentMm), floor_div(p.z, kChunkExtentMm)};
