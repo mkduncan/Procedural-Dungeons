@@ -177,7 +177,7 @@ struct WorldInteractiveEntity {
     std::vector<Vec3Mm> nav_waypoints_mm;
     bool nav_on_tiles{false};    // The way leads over walkable tiles (§12.3.1); otherwise the local search found it.
     float nav_off_tiles_s{0.0f}; // So long it keeps to the local search, because it got no farther over the tiles
-    std::uint8_t nav_stuck{0};   // How often in a row it got no farther
+    std::uint8_t nav_stuck{0};   // Two more each time that it got no farther, one less each time that it did
     float nav_follow_s{0.0f};    // So long it has walked since it stood at nav_from_mm
     Vec3Mm nav_from_mm{};
     Vec3Mm nav_goal_mm{};       // Where the feet are to go

@@ -824,12 +824,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 corridor.push_back(g_chunk);
         }
         const auto go_over_tiles = [&] {
-            bool all_joined = true;
-            for (const ChunkCoord3D c : corridor) {
+            // The passages between chunks are a guess, so chunks of the route may lie beyond those that get tiles.
+            for (const ChunkCoord3D c : corridor)
                 want_walk_tile(c);
-                all_joined = all_joined && walk_residents_.contains(c);
-            }
-            if (!all_joined) return false;
+            if (!walk_residents_.contains(s_chunk) || !walk_residents_.contains(g_chunk)) return false;
             navigation::WalkQuery q;
             q.start_mm = e.pos_mm;
             q.goal_mm = feet_goal_mm;
@@ -956,15 +954,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return top;
     };
 
-    // Helper: the speed along the way. False when there is no way, or in the step in which it ends
+    // Helper: the speed along the way. False when there is no way, or in the step in which it ends or is given up
     float followed_s = 0.0f; // Until this step
     auto follow_way = [&](WorldInteractiveEntity& e, float speed, float reach_m, float& vx, float& vz) {
         constexpr float kCornerM = 0.40f;    // On tiles a corner is passed close by,
         constexpr float kAtCornerM = 0.15f;  // closer when the straight way from here to the next one is not free,
         constexpr float kPastM = 1.0f;       // or was passed in a wider bend.
         constexpr float kLookAgainS = 0.60f; // One that comes no farther in so long
-        constexpr double kFartherMm = 300.0; // than this looks for another way, and the second time in a row
-        constexpr float kOffTilesS = 3.0f;   // leaves the tiles for so long.
+        constexpr double kFartherMm = 300.0; // than this looks for another way, and the second time in a row, or the
+        constexpr float kOffTilesS = 3.0f;   // third time in five, gives up its goal and leaves the tiles for so long.
         const std::size_t i = e.nav_wp_idx, n = e.nav_waypoints_mm.size();
         if (i >= n) return false;
         const Vec3Mm wp = e.nav_waypoints_mm[i];
@@ -998,15 +996,17 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         if (e.nav_follow_s >= kLookAgainS) {
             const Vec3Mm by{e.pos_mm.x - e.nav_from_mm.x, 0, e.pos_mm.z - e.nav_from_mm.z};
             if (static_cast<double>(by.x * by.x + by.z * by.z) >= kFartherMm * kFartherMm) {
-                e.nav_stuck = 0;
+                if (e.nav_stuck > 0u) --e.nav_stuck;
             } else if (e.nav_on_tiles) {
-                if (++e.nav_stuck >= 2u) {
-                    e.nav_off_tiles_s = kOffTilesS;
-                    e.nav_stuck = 0;
-                }
+                e.nav_stuck = static_cast<std::uint8_t>(e.nav_stuck + 2u);
                 e.nav_repath_timer_s = 0.0f;
             }
             e.nav_follow_s = 0.0f;
+            if (e.nav_stuck >= 4u) {
+                e.nav_off_tiles_s = kOffTilesS;
+                e.nav_stuck = 0;
+                return false;
+            }
         }
         return true;
     };
