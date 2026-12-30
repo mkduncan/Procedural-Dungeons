@@ -424,7 +424,7 @@ void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
     FloodCounts flood{};
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
         Hunt(s, n).run();
-        flood_of_the_world(s, 200, flood);
+        flood_of_the_world(s, 2'000, flood);
     }
     const std::string summary =
         std::to_string(n.creatures) + " creatures had a goal that they could reach, for " + std::to_string(n.seconds) +
