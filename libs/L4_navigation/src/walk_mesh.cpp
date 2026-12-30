@@ -604,7 +604,8 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
         const auto goal = std::find_if(goals.begin(), goals.end(), [&](const WalkPlace& p) {
             return slots[here.slot].chunk == p.chunk && here.polygon == p.polygon;
         });
-        if (goal != goals.end()) {
+        // The first polygons were not asked for: one may leave a shut one, but not walk to a goal on it.
+        if (goal != goals.end() && usable(q, goal->chunk, *slots[here.slot].resident, here.polygon)) {
             best = top.node;
             goal_at = from_origin(goal->feet_mm);
             out.found = true;

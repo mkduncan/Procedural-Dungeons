@@ -654,6 +654,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `PROBE-351s` | 2026-12-30 | `4bc91a2a4a0c` | `exp-dev-time.yml` (never merged) | Linux | PASS: no optimization, five times: gate 4 to 528.35 s; whole job once, 34 min | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52805191562 | Limits 793 s, job 60 min. |
 | `CI-186a` | 2026-12-30 | `33796fd` | `ci.yml` PR #186, quick checks | Win + Linux | **FAIL**: five findings of clang-tidy | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52791683342 | Fixed in `6b4d74c`. |
 | `CI-186b` | 2026-12-30 | `6b4d74c` | `ci.yml` PR #186, quick checks | Win + Linux | **FAIL**: `README.md` and `STATUS.md` named the old counts; the tests passed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52794567964 | Fixed in the next commit. |
+| `CI-186c` | 2026-12-30 | `e3f3444` | `ci.yml` PR #186 | Win + Linux + ARM64 | Cancelled by the next push | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52812195772 | The review found that a goal on the same shut floor as the start counted as reached (`4.54`, `4.55`). |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)

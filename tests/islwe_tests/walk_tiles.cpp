@@ -110,6 +110,15 @@ void heights_of_one_tile() {
         if (w.found && cells < 15)
             CHECK_MSG(w.cost > standing_cost, "4.54 a low way costs more than " + std::to_string(standing_cost));
     }
+    // From one place to another on the same low floor
+    const WalkMesh low = mesh_of(room_with({{{0, 1'024 + 6 * 128, 0}, {40'000, 20'000, 40'000}}}));
+    for (const bool crawl : {false, true}) {
+        WalkQuery q;
+        q.start_mm = {15'000, 1'024, 16'000};
+        q.goal_mm = {16'000, 1'024, 16'000};
+        q.may_crawl = crawl;
+        CHECK_MSG(low.find_way(q).found == crawl, "4.54 on a low floor, crawl=" + std::to_string(crawl));
+    }
 }
 
 void floors_and_gates_of_one_tile() {
@@ -138,10 +147,18 @@ void floors_and_gates_of_one_tile() {
     q.start_mm = {4'000, 1'024, 16'000};
     q.goal_mm = {28'000, 1'024, 16'000};
     CHECK_MSG(!m.find_way(q).found, "4.55 a shut gate");
+    WalkQuery under = q;
+    under.start_mm = {16'000, 1'024, 16'000};
+    CHECK_MSG(m.find_way(under).found, "4.55 from under a shut gate");
+    under.goal_mm = {16'100, 1'024, 16'300};
+    CHECK_MSG(!m.find_way(under).found, "4.55 under a shut gate");
     q.gate_open = [](ChunkCoord3D, Vec3Mm at) { return std::llabs(at.x - 16'000) < 1'000; };
     CHECK_MSG(m.find_way(q).found, "4.55 an open gate");
     m.close(kHere, {{12'000, 0, 0}, {13'000, 5'000, 40'000}});
     CHECK_MSG(!m.find_way(q).found, "4.55 the ground before the gate has changed");
+    q.start_mm = {12'500, 1'024, 16'000};
+    q.goal_mm = {12'800, 1'024, 16'000};
+    CHECK_MSG(!m.find_way(q).found, "4.55 on the ground that has changed");
 }
 
 // Things that are not in the tiles, in a passage 3 m wide
