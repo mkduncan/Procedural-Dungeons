@@ -804,26 +804,30 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             else
                 corridor.push_back(g_chunk);
         }
-        if (walk_tiles_on_ && e.nav_off_tiles_s <= 0.0f) {
+        const auto go_over_tiles = [&] {
             bool all_joined = true;
             for (const ChunkCoord3D c : corridor) {
                 want_walk_tile(c);
                 all_joined = all_joined && walk_residents_.contains(c);
             }
-            if (all_joined) {
-                navigation::WalkQuery q;
-                q.start_mm = e.pos_mm;
-                q.goal_mm = feet_goal_mm;
-                q.may_crawl = false;
-                q.gate_open = gate_lets_through;
-                auto way = walk_mesh_.find_way(q);
-                if (way.found) {
-                    e.nav_on_tiles = true;
-                    e.nav_waypoints_mm = std::move(way.feet_mm);
-                    return;
-                }
-            }
-        }
+            if (!all_joined) return false;
+            navigation::WalkQuery q;
+            q.start_mm = e.pos_mm;
+            q.goal_mm = feet_goal_mm;
+            q.may_crawl = false;
+            q.gate_open = gate_lets_through;
+            q.room = [&](Vec3Mm feet_mm) {
+                return fast_collision_sdf_mm_thresh(Vec3Mm{feet_mm.x, feet_mm.y + 900LL, feet_mm.z}, 0.31, e.id) >=
+                       300LL;
+            };
+            auto way = walk_mesh_.find_way(q);
+            if (!way.found) return false;
+            e.nav_on_tiles = true;
+            e.nav_waypoints_mm = std::move(way.feet_mm);
+            return true;
+        };
+        const bool off_tiles = e.nav_off_tiles_s > 0.0f;
+        if (walk_tiles_on_ && !off_tiles && go_over_tiles()) return;
         auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
                                                                        resident_fn, &corridor, 0, sign_sdf_fn);
         if (!astar.found && corridor.size() >= 3u && corridor[1].y == s_chunk.y) {
@@ -893,9 +897,18 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 e.nav_waypoints_mm.push_back(raw[fur]);
                 cur_i = fur;
             }
-        } else {
+        } else if (astar.found || !walk_tiles_on_) {
             e.nav_waypoints_mm.push_back(goal_mm);
+        } else if (off_tiles) {
+            go_over_tiles();
         }
+    };
+
+    // Without a way to one place where it goes about, a creature tries the next one.
+    auto try_another_goal_soon = [](WorldInteractiveEntity& e) {
+        if (!e.nav_waypoints_mm.empty()) return;
+        e.patrol_idx = static_cast<std::uint8_t>((e.patrol_idx + 1u) & 3u);
+        e.nav_repath_timer_s = 1.0f;
     };
 
     // The highest top of a thing that never moves, at a place where feet are, if they can stand or step on it
@@ -933,8 +946,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         constexpr float kCornerM = 0.40f;    // On tiles a corner is passed close by,
         constexpr float kPastM = 1.0f;       // or was passed in a wider bend.
         constexpr float kLookAgainS = 0.60f; // One that comes no farther in so long
-        constexpr double kFartherMm = 300.0; // than this leaves the tiles
-        constexpr float kOffTilesS = 3.0f;   // for so long.
+        constexpr double kFartherMm = 300.0; // than this looks for another way, and the second time in a row
+        constexpr float kOffTilesS = 3.0f;   // leaves the tiles for so long.
         const std::size_t i = e.nav_wp_idx, n = e.nav_waypoints_mm.size();
         if (i >= n) return false;
         const Vec3Mm wp = e.nav_waypoints_mm[i];
@@ -957,8 +970,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         e.nav_follow_s = followed_s + dt;
         if (e.nav_follow_s >= kLookAgainS) {
             const Vec3Mm by{e.pos_mm.x - e.nav_from_mm.x, 0, e.pos_mm.z - e.nav_from_mm.z};
-            if (e.nav_on_tiles && static_cast<double>(by.x * by.x + by.z * by.z) < kFartherMm * kFartherMm) {
-                e.nav_off_tiles_s = kOffTilesS;
+            if (static_cast<double>(by.x * by.x + by.z * by.z) >= kFartherMm * kFartherMm) {
+                e.nav_stuck = 0;
+            } else if (e.nav_on_tiles) {
+                if (++e.nav_stuck >= 2u) {
+                    e.nav_off_tiles_s = kOffTilesS;
+                    e.nav_stuck = 0;
+                }
                 e.nav_repath_timer_s = 0.0f;
             }
             e.nav_follow_s = 0.0f;
@@ -1617,8 +1635,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             } else if (e.idle_pause_s > 0.0f) {
                 steer_and_ground_walker(e, 0.0f, 0.0f, 6.5f, 2.4f, e.yaw, false, 3.4f, *here_p);
             } else {
-                if (e.nav_waypoints_mm.empty() || e.nav_wp_idx >= e.nav_waypoints_mm.size() ||
-                    e.nav_repath_timer_s <= 0.0f) {
+                if (e.nav_repath_timer_s <= 0.0f ||
+                    (!e.nav_waypoints_mm.empty() && e.nav_wp_idx >= e.nav_waypoints_mm.size())) {
                     const bool can_repath = (r_home == 0) || (outer_patrol_paths_used < kMaxOuterPatrolPathsPerTick);
                     if (can_repath) {
                         if (r_home > 0) ++outer_patrol_paths_used;
@@ -1645,6 +1663,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         }
                         plan_smooth_entity_path(e, goal_mm, goal_mm, *here_p);
                         e.nav_repath_timer_s = 3.2f + static_cast<float>(e.id.lo & 7u) * 0.25f;
+                        try_another_goal_soon(e);
                     }
                 }
 
@@ -1774,8 +1793,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 } else {
                     physics::PhysicsWorld::step_combat_swing(e.combat_swing, combat_now, false);
                     e.windup_s = std::max(0.0f, e.windup_s - dt * 2.0f);
-                    if (e.nav_repath_timer_s <= 0.0f || e.nav_waypoints_mm.empty() ||
-                        (!e.nav_on_tiles && e.nav_wp_idx >= e.nav_waypoints_mm.size())) {
+                    if (e.nav_repath_timer_s <= 0.0f ||
+                        (!e.nav_on_tiles && !e.nav_waypoints_mm.empty() && e.nav_wp_idx >= e.nav_waypoints_mm.size())) {
                         plan_smooth_entity_path(e, e.last_target_mm, e.last_seen_feet_mm, *here_p);
                         e.nav_repath_timer_s = 0.45f;
                     }
@@ -1787,7 +1806,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     const float tdz = static_cast<float>(e.last_target_mm.z - e.pos_mm.z) * 0.001f;
                     const float tdist = std::max(det_hypot_f(tdx, tdz), 1e-3f);
                     // A way over tiles leads around what is between them, so only the last bit is walked without it
-                    const bool arrived = tdist < 0.70f || (e.nav_on_tiles && tdist > 1.50f);
+                    const bool arrived =
+                        tdist < 0.70f || (e.nav_on_tiles && tdist > 1.50f) || e.nav_waypoints_mm.empty();
                     float wvx = arrived ? 0.0f : (tdx / tdist) * chase_spd;
                     float wvz = arrived ? 0.0f : (tdz / tdist) * chase_spd;
                     follow_way(e, chase_spd, 0.70f, wvx, wvz);
@@ -1811,8 +1831,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         believe(e, *smelled);
                     }
                 }
-                if (e.nav_waypoints_mm.empty() || e.nav_wp_idx >= e.nav_waypoints_mm.size() ||
-                    e.nav_repath_timer_s <= 0.0f) {
+                if (e.nav_repath_timer_s <= 0.0f ||
+                    (!e.nav_waypoints_mm.empty() && e.nav_wp_idx >= e.nav_waypoints_mm.size())) {
                     const bool can_repath = (r_home == 0) || (outer_patrol_paths_used < kMaxOuterPatrolPathsPerTick);
                     if (can_repath) {
                         if (r_home > 0) ++outer_patrol_paths_used;
@@ -1825,6 +1845,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         const Vec3Mm goal_mm = (e.scent_hold_s > 0.0f) ? e.scent_goal_mm : patrol_mm;
                         plan_smooth_entity_path(e, goal_mm, goal_mm, *here_p);
                         e.nav_repath_timer_s = 2.6f + static_cast<float>(e.id.lo & 7u) * 0.25f;
+                        try_another_goal_soon(e);
                     }
                 }
                 float wvx = 0.0f, wvz = 0.0f;
@@ -2047,6 +2068,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 dst.nav_waypoints_mm = std::move(src.nav_waypoints_mm);
                 dst.nav_on_tiles = src.nav_on_tiles;
                 dst.nav_off_tiles_s = src.nav_off_tiles_s;
+                dst.nav_stuck = src.nav_stuck;
                 dst.nav_follow_s = src.nav_follow_s;
                 dst.nav_from_mm = src.nav_from_mm;
                 dst.nav_goal_mm = src.nav_goal_mm;
