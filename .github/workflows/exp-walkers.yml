@@ -69,7 +69,7 @@ jobs:
       shell: bash
       run: 'T=build/determinism/tests/islwe_tests/islwe_tests
 
-        for s in 15 55 57 64 69 98 105; do mkdir -p dump/$s; WALK_DUMP=dump/$s "$T" --walkers $s $s 2>&1 | grep "no way" | sort -u | cut -c1-300; done
+        for s in 15 55 57 64 69 98 105; do mkdir -p dump/$s; WALK_DUMP=dump/$s "$T" --walkers $s $s 2>&1 | grep "no way" | sort -u | cut -c1-300 | head -40 || true; done
 
         "$T" --gate 4 2>&1 | grep "4\.5[4-8]\|Suite" | cut -c1-500 || true
 
