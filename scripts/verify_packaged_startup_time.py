@@ -109,6 +109,28 @@ def evaluate_startup_runs(
     }
 
 
+def compare_startup_runs(
+    new_runs: List[Dict[str, Any]], old_runs: List[Dict[str, Any]], required_runs: int, max_ratio: float
+) -> Dict[str, Any]:
+    new = evaluate_startup_runs(new_runs, required_runs, float("inf"))
+    old = evaluate_startup_runs(old_runs, required_runs, float("inf"))
+    errors = [f"new package: {e}" for e in new["errors"]] + [f"old package: {e}" for e in old["errors"]]
+    ratio: Optional[float] = None
+    if new["median_first_frame_ms"] is not None and old["median_first_frame_ms"]:
+        ratio = new["median_first_frame_ms"] / old["median_first_frame_ms"]
+        if ratio > max_ratio:
+            errors.append(f"the median start takes {ratio:.3f} times as long as before, at most {max_ratio:.2f} allowed")
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "ratio": ratio,
+        "new_median_ms": new["median_first_frame_ms"],
+        "old_median_ms": old["median_first_frame_ms"],
+        "new_ms": new["first_frame_ms_list"],
+        "old_ms": old["first_frame_ms_list"],
+    }
+
+
 def _post_wm_close_to_pid(pid: int) -> bool:
     if sys.platform != "win32":
         return False
@@ -272,6 +294,17 @@ def run_self_test() -> int:
             raised = True
         assert raised, "expected ValueError on malformed log"
 
+        # Two packages: 10% longer passes, more does not, nor does a failed run of either
+        def timed(ms_list: List[int]) -> List[Dict[str, Any]]:
+            return [dict(good_runs[0], first_frame_ms=ms) for ms in ms_list]
+
+        old = timed([1000, 900, 1100, 1000, 3000])
+        res_same = compare_startup_runs(timed([1100, 1200, 1000, 5000, 1100]), old, 5, 1.10)
+        assert res_same["ok"] and abs(res_same["ratio"] - 1.10) < 1e-9, res_same
+        assert not compare_startup_runs(timed([1101, 1200, 1000, 5000, 1101]), old, 5, 1.10)["ok"]
+        assert not compare_startup_runs(timed([900] * 4), old, 5, 1.10)["ok"]
+        assert not compare_startup_runs(timed([900] * 5), old[:4] + [dict(old[4], exit_code=1)], 5, 1.10)["ok"]
+
         # Relative --package-dir resolves both cwd and exe to absolute paths
         old_cwd = pathlib.Path.cwd()
         try:
@@ -283,7 +316,7 @@ def run_self_test() -> int:
         finally:
             os.chdir(old_cwd)
 
-    print("OK: verify_packaged_startup_time.py --self-test passed (1 positive, 5 negative, 1 relative-path checks).")
+    print("OK: verify_packaged_startup_time.py --self-test passed (2 positive, 8 negative, 1 relative-path checks).")
     return 0
 
 
@@ -294,6 +327,8 @@ def main() -> int:
     ap.add_argument("--timeout-s", type=float, default=30.0)
     ap.add_argument("--baseline-median-ms", type=float, default=3971.0)
     ap.add_argument("--max-median-ms", type=float, default=1985.0)
+    ap.add_argument("--against", type=pathlib.Path, help="Another unpacked package: start both in turn, compare medians")
+    ap.add_argument("--max-ratio", type=float, default=1.10, help="With --against: new median / old median")
     ap.add_argument("--out-json", type=pathlib.Path, help="Optional output JSON report path")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
@@ -302,6 +337,22 @@ def main() -> int:
         return run_self_test()
     if args.package_dir is None:
         ap.error("--package-dir is required unless --self-test is passed")
+
+    if args.against is not None:
+        runs: Dict[str, List[Dict[str, Any]]] = {"old": [], "new": []}
+        for i in range(args.runs):
+            for name, package in (("old", args.against), ("new", args.package_dir)):
+                rm = _run_once(package, args.timeout_s)
+                runs[name].append(rm)
+                print(f"  [run {i + 1}/{args.runs}, {name}] first_frame_ms={rm.get('first_frame_ms')} exit={rm.get('exit_code')}")
+        report = compare_startup_runs(runs["new"], runs["old"], args.runs, args.max_ratio)
+        if args.out_json is not None:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"{'OK' if report['ok'] else 'FAIL'}: median start new={report['new_median_ms']} ms, old={report['old_median_ms']} ms")
+        for err in report["errors"]:
+            print(f"  - {err}")
+        return 0 if report["ok"] else 1
 
     run_metrics: List[Dict[str, Any]] = []
     for i in range(args.runs):
