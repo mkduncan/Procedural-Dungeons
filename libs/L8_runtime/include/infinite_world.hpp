@@ -1368,7 +1368,7 @@ private:
         std::vector<AabbMm> changed_mm; // Not in the tile yet
         bool water_changed{false};
     };
-    void step_walk_tiles();
+    void step_walk_tiles(ChunkCoord3D here); // With the chunk of the player
     void forget_walk_tiles();
     void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps);
     void work_in_walk_lane(WalkLane& lane);

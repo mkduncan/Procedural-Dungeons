@@ -121,7 +121,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     recent_sounds_[senses_step_ % recent_sounds_.size()] = player_sound;
     recent_web_steps_[senses_step_ % recent_web_steps_.size()] = ctrl.stepped_mycelium_this_frame;
     ++senses_step_;
-    step_walk_tiles();
+    step_walk_tiles({floor_div(player_mm.x, kChunkExtentMm), floor_div(player_mm.y, kChunkExtentMm),
+                     floor_div(player_mm.z, kChunkExtentMm)});
     simulation::SoundBandsDb recent_sound = player_sound;
     for (const auto& s : recent_sounds_)
         recent_sound = louder(recent_sound, s);

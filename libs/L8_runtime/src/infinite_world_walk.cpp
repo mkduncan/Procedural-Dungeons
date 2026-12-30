@@ -261,9 +261,8 @@ bool InfiniteWorldStreamer::walk_water_changed(ChunkCoord3D chunk, const std::ar
 }
 
 // Once in each step, before the creatures look for ways
-void InfiniteWorldStreamer::step_walk_tiles() {
+void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
     if (!walk_tiles_on_) return;
-    const ChunkCoord3D here = origin_chunk();
 
     // Where the ground has changed since the last step, nothing walks until the tile is built again.
     struct Edited {
