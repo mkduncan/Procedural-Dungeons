@@ -39,6 +39,11 @@ struct GateTestAccess {
         std::erase_if(st.entities_, [&](const auto& e) { return e.id == creature.id; });
         st.entities_.push_back(creature);
     }
+    // Every chunk with a plan gets its things now, not over the next steps
+    static void spawn_everywhere(InfiniteWorldStreamer& st) {
+        std::lock_guard<std::mutex> lk(st.cache_mtx_);
+        st.reconcile_spawn_window_locked();
+    }
     static void send_predators_away(InfiniteWorldStreamer& st) {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
         std::erase_if(st.entities_, [](const auto& e) { return e.kind == InteractiveKind::HostilePredator; });
@@ -394,36 +399,48 @@ bool is_used_in_place(const WorldInteractiveEntity& e) {
     }
 }
 
-// Every thing in the loaded chunks has an id of its own, and every thing that is used where it stands a place of its
-// own. The things of the lock plan stand on the floor, not in the rock and not in the air.
-void check_things(InfiniteWorldStreamer& st, const std::string& who, GateCounts& n) {
+std::string named(const WorldInteractiveEntity& e) {
+    return " " + e.name + " in (" + std::to_string(e.home_chunk.x) + "," + std::to_string(e.home_chunk.y) + "," +
+           std::to_string(e.home_chunk.z) + ")";
+}
+
+// 4.46 Every thing in a room and in the rooms around it, in all three directions, has an id of its own, and every
+// thing that is used where it stands a place of its own.
+void check_things(std::uint64_t seed, GateCounts& n) {
+    InfiniteWorldStreamer st(seed128_from_u64(seed, 0ull), 1u, 0u, 256u);
+    for (std::int64_t x = -1; x <= 1; ++x)
+        for (std::int64_t y = -1; y <= 1; ++y)
+            for (std::int64_t z = -1; z <= 2; ++z)
+                (void)st.ensure_plan(x, y, z);
+    GateTestAccess::spawn_everywhere(st);
     const auto things = st.snapshot_entities();
-    const auto named = [](const WorldInteractiveEntity& e) {
-        return " " + e.name + " in (" + std::to_string(e.home_chunk.x) + "," + std::to_string(e.home_chunk.y) + "," +
-               std::to_string(e.home_chunk.z) + ")";
-    };
-    for (std::size_t i = 0; i < things.size(); ++i) {
-        const auto& e = things[i];
-        const auto twin = std::find_if(things.begin(), things.end(), [&](const auto& o) { return o.id == e.id; });
+    const std::string who = " [seed=" + std::to_string(seed) + "]";
+    for (auto e = things.begin(); e != things.end(); ++e) {
         ++n.things;
-        if (&*twin == &e)
+        const auto twin = std::find_if(things.begin(), e, [&](const auto& o) { return o.id == e->id; });
+        if (twin == e)
             ++n.own_ids;
         else
-            n.wrong += who + " one id:" + named(*twin) + " and" + named(e);
-        if (!is_used_in_place(e)) continue;
+            n.wrong += who + " one id:" + named(*twin) + " and" + named(*e);
+        if (!is_used_in_place(*e)) continue;
         ++n.usable;
-        const auto near =
-            std::find_if(things.begin(), things.begin() + static_cast<std::ptrdiff_t>(i), [&](const auto& o) {
-                const std::int64_t dx = o.pos_mm.x - e.pos_mm.x, dz = o.pos_mm.z - e.pos_mm.z;
-                return is_used_in_place(o) && dx * dx + dz * dz < 1'500LL * 1'500LL &&
-                       std::llabs(o.pos_mm.y - e.pos_mm.y) < 2'000LL;
-            });
-        if (near == things.begin() + static_cast<std::ptrdiff_t>(i))
+        const auto near = std::find_if(things.begin(), e, [&](const auto& o) {
+            const std::int64_t dx = o.pos_mm.x - e->pos_mm.x, dz = o.pos_mm.z - e->pos_mm.z;
+            return is_used_in_place(o) && dx * dx + dz * dz < 1'500LL * 1'500LL &&
+                   std::llabs(o.pos_mm.y - e->pos_mm.y) < 2'000LL;
+        });
+        if (near == e)
             ++n.own_places;
         else
-            n.wrong += who + " one place:" + named(*near) + " and" + named(e);
+            n.wrong += who + " one place:" + named(*near) + " and" + named(*e);
+    }
+}
+
+// The things of a lock plan stand on the floor, not in the rock and not in the air.
+void check_lock_things(InfiniteWorldStreamer& st, ChunkCoord3D c, const std::string& who, GateCounts& n) {
+    for (const auto& e : st.snapshot_entities()) {
         const std::uint64_t kind = kind_id(e);
-        if (kind != 0xC0C0ull && kind != 0xC0D0ull && kind != 0xD0C0ull) continue;
+        if (!(e.home_chunk == c) || (kind != 0xC0C0ull && kind != 0xC0D0ull && kind != 0xD0C0ull)) continue;
         ++n.lock_things;
         const std::int64_t floor_y = e.pos_mm.y - ((kind == 0xD0C0ull) ? 420LL : 0LL);
         const auto clear_mm = [&](std::int64_t up_mm) {
@@ -468,7 +485,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
             n.wrong += who + from + " stopped " + std::to_string(apart) + " mm away";
         }
         if (side == 0u) {
-            check_things(st, who, n);
+            check_lock_things(st, room.chunk, who, n);
             for (const auto& e : levers_of(st, room.chunk)) {
                 if (kind_id(e) == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
                 ++n.levers;
@@ -720,6 +737,7 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
                                                     ChunkCoord3D{0, 0, 2}};
     GateCounts n{};
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
+        if (whole || s <= 5u) check_things(s, n);
         InfiniteWorldStreamer st(seed128_from_u64(s, 0ull), 1u, 0u, 256u);
         for (const ChunkCoord3D& cc : kRooms) {
             GatedRoom room{s, cc, st.ensure_plan(cc.x, cc.y, cc.z), nullptr};
