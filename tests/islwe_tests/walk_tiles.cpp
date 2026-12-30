@@ -302,7 +302,7 @@ void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, W
     };
     constexpr int kCells = WalkTile::kCells;
     const auto column = [&](const Cell& c) -> const std::vector<WalkFloor>& {
-        return floors.at(c.chunk)[static_cast<std::size_t>(c.z * kCells + c.x)];
+        return floors.at(c.chunk)[static_cast<std::size_t>(c.z) * kCells + static_cast<std::size_t>(c.x)];
     };
     const auto at = [&](const Cell& c) -> const WalkFloor& { return column(c)[static_cast<std::size_t>(c.floor)]; };
     std::map<Cell, int> area;

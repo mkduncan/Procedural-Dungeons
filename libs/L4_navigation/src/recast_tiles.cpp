@@ -701,7 +701,7 @@ std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGr
                 for (int i = field.first(column_of(x + kBorder, z + kBorder));
                      i < field.first(column_of(x + kBorder, z + kBorder) + 1); ++i) {
                     const Floor& f = floors[static_cast<std::size_t>(i)];
-                    (*how.floors_out)[static_cast<std::size_t>(z * kInner + x)].push_back(
+                    (*how.floors_out)[static_cast<std::size_t>(z) * kInner + static_cast<std::size_t>(x)].push_back(
                         {static_cast<std::int16_t>(f.y - kBelow), static_cast<std::int16_t>(f.clear), f.area, f.gate});
                 }
     }

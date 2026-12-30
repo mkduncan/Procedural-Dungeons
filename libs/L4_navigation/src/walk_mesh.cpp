@@ -316,7 +316,7 @@ std::vector<WalkPlace> WalkMesh::find_places(Vec3Mm feet_mm, std::int64_t side_m
                 const WalkTile& tile = *it->second.tile;
                 const Vec3Mm o = corner(it->first);
                 const Vec3Mm at{feet_mm.x - o.x, feet_mm.y - o.y, feet_mm.z - o.z};
-                std::optional<WalkPlace> best;
+                WalkPlace best;
                 std::int64_t nearest = INT64_MAX;
                 for (std::size_t i = 0; i < tile.polygons.size(); ++i) {
                     const WalkTile::Polygon& p = tile.polygons[i];
@@ -334,7 +334,7 @@ std::vector<WalkPlace> WalkMesh::find_places(Vec3Mm feet_mm, std::int64_t side_m
                     nearest = d;
                     best = WalkPlace{it->first, static_cast<std::uint32_t>(i), {q.x + o.x, q.y + o.y, q.z + o.z}};
                 }
-                if (best) places.push_back(*best);
+                if (nearest != INT64_MAX) places.push_back(best);
             }
         }
     }
@@ -468,7 +468,7 @@ std::vector<Vec3Mm> WalkMesh::lead_around(const WalkQuery& q, std::vector<Vec3Mm
     here.y = q.start_mm.y;
     here.leads_to = -1;
     here.beside_mesh = !floor_at(q.start_mm);
-    open.push({0, first});
+    open.emplace(0, first);
     while (!open.empty()) {
         const int at = open.top().second;
         open.pop();
@@ -506,7 +506,7 @@ std::vector<Vec3Mm> WalkMesh::lead_around(const WalkQuery& q, std::vector<Vec3Mm
                 if (n.state != Cell::State::Open || cost >= n.cost) continue;
                 n.cost = cost;
                 n.from = static_cast<std::int16_t>(at);
-                open.push({cost, to});
+                open.emplace(cost, to);
             }
         }
     }
