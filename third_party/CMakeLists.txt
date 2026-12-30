@@ -85,8 +85,8 @@ if(ISLWE_PREBUILT_VENDOR_DIR)
         add_library(islwe_vendor_recastdetour STATIC IMPORTED GLOBAL)
         set_target_properties(islwe_vendor_recastdetour PROPERTIES
             IMPORTED_LOCATION "${_vlib_recastdetour}"
-            INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include;${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Include"
-            INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include;${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Include"
+            INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include"
+            INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include"
         )
         add_library(ISLWE::vendor_recastdetour ALIAS islwe_vendor_recastdetour)
 
@@ -347,10 +347,9 @@ else()
     endif()
 endif()
 
-# Ring-1 Recast & Detour v1.6.0 (Zlib, tiles for walking, L4_navigation adapter only, §1.4 #6)
+# Ring-1 Recast v1.6.0 (Zlib, without Detour, tiles for walking, L4_navigation adapter only, §1.4 #6)
 file(GLOB _recastdetour_sources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Source/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Source/*.cpp"
 )
 
 add_library(islwe_vendor_recastdetour STATIC
@@ -368,7 +367,6 @@ set_target_properties(islwe_vendor_recastdetour PROPERTIES
 target_include_directories(islwe_vendor_recastdetour
     SYSTEM PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Recast/Include"
-        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/RecastDetour/Detour/Include"
 )
 
 if(MSVC)

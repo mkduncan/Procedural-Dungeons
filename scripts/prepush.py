@@ -186,7 +186,6 @@ def cpp_include_flags(for_wsl: bool) -> list[str]:
         "third_party/vendor/manifold/include",
         "third_party/vendor/jolt",
         "third_party/vendor/RecastDetour/Recast/Include",
-        "third_party/vendor/RecastDetour/Detour/Include",
     ]
     flags: list[str] = []
     for rel in inc_dirs:

@@ -87,8 +87,9 @@ cmake_options = [
   "BUILD_SHARED_LIBS=OFF",
 ]
 
-# Recast/ and Detour/ of the tag. Two files are changed (RecastContour.cpp and DetourNavMeshBuilder.cpp, each place marked
-# "ISLWE change"): the comparisons for qsort have a complete order, and mergeRegionHoles reads diags[j], not diags[i].
+# Only Recast/ of the tag: the search over the tiles is first-party (walk_mesh.cpp). One file is changed (RecastContour.cpp,
+# each place marked "ISLWE change"): the comparisons for qsort have a complete order, and mergeRegionHoles reads diags[j],
+# not diags[i].
 [[dependency]]
 name = "recastdetour"
 spdx_license = "Zlib"
@@ -100,7 +101,7 @@ vendor_path = "third_party/vendor/RecastDetour"
 license_file = "third_party/vendor/RecastDetour/License.txt"
 license_file_sha256 = "ffad87821cce7cfd3be00b63ffadd01b04e83a4c6a0bcc68f06362ffd42d705e"
 license_file_blake3_256 = "df26635f2216e8d8af7151a96fc1e15172c99480840aa6f75bd9c804c371b3d2"
-source_tree_blake3_256 = "2414710074ca39a011debf04ccf3cd2d1a442a08f54efadaf8630519dad26fcd"
+source_tree_blake3_256 = "2ee19c4a27632057c09f4ea13363eaacc3315d1981d8bf9d79c27a8bf7a04617"
 first_phase = 6
 adapter_owner = "L4_navigation"
 cmake_options = [

@@ -318,14 +318,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ---
 
-## 5. Recast & Detour (`recastdetour` `1.6.0`)
+## 5. Recast (`recastdetour` `1.6.0`)
 
 - **SPDX License:** `Zlib`
 - **Upstream Repository:** `https://github.com/recastnavigation/recastnavigation`
 - **Pinned Git Commit:** `6dc1667f580357e8a2154c28b7867bea7e8ad3a7` (`v1.6.0`)
 - **Ring-1 Adapter Owner:** `libs/L4_navigation` (`src/recast_tiles.cpp` only; tiles for walking)
 - **License File:** `third_party/vendor/RecastDetour/License.txt`
-- **Altered source:** `Recast/Source/RecastContour.cpp` and `Detour/Source/DetourNavMeshBuilder.cpp` differ from the original. Each place is marked `ISLWE change`: sorting has a complete order, and the merging of holes reads the diagonal that it tests.
+- **Vendored part:** `Recast/` only; `Detour/` of the same repository is left out.
+- **Altered source:** `Recast/Source/RecastContour.cpp` differs from the original. Each place is marked `ISLWE change`: sorting has a complete order, and the merging of holes reads the diagonal that it tests.
 
 ```text
 Copyright (c) 2009 Mikko Mononen memon@inside.org
