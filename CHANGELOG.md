@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **Some rooms are different.** Around the ways to portcullises the floors of rooms and doors lie higher than in `3.4.2`, and some levers, emblems, wheels, crates and loose things stand elsewhere. In the five worlds that the tests pin, the rock near the start changes with seeds 777 and 2026, and only far away with 42, 108 and 99999. Saves load as before, but the rock you did not dig yourself takes its new shape. *What you must do:* nothing. If you saved while standing beside a gate and are now shut in, dig your way out.
+
+### Fixed
+- **You can walk up to every portcullis, from both sides.** In 200 worlds with 128 gates, 19 could not be reached on foot from the south: a room or a door had cut the floor of the way to the gate lower than a player can climb. Now nothing cuts it.
+- **A lever, an emblem or a taken thing no longer acts on its neighbour's.** About one thing in seven had the same number as one in a neighbouring chunk, so taking or using one could take or use the other. Now each has its own. Saves of earlier releases keep their meaning.
+- **Things of use no longer stand in one another.** An emblem could lie in the sluice wheel, and most levers and wheels of a dungeon's locks stood in rock. They stand at least 1.5 m apart on free floor, and none hangs over an open shaft.
+
 ## [3.4.2] - 2026-12-29
 
 *(Gates that open, and hits you can read: a shut portcullis has a lever on each side and opens with one pull, gates rise and fall instead of jumping, a mark at the edge of the picture shows where a hit came from, and digging no longer stalls the game for as long. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.14`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `256/467` requirement lines `verified`, after `10/121` and `254/465` in `v3.4.1`; no row set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
