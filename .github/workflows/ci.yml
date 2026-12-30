@@ -1414,6 +1414,19 @@ jobs:
           ./build/tsan/apps/islwe_headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
           ./build/tsan/tests/islwe_tests/islwe_tests --stress-async-streaming 5
 
+      - name: Let the creatures of 20 seeds walk under TSan
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          pids=()
+          for part in 0 1 2 3; do
+            ./build/tsan/tests/islwe_tests/islwe_tests --walkers $((part * 5 + 1)) $((part * 5 + 5)) > "walkers_$part.log" 2>&1 & pids+=($!)
+          done
+          rc=0
+          for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+          cat walkers_*.log
+          test "$rc" -eq 0
+
   cross-config-determinism:
     name: Cross-Config Determinism (Dev == Release == Determinism == Headless)
     needs: [ci-plan, format-and-tidy]
@@ -1854,11 +1867,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   many-seeds:
-    name: Tests over 200 Seeds (GCC 14 x64)
+    name: Tests over 200 Seeds (GCC 14 x64), ${{ matrix.first }} to ${{ matrix.last }}
     needs: [ci-plan, format-and-tidy]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-plan.outputs.skip_same_tree != 'true' && needs.ci-plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { first: 1, last: 100 }
+          - { first: 101, last: 200 }
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1910,7 +1929,7 @@ jobs:
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
 
-      - name: Build islwe_tests and take every gate of 200 seeds, from both sides
+      - name: Build islwe_tests
         env:
           CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
           CCACHE_COMPRESS: "1"
@@ -1925,18 +1944,33 @@ jobs:
             -DISLWE_ENABLE_GPU_TESTS=ON \
             -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset determinism --target islwe_tests
+
+      - name: Take every gate from both sides, and let the creatures walk
+        env:
+          FIRST: ${{ matrix.first }}
+        run: |
+          set -euo pipefail
           T="build/determinism/tests/islwe_tests/islwe_tests"
           pids=()
           for part in 0 1 2 3; do
-            "$T" --gates $((part * 50 + 1)) $((part * 50 + 50)) > "gates_$part.log" 2>&1 & pids+=($!)
+            a=$((FIRST + part * 25))
+            { "$T" --gates "$a" $((a + 24)) && "$T" --walkers "$a" $((a + 24)); } > "seeds_$part.log" 2>&1 & pids+=($!)
           done
           rc=0
           for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
-          cat gates_*.log
+          cat seeds_*.log
           test "$rc" -eq 0
-          GATES="$(sed -n 's/.*seeds [0-9]* to [0-9]*: gates=\([0-9]*\):.*/\1/p' gates_*.log | awk '{ n += $1 } END { print n + 0 }')"
-          echo "$GATES gates of 200 seeds, each from both sides" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$GATES" -ge 100
+          sum() { sed -n "s/.*seeds [0-9]* to [0-9]*:.*[ =]$1.*/\1/p" seeds_*.log | awk '{ n += $1 } END { print n + 0 }'; }
+          GATES="$(sum 'gates=\([0-9]*\)')"
+          SLOPES="$(sum 'slopes=\([0-9]*\)')"
+          STAIRS="$(sum 'stairs=\([0-9]*\)')"
+          RUBBLE="$(sum 'rubble=\([0-9]*\)')"
+          echo "$GATES gates from both sides; creatures crossed $SLOPES slopes, $STAIRS stairs, $RUBBLE mounds of rubble" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$GATES" -ge 50
+          test "$SLOPES" -ge 25
+          test "$STAIRS" -ge 25
+          test "$RUBBLE" -ge 25
+          "$T" --walkers-in-time
 
   play-loop-bench:
     name: Play-Loop Benchmark (600-Frame Same-Job 1.25x Gate)
