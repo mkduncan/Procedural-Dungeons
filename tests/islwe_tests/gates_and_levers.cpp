@@ -447,8 +447,36 @@ void check_things(std::uint64_t seed, GateCounts& n) {
     }
 }
 
-// The things of a lock plan stand on the floor, not in the rock and not in the air. A creature that comes by is
-// neither.
+// For looking into a failure: floors and ceilings (cm above the way) from the player to the gate
+std::string ground_ahead(InfiniteWorldStreamer& st, const GatedRoom& room, int toward, const Player& p) {
+    const auto body = st.authoritative_character_body().pos;
+    const Vec3Mm o = origin_of(room.chunk);
+    std::string text = " body x=" + std::to_string(body.x_mm - o.x) + " y=" + std::to_string(body.y_mm - o.y) +
+                       " z=" + std::to_string(body.z_mm - o.z) + (p.ctrl.climbing ? " climbing" : "") +
+                       (p.ctrl.grounded ? " grounded" : "") + " hub_y=" + std::to_string(room.plan->floor_ly) +
+                       " hub_x=" + std::to_string(room.plan->hub_lx) + " hub_z=" + std::to_string(room.plan->hub_lz);
+    for (const std::int64_t aside : {-1'500LL, -900LL, 0LL, 900LL, 1'500LL}) {
+        text += " | x" + std::to_string(aside);
+        for (std::int64_t apart = 4'600LL; apart >= -400LL; apart -= 250LL) {
+            const auto way = room.on_the_way(toward, static_cast<float>(apart) * 0.001f);
+            if (!way) continue;
+            const std::int64_t wy = std::llround(static_cast<double>((*way)[1]) * 1000.0);
+            const std::int64_t wx = std::llround(static_cast<double>((*way)[0]) * 1000.0);
+            text += " " + std::to_string(apart / 10) + ":";
+            bool in_air = false;
+            for (std::int64_t up = -2'500LL; up <= 3'600LL; up += 50LL) {
+                const bool air = st.eval_collision_sdf_mm(
+                                     Vec3Mm{o.x + wx + aside, o.y + wy + up, o.z + kGateZMm + toward * apart}) >
+                                 0;
+                if (air != in_air) text += (air ? "f" : "c") + std::to_string(up / 10);
+                in_air = air;
+            }
+        }
+    }
+    return text;
+}
+
+// The things of a lock plan stand on the floor, not in the rock and not in the air.
 void check_lock_things(InfiniteWorldStreamer& st, ChunkCoord3D c, const std::string& who, GateCounts& n) {
     GateTestAccess::send_creatures_away(st);
     for (const auto& e : st.snapshot_entities()) {
@@ -462,7 +490,14 @@ void check_lock_things(InfiniteWorldStreamer& st, ChunkCoord3D c, const std::str
         if (clear_mm(-60LL) < 0 && clear_mm(60LL) > 0 && std::min(clear_mm(450LL), clear_mm(900LL)) >= 250LL)
             ++n.free_lock_things;
         else
+        {
             n.wrong += who + " in the rock or in the air:" + named(e);
+            const Vec3Mm o = origin_of(c);
+            n.wrong += " at " + std::to_string(e.pos_mm.x - o.x) + "," + std::to_string(floor_y - o.y) + "," +
+                       std::to_string(e.pos_mm.z - o.z);
+            for (const std::int64_t up : {-400LL, -200LL, -60LL, 60LL, 200LL, 450LL, 900LL, 1'400LL})
+                n.wrong += " " + std::to_string(clear_mm(up));
+        }
     }
 }
 
@@ -496,6 +531,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
             ++n.reached[side];
         } else {
             n.wrong += who + from + " stopped " + std::to_string(apart) + " mm away";
+            n.wrong += ground_ahead(st, room, toward, p);
         }
         if (side == 0u) {
             check_lock_things(st, room.chunk, who, n);
