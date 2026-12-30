@@ -1694,7 +1694,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                     }
                     if (way_high_mm > rmin.y) {
                         rmin.y = way_high_mm;
-                        rmax.y = std::max(rmax.y, rmin.y + 3'200LL);
+                        rmax.y = std::max<std::int64_t>(rmax.y, rmin.y + 3'200LL);
                         ctr.y = (rmin.y + rmax.y) / 2;
                         he.y = std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2);
                     }
@@ -1742,7 +1742,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                         constexpr std::int64_t kApartMm = 1'450LL + kGateWayHalfMm;
                         if (aside_x * aside_x + aside_z * aside_z >= kApartMm * kApartMm) continue;
                         const std::int64_t axis_y = ca->y + (cb->y - ca->y) * along / run2;
-                        if (axis_y + 1'450LL > w.y - 600LL) lift_mm = std::max(lift_mm, w.y - (axis_y - 1'450LL));
+                        if (axis_y + 1'450LL > w.y - 600LL)
+                            lift_mm = std::max<std::int64_t>(lift_mm, w.y - (axis_y - 1'450LL));
                     }
                     ca->y += lift_mm;
                     cb->y += lift_mm;
