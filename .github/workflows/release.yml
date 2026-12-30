@@ -463,6 +463,22 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "tarball=Procedural-Dungeons-${TAG}-linux-x64.tar.gz" >> "$GITHUB_OUTPUT"
 
+      - name: Start time against the release before (Xvfb, each five times in turn)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+        run: |
+          OLD="$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 10 --json tagName --jq "[.[].tagName | select(. != \"$TAG\")][0]")"
+          echo "Release before: $OLD"
+          mkdir -p "$RUNNER_TEMP/start/old" "$RUNNER_TEMP/start/new"
+          gh release download "$OLD" -R "$GITHUB_REPOSITORY" -p "*-linux-x64.tar.gz" -D "$RUNNER_TEMP/start"
+          tar -C "$RUNNER_TEMP/start/old" -xzf "$RUNNER_TEMP/start/Procedural-Dungeons-${OLD}-linux-x64.tar.gz"
+          tar -C "$RUNNER_TEMP/start/new" -xzf "dist-linux/Procedural-Dungeons-${TAG}-linux-x64.tar.gz"
+          xvfb-run -a -s "-screen 0 1280x720x24" env LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
+            python3 scripts/verify_packaged_startup_time.py --runs 5 --timeout-s 60 \
+              --package-dir "$RUNNER_TEMP/start/new/Procedural-Dungeons-${TAG}-linux-x64" \
+              --against "$RUNNER_TEMP/start/old/Procedural-Dungeons-${OLD}-linux-x64"
+
       - name: Upload Linux release archive artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
