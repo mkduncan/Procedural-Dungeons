@@ -459,8 +459,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     };
 
     enum class CollEvalMode : std::uint8_t { Exact = 0, Ray = 1, Thresh = 2 };
+    // `rock_mm`: rock counts as so much farther away
     auto fast_collision_sdf_mm_impl = [&](Vec3Mm g_mm, StableId ignore_entity, CollEvalMode mode,
-                                          double pos_early_m = -1.0) -> std::int64_t {
+                                          double pos_early_m = -1.0, std::int64_t rock_mm = 0) -> std::int64_t {
         const bool stop_on_solid = (mode != CollEvalMode::Exact);
         const ChunkCoord3D cc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
@@ -483,12 +484,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             } else if (mode == CollEvalMode::Ray) {
                 d_mm = terr.accel->eval_mm_d_ray(g_mm, &terr.relief_memo);
             } else {
-                d_mm = terr.accel->eval_mm_d_thresh(g_mm, pos_early_m, &terr.relief_memo);
+                d_mm = terr.accel->eval_mm_d_thresh(g_mm, pos_early_m - static_cast<double>(rock_mm) * 0.001,
+                                                    &terr.relief_memo);
             }
             if (terr.sparse_edit) {
                 d_mm = static_cast<double>(std::llround(d_mm));
             }
         }
+        d_mm += static_cast<double>(rock_mm);
         if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
         const double pos_early_mm = (mode == CollEvalMode::Thresh) ? (pos_early_m * 1000.0 + 1.0) : -1.0;
         auto active_lim_mm = [&]() noexcept -> std::int64_t {
@@ -730,17 +733,33 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                0.001f;
     };
 
-    auto fast_local_collision_grad = [&](float lx_m, float ly_m, float lz_m,
-                                         StableId ignore_entity = {}) -> std::array<float, 3> {
+    auto fast_local_collision_grad = [&](float lx_m, float ly_m, float lz_m, StableId ignore_entity = {},
+                                         std::int64_t rock_mm = 0) -> std::array<float, 3> {
         constexpr float eps = 0.07f;
-        const float gx = fast_local_collision_sdf(lx_m + eps, ly_m, lz_m, ignore_entity) -
-                         fast_local_collision_sdf(lx_m - eps, ly_m, lz_m, ignore_entity);
-        const float gy = fast_local_collision_sdf(lx_m, ly_m + eps, lz_m, ignore_entity) -
-                         fast_local_collision_sdf(lx_m, ly_m - eps, lz_m, ignore_entity);
-        const float gz = fast_local_collision_sdf(lx_m, ly_m, lz_m + eps, ignore_entity) -
-                         fast_local_collision_sdf(lx_m, ly_m, lz_m - eps, ignore_entity);
+        auto d = [&](float x, float y, float z) {
+            return static_cast<float>(fast_collision_sdf_mm_impl(chunk_local_f_to_mm(cur_origin, x, y, z),
+                                                                 ignore_entity, CollEvalMode::Exact, -1.0, rock_mm)) *
+                   0.001f;
+        };
+        const float gx = d(lx_m + eps, ly_m, lz_m) - d(lx_m - eps, ly_m, lz_m);
+        const float gy = d(lx_m, ly_m + eps, lz_m) - d(lx_m, ly_m - eps, lz_m);
+        const float gz = d(lx_m, ly_m, lz_m + eps) - d(lx_m, ly_m, lz_m - eps);
         const float l = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-5f);
         return {gx / l, gy / l, gz / l};
+    };
+
+    // How near the middle of a creature that walks comes to things, and to rock. The distance to rock is a low
+    // estimate: at the foot of a slope that one can walk, it is half of the true one.
+    const float walker_room_m = walk_tiles_on_ ? 0.30f : 0.42f;
+    const std::int64_t walker_rock_mm = walk_tiles_on_ ? 150LL : 0LL;
+    auto walker_distance_m = [&](Vec3Mm chest_mm, StableId walker) {
+        return static_cast<float>(fast_collision_sdf_mm_impl(
+                   chest_mm, walker, CollEvalMode::Thresh, static_cast<double>(walker_room_m) + 0.01, walker_rock_mm)) *
+               0.001f;
+    };
+    constexpr std::int64_t kChestMm = 900; // Above a step of 450 mm
+    auto has_room = [&](Vec3Mm feet_mm, StableId walker) {
+        return walker_distance_m({feet_mm.x, feet_mm.y + kChestMm, feet_mm.z}, walker) >= walker_room_m;
     };
 
     // Helper: a way over the walkable tiles (§12.3.1), or where those have none, A* local 3D path planner +
@@ -816,10 +835,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             q.goal_mm = feet_goal_mm;
             q.may_crawl = false;
             q.gate_open = gate_lets_through;
-            q.room = [&](Vec3Mm feet_mm) {
-                return fast_collision_sdf_mm_thresh(Vec3Mm{feet_mm.x, feet_mm.y + 900LL, feet_mm.z}, 0.31, e.id) >=
-                       300LL;
-            };
+            q.room = [&](Vec3Mm feet_mm) { return has_room(feet_mm, e.id); };
             auto way = walk_mesh_.find_way(q);
             if (!way.found) return false;
             e.nav_on_tiles = true;
@@ -944,6 +960,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     float followed_s = 0.0f; // Until this step
     auto follow_way = [&](WorldInteractiveEntity& e, float speed, float reach_m, float& vx, float& vz) {
         constexpr float kCornerM = 0.40f;    // On tiles a corner is passed close by,
+        constexpr float kAtCornerM = 0.15f;  // closer when the straight way from here to the next one is not free,
         constexpr float kPastM = 1.0f;       // or was passed in a wider bend.
         constexpr float kLookAgainS = 0.60f; // One that comes no farther in so long
         constexpr double kFartherMm = 300.0; // than this looks for another way, and the second time in a row
@@ -956,6 +973,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const float wd = det_hypot_f(wdx, wdz);
         const bool corner = e.nav_on_tiles && i + 1u < n;
         bool there = wd < (corner ? kCornerM : reach_m);
+        if (corner && there && wd >= kAtCornerM) {
+            const Vec3Mm next = e.nav_waypoints_mm[i + 1u];
+            const Vec3Mm by{next.x - e.pos_mm.x, next.y - e.pos_mm.y, next.z - e.pos_mm.z};
+            const std::int64_t parts = std::max({std::llabs(by.x), std::llabs(by.z), 750LL}) / 250LL;
+            for (std::int64_t k = 1; k <= 3 && there; ++k) {
+                there = has_room(
+                    {e.pos_mm.x + by.x * k / parts, e.pos_mm.y + by.y * k / parts, e.pos_mm.z + by.z * k / parts},
+                    e.id);
+            }
+        }
         if (corner && i > 0u && !there && wd < kPastM) {
             const Vec3Mm from = e.nav_waypoints_mm[i - 1u];
             there = wdx * static_cast<float>(wp.x - from.x) + wdz * static_cast<float>(wp.z - from.z) < 0.0f;
@@ -993,7 +1020,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const float sdx = hp[0] - home_p.down_shaft_lx;
             const float sdz = hp[2] - home_p.down_shaft_lz;
             const float sd = det_hypot_f(sdx, sdz);
-            const float safe_r = home_p.down_shaft_r + (e.nav_on_tiles ? 0.30f : 1.55f);
+            const float safe_r = home_p.down_shaft_r + (e.nav_on_tiles ? 0.0f : 1.55f); // Tiles end at the hole
             if (sd < safe_r && sd > 1e-3f) {
                 const float push = (safe_r - sd) * 3.8f;
                 wish_vx += (sdx / sd) * push;
@@ -1009,18 +1036,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         float ly = olp[1];
         float lz = olp[2] + e.vz * dt;
 
-        const float col_r = 0.42f;
-        const float col_y = walk_tiles_on_ ? 0.90f : 0.72f; // Above a step of 450 mm
+        const float col_y = walk_tiles_on_ ? static_cast<float>(kChestMm) * 0.001f : 0.72f;
         for (int iter = 0; iter < 2; ++iter) {
-            const float d_w = static_cast<float>(fast_collision_sdf_mm_thresh(
-                                  chunk_local_f_to_mm(cur_origin, lx, ly + col_y, lz), 0.43, e.id)) *
-                              0.001f;
-            if (d_w >= col_r) break;
-            const auto n = fast_local_collision_grad(lx, ly + col_y, lz, e.id);
+            const float d_w = walker_distance_m(chunk_local_f_to_mm(cur_origin, lx, ly + col_y, lz), e.id);
+            if (d_w >= walker_room_m) break;
+            const auto n = fast_local_collision_grad(lx, ly + col_y, lz, e.id, walker_rock_mm);
             const float nh = det_hypot_f(n[0], n[2]);
             if (nh <= 1e-3f) break;
             const float nx = n[0] / nh, nz = n[2] / nh;
-            const float pen = std::min(col_r - d_w, 3.0f * dt);
+            const float pen = std::min(walker_room_m - d_w, 3.0f * dt);
             lx += nx * pen;
             lz += nz * pen;
             const float vn = e.vx * nx + e.vz * nz;
