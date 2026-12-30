@@ -764,6 +764,7 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `proof/3.4.2-tests` | `refs/pull/181/head` | #181 | Closed unmerged; counter-tests of 3.4.2 (`PROOF-342a`). Deleted. |
 | `proof/3.4.2-digest` | `refs/pull/182/head` | #182 | Closed unmerged; final states with and without the new levers (`PROOF-342b`). Deleted. |
 | `fix/3.5.0-gates` | `dce1e7d` | #183 | Merged into `main` as `aa39355` (`v3.4.3`, `CI-183d` `52679368815`); deleted. |
+| `proof/3.4.3-gates` (contains `exp/3.5.0-gates`, `-gates-2`, `-gates-3`, `-refs`) | `refs/pull/184/head` | #184 | Closed unmerged; experiments of 3.4.3 (`PROBE-350a`–`PROBE-350e`, `REF-12`). Deleted. |
 ---
 
 ## Architectural Notes & Deferrals
