@@ -15,6 +15,7 @@ VENDOR_TARGETS = (
     "islwe_vendor_meshoptimizer",
     "islwe_vendor_manifold",
     "islwe_vendor_jolt",
+    "islwe_vendor_recastdetour",
 )
 
 STAMP_FILENAME = "vendor_stamp.txt"
@@ -136,11 +137,11 @@ def run_self_test() -> int:
         ok, msg = export_cache(build_dir, cache_dir)
         assert not ok and "missing built vendor libraries" in msg, (ok, msg)
 
-        # Populate all 4 archives (POSIX style) and export
+        # Populate all archives (POSIX style) and export
         for t in VENDOR_TARGETS:
             (tp_dir / f"lib{t}.a").write_bytes(b"!<arch>\n" + t.encode("ascii"))
         ok, msg = export_cache(build_dir, cache_dir)
-        assert ok and "exported 4" in msg, (ok, msg)
+        assert ok and f"exported {len(VENDOR_TARGETS)} " in msg, (ok, msg)
 
         # Check succeeds with matching stamp
         ok, _ = check_cache(cache_dir, stamp)
@@ -178,7 +179,7 @@ def run_self_test() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--check", action="store_true", help="Verify cache-dir matches expected stamp and holds all 4 libs")
+    ap.add_argument("--check", action="store_true", help="Verify cache-dir matches expected stamp and holds all libs")
     ap.add_argument("--export", action="store_true", help="Export built vendor libs from build-dir to cache-dir")
     ap.add_argument("--build-dir", type=Path, default=None)
     ap.add_argument("--cache-dir", type=Path, default=None)

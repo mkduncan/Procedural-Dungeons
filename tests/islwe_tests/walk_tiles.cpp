@@ -1,0 +1,398 @@
+#include "test_harness.hpp"
+#include "walk_flood.hpp"
+
+#include "islwe/core/checked_math.hpp"
+#include "islwe/core/spatial.hpp"
+#include "islwe/core/types.hpp"
+#include "islwe/navigation/walk_mesh.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace islwe::tests {
+
+namespace {
+
+using navigation::build_walk_tile;
+using navigation::WalkArea;
+using navigation::WalkFloor;
+using navigation::WalkFloors;
+using navigation::WalkGround;
+using navigation::WalkMesh;
+using navigation::WalkQuery;
+using navigation::WalkRock;
+using navigation::WalkSolid;
+using navigation::WalkTile;
+using navigation::WalkWay;
+
+constexpr ChunkCoord3D kHere{0, 0, 0};
+constexpr AabbMm kRoom{{2'000, 1'024, 2'000}, {30'000, 12'000, 30'000}};
+
+std::string text_of(Vec3Mm p) {
+    return "(" + std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z) + ")";
+}
+
+// Not more than the distance to a box, and below 0 in it
+std::int64_t to_box(Vec3Mm p, const AabbMm& b) {
+    return std::max({b.min.x - p.x, p.x - b.max.x, b.min.y - p.y, p.y - b.max.y, b.min.z - p.z, p.z - b.max.z});
+}
+
+// A room in rock with blocks of rock in it
+WalkGround room_with(std::vector<AabbMm> blocks) {
+    WalkGround g;
+    g.rock_mm = [blocks = std::move(blocks)](Vec3Mm p) {
+        std::int64_t mm = -to_box(p, kRoom);
+        for (const AabbMm& b : blocks)
+            mm = std::min(mm, to_box(p, b));
+        return mm;
+    };
+    g.block = [](const AabbMm& b) { return b.intersects(kRoom) ? WalkGround::Block::Mixed : WalkGround::Block::Solid; };
+    return g;
+}
+
+WalkMesh mesh_of(const WalkGround& g) {
+    WalkMesh m;
+    m.set_tile(build_walk_tile(kHere, g));
+    return m;
+}
+
+WalkWay way(const WalkMesh& m, Vec3Mm from, Vec3Mm to) {
+    WalkQuery q;
+    q.start_mm = from;
+    q.goal_mm = to;
+    return m.find_way(q);
+}
+
+void heights_of_one_tile() {
+    // Slopes: 0.781 is the steepest.
+    for (const auto& [rise, passes] : {std::pair{770, true}, std::pair{810, false}}) {
+        WalkGround g = room_with({});
+        g.rock_mm = [rise = rise](Vec3Mm p) {
+            const std::int64_t top = 1'024 + std::clamp<std::int64_t>(p.x - 9'000, 0, 8'000) * rise / 1'000;
+            return std::min(-to_box(p, kRoom), p.y - top);
+        };
+        const Vec3Mm up{25'000, 1'024 + 8 * rise, 16'000};
+        CHECK_MSG(way(mesh_of(g), {4'000, 1'024, 16'000}, up).found == passes,
+                  "4.54 slope of " + std::to_string(rise) + " per mille");
+    }
+    // Steps: 3 cells, and never more than 450 mm
+    for (const std::int64_t base : {1'024, 1'060, 1'100, 1'140}) {
+        for (const auto& [step, passes] : {std::pair{384, true}, std::pair{460, false}}) {
+            const WalkMesh m = mesh_of(
+                room_with({{{0, 0, 0}, {40'000, base, 40'000}}, {{16'000, 0, 0}, {40'000, base + step, 40'000}}}));
+            CHECK_MSG(way(m, {4'000, base, 16'000}, {25'000, base + step, 16'000}).found == passes,
+                      "4.54 step of " + std::to_string(step) + " mm from " + std::to_string(base));
+        }
+    }
+    // A wall with a hole of 15, 10, 6 or 5 cells
+    std::int64_t standing_cost = 0;
+    for (const auto& [cells, crouch, crawl, passes] :
+         {std::tuple{15, false, false, true}, std::tuple{14, false, false, false}, std::tuple{10, true, false, true},
+          std::tuple{9, true, false, false}, std::tuple{6, true, true, true}, std::tuple{5, true, true, false}}) {
+        const WalkMesh m = mesh_of(room_with({{{15'000, 0, 0}, {17'000, 20'000, 14'000}},
+                                              {{15'000, 0, 18'000}, {17'000, 20'000, 40'000}},
+                                              {{15'000, 1'024 + cells * 128, 0}, {17'000, 20'000, 40'000}}}));
+        WalkQuery q;
+        q.start_mm = {4'000, 1'024, 16'000};
+        q.goal_mm = {28'000, 1'024, 16'000};
+        q.may_crouch = crouch;
+        q.may_crawl = crawl;
+        const WalkWay w = m.find_way(q);
+        CHECK_MSG(w.found == passes, "4.54 hole of " + std::to_string(cells) + " cells");
+        if (cells == 15) standing_cost = w.cost;
+        if (w.found && cells < 15)
+            CHECK_MSG(w.cost > standing_cost, "4.54 a low way costs more than " + std::to_string(standing_cost));
+    }
+    // From one place to another on the same low floor
+    const WalkMesh low = mesh_of(room_with({{{0, 1'024 + 6 * 128, 0}, {40'000, 20'000, 40'000}}}));
+    for (const bool crawl : {false, true}) {
+        WalkQuery q;
+        q.start_mm = {15'000, 1'024, 16'000};
+        q.goal_mm = {16'000, 1'024, 16'000};
+        q.may_crawl = crawl;
+        CHECK_MSG(low.find_way(q).found == crawl, "4.54 on a low floor, crawl=" + std::to_string(crawl));
+    }
+}
+
+void floors_and_gates_of_one_tile() {
+    // A bridge from wall to wall, with stairs down at its side
+    WalkGround g = room_with({});
+    g.solids.push_back({WalkSolid::Shape::Box, {16'000, 4'024, 16'000}, {1'620, 200, 20'000}, false});
+    for (int i = 0; i < 10; ++i) {
+        g.solids.push_back(
+            {WalkSolid::Shape::Box, {17'800 + 700 * i, 3'224 - 340 * i, 16'000}, {350, 1'000, 1'000}, false});
+    }
+    const auto bridge = build_walk_tile(kHere, g);
+    WalkMesh m;
+    m.set_tile(bridge);
+    const WalkWay up = way(m, {16'000, 1'024, 5'000}, {16'000, 4'224, 5'000});
+    CHECK_MSG(up.found && std::llabs(up.feet_mm.back().y - 4'224) < 128,
+              "4.55 from below a bridge to the top of it, over the stairs");
+    CHECK_MSG(way(m, {4'000, 1'024, 5'000}, {28'000, 1'024, 5'000}).found, "4.55 below a bridge");
+    CHECK_MSG(bridge->layers == 2u, "4.55 layers=" + std::to_string(bridge->layers));
+
+    // A wall with a gate
+    WalkGround walled =
+        room_with({{{15'000, 0, 0}, {17'000, 20'000, 14'000}}, {{15'000, 0, 18'000}, {17'000, 20'000, 40'000}}});
+    walled.solids.push_back({WalkSolid::Shape::Box, {16'000, 3'000, 16'000}, {250, 2'000, 2'000}, true});
+    m.set_tile(build_walk_tile(kHere, walled));
+    WalkQuery q;
+    q.start_mm = {4'000, 1'024, 16'000};
+    q.goal_mm = {28'000, 1'024, 16'000};
+    CHECK_MSG(!m.find_way(q).found, "4.55 a shut gate");
+    WalkQuery under = q;
+    under.start_mm = {16'000, 1'024, 16'000};
+    CHECK_MSG(m.find_way(under).found, "4.55 from under a shut gate");
+    under.goal_mm = {16'100, 1'024, 16'300};
+    CHECK_MSG(!m.find_way(under).found, "4.55 under a shut gate");
+    q.gate_open = [](ChunkCoord3D, Vec3Mm at) { return std::llabs(at.x - 16'000) < 1'000; };
+    CHECK_MSG(m.find_way(q).found, "4.55 an open gate");
+    m.close(kHere, {{12'000, 0, 0}, {13'000, 5'000, 40'000}});
+    CHECK_MSG(!m.find_way(q).found, "4.55 the ground before the gate has changed");
+    q.start_mm = {12'500, 1'024, 16'000};
+    q.goal_mm = {12'800, 1'024, 16'000};
+    CHECK_MSG(!m.find_way(q).found, "4.55 on the ground that has changed");
+}
+
+// Things that are not in the tiles, in a passage 3 m wide
+void things_in_the_way() {
+    const WalkMesh m =
+        mesh_of(room_with({{{8'000, 0, 0}, {24'000, 20'000, 14'500}}, {{8'000, 0, 17'500}, {24'000, 20'000, 40'000}}}));
+    WalkQuery q;
+    q.goal_mm = {28'000, 1'024, 16'000};
+    std::int64_t z = 0, radius = 0;
+    const auto to_thing = [&](Vec3Mm p) {
+        const std::int64_t dx = p.x - 13'000, dz = p.z - z;
+        return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz))) - radius;
+    };
+    q.room = [&](Vec3Mm feet) { return to_thing(feet) >= 300; };
+    for (const Vec3Mm from :
+         {Vec3Mm{10'500, 1'024, 16'000}, Vec3Mm{11'700, 1'024, 15'600}, Vec3Mm{11'900, 1'024, 17'200}}) {
+        q.start_mm = from;
+        for (z = 14'600; z <= 17'400; z += 400) {
+            radius = std::llabs(z - 16'000) >= 1'000 ? 1'200 : 550;
+            if (!q.room(from)) continue;
+            const WalkWay w = m.find_way(q);
+            std::int64_t nearest = INT64_MAX;
+            for (std::size_t i = 1; i < w.feet_mm.size(); ++i) {
+                const Vec3Mm a = w.feet_mm[i - 1u], b = w.feet_mm[i];
+                for (int t = 0; t <= 50; ++t)
+                    nearest = std::min(nearest, to_thing({a.x + (b.x - a.x) * t / 50, 0, a.z + (b.z - a.z) * t / 50}));
+            }
+            CHECK_MSG(w.found && nearest >= 200 && w.feet_mm.back() == q.goal_mm,
+                      "4.59 from " + text_of(from) + " past a thing at " + std::to_string(z) + ": " +
+                          std::to_string(nearest) + " mm");
+        }
+        z = 16'000;
+        radius = 1'500;
+        if (!q.room(from)) continue;
+        const WalkWay shut = m.find_way(q);
+        WalkQuery without = q;
+        without.room = {};
+        CHECK_MSG(shut.found && shut.feet_mm == m.find_way(without).feet_mm, "4.59 no room at any side");
+    }
+}
+
+// Hills under a roof that follows them, in whole numbers
+struct Hills {
+    std::vector<std::array<std::int64_t, 4>> hills; // x, z, radius, height
+
+    explicit Hills(std::uint32_t seed) {
+        const auto random = [&seed] {
+            seed = seed * 1'664'525u + 1'013'904'223u;
+            return static_cast<std::int64_t>((seed >> 8u) & 0xFFFFu);
+        };
+        for (int i = 0; i < 90; ++i) {
+            const std::int64_t x = random(), z = random() % kChunkExtentMm;
+            const std::int64_t radius = 1'500 + random() % 4'000;
+            hills.push_back({x, z, radius, random() % 5'000 - 1'500});
+        }
+    }
+
+    [[nodiscard]] std::int64_t rock_mm(Vec3Mm p) const {
+        std::int64_t y = 9'000;
+        for (const auto& [x, z, radius, height] : hills) {
+            const std::int64_t left = radius * radius - (p.x - x) * (p.x - x) - (p.z - z) * (p.z - z);
+            if (left <= 0) continue;
+            const std::int64_t part = left * 1'024 / (radius * radius);
+            y += height * part * part / 1'048'576;
+        }
+        const std::int64_t roof = 11'800 + (y - 9'000) * 2 / 5;
+        const std::int64_t walls = std::min({p.x - 1'500, 64'000 - p.x, p.z - 1'500, 31'000 - p.z});
+        return std::min({(p.y - y) * 3 / 10, (roof - p.y) / 2, walls});
+    }
+};
+
+// Two tiles beside each other: equal in every order and everywhere, and as good as a flood
+void seams_and_floods() {
+    FloodCounts n{};
+    for (const std::uint32_t seed : {1u, 2u}) {
+        const Hills hills(seed);
+        const std::string world = "hills " + std::to_string(seed);
+        const ChunkCoord3D far{-30'000, -7, 12'345};
+        const Vec3Mm shift{far.x * kChunkExtentMm, far.y * kChunkExtentMm, far.z * kChunkExtentMm};
+        WalkGround g, g_far;
+        g.rock_mm = [&](Vec3Mm p) { return hills.rock_mm(p); };
+        g_far.rock_mm = [&](Vec3Mm p) { return hills.rock_mm({p.x - shift.x, p.y - shift.y, p.z - shift.z}); };
+        std::map<ChunkCoord3D, WalkFloors> floors;
+        std::vector<std::shared_ptr<const WalkTile>> tiles, tiles_far;
+        for (std::int64_t x = 0; x < 2; ++x) {
+            tiles.push_back(build_walk_tile({x, 0, 0}, g, {.floors_out = &floors[{x, 0, 0}]}));
+            tiles_far.push_back(build_walk_tile({far.x + x, far.y, far.z}, g_far));
+        }
+        WalkMesh m, backwards, away;
+        for (const auto& t : tiles)
+            m.set_tile(t);
+        for (auto t = tiles.rbegin(); t != tiles.rend(); ++t)
+            backwards.set_tile(*t);
+        for (const auto& t : tiles_far)
+            away.set_tile(t);
+        std::size_t ways = 0;
+        for (std::int64_t z = 3'000; z < 30'000; z += 3'000) {
+            const Vec3Mm a{4'000, 9'000, z}, b{61'000, 9'000, 32'000 - z};
+            const WalkWay w = way(m, a, b), w_back = way(backwards, a, b);
+            WalkWay w_away =
+                way(away, {a.x + shift.x, a.y + shift.y, a.z + shift.z}, {b.x + shift.x, b.y + shift.y, b.z + shift.z});
+            for (Vec3Mm& p : w_away.feet_mm)
+                p = {p.x - shift.x, p.y - shift.y, p.z - shift.z};
+            ways += w.found;
+            CHECK_MSG(w.found == w_back.found && w.cost == w_back.cost && w.feet_mm == w_back.feet_mm,
+                      "4.56 " + world + ": the way from " + text_of(a) + " depends on the order of the tiles");
+            CHECK_MSG(w.found == w_away.found && w.cost == w_away.cost && w.feet_mm == w_away.feet_mm,
+                      "4.56 " + world + ": the way from " + text_of(a) + " depends on where it lies");
+        }
+        CHECK_MSG(ways > 0u, "4.56 " + world + ": no way over the seam");
+        compare_with_flood(world, floors, m, seed, 400, n);
+        if (seed == 1u) {
+            const std::string hash = hex_encode(tiles[0]->hash());
+            CHECK_MSG(hash == "f81a3ff0a482f7f062220cc2744c9ffc1a55a569610c0206348f8e26b60693af",
+                      "4.56 the first tile is " + hash);
+        }
+    }
+    CHECK_MSG(n.flooded > 100u && n.found == n.flooded && n.beyond == 0u,
+              "4.56 " + std::to_string(n.found) + " ways for " + std::to_string(n.flooded) + " pairs of the flood, " +
+                  std::to_string(n.beyond) + " beyond it" + n.wrong);
+}
+
+// A tile that is built again from the rock it kept is the same as a new one.
+void a_change_of_one_tile() {
+    const Hills hills(3u);
+    const AabbMm changed{{12'288, 6'144, 14'336}, {16'384, 14'336, 18'432}};
+    bool after = false;
+    WalkGround g;
+    g.rock_mm = [&](Vec3Mm p) {
+        if (!after || !changed.contains(p)) return hills.rock_mm(p);
+        return p.y < 10'000 + (p.x - changed.min.x) / 4 ? std::int64_t{-1} : std::int64_t{40};
+    };
+    g.block = [&](const AabbMm& b) {
+        const bool edited = after && b.max.x > changed.min.x && b.min.x < changed.max.x && b.max.y > changed.min.y &&
+                            b.min.y < changed.max.y && b.max.z > changed.min.z && b.min.z < changed.max.z;
+        return edited && b.max.x - b.min.x <= 2'048 ? WalkGround::Block::Edited : WalkGround::Block::Mixed;
+    };
+    WalkRock rock;
+    const auto before = build_walk_tile(kHere, g, {.rock_out = &rock});
+    after = true;
+    const std::vector<AabbMm> boxes{changed};
+    const auto again = build_walk_tile(kHere, g, {.before = &rock, .changed_mm = &boxes});
+    const auto anew = build_walk_tile(kHere, g);
+    CHECK_MSG(again->hash() == anew->hash() && again->hash() != before->hash(),
+              "4.57 again " + hex_encode(again->hash()) + ", anew " + hex_encode(anew->hash()));
+    g.stop = [] { return true; };
+    CHECK_MSG(build_walk_tile(kHere, g) == nullptr, "4.57 a tile that is not wanted any more");
+}
+
+} // namespace
+
+void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, WalkFloors>& floors,
+                        const WalkMesh& mesh, std::uint32_t seed, int pairs, FloodCounts& n) {
+    struct Cell {
+        ChunkCoord3D chunk{};
+        int x{0}, z{0}, floor{0};
+        auto operator<=>(const Cell&) const = default;
+    };
+    constexpr int kCells = WalkTile::kCells;
+    const auto column = [&](const Cell& c) -> const std::vector<WalkFloor>& {
+        return floors.at(c.chunk)[static_cast<std::size_t>(c.z) * kCells + static_cast<std::size_t>(c.x)];
+    };
+    const auto at = [&](const Cell& c) -> const WalkFloor& { return column(c)[static_cast<std::size_t>(c.floor)]; };
+    std::map<Cell, int> area;
+    std::vector<Cell> places;
+    int areas = 0;
+    const auto flood = [&](const Cell& start) {
+        std::vector<Cell> reached{start};
+        area[start] = areas;
+        for (std::size_t k = 0; k < reached.size(); ++k) {
+            const Cell here = reached[k];
+            const WalkFloor& me = at(here);
+            for (const auto& [dx, dz] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+                Cell next{here.chunk, here.x + dx, here.z + dz, 0};
+                next.chunk.x += floor_div(next.x, kCells);
+                next.chunk.z += floor_div(next.z, kCells);
+                if (!floors.contains(next.chunk)) continue;
+                next.x = (next.x + kCells) % kCells;
+                next.z = (next.z + kCells) % kCells;
+                for (next.floor = 0; next.floor < static_cast<int>(column(next).size()); ++next.floor) {
+                    const WalkFloor& other = at(next);
+                    // Gates are shut.
+                    if (other.area == WalkArea::None || std::abs(other.y - me.y) > 3 || other.gate != me.gate ||
+                        std::min(other.y + other.clear, me.y + me.clear) - std::max(other.y, me.y) < 6) {
+                        continue;
+                    }
+                    if (area.emplace(next, areas).second) reached.push_back(next);
+                }
+            }
+        }
+        // The profile leaves out small regions.
+        if (reached.size() >= 30u && !at(start).gate) places.insert(places.end(), reached.begin(), reached.end());
+        ++areas;
+    };
+    for (const auto& [chunk, columns] : floors) {
+        for (int i = 0; i < kCells * kCells; ++i) {
+            Cell start{chunk, i % kCells, i / kCells, 0};
+            for (; start.floor < static_cast<int>(column(start).size()); ++start.floor)
+                if (at(start).area != WalkArea::None && !area.contains(start)) flood(start);
+        }
+    }
+    const auto feet = [&](const Cell& c) {
+        return Vec3Mm{c.chunk.x * kChunkExtentMm + c.x * 256 + 128, c.chunk.y * kChunkExtentMm + at(c).y * 128,
+                      c.chunk.z * kChunkExtentMm + c.z * 256 + 128};
+    };
+    const auto random = [&] {
+        seed = seed * 1'664'525u + 1'013'904'223u;
+        return static_cast<std::size_t>(seed >> 8u);
+    };
+    for (int i = 0; i < pairs && !places.empty(); ++i) {
+        const Cell a = places[random() % places.size()], b = places[random() % places.size()];
+        const Vec3Mm from = feet(a), to = feet(b);
+        const WalkWay w = way(mesh, from, to);
+        ++n.pairs;
+        if (area[a] != area[b]) {
+            n.beyond += w.found;
+            continue;
+        }
+        ++n.flooded;
+        n.found += w.found;
+        if (!w.found) {
+            n.wrong += "\n  " + world + ": no way from " + text_of(from) + " to " + text_of(to) + ", " +
+                       std::to_string(w.nodes) + " polygons" +
+                       (w.feet_mm.empty() ? std::string{} : ", at " + text_of(w.feet_mm.back()));
+        }
+    }
+}
+
+void walk_tiles() {
+    heights_of_one_tile();
+    floors_and_gates_of_one_tile();
+    things_in_the_way();
+    seams_and_floods();
+    a_change_of_one_tile();
+}
+
+} // namespace islwe::tests

@@ -2457,6 +2457,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
 void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state) {
     if (dmx == 0 && dmy == 0 && dmz == 0) return;
     if (cancel_token_) cancel_token_->request_stop();
+    forget_walk_tiles();
     jobs_.wait_idle();
     cancel_token_ = std::make_shared<CancellationToken>();
     macro_shift_.x += dmx;
@@ -2651,6 +2652,9 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         e.base_mm = shift_mm(e.base_mm);
         e.last_target_mm = shift_mm(e.last_target_mm);
         e.scent_goal_mm = shift_mm(e.scent_goal_mm);
+        e.last_seen_feet_mm = shift_mm(e.last_seen_feet_mm);
+        e.nav_goal_mm = shift_mm(e.nav_goal_mm);
+        e.nav_from_mm = shift_mm(e.nav_from_mm);
         if (e.kind == InteractiveKind::HoistLift) {
             e.rail_min_mm -= dy_mm;
             e.rail_max_mm -= dy_mm;
@@ -3015,6 +3019,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                                                        bool deterministic_defer) {
     if (force_reset) {
         flush_streaming();
+        forget_walk_tiles();
         {
             std::lock_guard<std::mutex> flk(fracture_mtx_);
             active_fracture_debris_.clear();
@@ -3983,6 +3988,7 @@ WorldGeometryHashReport hash_canonical_world_geometry(const Seed128& seed) {
     const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
     std::vector<std::uint8_t> sdf_bytes;
     std::array<std::vector<std::uint8_t>, 3> lod_hashes{};
+    std::vector<std::uint8_t> walk_hashes;
     WorldGeometryHashReport report{};
     report.chunks = static_cast<std::int64_t>(chunks.size());
 
@@ -4019,7 +4025,12 @@ WorldGeometryHashReport hash_canonical_world_geometry(const Seed128& seed) {
             report.lod_verts[lod] += static_cast<std::int64_t>(mesh.vertices.size());
             report.lod_tris[lod] += static_cast<std::int64_t>(mesh.indices.size() / 3u);
         }
+        const auto tile = streamer.build_walk_tile(streamer.walk_ground_of(c));
+        const Blake3Hash th = tile->hash();
+        walk_hashes.insert(walk_hashes.end(), th.begin(), th.end());
+        report.walk_polygons += static_cast<std::int64_t>(tile->polygons.size());
     }
+    report.walk_tile_hash = blake3_hash(walk_hashes);
     report.sdf_hash = blake3_hash(sdf_bytes);
     for (std::size_t lod = 0; lod < 3u; ++lod) {
         report.lod_mesh_hashes[lod] = blake3_hash(lod_hashes[lod]);

@@ -2,8 +2,8 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.14` (Part 10 Portcullis & Part 15 Hit Mark Amendment)  
-**Date:** `2026-12-27`  
+**Version:** `3.0.15` (Part 12 Walkable Tiles Amendment)  
+**Date:** `2026-12-30`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
 **Language Baseline:** ISO C++23 (`-std=c++23` / `/std:c++latest`), optional feature-probed ISO C++26; strict ISO C11 (`-std=c11`) compatibility on external C-ABI headers  
@@ -87,6 +87,9 @@
 - **`3.0.14` (Work Items 1–3 of `3.4.2` — Part 10 Portcullis & Part 15 Hit Mark Amendment under Decisions 1 & 2):**
   1. **§10.2.2 Portcullises in a Passage between Chunks:** The specification demanded that a lock never shuts the player in, but said nothing about the gates in the passages between two chunks: since `3.4.1` they close the whole passage, and their only lever stood on one side. Now stated: the state belongs to the gate, a lever stands on each side, the save has one entry per gate, how a gate moves, and that it stops above whatever stands under it.
   2. **§15.5.3 Marks of Hits:** The specification named directional captions, but no sign of where harm came from. Now stated: which harm has a place, how the mark points there, for how long, and the words beside it. Appendix B remains empty (`0` open items).
+- **`3.0.15` (Work Item 1 of `3.5.0` — Part 12 Walkable Tiles Amendment under Decisions 1 & 2):**
+  1. **§12.3.1 Whole Cells:** The profile gave lengths that are no multiple of a cell, and in four places two values for one thing: a radius of `320 mm` and of `1.25` cells, a height of `1,800 mm` and of `14..15` cells, a step of `450 mm` and of `3` cells, and three or four keys for ties. Now stated in whole cells: a step of `3` cells and `450 mm` at most, `2` cells from a wall and `1` from a ledge, a height of `15`, `10` and `6` cells, and ties by all four keys. The keys are named: a portal is the chunk that the way enters, a route the layer, the ordinal the polygon.
+  2. **§12.3 Tier 3 (`ALG-NAV-WALK-RECAST-v3`):** What a tile is made from, what a way costs, how gates, changes of the ground and joining work, and what stays unlinked. `Detour` is not used: it adds up costs in fractions and breaks ties by the order in memory. The search over the polygons is the engine's own. Appendix B remains empty (`0` open items).
 
 ---
 
@@ -117,7 +120,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.14`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.15`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -1463,7 +1466,13 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
     - **Use of the levels:** To the same or an adjoining district the district level alone finds the cheapest way within `search_radius_chunks`. Farther away the region level first chooses the areas to pass, and between regions that do not adjoin the macro level before it. A way `MUST` be found exactly when one exists within the radius; a far one `MAY` cost more than the cheapest.
     - **Passages of $\Gamma_N$:** When both chunks have joined the world, their passage and the state of its gate `MUST NOT` depend on which of them joined first. For a chunk that has not joined, a creature's search asks the chunk's plan.
     - **Use in the game:** A creature whose goal is out of reach of its local search goes to the passage into the next chunk of its route, not straight at the goal. A local search that ends at its limit leads to the reached place that is nearest to its goal. The return beacon prefers a way without closed gates and cave-ins, and otherwise shows the explored way.
-  - **Tier 3 Walkable Multi-Layer Tiles (`ALG-NAV-WALK-RECAST-v3`):** Vendored **`Recast/Detour`** builds multi-layer walkable tiles keyed by 3D `(ChunkCoord3D, layer_idx)` under frozen `RecastReferenceProfileV3` parameters (handling overlapping multi-elevation cave floors, narrow arched bridges, and spiral stepwells without 2D heightfield collapse), plus clearance-filtered crawl links and semantic off-mesh links (`Climb`, `Ladder`, `Rope`, `HoistLift`). Whenever multiple locally feasible paths can alter authoritative arrival/encounter outcomes, route commitment canonicalizes candidates by `(quantized_semantic_cost, portal_id, route_id)`.
+  - **Tier 3 Walkable Multi-Layer Tiles (`ALG-NAV-WALK-RECAST-v3`):** One tile per chunk, from the real ground: the evaluated rock, the player's edits, and every collider that never moves (bridges, stairs, pillars, rubble). Vendored **`Recast`** makes its regions, contours and polygons under frozen `RecastReferenceProfileV3` parameters (handling overlapping multi-elevation cave floors, narrow arched bridges, and spiral stepwells without 2D heightfield collapse). Polygons that lie over each other `MUST` have different layers, keyed by `(ChunkCoord3D, layer_idx)`.
+    - **Ground:** The height field is filled in whole numbers: the middle of a cell is rock or not. Slope, steps, ledges, walls and headroom are decided on that field by §12.3.1, before `Recast` sees it. The surface of a floor is known to within `2 mm`. A tile looks `1,024 mm` past its chunk to the sides and below, and `3,072 mm` above.
+    - **Ways:** The search over the polygons is the engine's own, in whole millimetres from the corner of a chunk. A millimetre costs `10` on `Walk`, `14` on `Crouch`, `15` in `ShallowWater` and `20` on `Crawl`. Equal costs are decided by the four keys of §12.3.1. A place that lies on polygons of two tiles, within `512 mm` of the nearest, counts as on both. A way `MUST NOT` depend on the order in which tiles joined, nor on where in the world it lies.
+    - **Gates:** The ground under a gate is a polygon of its own. It is open to a creature exactly when the gate lets that creature through.
+    - **Joining:** A tile is built beside the running world and joins it in a step that is fixed when its build begins: `60` steps later for a new tile, `12` for one that is built again. Where the ground changes, the polygons there `MUST` close in the same step; what a change opens joins with the new tile. A tile that is built again after a change `MUST` equal one that is built anew.
+    - **Use in the game:** Creatures that walk follow such a way when the chunks at both of its ends have tiles. Until then, and where the tiles give no way, they use the local search below. The first `4 m` of a way lead around things that are not in the tiles (minecarts, other creatures), over cells of `256 mm`. A creature comes within `300 mm` of things and of rock. One that gets no farther than `300 mm` in `0.6 s` looks for another way. The second time in a row, or the third time in five, it uses the local search for `3 s`, and unless it hunts, it goes to its next goal instead. Where neither finds a way, it does not walk there. Chunks within `2` of the player get tiles, the nearest first, when a creature wants to go there.
+    - **Not linked:** Floors on both sides of the horizontal face between two chunks, and places that need climbing, a ladder, a rope or a hoist (semantic off-mesh links `Climb`, `Ladder`, `Rope`, `HoistLift`).
   - **Tier 3 Volumetric Swim/Fly (`ALG-NAV-VOLUME-SPARSE3D-v3`) & Crowd Avoidance (`ALG-CROWD-ORCA-v3`):** Sparse 3D octree A\* (`512 mm` leaf cells) for `blind_cavefish`, `cave_bat`, and submerged siphon divers, plus deterministic stable-ID ORCA local velocity steering.
     - **Octree:** One tree per chunk. A block of at most `4,096 mm` whose middle proves it wholly open (more than `200 mm` from rock) or wholly solid is one node. A search through blocks `MUST` give the same way as one through single leaves.
     - **On the ground (`14` moves):** One step rises `450 mm` at most, a drop is `2,048 mm` deep at most, and a crawler needs `680 mm` of height.
@@ -1481,30 +1490,29 @@ struct RecastReferenceProfileV3 {
     std::int32_t max_layers_per_tile        = 16;     // Overlapping vertically separated floors/bridges
     std::int32_t cs_mm                      = 256;    // Horizontal raster cell size (0.256 m)
     std::int32_t ch_mm                      = 128;    // Vertical raster cell height (0.128 m == SDF brick voxel)
-    std::int32_t border_size_cells          = 4;      // 1,024 mm inter-tile halo overlap
+    std::int32_t border_size_cells          = 4;      // 1,024 mm of ground around the chunk
 
-    // 2. Canonical Humanoid Agent Geometry (§12.1 Stand / Crouch / Crawl alignment)
-    std::int32_t agent_radius_mm            = 320;    // Walkable erosion radius (~1.25 * cs_mm)
-    std::int32_t agent_height_mm            = 1'800;  // Standing clearance (floor(1800/128) = 14..15 cells)
-    std::int32_t crouch_height_mm           = 1'200;  // Area flag Crouch clearance
-    std::int32_t crawl_height_mm            = 680;    // Area flag Crawl clearance (radius 300 mm)
-    std::int32_t agent_max_climb_mm         = 450;    // Max step-up (3 * ch_mm <= 450 mm)
-    std::int32_t agent_max_slope_deg        = 38;     // Walkable slope: |dy|*1000 <= horiz*781
+    // 2. Canonical Humanoid Agent Geometry in whole cells (§12.1 Stand / Crouch / Crawl alignment)
+    std::int32_t wall_radius_cells          = 2;      // Of floor along a wall that is left out
+    std::int32_t ledge_radius_cells         = 1;      // and along a ledge
+    std::int32_t stand_height_cells         = 15;     // 1,920 mm
+    std::int32_t crouch_height_cells        = 10;     // 1,280 mm
+    std::int32_t crawl_height_cells         = 6;      // 768 mm
+    std::int32_t max_climb_cells            = 3;      // Between two cells side by side: at most 3 cells,
+    std::int32_t max_climb_mm               = 450;    // and at most this between their floors
+    std::int32_t slope_rise_per_mille       = 781;    // 38 degrees: |dy|*1000 <= horiz*781
+    std::int32_t shallow_water_mm           = 1'150;
 
-    // 3. Recast CompactHeightfield Filtering & Polygonization
-    bool         filter_low_hanging_obstacles = true;
-    bool         filter_ledge_spans           = true;
-    bool         filter_walkable_low_height   = true;
-    std::int32_t partition_type             = 0;      // 0 = RC_PARTITION_WATERSHED
+    // 3. Recast Regions (watershed) & Polygonization
     std::int32_t min_region_area_cells      = 8;
     std::int32_t merge_region_area_cells    = 20;
     std::int32_t max_edge_len_cells         = 48;     // 12,288 mm max contour edge
-    float        max_simplification_error   = 1.3f;   // Cells (quantized at build)
+    float        max_simplification_error   = 1.3f;   // Cells
     std::int32_t max_verts_per_poly         = 6;
     std::int32_t detail_sample_dist_cells   = 6;
     std::int32_t detail_sample_max_err_cells = 1;
 
-    // 4. Detour Query Budgets & Off-Mesh Links
+    // 4. Query Budgets & Off-Mesh Links
     std::int32_t max_nodes                  = 2'048;
     std::int32_t max_path_polys             = 256;
     std::int32_t max_straight_path_pts      = 256;
@@ -1518,8 +1526,14 @@ struct RecastReferenceProfileV3 {
 };
 ```
 
-- **Navmesh Area Flags (`uint8_t`):** `1:Walk` (`height >= 1,800 mm`), `2:Crouch` (`1,200..1,799 mm`), `3:Crawl` (`680..1,199 mm`), `4:ShallowWater` (`depth <= 1,150 mm`), `5:IceSlip` (`mu = 0.08`), `6:GasHazard` (active `CH4/CO2/H2S` alarm), `7:OffMeshClimb`, `8:OffMeshLadder`, `9:OffMeshRope`, `10:OffMeshHoist`.
-- **Canonical Tie-Break Order:** All hierarchical and local path queries canonicalize equal-cost alternatives lexicographically by `(quantized_semantic_cost ASC, portal_id ASC, route_id ASC, local_ordinal ASC)`.
+- **Rules on the Height Field:**
+  1. A floor is an open cell on a cell of rock or of a collider. Its height is the surface of the rock, or the top of the collider in that column.
+  2. The slope of a floor follows from the smaller difference in height to its two neighbours along each axis. The flat top of a box or cylinder has none, so stairs are walkable. A floor at most `3` cells above one that is walkable is walkable too.
+  3. Two floors side by side are connected when they are within a step and have `6` common open cells. Where a floor has no such neighbour on a side, there is a ledge if a lower floor lies there, and otherwise a wall.
+  4. A floor is left out when it lies at a ledge, or when a wall is at one of the `9` floors around it.
+  5. A region too small for a contour becomes part of the region beside it with which it shares most of its edge. Two regions side by side get the corners of both along their common edge, so that their polygons share it. More than `16` regions over each other: those above are left out and counted.
+- **Navmesh Area Flags (`uint8_t`):** `1:Walk` (`>= 15` open cells), `2:Crouch` (`10..14`), `3:Crawl` (`6..9`), `4:ShallowWater` (`depth <= 1,150 mm`), `5:IceSlip` (`mu = 0.08`), `6:GasHazard` (active `CH4/CO2/H2S` alarm), `7:OffMeshClimb`, `8:OffMeshLadder`, `9:OffMeshRope`, `10:OffMeshHoist`.
+- **Canonical Tie-Break Order:** All hierarchical and local path queries canonicalize equal-cost alternatives lexicographically by `(quantized_semantic_cost ASC, portal_id ASC, route_id ASC, local_ordinal ASC)`. For ways over tiles, `portal_id` is the `ChunkCoord3D` that the way enters, `route_id` the layer, and `local_ordinal` the number of the polygon in its tile.
 
 ---
 
@@ -2728,7 +2742,7 @@ Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (vers
 | Algorithm ID | Class & Owner | Inputs | Outputs | Constants & Profile Bounds | Canonical Tie-Break Key | RNG Domain Tag |
 |---|---|---|---|---|---|---|
 | `ALG-NAV-HIER-ASTAR-v3` | `AuthoritativeSemantic`, §12.3 | `(start/goal ChunkCoord3D, capability_mask, Gamma_N portal fn, radius)` | Ordered coarse chunk corridor (`MacroPathResult`) + cost | `step_cost = 10` horizontal, `14` vertical shaft (§12.3); bounded by `search_radius_chunks` | `(f_cost ASC, g_cost ASC, ChunkCoord3D ASC)` | `None` |
-| `ALG-NAV-WALK-RECAST-v3` | `DerivedCache`, §12.3, §12.3.1 | `(Chunk16³ walkable SDF surface, RecastReferenceProfileV3, offmesh links)` | Multi-layer Detour navmesh tiles `(ChunkCoord3D, layer_idx)` + paths | `cs_mm = 256, ch_mm = 128, max_layers = 16, agent_h = 1800, max_climb = 450, slope <= 38 deg`, query caps `2048` nodes (§12.3.1) | `(quantized_semantic_cost ASC, portal_id ASC, route_id ASC, local_ordinal ASC)` | `None` |
+| `ALG-NAV-WALK-RECAST-v3` | `DerivedCache`, §12.3, §12.3.1 | `(evaluated rock, player edits, fixed colliders, water level, gates, RecastReferenceProfileV3)` | Multi-layer walkable tiles `(ChunkCoord3D, layer_idx)` + ways in whole mm | `cs_mm = 256, ch_mm = 128, max_layers = 16`, heights `15 / 10 / 6` cells, step `3` cells and `450 mm`, slope `<= 38 deg`, radius `2` cells (wall) and `1` (ledge), query cap `2048` nodes (§12.3.1) | `(quantized_semantic_cost ASC, portal_id ASC, route_id ASC, local_ordinal ASC)` | `None` |
 | `ALG-NAV-VOLUME-SPARSE3D-v3` | `DerivedCache`, §12.3, §12.3.1 | `(start_mm, goal_mm, cap_mask, SdfFn, water_y_mm, corridor)` | Sparse 3D `512 mm` voxel A* waypoints (`LocalPathResult`) | `leaf_cell_mm = 512, max_safe_drop_mm = 2,048` (`4` cells), `kMaxWalkStepUpMm = 450`, `14`-move terrain / `26`-neighbor volume, default cap `4,096` | `(f_cost ASC, g_cost ASC, GridCell ASC)` | `None` |
 | `ALG-CROWD-ORCA-v3` | `LocalPhysical`, §12.3 | `(active R4 agents[], preferred velocities, Recast bounds, dt_ticks)` | Collision-free local steering velocities (fine visual motion only) | Deterministic half-plane LP solve with fixed neighbor horizon & `time_horizon = 1.5 s` (`180,000` ticks); never alters authoritative route edge without barrier | `(ObjectId ASC, neighbor_id ASC)` | `None` |
 | `ALG-ASSET-COLLISION-DISPATCH-v3` | `DerivedCache`, §13.1 | `(SemanticAssetDescriptor mesh, static/dynamic flag, tolerance)` | Watertight Jolt convex/compound or static QEM collision hull | Dispatch ladder: primitive fit (`<= 2%` err) -> single QuickHull (`<= 1%` err) -> `<= 16`-hull dynamic decomposition; static -> constrained QEM | `(tier_ordinal ASC, hull_idx ASC, vertex_id ASC)` | `None` |
@@ -2846,4 +2860,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.14) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.15) -->

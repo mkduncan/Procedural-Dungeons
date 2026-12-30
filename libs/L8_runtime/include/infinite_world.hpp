@@ -13,6 +13,7 @@
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/media/geometry_assets.hpp"
 #include "islwe/navigation/navigation.hpp"
+#include "islwe/navigation/walk_mesh.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -174,6 +175,13 @@ struct WorldInteractiveEntity {
     std::uint8_t patrol_idx{0};
     std::size_t nav_wp_idx{0};
     std::vector<Vec3Mm> nav_waypoints_mm;
+    bool nav_on_tiles{false};    // The way leads over walkable tiles (§12.3.1); otherwise the local search found it.
+    float nav_off_tiles_s{0.0f}; // So long it keeps to the local search, because it got no farther over the tiles
+    std::uint8_t nav_stuck{0};   // Two more each time that it got no farther, one less each time that it did
+    float nav_follow_s{0.0f};    // So long it has walked since it stood at nav_from_mm
+    Vec3Mm nav_from_mm{};
+    Vec3Mm nav_goal_mm{};       // Where the feet are to go
+    Vec3Mm last_seen_feet_mm{}; // last_target_mm with the height at which the feet of the player were
     bool active{true};
     bool toggled{false}; // Lever/gate open, sluice open, brazier lit
     bool alerted_sight{false};
@@ -486,6 +494,37 @@ struct ChunkPlan {
     std::vector<generation::speleogenesis::SpeleothemInstance> speleothems;
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
+};
+
+// What can change about the ground of a chunk and around it, at one moment, to build its walkable tile on any thread
+// (§12.3.1)
+struct WalkGroundSnapshot {
+    ChunkCoord3D chunk{};
+    MacroCoord macro_shift{};
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> edits{};
+    std::array<float, 27> water_rise_m{}; // From the sluice wheels
+};
+
+// Kept with a walkable tile, to build it again when a part of its ground has changed
+struct WalkTileBase {
+    navigation::WalkRock rock;
+    std::vector<navigation::WalkSolid> solids;
+};
+
+struct WalkTileBuild {
+    std::shared_ptr<const WalkTileBase> before; // With it, only the ground in `changed_mm` is looked at.
+    std::vector<AabbMm> changed_mm;
+    std::shared_ptr<const WalkTileBase>* base_out{nullptr};
+    navigation::WalkFloors* floors_out{nullptr};
+    std::function<bool()> stop;
+};
+
+// How the walkable tiles of a world came in, for tests and --verify-budgets
+struct WalkTileNumbers {
+    std::size_t joined{0};
+    std::size_t joined_again{0}; // After a change of the ground
+    double longest_wait_ms{0.0}; // Of a step, for a tile that was not ready when it was due
+    double longest_build_ms{0.0};
 };
 
 // Sealed rock bulkhead cap closing an outer-frontier portal when its neighbor mesh isn't resident
@@ -829,6 +868,18 @@ public:
     [[nodiscard]] std::int64_t effective_chunk_water_mm(const ChunkPlan& plan) const;
     [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const {
         return static_cast<float>(effective_chunk_water_mm(plan)) * 0.001f;
+    }
+
+    [[nodiscard]] WalkGroundSnapshot walk_ground_of(ChunkCoord3D chunk) const;
+    [[nodiscard]] std::shared_ptr<const navigation::WalkTile> build_walk_tile(const WalkGroundSnapshot& ground,
+                                                                              const WalkTileBuild& how = {});
+    [[nodiscard]] const navigation::WalkMesh& walk_mesh() const noexcept { return walk_mesh_; }
+    [[nodiscard]] const WalkTileNumbers& walk_tile_numbers() const noexcept { return walk_numbers_; }
+    // Without tiles, creatures only have the local search. They are off until a program turns them on.
+    void set_walk_tiles(bool on);
+    // As a creature does that is to go there. It joins later, if the player is near enough.
+    void want_walk_tile(ChunkCoord3D chunk) {
+        if (!walk_residents_.contains(chunk)) walk_wanted_.insert(chunk);
     }
 
     // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma, water plunge & surge drag.
@@ -1291,6 +1342,47 @@ private:
     std::array<simulation::SoundBandsDb, 4> recent_sounds_{}; // Of the player, in the last four steps,
     std::array<bool, 4> recent_web_steps_{};                  // and whether it stepped on a web of cords
     std::uint64_t senses_step_{0};
+
+    // Walkable tiles of the chunks where creatures go (§12.3.1). A lane builds one tile at a time. A tile joins in the
+    // step that was fixed when its build began, so all machines have the same tiles in the same step.
+    struct WalkTask {
+        WalkGroundSnapshot ground;
+        WalkTileBuild how;
+        std::uint64_t due_step{0};
+        std::vector<AabbMm> changed_mm; // Since the build began
+        std::atomic<bool> unwanted{false};
+        // With walk_mtx_
+        bool done{false};
+        double build_ms{0.0};
+        std::shared_ptr<const navigation::WalkTile> tile;
+        std::shared_ptr<const WalkTileBase> base;
+    };
+    struct WalkLane {
+        std::shared_ptr<WalkTask> task;
+        bool taken{false}; // By its thread
+        std::thread worker;
+    };
+    struct WalkResident {
+        std::shared_ptr<const WalkTileBase> base;
+        std::array<float, 27> water_rise_m{};
+        std::vector<AabbMm> changed_mm; // Not in the tile yet
+        bool water_changed{false};
+    };
+    void step_walk_tiles(ChunkCoord3D here); // With the chunk of the player
+    void forget_walk_tiles();
+    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps);
+    void work_in_walk_lane(WalkLane& lane);
+    [[nodiscard]] bool walk_water_changed(ChunkCoord3D chunk, const std::array<float, 27>& rise_m) const;
+    bool walk_tiles_on_{false};
+    navigation::WalkMesh walk_mesh_;
+    std::map<ChunkCoord3D, WalkResident> walk_residents_;
+    std::set<ChunkCoord3D> walk_wanted_;
+    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
+    WalkTileNumbers walk_numbers_;
+    std::mutex walk_mtx_;
+    std::condition_variable walk_cv_;
+    bool walk_stop_{false};
+    std::array<WalkLane, 2> walk_lanes_; // For new tiles, and for tiles whose ground has changed
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
@@ -1391,6 +1483,8 @@ struct WorldGeometryHashReport {
     std::array<Blake3Hash, 3> lod_mesh_hashes{};
     std::array<std::int64_t, 3> lod_verts{0, 0, 0};
     std::array<std::int64_t, 3> lod_tris{0, 0, 0};
+    Blake3Hash walk_tile_hash{};
+    std::int64_t walk_polygons{0};
 };
 
 [[nodiscard]] Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh);

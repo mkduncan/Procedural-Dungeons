@@ -87,6 +87,27 @@ cmake_options = [
   "BUILD_SHARED_LIBS=OFF",
 ]
 
+# Only Recast/ of the tag: the search over the tiles is first-party (walk_mesh.cpp). One file is changed (RecastContour.cpp,
+# each place marked "ISLWE change"): the comparisons for qsort have a complete order, and mergeRegionHoles reads diags[j],
+# not diags[i].
+[[dependency]]
+name = "recastdetour"
+spdx_license = "Zlib"
+upstream_url = "https://github.com/recastnavigation/recastnavigation"
+upstream_version = "1.6.0"
+git_commit_sha1_40 = "6dc1667f580357e8a2154c28b7867bea7e8ad3a7"
+vendor_subdir = "RecastDetour"
+vendor_path = "third_party/vendor/RecastDetour"
+license_file = "third_party/vendor/RecastDetour/License.txt"
+license_file_sha256 = "ffad87821cce7cfd3be00b63ffadd01b04e83a4c6a0bcc68f06362ffd42d705e"
+license_file_blake3_256 = "df26635f2216e8d8af7151a96fc1e15172c99480840aa6f75bd9c804c371b3d2"
+source_tree_blake3_256 = "2ee19c4a27632057c09f4ea13363eaacc3315d1981d8bf9d79c27a8bf7a04617"
+first_phase = 6
+adapter_owner = "L4_navigation"
+cmake_options = [
+  "BUILD_SHARED_LIBS=OFF",
+]
+
 [[build_tool]]
 name = "glslangValidator"
 role = "offline_spirv_compiler"

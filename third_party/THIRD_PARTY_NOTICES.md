@@ -318,7 +318,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ---
 
-## 5. Build-Time Shader Compiler (`KhronosGroup/glslang` `16.7.0` & LunarG Vulkan SDK `1.4.363.1`, Never Linked)
+## 5. Recast (`recastdetour` `1.6.0`)
+
+- **SPDX License:** `Zlib`
+- **Upstream Repository:** `https://github.com/recastnavigation/recastnavigation`
+- **Pinned Git Commit:** `6dc1667f580357e8a2154c28b7867bea7e8ad3a7` (`v1.6.0`)
+- **Ring-1 Adapter Owner:** `libs/L4_navigation` (`src/recast_tiles.cpp` only; tiles for walking)
+- **License File:** `third_party/vendor/RecastDetour/License.txt`
+- **Vendored part:** `Recast/` only; `Detour/` of the same repository is left out.
+- **Altered source:** `Recast/Source/RecastContour.cpp` differs from the original. Each place is marked `ISLWE change`: sorting has a complete order, and the merging of holes reads the diagonal that it tests.
+
+```text
+Copyright (c) 2009 Mikko Mononen memon@inside.org
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+claim that you wrote the original software. If you use this software
+in a product, an acknowledgment in the product documentation would be
+appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+```
+
+---
+
+## 6. Build-Time Shader Compiler (`KhronosGroup/glslang` `16.7.0` & LunarG Vulkan SDK `1.4.363.1`, Never Linked)
 
 - **SPDX License:** `BSD-3-Clause AND Apache-2.0`
 - **Upstream Repository:** `https://github.com/KhronosGroup/glslang`

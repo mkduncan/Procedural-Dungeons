@@ -186,6 +186,8 @@ int run_hash_geometry(const tools::CliArgs& args) {
     out["lod0_tris"] = report.lod_tris[0];
     out["lod1_tris"] = report.lod_tris[1];
     out["lod2_tris"] = report.lod_tris[2];
+    out["walk_tile_hash"] = hex_encode(report.walk_tile_hash);
+    out["walk_polygons"] = report.walk_polygons;
     std::cout << out.to_canonical_json() << "\n";
     return 0;
 }
@@ -326,6 +328,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
         runtime::InfiniteWorldStreamer streamer(seed, threads, rules->presentation.max_cached_chunk_meshes,
                                                 std::max<std::size_t>(rules->presentation.max_cached_chunk_plans,
                                                                       rules->presentation.max_cached_chunk_meshes));
+        streamer.set_walk_tiles(true);
         streamer.set_attached_world(&w);
         float lx = 16.384f, ly = 12.32f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);

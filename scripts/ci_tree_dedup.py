@@ -23,7 +23,8 @@ REQUIRED_FULL_CI_JOBS = (
     "Linux x64 (Clang 18 LLVM Source Coverage)",
     "Linux ARM64 (GCC 14 Determinism)",
     "Regression Guard (Revert 2.3.3 Fixes -> Expect 3.27 & 3.28 Fail)",
-    "Tests over 200 Seeds (GCC 14 x64)",
+    "Tests over 200 Seeds (GCC 14 x64), 1 to 100",
+    "Tests over 200 Seeds (GCC 14 x64), 101 to 200",
     "Play-Loop Benchmark (600-Frame Same-Job 1.25x Gate)",
     "Cross-Compiler Determinism (MSVC vs GCC vs Clang)",
 )

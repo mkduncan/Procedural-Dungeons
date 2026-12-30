@@ -72,6 +72,14 @@ InfiniteWorldStreamer::InfiniteWorldStreamer(const Seed128& seed, std::uint32_t 
 }
 
 InfiniteWorldStreamer::~InfiniteWorldStreamer() {
+    forget_walk_tiles();
+    {
+        std::lock_guard<std::mutex> lk(walk_mtx_);
+        walk_stop_ = true;
+    }
+    walk_cv_.notify_all();
+    for (WalkLane& lane : walk_lanes_)
+        if (lane.worker.joinable()) lane.worker.join();
     if (cancel_token_) cancel_token_->request_stop();
     jobs_.wait_idle();
 }

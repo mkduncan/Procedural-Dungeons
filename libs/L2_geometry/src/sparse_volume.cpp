@@ -239,6 +239,19 @@ void SparseChunkVolume::certify_bricks_interval_hierarchical(const BrickInterval
     }
 }
 
+bool SparseChunkVolume::same_edited_ground(const SparseChunkVolume& other, int bx, int by, int bz) const noexcept {
+    const std::size_t bi = brick_index(bx, by, bz);
+    // As in try_sample_override_mm: a brick that was only certified says nothing.
+    const auto edited = [bi](const SparseChunkVolume& v) {
+        const BrickTag tag = v.tags_[bi];
+        const bool certified = tag != BrickTag::Materialized && v.edit_touched_[bi] == 0u;
+        return certified ? BrickTag::ProceduralImplicit : tag;
+    };
+    const BrickTag tag = edited(*this);
+    if (tag != edited(other)) return false;
+    return tag != BrickTag::Materialized || bricks_[bi]->dist_mm == other.bricks_[bi]->dist_mm;
+}
+
 bool SparseChunkVolume::is_brick_certified_constant(Vec3Mm local_mm, std::int64_t* certified_dist_mm) const noexcept {
     if (local_mm.x < 0 || local_mm.x >= kChunkExtentMm || local_mm.y < 0 || local_mm.y >= kChunkExtentMm ||
         local_mm.z < 0 || local_mm.z >= kChunkExtentMm) {

@@ -2,16 +2,17 @@
 
 ## Supported Versions
 
-Security fixes are applied to the latest `main` branch and current `3.4.x` / `3.3.x` / `3.2.x` / `3.1.x` / `3.0.x` releases.
+Security fixes are applied to the latest `main` branch and current `3.5.x` / `3.4.x` / `3.3.x` / `3.2.x` / `3.1.x` / `3.0.x` releases.
 
 | Version | Supported |
 | :--- | :--- |
-| `3.4.x` / `main` | Yes |
-| `3.3.x` | Security fixes via upgrade to `3.4.x` |
-| `3.2.x` | Security fixes via upgrade to `3.4.x` |
-| `3.1.x` | Security fixes via upgrade to `3.4.x` |
-| `3.0.x` | Security fixes via upgrade to `3.4.x` |
-| `2.3.x` | Security fixes via upgrade to `3.4.x` |
+| `3.5.x` / `main` | Yes |
+| `3.4.x` | Security fixes via upgrade to `3.5.x` |
+| `3.3.x` | Security fixes via upgrade to `3.5.x` |
+| `3.2.x` | Security fixes via upgrade to `3.5.x` |
+| `3.1.x` | Security fixes via upgrade to `3.5.x` |
+| `3.0.x` | Security fixes via upgrade to `3.5.x` |
+| `2.3.x` | Security fixes via upgrade to `3.5.x` |
 | `<= 2.2.x` | No |
 
 ## Threat Model & Hardening Boundaries
