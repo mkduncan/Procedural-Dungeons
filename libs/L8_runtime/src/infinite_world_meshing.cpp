@@ -3129,16 +3129,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             gates_moving_.clear();
             std::set<ChunkCoord3D> gated;
             for (auto& e : entities_) {
-                if (auto dit = w.Dcal.door_states.find(e.id); dit != w.Dcal.door_states.end()) {
-                    if (e.kind != InteractiveKind::PortcullisLever) e.toggled = dit->second;
-                }
                 if (e.kind == InteractiveKind::PortcullisLever) gated.insert(e.home_chunk);
-                for (const auto& we : w.E.entities) {
-                    if (we.id == e.id && we.health_hp <= 0) {
-                        e.active = false;
-                        break;
-                    }
-                }
+                restore_saved_state(w, e);
             }
             auto seized = [&](ChunkCoord3D c) { // The portcullis stands in the passage to the north
                 const ChunkCoord3D north{c.x, c.y, c.z - 1};

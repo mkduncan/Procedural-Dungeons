@@ -452,21 +452,15 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         std::lock_guard<std::mutex> lk(cache_mtx_);
         auto move_gate = [&](ChunkCoord3D c, bool open, const char* tag) {
             start_gate_locked(c, open);
-            std::vector<StableId> entries{gate_entry_id(c)};
-            if (attached_world_ != nullptr) { // An entry from an older save must not contradict the gate's own
-                for (const StableId id : old_gate_entries_locked(*attached_world_, c))
-                    entries.push_back(id);
-            }
-            for (const StableId id : entries) {
-                deferred_cmds.push_back(simulation::RecordedCommand{{},
-                                                                    "door",
-                                                                    static_cast<std::int64_t>(id.hi),
-                                                                    static_cast<std::int64_t>(id.lo),
-                                                                    open ? 1LL : 0LL,
-                                                                    0,
-                                                                    c,
-                                                                    tag});
-            }
+            const StableId id = gate_entry_id(c);
+            deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                "door",
+                                                                static_cast<std::int64_t>(id.hi),
+                                                                static_cast<std::int64_t>(id.lo),
+                                                                open ? 1LL : 0LL,
+                                                                0,
+                                                                c,
+                                                                tag});
         };
         float best_score = 4.2f;
         WorldInteractiveEntity* best = nullptr;
@@ -585,7 +579,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                                                                     std::to_string(best->pos_mm.z)});
             res.item_collected = true;
             res.prompt_or_status = "[ACQUIRED] " + best->name + " — " + best->speech_or_lore;
-            if (best->kind == InteractiveKind::CollectibleArtifact && best->id.hi == 0xD0C0ull) {
+            if (is_gate_emblem(*best)) {
                 const std::uint8_t bit_mask = static_cast<std::uint8_t>(1u << (best->subtype & 3u));
                 dungeon_unlocked_gate_mask_[best->home_chunk] |= bit_mask;
                 move_gate(best->home_chunk, true, "keyring_emblem");

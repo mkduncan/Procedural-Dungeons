@@ -71,6 +71,11 @@ Vec3Mm origin_of(ChunkCoord3D c) {
     return {c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
 }
 
+// What a thing is, without its number in the chunk
+std::uint64_t kind_id(const WorldInteractiveEntity& e) {
+    return e.id.hi & 0xFFFFull;
+}
+
 // Whether a crawling body gets from one side of a gate to the other, by any way through a box around it. Every
 // movement of the player except flying needs at least the room of a crawling body (h=680 mm, r=320 mm).
 bool gets_through(InfiniteWorldStreamer& st, ChunkCoord3D cc, const ChunkPlan& plan, const ChunkPlan& north,
@@ -319,7 +324,7 @@ std::optional<WorldInteractiveEntity> lever_for(const InfiniteWorldStreamer& st,
     std::optional<WorldInteractiveEntity> best;
     std::int64_t best_apart = 0;
     for (const auto& e : levers_of(st, room.chunk)) {
-        if (e.id.hi == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
+        if (kind_id(e) == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
         const std::int64_t apart = (e.pos_mm.z - origin_of(room.chunk).z - kGateZMm) * toward;
         const std::int64_t rank = (apart > 0) ? apart : 100'000LL - apart;
         if (!best || rank < best_apart) {
@@ -364,12 +369,72 @@ std::string wrong_after_loading(const world::World& w, const GatedRoom& room, bo
 }
 
 struct GateCounts {
-    std::size_t rooms{0}, shut{0}, passable{0}, free_levers{0}, levers{0}, set_down{0};
+    std::size_t rooms{0}, shut{0}, passable{0}, free_levers{0}, levers{0};
+    std::size_t things{0}, own_ids{0}, usable{0}, own_places{0}, lock_things{0}, free_lock_things{0};
     std::array<std::size_t, 2> reached{}, opened{}, walked{}, shut_again{};
     std::size_t loads{0}, kept{0}, emblems{0}, emblem_opened{0};
     std::size_t watched{0}, rose{0}, spared_player{0}, spared_creature{0}, held_loads{0}, held{0};
     std::string wrong;
 };
+
+bool is_used_in_place(const WorldInteractiveEntity& e) {
+    switch (e.kind) {
+    case InteractiveKind::PortcullisLever:
+    case InteractiveKind::SluiceWheel:
+    case InteractiveKind::PressureTrap:
+    case InteractiveKind::HoistLift:
+    case InteractiveKind::CollectibleArtifact:
+    case InteractiveKind::CollectibleMap:
+    case InteractiveKind::CollectibleOre:
+    case InteractiveKind::CollectibleOil:
+    case InteractiveKind::HarvestableFlora:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Every thing in the loaded chunks has an id of its own, and every thing that is used where it stands a place of its
+// own. The things of the lock plan stand on the floor, not in the rock and not in the air.
+void check_things(InfiniteWorldStreamer& st, const std::string& who, GateCounts& n) {
+    const auto things = st.snapshot_entities();
+    const auto named = [](const WorldInteractiveEntity& e) {
+        return " " + e.name + " in (" + std::to_string(e.home_chunk.x) + "," + std::to_string(e.home_chunk.y) + "," +
+               std::to_string(e.home_chunk.z) + ")";
+    };
+    for (std::size_t i = 0; i < things.size(); ++i) {
+        const auto& e = things[i];
+        const auto twin = std::find_if(things.begin(), things.end(), [&](const auto& o) { return o.id == e.id; });
+        ++n.things;
+        if (&*twin == &e)
+            ++n.own_ids;
+        else
+            n.wrong += who + " one id:" + named(*twin) + " and" + named(e);
+        if (!is_used_in_place(e)) continue;
+        ++n.usable;
+        const auto near =
+            std::find_if(things.begin(), things.begin() + static_cast<std::ptrdiff_t>(i), [&](const auto& o) {
+                const std::int64_t dx = o.pos_mm.x - e.pos_mm.x, dz = o.pos_mm.z - e.pos_mm.z;
+                return is_used_in_place(o) && dx * dx + dz * dz < 1'500LL * 1'500LL &&
+                       std::llabs(o.pos_mm.y - e.pos_mm.y) < 2'000LL;
+            });
+        if (near == things.begin() + static_cast<std::ptrdiff_t>(i))
+            ++n.own_places;
+        else
+            n.wrong += who + " one place:" + named(*near) + " and" + named(e);
+        const std::uint64_t kind = kind_id(e);
+        if (kind != 0xC0C0ull && kind != 0xC0D0ull && kind != 0xD0C0ull) continue;
+        ++n.lock_things;
+        const std::int64_t floor_y = e.pos_mm.y - ((kind == 0xD0C0ull) ? 420LL : 0LL);
+        const auto clear_mm = [&](std::int64_t up_mm) {
+            return st.eval_collision_sdf_mm(Vec3Mm{e.pos_mm.x, floor_y + up_mm, e.pos_mm.z}, nullptr, nullptr, e.id);
+        };
+        if (clear_mm(-60LL) < 0 && clear_mm(60LL) > 0 && std::min(clear_mm(450LL), clear_mm(900LL)) >= 250LL)
+            ++n.free_lock_things;
+        else
+            n.wrong += who + " in the rock or in the air:" + named(e);
+    }
+}
 
 // 4.43 A player who walks up to a shut gate opens it with one use of the key, from either side (§10.2).
 void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
@@ -399,16 +464,13 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
         const std::int64_t apart = apart_mm(st, room, toward);
         if (apart > 220LL && apart < 1'200LL) {
             ++n.reached[side];
-        } else if (side == 0u) {
-            // The floor before the gate lies too deep to climb out of on foot. That is not the gate's doing.
-            ++n.set_down;
-            p = stand_at(st, room, toward, 0.7f);
         } else {
             n.wrong += who + from + " stopped " + std::to_string(apart) + " mm away";
         }
         if (side == 0u) {
+            check_things(st, who, n);
             for (const auto& e : levers_of(st, room.chunk)) {
-                if (e.id.hi == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
+                if (kind_id(e) == 0xC0C0ull) continue; // The levers of the lock plan stand in its rooms
                 ++n.levers;
                 auto clear_mm = [&](std::int64_t up_mm) {
                     return st.eval_collision_sdf_mm(Vec3Mm{e.pos_mm.x, e.pos_mm.y + up_mm, e.pos_mm.z}, nullptr,
@@ -452,7 +514,7 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
     }
 
     for (const auto& e : st.snapshot_entities()) {
-        if (!e.active || !(e.home_chunk == room.chunk) || e.id.hi != 0xD0C0ull) continue;
+        if (!e.active || !(e.home_chunk == room.chunk) || kind_id(e) != 0xD0C0ull) continue;
         ++n.emblems;
         Player p{};
         const Vec3Mm o = origin_of(st.origin_chunk());
@@ -686,20 +748,23 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
         "gates=" + std::to_string(n.rooms) + ": " + std::to_string(n.shut) + " tight while shut, " +
         std::to_string(n.passable) + " passable when open; " + std::to_string(n.free_levers) + "/" +
         std::to_string(n.levers) + " levers stand free; from the south + north: reached on foot " + both(n.reached) +
-        " (set down at " + std::to_string(n.set_down) + "), opened with one pull " + both(n.opened) +
-        ", walked through " + both(n.walked) + ", shut again " + both(n.shut_again) + "; " + std::to_string(n.kept) +
-        "/" + std::to_string(n.loads) + " kept by a save; " + std::to_string(n.emblem_opened) + "/" +
-        std::to_string(n.emblems) + " opened by an emblem; " + std::to_string(n.rose) + "/" +
-        std::to_string(n.watched) + " rose in 1.5 s, " + std::to_string(n.spared_player) + " spared the player, " +
-        std::to_string(n.spared_creature) + " a creature, " + std::to_string(n.held) + "/" +
-        std::to_string(n.held_loads) + " hung above a loaded player";
+        ", opened with one pull " + both(n.opened) + ", walked through " + both(n.walked) + ", shut again " +
+        both(n.shut_again) + "; " + std::to_string(n.kept) + "/" + std::to_string(n.loads) + " kept by a save; " +
+        std::to_string(n.emblem_opened) + "/" + std::to_string(n.emblems) + " opened by an emblem; " +
+        std::to_string(n.rose) + "/" + std::to_string(n.watched) + " rose in 1.5 s, " +
+        std::to_string(n.spared_player) + " spared the player, " + std::to_string(n.spared_creature) + " a creature, " +
+        std::to_string(n.held) + "/" + std::to_string(n.held_loads) + " hung above a loaded player; " +
+        std::to_string(n.own_ids) + "/" + std::to_string(n.things) + " things with an id of their own, " +
+        std::to_string(n.own_places) + "/" + std::to_string(n.usable) + " with a place of their own, " +
+        std::to_string(n.free_lock_things) + "/" + std::to_string(n.lock_things) + " of the lock plans on free floor";
     std::cout << "[INFO] 4.40/4.43/4.45 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     const auto everywhere = [&](const std::array<std::size_t, 2>& a) { return a[0] == n.rooms && a[1] == n.rooms; };
     CHECK_MSG(n.rooms > 0u && n.shut == n.rooms && n.passable == n.rooms, "4.40: " + summary + n.wrong);
     CHECK_MSG(n.levers == 2u * n.rooms && n.free_levers == n.levers, "4.43 places: " + summary + n.wrong);
-    CHECK_MSG(n.reached[0] + n.set_down == n.rooms && 4u * n.set_down <= n.rooms && n.reached[1] == n.rooms &&
-                  everywhere(n.opened) && everywhere(n.shut_again),
+    CHECK_MSG(everywhere(n.reached) && everywhere(n.opened) && everywhere(n.shut_again),
               "4.43 pulls: " + summary + n.wrong);
+    CHECK_MSG(n.things > 0u && n.own_ids == n.things && n.own_places == n.usable, "4.46 ids: " + summary + n.wrong);
+    CHECK_MSG(n.lock_things > 0u && n.free_lock_things == n.lock_things, "4.46 places: " + summary + n.wrong);
     CHECK_MSG(everywhere(n.walked), "4.43 walks: " + summary + n.wrong);
     CHECK_MSG(n.kept == n.loads && n.emblems > 0u && n.emblem_opened == n.emblems, "4.43 saves: " + summary + n.wrong);
     CHECK_MSG(n.rose == n.watched, "4.45 way up: " + summary + n.wrong);
@@ -742,9 +807,10 @@ void moving_gate_is_the_same_everywhere() {
 }
 
 // 4.44 In a save from before 3.4.2 every lever and emblem has an entry of its own. The gate is open if one of them
-// says so, and the next pull settles it for all of them.
+// says so, and the next pull settles it. Before 3.5 the ids had no number above the kind: what was wedged or taken then
+// still is.
 void gates_of_older_saves() {
-    std::size_t tried = 0u, open_when_loaded = 0u, shut_for_good = 0u;
+    std::size_t tried = 0u, open_when_loaded = 0u, shut_for_good = 0u, wedged = 0u, taken = 0u;
     for (std::uint64_t s = 1ull; s <= 40ull && tried < 2u; ++s) {
         const Seed128 seed = seed128_from_u64(s, 0ull);
         InfiniteWorldStreamer st(seed, 1u, 0u, 256u);
@@ -756,26 +822,30 @@ void gates_of_older_saves() {
         world::World w = world::World::create(seed, *rules);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         st.teleport_to_chunk(cc.x, cc.y, cc.z, lx, ly, lz, false);
-        auto old_entry = [&](std::uint64_t ids, std::int64_t open) -> bool {
+        auto old_entry = [&](std::uint64_t ids, std::int64_t open, const char* what = "door") -> bool {
             for (const auto& e : st.snapshot_entities()) {
-                if (!(e.home_chunk == cc) || e.id.hi != ids) continue;
-                simulation::apply_recorded_command(w, simulation::RecordedCommand{{},
-                                                                                  "door",
-                                                                                  static_cast<std::int64_t>(e.id.hi),
-                                                                                  static_cast<std::int64_t>(e.id.lo),
-                                                                                  open,
-                                                                                  0,
-                                                                                  cc,
-                                                                                  {}});
+                if (!(e.home_chunk == cc) || kind_id(e) != ids) continue;
+                simulation::apply_recorded_command(
+                    w,
+                    simulation::RecordedCommand{
+                        {}, what, static_cast<std::int64_t>(ids), static_cast<std::int64_t>(e.id.lo), open, 0, cc, {}});
                 return true;
             }
             return false;
         };
-        if (!old_entry(0xD0C0ull, 1) || !old_entry(0xC000ull, 0)) continue;
+        if (!old_entry(0xD0C0ull, 1) || !old_entry(0xC000ull, 0) || !old_entry(0xC300ull, 1)) continue;
+        if (!old_entry(0xD000ull, 0, "entity_state")) continue;
         ++tried;
         st.set_attached_world(&w);
         st.sync_world_edits_from_dcal(w, true);
         if (all_levers_say(st, cc, true)) ++open_when_loaded;
+        const auto things = st.snapshot_entities();
+        const auto found = [&](std::uint64_t ids) {
+            return std::find_if(things.begin(), things.end(),
+                                [&](const auto& e) { return e.home_chunk == cc && kind_id(e) == ids; });
+        };
+        if (const auto trap = found(0xC300ull); trap != things.end() && trap->toggled) ++wedged;
+        if (const auto relief = found(0xD000ull); relief == things.end() || !relief->active) ++taken;
         const GatedRoom room{s, cc, plan, st.ensure_plan(cc.x, cc.y, cc.z - 1)};
         Player p = walk_up(st, room, 1);
         const auto lever = lever_for(st, room, 1);
@@ -783,9 +853,11 @@ void gates_of_older_saves() {
         if (wrong_after_loading(w, room, false, true).empty() && wrong_after_loading(w, room, false, false).empty())
             ++shut_for_good;
     }
-    CHECK_MSG(tried == 2u && open_when_loaded == tried && shut_for_good == tried,
+    CHECK_MSG(tried == 2u && open_when_loaded == tried && shut_for_good == tried && wedged == tried && taken == tried,
               "4.44: of " + std::to_string(tried) + " older saves " + std::to_string(open_when_loaded) +
-                  " loaded with the gate open, " + std::to_string(shut_for_good) + " kept it shut after a pull");
+                  " loaded with the gate open, " + std::to_string(shut_for_good) + " kept it shut after a pull, " +
+                  std::to_string(wedged) + " with the trap wedged and " + std::to_string(taken) +
+                  " without the relief");
 }
 
 } // namespace islwe::tests
