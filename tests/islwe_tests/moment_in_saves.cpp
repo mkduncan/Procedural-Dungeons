@@ -105,6 +105,7 @@ PlayMoment one_of_each() {
     m.rooms = {{kHere, 0u}, {ChunkCoord3D{}, 1u}, {kThere, 21u}};
     m.thrown.push_back({at(kHere, 14'000, 2'000, 29'000), 4.5f, 1.25f, -3.0f, 21.95f, false, true, false});
     m.next_thing_id = 400;
+    m.falls.push_back({{7u, 8u}, 12, 388, {4u, 4u, 3u}});
     m.gates_moving[kHere] = 350'000;
     m.gate_locks[kThere] = 5;
     m.excavations[kHere] = 12;
@@ -227,6 +228,8 @@ void moment_in_saves(const std::filesystem::path& dir) {
     is_refused("something is due at no such time", [](PlayMoment& m) { m.joining[0].due_in = 1'001; });
     is_refused("a room has no such level", [](PlayMoment& m) { m.tiers[0].second = 9; });
     is_refused("a passage leads to no room", [](PlayMoment& m) { m.passages.edges[0].from = 2; });
+    is_refused("rock has been falling for too long", [](PlayMoment& m) { m.falls[0].steps = 2'401; });
+    is_refused("somebody has no such level", [](PlayMoment& m) { m.falls[0].levels[1] = 5; });
 
     // In a save: with its world it is found, with another it is not, and a damaged one takes nothing else with it.
     const Seed128 seed = seed128_from_u64(0x3600ull, 43ull);

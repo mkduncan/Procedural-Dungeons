@@ -27,6 +27,8 @@ constexpr std::uint64_t kMostInRoom = 100'000;
 constexpr std::uint8_t kLatestTurn = 251;
 constexpr std::uint64_t kMostExcavations = 1'000'000;
 constexpr std::uint64_t kMostThrown = 10'000;
+constexpr std::uint64_t kMostFalls = 8;
+constexpr std::uint64_t kMostPiecesOfRock = 24;
 constexpr std::uint64_t kMostPartsOfTile = 0xFFFF;
 constexpr std::uint64_t kMostBricks = 1'000'000;
 constexpr std::uint64_t kMostPassages = 2'000'000;
@@ -434,6 +436,13 @@ template <typename Io, typename Passages> void passages(Io& io, Passages& p, con
     });
 }
 
+template <typename Io, typename Level> void level(Io& io, Level& l) {
+    io.small(l);
+    if constexpr (Io::kReads) {
+        if (l > static_cast<std::uint8_t>(world::RealizationTier::R4)) io.refuse("somebody has no such level");
+    }
+}
+
 template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
     using M = PlayMoment;
     const M usual{};
@@ -465,14 +474,8 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
     });
     list(io, m.thrown, kMostThrown, 2, [&](auto& t) { thrown(io, t); });
     rooms(io, m.gates_moving, kMostRooms, 4, [&](auto& v) { io.number(v); });
-    rooms(io, m.levels, kMostRooms, 5, [&](auto& levels) {
-        list(io, levels, kMostInRoom, 1, [&](auto& l) {
-            io.small(l);
-            if constexpr (Io::kReads) {
-                if (l > static_cast<std::uint8_t>(world::RealizationTier::R4)) io.refuse("somebody has no such level");
-            }
-        });
-    });
+    rooms(io, m.levels, kMostRooms, 5,
+          [&](auto& levels) { list(io, levels, kMostInRoom, 1, [&](auto& l) { level(io, l); }); });
     rooms(io, m.gate_locks, kMostExcavations, 4, [&](auto& v) { io.small(v); });
     rooms(io, m.excavations, kMostExcavations, 4, [&](auto& v) { io.number(v); });
     for (auto* water : {&m.water_m, &m.water_goal_m, &m.water_drawn_m})
@@ -542,6 +545,17 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
         for (auto& [c, a] : m.acoustics.chunks)
             a.chunk = c;
     }
+
+    list(io, m.falls, kMostFalls, 5, [&](auto& f) {
+        value(io, f.collapse_id.hi);
+        value(io, f.collapse_id.lo);
+        io.number(f.steps);
+        io.number(f.first_thing_id);
+        if constexpr (Io::kReads) {
+            if (f.steps > M::kMostFallSteps) io.refuse("rock has been falling for too long");
+        }
+        list(io, f.levels, kMostPiecesOfRock, 1, [&](auto& l) { level(io, l); });
+    });
 }
 
 } // namespace

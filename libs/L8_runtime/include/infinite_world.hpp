@@ -1144,6 +1144,7 @@ private:
     [[nodiscard]] std::vector<RoomHerds> count_herds_locked() const;
     void book_levels_locked();
     void take_up_rooms(const PlayMoment& m);
+    void take_up_falls(const PlayMoment& m);
     void sort_canonical_entities_and_props_locked();
     void pend_spawn_window_locked();
     void pend_room_looked_at_locked(ChunkCoord3D room);
@@ -1192,7 +1193,8 @@ private:
     // The passage as planned, with its portcullis: for chunks that have not joined Gamma yet.
     [[nodiscard]] std::uint16_t planned_portal_mask(ChunkCoord3D from, int axis, int dir);
     void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
-                                           std::span<const physics::JoltShardState> shards);
+                                           std::span<const physics::JoltShardState> shards,
+                                           std::size_t most_things = 512u);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
@@ -1367,6 +1369,7 @@ private:
         Vec3Mm breakout_local_mm{};
         std::int32_t breakout_radius_mm{0};
         std::unique_ptr<simulation::structure::LiveFractureDebris> debris;
+        std::uint32_t steps{0}; // That it has been falling for
     };
     std::vector<LiveClusterEntry> active_fracture_debris_;
     std::uint32_t next_fracture_cluster_id_{1};

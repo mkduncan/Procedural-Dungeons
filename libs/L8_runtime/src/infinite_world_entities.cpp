@@ -2369,6 +2369,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     continue;
                 }
                 const auto commits = it->debris->step(combat_now, 2u, jolt_dt_ticks);
+                ++it->steps;
                 for (const auto& c : commits) {
                     if (c.kind == physics::SemanticEventKind::ImpactDamage && out_events) {
                         const float imp_mps = static_cast<float>(c.impulse_mNs) * 0.0001f;

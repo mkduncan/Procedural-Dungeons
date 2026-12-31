@@ -59,6 +59,7 @@ void rooms_are_visited_in_the_air_too();
 void a_save_between_two_layers_goes_on(const std::filesystem::path& dir);
 void a_gate_stays_shut_after_loading(const std::filesystem::path& dir);
 void a_save_loads_into_the_running_game(const std::filesystem::path& dir);
+void a_fall_of_rock_goes_on(const std::filesystem::path& dir);
 void moment_in_saves(const std::filesystem::path& dir);
 void walk_tiles();
 void walk_tile_of_the_world();

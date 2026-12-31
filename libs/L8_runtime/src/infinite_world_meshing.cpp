@@ -2846,8 +2846,9 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
 }
 
 void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
-                                                              std::span<const physics::JoltShardState> shards) {
-    for (std::size_t si = 0; si < shards.size() && population().things.size() < 512u; ++si) {
+                                                              std::span<const physics::JoltShardState> shards,
+                                                              std::size_t most_things) {
+    for (std::size_t si = 0; si < shards.size() && population().things.size() < most_things; ++si) {
         const auto& st = shards[si];
         LivePhysicsProp spall{};
         spall.home_chunk = hc;

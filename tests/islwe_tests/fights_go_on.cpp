@@ -331,6 +331,7 @@ std::string which_part(const runtime::PlayMoment& a, const runtime::PlayMoment& 
     });
     part("rooms", [](M& to, const M& m) { to.rooms = m.rooms; });
     part("thrown", [](M& to, const M& m) { to.thrown = m.thrown; });
+    part("falls", [](M& to, const M& m) { to.falls = m.falls; });
     part("next_thing_id", [](M& to, const M& m) { to.next_thing_id = m.next_thing_id; });
     part("gates", [](M& to, const M& m) {
         to.gates_moving = m.gates_moving;
@@ -697,6 +698,52 @@ void a_gate_stays_shut_after_loading(const std::filesystem::path& dir) {
               "6.AL gates that move: " + std::to_string(moving(a, kept)) + ", after loading " +
                   std::to_string(moving(b, again)) + "; the creature leans on it: " + std::to_string(leans(a)) +
                   " and " + std::to_string(leans(b)) + "; another moment:" + differ(a, b, kept, again));
+}
+
+// 6.AN Rock comes down when the game is saved, right after the roof broke or half a second later. In the loaded game it
+// goes on from there: the pieces are in the same places after each step, and the heap lies there after the same step.
+void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
+    const auto pieces = [](const Game& g) {
+        std::vector<std::tuple<std::uint32_t, Vec3Mm, Vec3Mm, world::RealizationTier>> all;
+        for (const auto& t : g.st->snapshot_physics_props())
+            if (t.jolt_driven) all.emplace_back(t.body.id, t.body.pos_mm, t.body.prev_pos_mm, t.level);
+        return all;
+    };
+    for (const int later : {0, 10}) {
+        Game a(42ull, 1u, 0u);
+        for (int i = 0; i < 12; ++i) {
+            const float turn = static_cast<float>(i) * 0.785f;
+            const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f * std::cos(turn), -0.82f,
+                                                        0.55f * std::sin(turn), true, a.p.fps_ctrl);
+            if (hit.triggered_collapse) break;
+            a.step({});
+        }
+        for (int i = 0; i < later; ++i)
+            a.step({});
+        const auto file = dir / "fall_of_rock.islwe";
+        const std::vector<std::uint8_t> kept = a.save(file);
+        Game b(file, 2u, 0u);
+        std::filesystem::remove(file);
+        const std::vector<std::uint8_t> again = b.resumed ? b.save(file) : std::vector<std::uint8_t>{};
+        std::filesystem::remove(file);
+        const std::size_t there = pieces(a).size(), heaps = a.w.E.population.heaps.size();
+        const bool same = !kept.empty() && again == kept && pieces(a) == pieces(b);
+        CHECK_MSG(there >= 2u && same, "6.AN " + std::to_string(later) + " steps after the roof broke, " +
+                                           std::to_string(there) + " and " + std::to_string(pieces(b).size()) +
+                                           " pieces come down; another moment:" + differ(a, b, kept, again));
+        int steps = 0;
+        bool alike = b.resumed;
+        for (; alike && steps < 240 && a.w.E.population.heaps.size() == heaps; ++steps) {
+            a.step({});
+            b.step({});
+            alike = pieces(a) == pieces(b) && a.feet() == b.feet() &&
+                    a.w.compute_authoritative_hash() == b.w.compute_authoritative_hash();
+        }
+        CHECK_MSG(alike && a.w.E.population.heaps.size() == heaps + 1u && pieces(a).empty(),
+                  "6.AN " + std::to_string(later) + " steps after the roof broke, step " + std::to_string(steps) +
+                      " after loading: " + std::to_string(pieces(a).size()) + " and " +
+                      std::to_string(pieces(b).size()) + " pieces come down;" + what_differs(a, b));
+    }
 }
 
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the

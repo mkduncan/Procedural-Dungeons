@@ -37,6 +37,14 @@ struct PlayMoment {
 
     std::vector<ThrownProjectile> thrown;
     std::uint32_t next_thing_id{1};
+    static constexpr std::uint32_t kMostFallSteps = 2'400; // Two minutes. A fall lasts for seconds.
+    struct Fall { // Rock that comes down. What it does follows from where it broke off, which the Checkpoint holds.
+        StableId collapse_id{};
+        std::uint32_t steps{0};           // Since it broke off
+        std::uint32_t first_thing_id{0};  // Of its pieces
+        std::vector<std::uint8_t> levels; // Of its pieces that are here
+    };
+    std::vector<Fall> falls;                                  // In the order in which they broke off
     std::map<ChunkCoord3D, std::int64_t> gates_moving;        // As in the streamer, like all that follow
     std::map<ChunkCoord3D, std::vector<std::uint8_t>> levels; // Of creatures, then things, where one is R3 or more
     std::map<ChunkCoord3D, std::uint8_t> gate_locks;

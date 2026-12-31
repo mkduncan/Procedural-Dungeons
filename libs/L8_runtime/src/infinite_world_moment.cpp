@@ -6,7 +6,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace islwe::runtime {
 
@@ -46,8 +48,26 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
     for (const auto& [c, r] : walk_residents_)
         m.ground.push_back({walk_mesh_.shared_tile(c), r.water_rise_m, r.changed_mm, r.water_changed});
 
+    std::vector<std::uint32_t> clusters;
+    {
+        std::lock_guard<std::mutex> flk(fracture_mtx_);
+        for (const LiveClusterEntry& fall : active_fracture_debris_) {
+            if (fall.steps > PlayMoment::kMostFallSteps) continue;
+            m.falls.push_back({fall.collapse_id, fall.steps, 0u, {}});
+            clusters.push_back(fall.cluster_id);
+        }
+    }
+
     std::lock_guard<std::mutex> lk(cache_mtx_);
     evict_distant_entities_locked(); // No room is here that would not be here after loading.
+    sort_canonical_entities_and_props_locked();
+    for (const LivePhysicsProp& t : population().things) {
+        const auto at = t.jolt_driven ? std::ranges::find(clusters, t.fracture_cluster_id) : clusters.end();
+        if (at == clusters.end()) continue;
+        PlayMoment::Fall& fall = m.falls[static_cast<std::size_t>(at - clusters.begin())];
+        fall.first_thing_id = t.body.id - t.fracture_shard_index;
+        fall.levels.push_back(static_cast<std::uint8_t>(t.level));
+    }
     for (const auto& room : spawned_entity_chunks_)
         m.rooms.emplace(room.first, std::uint8_t{0});
     for (const ChunkCoord3D c : pending_spawn_chunks_)
@@ -112,6 +132,45 @@ void InfiniteWorldStreamer::take_up_rooms(const PlayMoment& m) {
     }
 }
 
+// A fall depends on nothing but itself, so the same number of steps brings its pieces to the same places.
+void InfiniteWorldStreamer::take_up_falls(const PlayMoment& m) {
+    for (const PlayMoment::Fall& f : m.falls) {
+        std::vector<physics::JoltShardState> before, now;
+        ChunkCoord3D room{};
+        std::uint32_t cluster_id = 0;
+        {
+            std::lock_guard<std::mutex> flk(fracture_mtx_);
+            const auto fall = std::ranges::find(active_fracture_debris_, f.collapse_id, &LiveClusterEntry::collapse_id);
+            if (fall == active_fracture_debris_.end()) continue;
+            room = fall->chunk;
+            cluster_id = fall->cluster_id;
+            before = now = fall->debris->snapshot_shards();
+            for (; fall->steps < f.steps; ++fall->steps) {
+                (void)fall->debris->step(WorldTime{}, 2u, 6'000);
+                before = std::exchange(now, fall->debris->snapshot_shards());
+            }
+        }
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        auto& things = population().things;
+        const auto its_piece = [&](const LivePhysicsProp& t) {
+            return t.jolt_driven && t.fracture_cluster_id == cluster_id;
+        };
+        std::erase_if(things, its_piece);
+        const std::uint32_t next_id = std::exchange(next_phys_prop_id_, f.first_thing_id);
+        const std::size_t pieces = std::min(now.size(), f.levels.size());
+        spawn_fracture_shard_props_locked(room, cluster_id, std::span(now).first(pieces), things.size() + pieces);
+        next_phys_prop_id_ = next_id;
+        for (LivePhysicsProp& t : things) {
+            if (!its_piece(t)) continue;
+            t.body.prev_pos_mm = before[t.fracture_shard_index].pos_mm;
+            t.body.sleeping = now[t.fracture_shard_index].sleeping;
+            t.level = static_cast<world::RealizationTier>(f.levels[t.fracture_shard_index]);
+        }
+    }
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    sort_canonical_entities_and_props_locked();
+}
+
 void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
     forget_walk_tiles();
     senses_step_ = m.step;
@@ -158,6 +217,7 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
         has_cached_sound_net_ = false;
         if (walk_tiles_on_) walk_edits_seen_ = sparse_edits_;
     }
+    take_up_falls(m);
     if (!walk_tiles_on_) return;
     for (const PlayMoment::Ground& g : m.ground) {
         const ChunkCoord3D c = g.tile->chunk;
