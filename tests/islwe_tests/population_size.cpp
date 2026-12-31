@@ -351,3 +351,89 @@ void population_cost() {
 }
 
 } // namespace islwe::tests
+
+#include "islwe/persistence/zstd_codec.hpp"
+
+namespace islwe::tests {
+
+// How large the walkable tiles would be in a save
+void tile_sizes(std::uint64_t first, std::uint64_t last) {
+    for (std::uint64_t seed = first; seed <= last; seed += 10) {
+        runtime::InfiniteWorldStreamer st(seed128_from_u64(0ull, seed), 1u, 0u, 256u);
+        st.set_walk_tiles(true);
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        st.teleport_to_chunk(0, 0, 0, lx, ly, lz, false);
+        runtime::FpsControllerState ctrl{};
+        std::vector<std::uint8_t> raw;
+        const auto put = [&](std::int64_t v) {
+            std::uint64_t u = (static_cast<std::uint64_t>(v) << 1) ^ static_cast<std::uint64_t>(v >> 63);
+            for (; u >= 0x80u; u >>= 7)
+                raw.push_back(static_cast<std::uint8_t>(u | 0x80u));
+            raw.push_back(static_cast<std::uint8_t>(u));
+        };
+        for (int steps = 1; steps <= 3'000; ++steps) {
+            ctrl.health_hp = ctrl.max_health_hp;
+            ctrl.is_dead = false;
+            st.step_living_entities(lx, ly, lz, ctrl, 0.05f);
+            if (steps != 200 && steps != 1'000 && steps != 3'000) continue;
+            raw.clear();
+            std::size_t vertices = 0, polygons = 0, heights = 0, floors = 0, height_bytes = 0;
+            for (const ChunkCoord3D c : st.walk_mesh().chunks()) {
+                const navigation::WalkTile& t = *st.walk_mesh().tile(c);
+                vertices += t.vertices.size();
+                polygons += t.polygons.size();
+                heights += t.heights.size();
+                std::int64_t x = 0, y = 0, z = 0;
+                for (const auto& v : t.vertices) {
+                    put(v.x - x);
+                    put(v.y_mm - y);
+                    put(v.z - z);
+                    x = v.x, y = v.y_mm, z = v.z;
+                }
+                for (const auto& p : t.polygons) {
+                    raw.push_back(p.vertices);
+                    raw.push_back(p.layer);
+                    raw.push_back(static_cast<std::uint8_t>(static_cast<int>(p.area) * 2 + p.gate));
+                    std::int64_t last_v = p.vertex[0];
+                    for (std::size_t i = 0; i < p.vertices; ++i) {
+                        put(p.vertex[i] - last_v);
+                        last_v = p.vertex[i];
+                        put(static_cast<std::int16_t>(p.neighbour[i]));
+                    }
+                    put(p.height_count);
+                }
+                const std::size_t before = raw.size();
+                x = y = z = 0;
+                for (const auto& tri : t.heights) {
+                    for (const auto& q : tri) {
+                        put(q.x - x);
+                        put(q.y - y);
+                        put(q.z - z);
+                        x = q.x, y = q.y, z = q.z;
+                    }
+                }
+                height_bytes += raw.size() - before;
+                for (const auto& b : t.border) {
+                    raw.push_back(b.side);
+                    raw.push_back(b.edge);
+                    put(b.polygon);
+                    put(b.from);
+                    put(static_cast<std::int64_t>(b.floors.size()));
+                    std::int64_t f = 0;
+                    for (const std::int16_t v : b.floors) {
+                        put(v - f);
+                        f = v;
+                    }
+                    floors += b.floors.size();
+                }
+            }
+            const auto z = persistence::zstd_compress(raw);
+            std::cout << "[TILES] seed " << seed << " step=" << steps << " tiles=" << st.walk_mesh().tiles()
+                      << " vertices=" << vertices << " polygons=" << polygons << " heights=" << heights
+                      << " floors=" << floors << " height_bytes=" << height_bytes << " raw=" << raw.size()
+                      << " zstd=" << (z ? z->size() : 0u) << std::endl;
+        }
+    }
+}
+
+} // namespace islwe::tests

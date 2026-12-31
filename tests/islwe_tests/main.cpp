@@ -81,6 +81,9 @@ int main(int argc, char** argv) try {
         } else if (arg == "--population-size" && i + 2 < argc) {
             size_first_seed = std::strtoull(argv[++i], nullptr, 10);
             size_last_seed = std::strtoull(argv[++i], nullptr, 10);
+        } else if (arg == "--tile-sizes" && i + 2 < argc) {
+            tile_sizes(std::strtoull(argv[i + 1], nullptr, 10), std::strtoull(argv[i + 2], nullptr, 10));
+            return 0;
         } else if (arg == "--population-cost") {
             population_cost();
             return g_failures == 0 ? 0 : 1;
