@@ -255,7 +255,8 @@ using Everyone = std::map<std::tuple<ChunkCoord3D, std::uint64_t, std::uint64_t>
 
 class Walk {
 public:
-    explicit Walk(std::uint64_t seed) {
+    // In frames as the game does it: workers plan the rooms ahead, and nobody waits for them.
+    explicit Walk(std::uint64_t seed, bool in_frames = false) : in_frames_(in_frames) {
         const Seed128 s = seed128_from_u64(0ull, seed);
         w = world::World::create(s, *config::resolve_rule_stack("default", s));
         st = std::make_unique<InfiniteWorldStreamer>(s, 1u, 0u, 256u);
@@ -279,8 +280,8 @@ public:
         lx += dx;
         ly += dy;
         lz += dz;
-        st->update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, true);
-        plan_ahead();
+        st->update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, !in_frames_);
+        if (!in_frames_) plan_ahead();
         st->register_spawn_window();
         // The levels follow from where all are before they take their step.
         const Everyone now = everyone();
@@ -342,6 +343,9 @@ public:
     float lx{0.0f}, ly{0.0f}, lz{0.0f};
     std::optional<ChunkCoord3D> planned;
     Everyone after; // Where all were at the beginning of the last step, and whether it draws them
+
+private:
+    bool in_frames_;
 };
 
 struct Appearances {
@@ -349,10 +353,10 @@ struct Appearances {
     std::size_t came{0};
     std::size_t went{0};
     std::int64_t nearest_mm{std::numeric_limits<std::int64_t>::max()};
-    std::size_t before{0};      // Those of 3.5.0,
-    std::size_t before_near{0}; // and those of them at less than 40 m
-    std::size_t back{0};        // Changes of one that had changed already,
-    std::size_t flickers{0};    // and those of them that it had not moved far enough for
+    std::size_t before{0}; // Those of 3.5.0, and the nearest of them
+    std::int64_t before_nearest_mm{std::numeric_limits<std::int64_t>::max()};
+    std::size_t back{0};     // Changes of one that had changed already,
+    std::size_t flickers{0}; // and those of them that it had not moved far enough for
     std::string nearest;
     std::map<Everyone::key_type, std::int64_t> last_change_q16;
 
@@ -386,7 +390,7 @@ struct Appearances {
             }
             if ((a != nullptr && a->before) != (b != nullptr && b->before)) {
                 ++before;
-                before_near += far < 40'000;
+                before_nearest_mm = std::min(before_nearest_mm, far);
             }
         };
         for (const auto& [key, a] : was) {
@@ -432,17 +436,22 @@ void books_agree(const Walk& walk, const std::string& when) {
     CHECK(walk.st->level_counts().not_booked == 0u);
 }
 
-void nobody_appears_nearby() {
+void nobody_appears_nearby(bool in_frames) {
     Appearances n;
+    const float pace = in_frames ? 0.5f : 1.0f; // 14 m/s, and 7 m/s, at which nobody runs
+    const auto steps_of = [&](int n) { return in_frames ? 2 * n : n; };
     std::size_t crossings = 0;
     for (const std::uint64_t seed : {42ull, 7ull}) {
-        Walk walk(seed);
+        Walk walk(seed, in_frames);
+        if (in_frames) // After a start the rooms above and below come within seven seconds.
+            for (int i = 0; i < 140; ++i)
+                walk.step(0.0f, 0.0f, 0.0f);
         n.last_change_q16.clear();
         const auto go = [&](int steps, float dx, float dy, float dz) {
-            for (int i = 0; i < steps; ++i) {
+            for (int i = 0; i < steps_of(steps); ++i) {
                 const Everyone was = walk.after;
                 const ChunkCoord3D room = walk.st->origin_chunk();
-                walk.step(dx, dy, dz);
+                walk.step(dx * pace, dy * pace, dz * pace);
                 crossings += room != walk.st->origin_chunk();
                 n.look(was, walk);
             }
@@ -461,11 +470,12 @@ void nobody_appears_nearby() {
     }
     std::cout << "[INFO] 5.19 " << n.steps << " steps through " << crossings << " borders of rooms: " << n.came
               << " creatures came and " << n.went << " went, the nearest at " << n.nearest_mm << " mm; before 3.6.0 "
-              << n.before << ", " << n.before_near << " of them at less than 40 m\n";
-    CHECK_MSG(n.came >= 20u && n.went >= 20u && n.nearest_mm >= 40'000 && n.before_near >= 5u,
+              << n.before << ", the nearest at " << n.before_nearest_mm << " mm\n";
+    CHECK_MSG(n.came >= 20u && n.went >= 20u && n.nearest_mm >= 40'000 && n.before >= 100u &&
+                  n.before_nearest_mm < n.nearest_mm,
               "5.19 creatures come and go at " + std::to_string(n.nearest_mm) + " mm: " + std::to_string(n.came) +
-                  " and " + std::to_string(n.went) + ", and by the old rule " + std::to_string(n.before_near) +
-                  " at less than 40 m" + n.nearest);
+                  " and " + std::to_string(n.went) + ", and by the old rule " + std::to_string(n.before) + " at " +
+                  std::to_string(n.before_nearest_mm) + " mm" + n.nearest);
     CHECK_MSG(n.flickers == 0u, "5.19 " + std::to_string(n.flickers) + " of " + std::to_string(n.back) +
                                     " changes come too soon after another");
 }
@@ -563,7 +573,8 @@ void levels_by_distance() {
     full_budget_keeps_the_highest();
     walks_do_not_flicker();
     books_come_out_even();
-    nobody_appears_nearby();
+    nobody_appears_nearby(false);
+    nobody_appears_nearby(true);
     crossings_do_not_flicker();
     strays_stay();
 }

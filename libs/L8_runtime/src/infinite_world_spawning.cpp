@@ -143,6 +143,7 @@ void InfiniteWorldStreamer::sort_canonical_entities_and_props_locked() {
 }
 
 void InfiniteWorldStreamer::pend_spawn_window_locked() {
+    if (rooms_come_when_asked_) return;
     for (const auto& [cc, slot] : plans_) {
         if (!slot.plan) continue;
         if (belongs_here_locked(cc) && !spawned_entity_chunks_.count(cc)) {

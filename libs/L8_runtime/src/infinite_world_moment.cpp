@@ -2,6 +2,8 @@
 #include "play_moment.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -11,6 +13,7 @@ namespace islwe::runtime {
 using namespace detail;
 
 void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
+    if (walk_tiles_on_) notice_changed_ground();
     // A tile whose ground has changed since it was begun is begun again, so that it is the same after loading.
     for (std::size_t i = 0; i < 2u; ++i) {
         WalkLane& lane = walk_lanes_[i];
@@ -44,6 +47,12 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
         m.ground.push_back({walk_mesh_.shared_tile(c), r.water_rise_m, r.changed_mm, r.water_changed});
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (const auto& room : spawned_entity_chunks_)
+        m.rooms.emplace(room.first, std::uint8_t{0});
+    for (const ChunkCoord3D c : pending_spawn_chunks_)
+        if (belongs_here_locked(c)) m.rooms.emplace(c, std::uint8_t{1});
+    for (const auto& [c, steps] : rooms_due_)
+        m.rooms.emplace(c, static_cast<std::uint8_t>(steps + 1u));
     m.thrown = projectiles_;
     m.next_thing_id = next_phys_prop_id_;
     m.gates_moving = gates_moving_;
@@ -63,6 +72,40 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
         m.passages = attached_world_->Gamma;
         m.fields = attached_world_->Phi;
         m.acoustics = attached_world_->Psi;
+    }
+}
+
+// Creatures and things are there from the same rooms as when the game was left, and from no other.
+void InfiniteWorldStreamer::take_up_rooms(const PlayMoment& m) {
+    std::map<ChunkCoord3D, std::uint8_t> rooms = m.rooms;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        find_strays_locked();
+        std::erase_if(rooms, [&](const auto& room) { return !belongs_here_locked(room.first); });
+    }
+    // All workers together
+    for (const auto& [c, turn] : rooms)
+        if (turn <= 1u) warm_plan_async(c);
+    jobs_.wait_idle();
+    for (const auto& [c, turn] : rooms)
+        if (turn <= 1u) (void)ensure_plan(c.x, c.y, c.z);
+
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    const auto leaves = [&](ChunkCoord3D c) {
+        const auto room = rooms.find(c);
+        return room == rooms.end() || room->second != 0u;
+    };
+    population().send_away(leaves);
+    std::erase_if(chalk_blazes_, [&](const ChalkBlazeMark& b) { return !b.player_placed && leaves(b.chunk); });
+    std::erase_if(spawned_entity_chunks_, [&](const auto& room) { return leaves(room.first); });
+    pending_spawn_chunks_.clear();
+    for (const auto& [c, turn] : rooms)
+        if (turn == 0u) pending_spawn_chunks_.insert(c);
+    flush_pending_spawns_locked(true);
+    rooms_due_.clear();
+    for (const auto& [c, turn] : rooms) {
+        if (turn == 1u) pending_spawn_chunks_.insert(c);
+        if (turn > 1u) rooms_due_[c] = static_cast<std::uint8_t>(turn - 1u);
     }
 }
 
@@ -86,10 +129,7 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
         attached_world_->N.cached_portal_edges = m.passages.edges.size();
         ++attached_world_->N.version;
     }
-    // Whoever was at work is so from the first step on.
-    for (const auto& [c, levels] : m.levels)
-        if (std::ranges::contains(levels, static_cast<std::uint8_t>(world::RealizationTier::R4)))
-            (void)ensure_plan(c.x, c.y, c.z);
+    take_up_rooms(m);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         levels_to_come_ = m.levels;

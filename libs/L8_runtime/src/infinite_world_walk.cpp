@@ -283,11 +283,8 @@ void InfiniteWorldStreamer::find_bases_of_walk_tiles(ChunkCoord3D here) {
     if (next != nullptr) begin_walk_task(lane, *next, 0);
 }
 
-// Once in each step, before the creatures look for ways
-void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
-    if (!walk_tiles_on_) return;
-
-    // Where the ground has changed since the last step, nothing walks until the tile is built again.
+// Where the ground has changed since the last call, nothing walks until the tile is built again.
+void InfiniteWorldStreamer::notice_changed_ground() {
     struct Edited {
         ChunkCoord3D chunk{};
         std::shared_ptr<const geometry::SparseChunkVolume> before, after;
@@ -331,6 +328,12 @@ void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
             }
         }
     }
+}
+
+// Once in each step, before the creatures look for ways
+void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
+    if (!walk_tiles_on_) return;
+    notice_changed_ground();
 
     for (auto it = walk_residents_.begin(); it != walk_residents_.end();) {
         if (chunks_between(it->first, here) > kWalkTilesKept) {

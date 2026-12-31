@@ -53,6 +53,41 @@ bool InfiniteWorldStreamer::belongs_here_locked(ChunkCoord3D room) const {
     return rooms_between(room, origin_chunk_) <= kRoomsAround || rooms_of_strays_.contains(room);
 }
 
+// Creatures are to stand in the rooms around the player before the player is near enough to see them. The rooms beside
+// that of the player come at once. Those above and below come one in each step, the first a second after it was asked
+// for. By then the workers have its plan; if they have not, the step waits for it, so that it comes when it should.
+void InfiniteWorldStreamer::ask_for_rooms_locked(std::vector<ChunkCoord3D>& now, std::vector<ChunkCoord3D>& later) {
+    constexpr std::uint8_t kLeadSteps = 20, kLatest = 250;
+    const auto missing = [&](ChunkCoord3D c) {
+        return !spawned_entity_chunks_.contains(c) && !pending_spawn_chunks_.contains(c);
+    };
+    std::erase_if(rooms_due_,
+                  [&](const auto& room) { return !belongs_here_locked(room.first) || !missing(room.first); });
+    std::uint8_t last = kLeadSteps - 1u;
+    for (auto& [c, steps] : rooms_due_) {
+        if (--steps == 0u) now.push_back(c);
+        last = std::max(last, steps);
+    }
+    std::erase_if(rooms_due_, [](const auto& room) { return room.second == 0u; });
+
+    std::vector<std::pair<std::int64_t, ChunkCoord3D>> asked;
+    const ChunkCoord3D o = origin_chunk_;
+    for (std::int64_t dz = -kRoomsAround; dz <= kRoomsAround; ++dz)
+        for (std::int64_t dy = -kRoomsAround; dy <= kRoomsAround; ++dy)
+            for (std::int64_t dx = -kRoomsAround; dx <= kRoomsAround; ++dx) {
+                const ChunkCoord3D c{o.x + dx, o.y + dy, o.z + dz};
+                if (dy != 0 && missing(c) && !rooms_due_.contains(c) && !std::ranges::contains(now, c))
+                    asked.emplace_back(rooms_between(c, o), c);
+            }
+    std::ranges::sort(asked);
+    for (const auto& [distance, c] : asked) {
+        if (last < kLatest) ++last;
+        rooms_due_[c] = last;
+    }
+    for (const auto& [c, steps] : rooms_due_)
+        if (steps <= kLeadSteps) later.push_back(c);
+}
+
 void InfiniteWorldStreamer::find_strays_locked() {
     rooms_of_strays_ =
         population().rooms_of_strays([&](ChunkCoord3D c) { return rooms_between(c, origin_chunk_) <= kRoomsAround; });

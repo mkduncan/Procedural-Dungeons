@@ -937,6 +937,10 @@ public:
     [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
     [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
+    // In frames, workers prepare what later steps need; otherwise each step has all of it done before it goes on.
+    // `update_player` sets this for the steps after it.
+    void run_in_frames(bool on) noexcept { in_async_frame_loop_.store(on, std::memory_order_relaxed); }
+
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
@@ -1128,6 +1132,7 @@ private:
     static constexpr std::int64_t kRoomsAround = 2;
     [[nodiscard]] bool belongs_here_locked(ChunkCoord3D room) const;
     void find_strays_locked();
+    void ask_for_rooms_locked(std::vector<ChunkCoord3D>& now, std::vector<ChunkCoord3D>& later);
     void assign_levels_locked(Vec3Mm player_mm);
     void take_saved_levels_locked();
     [[nodiscard]] std::map<ChunkCoord3D, std::vector<std::uint8_t>> saved_levels_locked() const;
@@ -1139,6 +1144,7 @@ private:
     };
     [[nodiscard]] std::vector<RoomHerds> count_herds_locked() const;
     void book_levels_locked();
+    void take_up_rooms(const PlayMoment& m);
     void sort_canonical_entities_and_props_locked();
     void pend_spawn_window_locked();
     void reconcile_spawn_window_locked();
@@ -1323,6 +1329,7 @@ private:
         std::vector<AabbMm> changed_mm; // Not in the tile yet
         bool water_changed{false};
     };
+    void notice_changed_ground();
     void step_walk_tiles(ChunkCoord3D here); // With the chunk of the player
     void forget_walk_tiles();
     // With `water_rise_m`: the water as it was when the build of the tile once began
@@ -1403,6 +1410,9 @@ private:
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
     std::set<ChunkCoord3D> synced_speleothem_chunks_;
     std::set<ChunkCoord3D> pending_spawn_chunks_;
+    // In the game a room comes when a step asks for it, never because a worker happens to have its plan ready.
+    bool rooms_come_when_asked_{false};
+    std::map<ChunkCoord3D, std::uint8_t> rooms_due_; // Asked for, and in how many steps they come
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
     std::vector<ChunkCoord3D> ready_plan_queue_;
     std::shared_ptr<HeroLodMeshEntry> hero_lod_mesh_;

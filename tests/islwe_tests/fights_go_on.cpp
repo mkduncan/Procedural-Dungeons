@@ -61,10 +61,11 @@ std::int64_t aside_mm(Vec3Mm a, Vec3Mm b) {
     return std::llround(std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.z - b.z)));
 }
 
-// The game without its screen and its sound, which begins a world or goes on with a save as main.cpp does
+// The game without its screen and its sound, which begins a world or goes on with a save as main.cpp does. Its workers
+// are as many and as late as one likes, which must not change anything.
 class Game {
 public:
-    explicit Game(std::uint64_t seed) {
+    Game(std::uint64_t seed, std::uint32_t workers, std::uint32_t late_us) : workers_(workers), late_us_(late_us) {
         const Seed128 s = seed128_from_u64(0ull, seed);
         const auto rules = config::resolve_rule_stack("default", s);
         w = world::World::create(s, *rules);
@@ -77,7 +78,8 @@ public:
         st->sync_world_edits_from_dcal(w, false);
     }
 
-    explicit Game(const std::filesystem::path& file) {
+    Game(const std::filesystem::path& file, std::uint32_t workers, std::uint32_t late_us)
+        : workers_(workers), late_us_(late_us) {
         auto sc = persistence::open_or_migrate_world_container(file);
         if (!sc) return;
         auto loaded = sc->load_world_snapshot();
@@ -107,9 +109,9 @@ public:
         const std::uint64_t n = p.next_step;
         for (int i = 0; i < 3; ++i)
             game::step_play_fixed_movement(wish, w, *st, p, kStepS / 3.0f);
-        auto done = game::step_play_creatures(w, *st, p, true, n, kStepS);
+        auto done = game::step_play_creatures(w, *st, p, false, n, kStepS);
         bitten = done.events.player_attacked;
-        game::step_play_rooms(w, *st, p, true, false, true, n);
+        game::step_play_rooms(w, *st, p, false, false, true, n);
         simulation::step_world_tick(w, kEnvStepTicks20Hz);
     }
 
@@ -126,10 +128,14 @@ public:
 
 private:
     void attach() {
-        st = std::make_unique<InfiniteWorldStreamer>(w.Omega.master_seed, 1u, 0u, 256u);
+        st = std::make_unique<InfiniteWorldStreamer>(w.Omega.master_seed, workers_, 0u, 256u);
+        st->set_async_worker_delay_us(late_us_);
         st->set_walk_tiles(true);
         st->set_attached_world(&w);
     }
+
+    std::uint32_t workers_;
+    std::uint32_t late_us_;
 };
 
 std::vector<WorldInteractiveEntity> predators_by_distance(const Game& g) {
@@ -143,28 +149,30 @@ std::vector<WorldInteractiveEntity> predators_by_distance(const Game& g) {
     return all;
 }
 
-// What the player does in a step follows from the world alone: they look for the nearest predator, go up to it and back
-// from it, strike, throw a flare or a stone, jump, and dig into the rock. For three seconds of eight they stand and do
-// nothing, so that it can bite.
+// What the player does in a step follows from the world alone: they look for the nearest predator, go up to it and let
+// it bite. Once hurt they go up to it and back from it, strike, throw a flare or a stone, and jump. They dig into the
+// rock all the time.
 void play_step(Game& g, int i) {
     game::MovementWish wish;
     const auto predators = predators_by_distance(g);
     const Vec3Mm at = g.feet();
-    if (!predators.empty() && i % 160 < 100) {
+    if (!predators.empty()) {
         const Vec3Mm to = predators.front().pos_mm;
         const double dx = static_cast<double>(to.x - at.x), dz = static_cast<double>(to.z - at.z);
         const double length = std::max(1.0, std::hypot(dx, dz));
         const float nx = static_cast<float>(dx / length), nz = static_cast<float>(dz / length);
-        const float way = length < 1'200.0 || i % 100 < 24 ? -1.0f : 1.0f;
+        const bool hurt = g.p.fps_ctrl.health_hp < 45.0f;
+        const float way = hurt ? (length < 1'200.0 || i % 100 < 24 ? -1.0f : 1.0f) : (length < 1'500.0 ? 0.0f : 1.0f);
         g.p.yaw = std::atan2(nx, -nz);
         wish.wish_x = nx * way;
         wish.wish_z = nz * way;
         wish.sprint = i % 160 < 60;
-        wish.jump = i % 90 == 45;
+        wish.jump = hurt && i % 90 == 45;
         const bool dig = i % 130 == 65;
-        if (i % 14 == 0 || dig)
+        if ((hurt && i % 14 == 0) || dig)
             (void)g.st->strike_survey_hammer(g.p.lx, g.p.ly, g.p.lz, nx, -0.1f, nz, dig, g.p.fps_ctrl);
-        if (i % 37 == 5) g.st->throw_flare_or_stone(g.p.lx, g.p.ly, g.p.lz, nx, 0.3f, nz, i % 74 == 5);
+        // A flare would drive it away.
+        if (i % 37 == 5) g.st->throw_flare_or_stone(g.p.lx, g.p.ly, g.p.lz, nx, 0.3f, nz, hurt && i % 74 == 5);
     }
     g.step(wish);
 }
@@ -289,6 +297,7 @@ std::string which_part(const runtime::PlayMoment& a, const runtime::PlayMoment& 
         to.recent_sounds = m.recent_sounds;
         to.recent_web_steps = m.recent_web_steps;
     });
+    part("rooms", [](M& to, const M& m) { to.rooms = m.rooms; });
     part("thrown", [](M& to, const M& m) { to.thrown = m.thrown; });
     part("next_thing_id", [](M& to, const M& m) { to.next_thing_id = m.next_thing_id; });
     part("gates", [](M& to, const M& m) {
@@ -361,7 +370,7 @@ std::string differ(Game& a, Game& b, const std::vector<std::uint8_t>& bytes_a,
 
 void save_and_go_on(std::uint64_t seed, const std::filesystem::path& dir, ResumeCounts& n) {
     const std::string who = "\n  seed " + std::to_string(seed) + ": ";
-    Game a(seed);
+    Game a(seed, 1u, 0u);
     if (!meet_a_predator(a)) return;
     int i = 0;
     // At least two seconds, so that something is in the air or on its way
@@ -382,7 +391,7 @@ void save_and_go_on(std::uint64_t seed, const std::filesystem::path& dir, Resume
     const auto before_save = Clock::now();
     const std::vector<std::uint8_t> kept = a.save(file);
     n.save_us += us_since(before_save);
-    Game b(file);
+    Game b(file, 3u, 2'000u);
     if (kept.empty() || !b.resumed) {
         n.wrong += who + "the moment was not taken up";
         return;
@@ -463,7 +472,7 @@ void save_of_3_5_0_goes_on(const std::filesystem::path& dir) {
     const auto file = dir / "save_of_3_5_0_goes_on.islwe";
     std::filesystem::copy_file(std::filesystem::path(ISLWE_TEST_FIXTURES_DIR) / "v350_played_seed42.islwe", file,
                                std::filesystem::copy_options::overwrite_existing);
-    Game a(file);
+    Game a(file, 1u, 0u);
     CHECK(a.w.Omega.now.ticks >= 1'338'000);
     if (a.w.Omega.now.ticks == 0) return;
     const Vec3Mm at = a.feet();
@@ -485,7 +494,7 @@ void save_of_3_5_0_goes_on(const std::filesystem::path& dir) {
 
     std::filesystem::remove(file);
     CHECK(!a.save(file).empty());
-    Game b(file);
+    Game b(file, 3u, 2'000u);
     std::filesystem::remove(file);
     CHECK(b.resumed);
     if (!b.resumed) return;

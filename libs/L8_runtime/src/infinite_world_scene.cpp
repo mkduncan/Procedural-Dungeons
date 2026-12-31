@@ -1035,30 +1035,24 @@ std::size_t InfiniteWorldStreamer::active_entity_count() const {
 void InfiniteWorldStreamer::register_spawn_window() {
     const ChunkCoord3D oc = origin_chunk();
     const bool in_frames = in_async_frame_loop_.load(std::memory_order_relaxed);
-    std::vector<ChunkCoord3D> missing;
+    std::vector<ChunkCoord3D> now, later;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        const auto want = [&](ChunkCoord3D c, bool now) {
-            if (spawned_entity_chunks_.contains(c)) return;
-            if (const auto it = plans_.find(c); it != plans_.end() && it->second.plan)
-                pending_spawn_chunks_.insert(c);
-            else if (now || in_frames)
-                missing.push_back(c);
-        };
-        // Their creatures are to stand there before the player is near enough to see them.
-        for (std::int64_t dz = -kRoomsAround; dz <= kRoomsAround; ++dz)
-            for (std::int64_t dy = -kRoomsAround; dy <= kRoomsAround; ++dy)
-                for (std::int64_t dx = -kRoomsAround; dx <= kRoomsAround; ++dx)
-                    want({oc.x + dx, oc.y + dy, oc.z + dz}, false);
         for (const ChunkCoord3D c : rooms_of_strays_)
-            want(c, true);
+            if (!spawned_entity_chunks_.contains(c)) now.push_back(c);
+        if (in_frames) {
+            rooms_come_when_asked_ = true;
+            ask_for_rooms_locked(now, later);
+        } else {
+            for (const auto& [c, slot] : plans_)
+                if (slot.plan && belongs_here_locked(c) && !spawned_entity_chunks_.contains(c))
+                    pending_spawn_chunks_.insert(c);
+        }
     }
-    for (const ChunkCoord3D c : missing) {
-        if (in_frames)
-            warm_plan_async(c);
-        else
-            (void)ensure_plan(c.x, c.y, c.z);
-    }
+    for (const ChunkCoord3D c : later)
+        warm_plan_async(c);
+    for (const ChunkCoord3D c : now)
+        (void)ensure_plan(c.x, c.y, c.z);
     for (std::int64_t dz = -2; dz <= 2; ++dz) {
         for (std::int64_t dx = -2; dx <= 2; ++dx) {
             (void)ensure_plan(oc.x + dx, oc.y, oc.z + dz);

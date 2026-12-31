@@ -24,6 +24,7 @@ using world::numbers::Writer;
 constexpr std::array<std::uint8_t, 4> kMagic{'P', 'M', 'T', '1'};
 constexpr std::uint64_t kMostRooms = 1'000;
 constexpr std::uint64_t kMostInRoom = 100'000;
+constexpr std::uint8_t kLatestTurn = 251;
 constexpr std::uint64_t kMostExcavations = 1'000'000;
 constexpr std::uint64_t kMostThrown = 10'000;
 constexpr std::uint64_t kMostPartsOfTile = 0xFFFF;
@@ -439,6 +440,12 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
             if (std::fabs(speed) > kFastest) io.refuse("the player is too fast");
     }
 
+    rooms(io, m.rooms, kMostRooms, 4, [&](auto& turn) {
+        io.small(turn);
+        if constexpr (Io::kReads) {
+            if (turn > kLatestTurn) io.refuse("the creatures of a room come at no such time");
+        }
+    });
     list(io, m.thrown, kMostThrown, 2, [&](auto& t) { thrown(io, t); });
     rooms(io, m.gates_moving, kMostRooms, 4, [&](auto& v) { io.number(v); });
     rooms(io, m.levels, kMostRooms, 5, [&](auto& levels) {

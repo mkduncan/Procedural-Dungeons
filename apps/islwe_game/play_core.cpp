@@ -419,6 +419,7 @@ PlayStep step_play_creatures(world::World& w, runtime::InfiniteWorldStreamer& st
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
         dst += (t1 >= t0) ? (t1 - t0) : 0u;
     };
+    streamer.run_in_frames(!offscreen); // From the first step after loading on
     const std::uint64_t dcal_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     streamer.sync_world_edits_from_dcal(w, false, sim_step_index, !offscreen);
     if (timing_out) add_elapsed(timing_out->dcal_us, dcal_t0);
