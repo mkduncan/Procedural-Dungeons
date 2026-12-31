@@ -78,6 +78,7 @@ enum class SegmentTypeV2 : std::uint32_t {
     PlayerState = 10,
     FluxLedgerArchive = 11,
     EventStubArchive = 12,
+    Population = 13,
 };
 using SegmentTypeV3 = SegmentTypeV2;
 
@@ -300,6 +301,7 @@ private:
                             const std::vector<DirectoryEntryV2>& base_dir,
                             const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones, int fault_after_phase);
     Result<void> set_header_flags_and_generator(std::uint32_t flags, const Blake3Hash& generator_bundle_hash);
+    [[nodiscard]] const DirectoryEntryV2* entry_of(SegmentTypeV2 type, StableId scope_id) const;
     Result<std::vector<LoadedSegment>> read_all_live_segments_internal(bool preserve_unknown_safe_to_skip) const;
     Result<std::vector<std::uint8_t>> load_backing_bytes() const;
 

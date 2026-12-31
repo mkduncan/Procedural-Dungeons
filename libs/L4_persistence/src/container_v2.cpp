@@ -101,6 +101,11 @@ inline bool is_all_zero_hash(const Blake3Hash& h) noexcept {
     return is_all_zero_hash(h.data());
 }
 
+inline bool is_known_segment(std::uint32_t type) noexcept {
+    return type >= static_cast<std::uint32_t>(SegmentTypeV2::EventArchive) &&
+           type <= static_cast<std::uint32_t>(SegmentTypeV2::Population);
+}
+
 inline std::uint64_t align8(std::uint64_t v) noexcept {
     return (v + 7ull) & ~7ull;
 }
@@ -364,7 +369,7 @@ deserialize_directory(std::span<const std::uint8_t> raw, std::uint64_t file_size
         off += 116u;
 
         const bool safe_to_skip = (e.flags & kRecordFlagSafeToSkip) != 0u;
-        if ((e.segment_type < 1u || e.segment_type > 12u) && !safe_to_skip) {
+        if (!is_known_segment(e.segment_type) && !safe_to_skip) {
             return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid dir segment_type"});
         }
         if (e.state_class > static_cast<std::uint8_t>(world::StateClass::Presentation)) {
@@ -1589,16 +1594,17 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
     return active_sb_;
 }
 
-Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type, StableId scope_id) const {
+const DirectoryEntryV2* SaveContainer::entry_of(SegmentTypeV2 type, StableId scope_id) const {
     std::uint8_t sid_bytes[16];
     encode_stable_id_le(sid_bytes, scope_id);
-    const DirectoryEntryV2* target = nullptr;
-    for (const auto& e : directory_) {
-        if (e.segment_type == static_cast<std::uint32_t>(type) && std::memcmp(e.scope_id, sid_bytes, 16u) == 0) {
-            target = &e;
-            break;
-        }
-    }
+    const auto it = std::find_if(directory_.begin(), directory_.end(), [&](const DirectoryEntryV2& e) {
+        return e.segment_type == static_cast<std::uint32_t>(type) && std::memcmp(e.scope_id, sid_bytes, 16u) == 0;
+    });
+    return it == directory_.end() ? nullptr : &*it;
+}
+
+Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type, StableId scope_id) const {
+    const DirectoryEntryV2* target = entry_of(type, scope_id);
     if (!target) {
         return std::unexpected(Error{FailureKind::InputValidation, "container_v2", "segment not found"});
     }
@@ -1621,7 +1627,7 @@ SaveContainer::read_all_live_segments_internal(bool preserve_unknown_safe_to_ski
     out.reserve(directory_.size());
     std::uint64_t total_raw_bytes = 0ull;
     for (const auto& e : directory_) {
-        if (!preserve_unknown_safe_to_skip && (e.segment_type < 1u || e.segment_type > 12u) &&
+        if (!preserve_unknown_safe_to_skip && !is_known_segment(e.segment_type) &&
             (e.flags & kRecordFlagSafeToSkip) != 0u) {
             continue;
         }
@@ -3515,7 +3521,26 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         segs.push_back(std::move(s));
     }
 
-    // 3d. DeltaArchive ("SBK3") for compacted SparseChunkVolume bricks (§7.1)
+    // 3d. Population: who lives and what lies in the rooms, as far as it differs from their plans, after the hash of
+    // the Checkpoint that it belongs to. A version before 3.6.0 passes over it, and keeps it when it saves a later
+    // Checkpoint.
+    if (header_.container_version == kContainerVersionV3 &&
+        (!w.E.population.empty() || entry_of(SegmentTypeV2::Population, w.Omega.world_id) != nullptr)) {
+        SegmentWriteSpec s{};
+        s.segment_type = SegmentTypeV2::Population;
+        s.scope_id = w.Omega.world_id;
+        s.logical_sequence = lseq;
+        s.state_class = world::StateClass::Authoritative;
+        s.flags = kRecordFlagSafeToSkip;
+        s.codec = CodecIdV2::ZstdFrame;
+        const Blake3Hash checkpoint = blake3_hash(segs[1].raw_payload);
+        const std::vector<std::uint8_t> population = world::serialize_population(w.E.population);
+        s.raw_payload.assign(checkpoint.begin(), checkpoint.end());
+        s.raw_payload.insert(s.raw_payload.end(), population.begin(), population.end());
+        segs.push_back(std::move(s));
+    }
+
+    // 3e. DeltaArchive ("SBK3") for compacted SparseChunkVolume bricks (§7.1)
     for (const auto& [cc, vol] : w.V.chunks) {
         if (!vol || vol->compaction_count() == 0u) continue;
         std::array<std::uint8_t, 24> scope_buf{};
@@ -3764,6 +3789,21 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
                     }
                 }
             }
+        }
+    }
+    if (entry_of(SegmentTypeV2::Population, wid) != nullptr) {
+        auto bytes = read_segment(SegmentTypeV2::Population, wid);
+        if (!bytes) return std::unexpected(bytes.error());
+        const Blake3Hash checkpoint = blake3_hash(*ck_res);
+        if (bytes->size() < checkpoint.size()) {
+            return std::unexpected(
+                Error{FailureKind::SchemaMismatch, "container_v2", "the segment of creatures and things is too short"});
+        }
+        // One of another Checkpoint is older: a version before 3.6.0 has saved into this container since, and kept it.
+        if (std::equal(checkpoint.begin(), checkpoint.end(), bytes->begin())) {
+            auto population = world::deserialize_population(std::span(*bytes).subspan(checkpoint.size()));
+            if (!population) return std::unexpected(population.error());
+            w_res->E.population = std::move(*population);
         }
     }
     if (has_flux_seg) {
