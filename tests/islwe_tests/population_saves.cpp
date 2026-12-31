@@ -207,7 +207,9 @@ void population_in_saves(const std::filesystem::path& dir) {
         CHECK(is_refused(bad, "a heap has no size"));
         Rooms twins = rooms;
         auto& things = twins.changes.rbegin()->second.things;
-        things.push_back(things.back()); // Two things may have drawn the same id
+        things.push_back(things.back()); // Two may have drawn the same id
+        auto& inhabitants = twins.changes.begin()->second.inhabitants;
+        inhabitants.push_back(inhabitants.back());
         const auto both = world::deserialize_population(world::serialize_population(twins.stored()));
         CHECK(both.has_value() && *both == twins.stored());
     }

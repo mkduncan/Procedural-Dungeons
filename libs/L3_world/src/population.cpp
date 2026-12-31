@@ -171,17 +171,17 @@ Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> b
     RoomChanges changes;
     // Nobody takes fewer than seven bytes, and nothing fewer than three.
     changes.inhabitants.resize(r.count_of(kMostInRoom, 7, "a room has too many inhabitants"));
-    StableId before{};
+    StableId before{}; // Ids are drawn by lot, so two may be equal.
     for (InhabitantState& s : changes.inhabitants) {
         s.id.hi = r.count(kAnyId, "");
         s.id.lo = r.count(kAnyId, "");
-        if (!(before < s.id)) r.refuse("its inhabitants are out of order");
+        if (s.id < before) r.refuse("its inhabitants are out of order");
         before = s.id;
         inhabitant(r, s, corner_of(room));
         if (!r.good()) break;
     }
     changes.things.resize(r.count_of(kMostInRoom, 3, "a room has too many things"));
-    std::uint32_t last = 0u; // The ids of things are drawn by lot, so two may be equal.
+    std::uint32_t last = 0u;
     for (LooseThingState& s : changes.things) {
         r.number(s.id);
         if (s.id < last) r.refuse("its things are out of order");
