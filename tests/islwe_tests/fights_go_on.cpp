@@ -9,6 +9,7 @@
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/persistence/container_v2.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/population.hpp"
@@ -523,6 +524,37 @@ void save_of_3_5_0_goes_on(const std::filesystem::path& dir) {
     }
     CHECK_MSG(alike == 200, "6.AG only " + std::to_string(alike) + " of 200 steps are alike, after " +
                                 std::to_string(bites) + " bites:" + what_differs(a, b));
+}
+
+// 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the
+// balance of the room, which no save keeps: a loaded world must count its receipts on as one that was not left.
+void receipts_count_alike_after_loading() {
+    constexpr auto kEnergy = tx::ConservedQuantity::EnergyMilliJ;
+    const Seed128 s = seed128_from_u64(0ull, 42ull);
+    world::World w = world::World::create(s, *config::resolve_rule_stack("default", s));
+    simulation::run_world_genesis(w, 50u);
+    simulation::step_world_tick(w, kEnvStepTicks20Hz);
+    const ChunkCoord3D c = w.Hcal.chambers.front().chunk;
+    CHECK(!w.Hcal.gas_grids.contains(c));
+    world::World loaded = game::clone_world_for_async_save(w);
+    CHECK(loaded.compute_authoritative_hash() == w.compute_authoritative_hash());
+    // The room had 5 mJ in the books, and pyrite has warmed it since.
+    const StableId room = simulation::hydro_chamber_flux_owner(w, 0u);
+    CHECK(w.flux_gate.set_balance(room, kEnergy, simulation::kEnergySubtypeThermal, 5).has_value());
+    CHECK(w.flux_gate.set_balance(room, kEnergy, simulation::kEnergySubtypeAmdExotherm, 1).has_value());
+    const auto booked = [&](world::World& in) {
+        const std::size_t before = in.flux_gate.committed_receipts().size();
+        (void)simulation::enable_spatial_gas_grid(in, c, 0u, 300, 0);
+        const auto& all = in.flux_gate.committed_receipts();
+        return std::count_if(all.begin() + static_cast<std::ptrdiff_t>(before), all.end(),
+                             [&](const tx::FluxReceipt& r) { return r.quantity == kEnergy; });
+    };
+    const auto here = booked(w), there = booked(loaded);
+    CHECK_MSG(here == 2 && there == 1, "6.AH receipts for the heat of a room: " + std::to_string(here) + " and " +
+                                           std::to_string(there) + " after loading");
+    CHECK_MSG(w.compute_authoritative_hash() == loaded.compute_authoritative_hash(),
+              "6.AH the loaded world goes on with receipt " + std::to_string(loaded.next_flux_tx_ordinal) +
+                  ", the other with " + std::to_string(w.next_flux_tx_ordinal));
 }
 
 } // namespace islwe::tests

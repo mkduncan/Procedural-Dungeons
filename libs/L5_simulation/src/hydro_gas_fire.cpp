@@ -1763,10 +1763,14 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
                 (w.flux_gate.balance(ch_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeAmdExotherm) > 0LL ||
                  w.flux_gate.balance(ch_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion) > 0LL);
             if (ch_bal < e_gas && has_exo_or_latent) {
+                // Both receipts take the same number. No save keeps the balances, so a loaded world books one receipt
+                // here where one that was not left books two, and the next number is part of the hash of the world.
+                const std::uint64_t number = w.next_flux_tx_ordinal;
                 if (ch_bal > 0LL) {
                     emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
                                            ch_bal);
                 }
+                w.next_flux_tx_ordinal = number;
                 emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-EXO", parent_chamber_idx, StableId{}, gg_oid,
                                        e_gas - ch_bal);
             } else {
