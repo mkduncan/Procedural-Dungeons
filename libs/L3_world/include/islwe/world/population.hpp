@@ -11,12 +11,21 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
 
 // Who and what lives, stands and lies in the rooms (§4.2, §11.4 item 3)
 namespace islwe::world {
+
+enum class RealizationTier : std::uint8_t {
+    R0 = 0, // Latent seed + Theta/Dcal
+    R1 = 1, // Statistical basin/hold aggregates
+    R2 = 2, // Abstract graph cohorts/caravans
+    R3 = 3, // 3D millimetre kinematics
+    R4 = 4, // Full physical + GPU + 48 kHz FDN audio
+};
 
 // A measure in whole steps of 2^-40. Every float from 2^-17 to 2^22 is such a number of steps exactly, so what is saved
 // goes on with the same bits.
@@ -126,7 +135,8 @@ struct Inhabitant : InhabitantState {
     std::int64_t half_h_mm{850};
     std::int64_t rail_min_mm{0}, rail_max_mm{0};
     Fine max_hp{80.0f};
-    std::uint64_t planned{0}; // Mark of its state as the plan of its room makes it
+    std::uint64_t planned{0};                   // Mark of its state as the plan of its room makes it
+    RealizationTier level{RealizationTier::R0}; // Follows from where the player is (§11.4 item 3)
 
     [[nodiscard]] InhabitantState& state() noexcept { return *this; }
     [[nodiscard]] const InhabitantState& state() const noexcept { return *this; }
@@ -153,6 +163,7 @@ struct LooseThing {
     std::uint32_t fracture_cluster_id{0};
     std::uint32_t fracture_shard_index{0};
     std::uint64_t planned{0};
+    RealizationTier level{RealizationTier::R0};
 
     [[nodiscard]] LooseThingState state() const noexcept;
     void set_state(const LooseThingState& s) noexcept;
@@ -181,6 +192,7 @@ struct RoomChanges {
 struct StoredRoom {
     std::vector<std::uint8_t> bytes;
     Blake3Hash digest{};
+    std::vector<ChunkCoord3D> strayed; // From this room to those in which some of it are. Follows from the bytes.
 };
 
 [[nodiscard]] std::shared_ptr<const StoredRoom> store_room(ChunkCoord3D room, const RoomChanges& changes);
@@ -205,6 +217,8 @@ struct Population {
     // and this is what has happened to them since
     void come_back(ChunkCoord3D room, std::size_t first_inhabitant, std::size_t first_thing);
     void send_away(const std::function<bool(ChunkCoord3D)>& leaves);
+    // The rooms that are not near, but from which somebody or something came that is
+    [[nodiscard]] std::set<ChunkCoord3D> rooms_of_strays(const std::function<bool(ChunkCoord3D)>& near) const;
 
     // What is saved of both is the same.
     friend bool operator==(const Population& a, const Population& b);

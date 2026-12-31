@@ -104,6 +104,8 @@ void InfiniteWorldStreamer::set_attached_world(world::World* w) {
             own_population_ = {};
         }
     }
+    herds_.clear(); // Each world has its own books.
+    levels_to_come_.clear();
     route_graph_ = navigation::HierNavGraph{};
     gates_seen_version_ = 0u;
     if (w) {
@@ -120,12 +122,13 @@ void InfiniteWorldStreamer::evict_distant_entities_locked() {
     auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
         return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > 2LL;
     };
-    population().send_away(is_far);
+    find_strays_locked();
+    population().send_away([&](ChunkCoord3D c) { return !belongs_here_locked(c); });
     chalk_blazes_.erase(std::remove_if(chalk_blazes_.begin(), chalk_blazes_.end(),
                                        [&](const ChalkBlazeMark& b) { return !b.player_placed && is_far(b.chunk); }),
                         chalk_blazes_.end());
     for (auto it = spawned_entity_chunks_.begin(); it != spawned_entity_chunks_.end();) {
-        if (is_far(it->first)) {
+        if (!belongs_here_locked(it->first)) {
             it = spawned_entity_chunks_.erase(it);
         } else {
             ++it;
@@ -140,11 +143,9 @@ void InfiniteWorldStreamer::sort_canonical_entities_and_props_locked() {
 }
 
 void InfiniteWorldStreamer::pend_spawn_window_locked() {
-    const ChunkCoord3D oc = origin_chunk_;
     for (const auto& [cc, slot] : plans_) {
         if (!slot.plan) continue;
-        const std::int64_t r = std::max({std::llabs(cc.x - oc.x), std::llabs(cc.y - oc.y), std::llabs(cc.z - oc.z)});
-        if (r <= 2LL && !spawned_entity_chunks_.count(cc)) {
+        if (belongs_here_locked(cc) && !spawned_entity_chunks_.count(cc)) {
             pending_spawn_chunks_.insert(cc);
         }
     }
@@ -174,7 +175,7 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
         for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
             const ChunkCoord3D cc = *it;
             const std::int64_t r = radius_from_origin(cc);
-            if (spawned_entity_chunks_.count(cc) || r > 2LL) {
+            if (spawned_entity_chunks_.count(cc) || !belongs_here_locked(cc)) {
                 it = pending_spawn_chunks_.erase(it);
                 continue;
             }
@@ -210,7 +211,7 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     ordered.reserve(pending_spawn_chunks_.size());
     for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
         const ChunkCoord3D cc = *it;
-        if (spawned_entity_chunks_.count(cc) || radius_from_origin(cc) > 2LL) {
+        if (spawned_entity_chunks_.count(cc) || !belongs_here_locked(cc)) {
             it = pending_spawn_chunks_.erase(it);
         } else {
             ordered.push_back(cc);

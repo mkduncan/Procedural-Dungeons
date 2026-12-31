@@ -1299,7 +1299,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
             const std::int64_t r =
                 std::max({std::llabs(ek.chunk.x - origin_chunk_.x), std::llabs(ek.chunk.y - origin_chunk_.y),
                           std::llabs(ek.chunk.z - origin_chunk_.z)});
-            if (r > 1) {
+            if (r > 1 && !rooms_of_strays_.contains(ek.chunk)) {
                 if (auto pit = plans_.find(ek.chunk); pit != plans_.end()) {
                     if (deferred_plans != nullptr) deferred_plans->push_back(std::move(pit->second.plan));
                     plans_.erase(pit);
@@ -1346,7 +1346,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
             const std::int64_t r =
                 std::max({std::llabs(it->first.x - origin_chunk_.x), std::llabs(it->first.y - origin_chunk_.y),
                           std::llabs(it->first.z - origin_chunk_.z)});
-            if (r <= 1) continue;
+            if (r <= 1 || rooms_of_strays_.contains(it->first)) continue;
             if (victim == plans_.end() || r > victim_r ||
                 (r == victim_r && it->second.last_access_seq < victim->second.last_access_seq)) {
                 victim = it;
@@ -2452,6 +2452,8 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
             }
         }
     }
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    assign_levels_locked(chunk_local_f_to_mm(origin_chunk_, lx_m, ly_m, lz_m));
 }
 
 void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state) {
@@ -2647,6 +2649,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             nxt.insert(shift_c(c));
         synced_speleothem_chunks_ = std::move(nxt);
     }
+    levels_to_come_.clear();
     shift_chunk_map(population().away); // The places in it count from the corner of their room
     for (auto& e : population().inhabitants) {
         e.home_chunk = shift_c(e.home_chunk);
@@ -2696,6 +2699,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     }
     for (auto& bp : beacon_path_mm_)
         bp = shift_mm(bp);
+    find_strays_locked();
 }
 
 void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta) {
@@ -2836,6 +2840,7 @@ void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, s
         const auto& st = shards[si];
         LivePhysicsProp spall{};
         spall.home_chunk = hc;
+        spall.level = world::RealizationTier::R4;
         spall.kind = PhysicsPropKind::SpallBoulder;
         spall.jolt_driven = true;
         spall.fracture_cluster_id = cluster_id;

@@ -171,6 +171,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         flush_pending_spawns_locked();
+        assign_levels_locked(player_mm);
         macro_snap = macro_shift_;
         ents_work.reserve(population().inhabitants.size());
         solid_ents_snap.reserve(population().inhabitants.size());
@@ -189,12 +190,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 solid_ents_snap.push_back(
                     SolidEntityColliderPod{se.id, se.kind, se.pos_mm, se.radius_mm, se.half_h_mm});
             }
-            const std::int64_t dcx = std::llabs(se.home_chunk.x - cur_origin.x);
-            const std::int64_t dcy = std::llabs(se.home_chunk.y - cur_origin.y);
-            const std::int64_t dcz = std::llabs(se.home_chunk.z - cur_origin.z);
-            if (std::max({dcx, dcy, dcz}) <= 1) {
-                ents_work.push_back(se);
-            }
+            if (se.level == world::RealizationTier::R4) ents_work.push_back(se);
         }
         projs_copy = projectiles_;
         gate_states_snap = fully_open_gates_locked();
@@ -1152,7 +1148,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     };
 
-    // Match visible_entities active radius (r <= 1, 3x3x3 chunks around player) and stagger outer un-alerted patrol
+    // Stagger outer un-alerted patrol
     // A* solves deterministically so step 0 never causes a thundering-herd stall on High/Ultra tiers.
     constexpr std::uint32_t kMaxOuterPatrolPathsPerTick = 4u;
     std::uint32_t outer_patrol_paths_used = 0u;
@@ -1619,7 +1615,6 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const std::int64_t dcy = std::llabs(e.home_chunk.y - cur_origin.y);
         const std::int64_t dcz = std::llabs(e.home_chunk.z - cur_origin.z);
         const std::int64_t r_home = std::max({dcx, dcy, dcz});
-        if (r_home > 1) continue;
 
         const float dx = static_cast<float>(player_mm.x - e.pos_mm.x) * 0.001f;
         const float dy = static_cast<float>(player_mm.y - (e.pos_mm.y + 900LL)) * 0.001f;

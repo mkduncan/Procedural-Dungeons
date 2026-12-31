@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.18` (Part 16 Moment of Play Amendment)  
+**Version:** `3.0.19` (Part 11 Realization Levels Amendment)  
 **Date:** `2026-12-30`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -90,6 +90,9 @@
 - **`3.0.15` (Work Item 1 of `3.5.0` — Part 12 Walkable Tiles Amendment under Decisions 1 & 2):**
   1. **§12.3.1 Whole Cells:** The profile gave lengths that are no multiple of a cell, and in four places two values for one thing: a radius of `320 mm` and of `1.25` cells, a height of `1,800 mm` and of `14..15` cells, a step of `450 mm` and of `3` cells, and three or four keys for ties. Now stated in whole cells: a step of `3` cells and `450 mm` at most, `2` cells from a wall and `1` from a ledge, a height of `15`, `10` and `6` cells, and ties by all four keys. The keys are named: a portal is the chunk that the way enters, a route the layer, the ordinal the polygon.
   2. **§12.3 Tier 3 (`ALG-NAV-WALK-RECAST-v3`):** What a tile is made from, what a way costs, how gates, changes of the ground and joining work, and what stays unlinked. `Detour` is not used: it adds up costs in fractions and breaks ties by the order in memory. The search over the polygons is the engine's own. Appendix B remains empty (`0` open items).
+- **`3.0.19` (Work Item 3 of `3.6.0` — Part 11 Realization Levels Amendment under Decisions 1 & 2):**
+  1. **§11.4 item 3 `ALG-REALIZATION-ASSIGN-v3`:** The contract named five levels, a bonus, an order and a tag, but neither what a priority is, nor from which one on a creature has a level, nor how many each level holds, nor what an animal is in the books. Now stated, with what each level does and when it changes. The `1,500` of `R4` are those of the retired draft 2.2.1; all other numbers are chosen so that a creature comes and goes `57 m` away or farther. Appendix B remains empty (`0` open items).
+
 - **`3.0.18` (Work Item 2 of `3.6.0` — Part 16 Moment of Play Amendment under Decisions 1 & 2):**
   1. **§16.1.3 item 7 `PlayMoment` (`segment_type = 14`):** §11.4 item 3 makes the state of creatures and things authoritative, but no place said that a loaded game goes on as one that was not left, nor where a save keeps what a step reads besides: blows, sounds, gates on their way and the known ground. Now stated, with a form that has one spelling, and with what a reader does without it. Appendix B remains empty (`0` open items).
 
@@ -128,7 +131,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.18`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.19`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -1420,6 +1423,15 @@ Every good in `Xi` carries an exact integer `unit_mass_g`, and every production 
    - Guild shifts record `expected_return_tick` in the hold's ledger; if a party fails to return past `grace_ticks`, the hold commissions a physical **Rescue Expedition** equipped with `miners_safety_lamp`, `climb_piton`, `rope_coil`, and `medicine` along their filed route.
 3. **Conserved `R0`–`R4` Realization & Unified Clock Drivers:**
    - `R0` (Latent) $\leftrightarrow$ `R1` (Statistical) $\leftrightarrow$ `R2` (Traveling Cohort) $\leftrightarrow$ `R3` (Semantic Individual) $\leftrightarrow$ `R4` (Active ECS + Jolt + Render/Audio) promote and demote with hysteresis (`ALG-REALIZATION-ASSIGN-v3`) verified by `FluxReceipt` conservation.
+     - **Who has a level:** Each creature and each thing of `World::E` has one, and nobody else keeps a copy of it. It follows from where the player is, so it is neither saved with the world nor part of `world_checkpoint_hash`; a `PlayMoment` (§16.1.3 item 7) holds it, because the bonus depends on it.
+     - **Priority:** `131,072` less the distance from the eyes of the player in millimetres, as `Q16.16`, so one whole is worth `65.536 m`. A creature that sees or hears the player, or follows a smell, has `65,536` more.
+     - **Levels:** `R4` takes `81,920` (at rest: `49.152 m`), `R3` `73,728` (`57.344 m`), `R2` `32,768` (`98.304 m`), `R1` `0` (`131.072 m`); the rest is `R0`. The bonus of `8,192` counts for the present level and for those below it: a creature that has a level keeps it while it is short of it by `8,192` or less, and loses it at `8,193`.
+     - **Budgets and ties:** `R4` holds `1,500`, `R3` `4,096`, `R2` `16,384`. First `R4` takes those that ask for it, in the order of the contract with the bonus counted, then `R3` those that are left, then `R2`. `ObjectId`s are compared as numbers; those of things stand below those of creatures.
+     - **What each level does:** At `R4` it moves, decides, is heard and is drawn. At `R3` it is drawn as it stands. At `R2` and below it is only counted, with the others of its species from the same room: they are a herd. Its state stays as it was. Things move only in the room of the player.
+     - **Ground:** `R4` needs ground that is ready. A creature gets it only in the room of the player or one next to it, and keeps it one room farther. Where the player can look, this is never nearer than `32.768 m`, and whoever does not get `R4` for it is `R3`, so it does not vanish.
+     - **Barrier:** Levels change once in each step of the creatures, before the first of them moves, and when the player is set down in another place. Within `40 m` of the player, no creature appears or goes.
+     - **Who is there:** the creatures and things of all rooms up to two away from the player, and of those rooms farther away from which one strayed to there.
+     - **Books:** For each room and species, the herd and the animals one by one have an account each in `BiomassMg`, at `adult_mass_mg` (§11.2) each; an abyssal lurker weighs as an echo stalker. An animal that goes from `R2` to `R3` or back is moved from one to the other, and one that dies leaves its account, with receipts whose ids come from `"ISLWE/REALIZE/PROMOTE"`, the account, the tick and the revision of the books. They take no number from `next_flux_tx_ordinal`: that somebody looks at a place is no event in the world.
    - `Realtime`, `TurnBased`, `RealtimeWithPause`, `Replay`, and `FastForward` clock drivers all advance the single `120 kHz` simulation (`SlowWorld` default under sustained CPU overload—never dropping authoritative ticks).
 
 ### 11.4.1 Clock Drivers & Bounded Catch-Up Policy (`ClockSession`)
@@ -2882,4 +2894,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.18) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.19) -->

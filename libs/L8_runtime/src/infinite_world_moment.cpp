@@ -47,6 +47,7 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
     m.thrown = projectiles_;
     m.next_thing_id = next_phys_prop_id_;
     m.gates_moving = gates_moving_;
+    m.levels = saved_levels_locked();
     m.gate_locks = dungeon_unlocked_gate_mask_;
     m.excavations = chunk_excavations_;
     m.water_m = sluice_water_deltas_;
@@ -85,8 +86,19 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
         attached_world_->N.cached_portal_edges = m.passages.edges.size();
         ++attached_world_->N.version;
     }
+    // Whoever was at work is so from the first step on.
+    for (const auto& [c, levels] : m.levels)
+        if (std::ranges::contains(levels, static_cast<std::uint8_t>(world::RealizationTier::R4)))
+            (void)ensure_plan(c.x, c.y, c.z);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        levels_to_come_ = m.levels;
+        reconcile_spawn_window_locked();
+        for (auto& e : population().inhabitants)
+            e.level = world::RealizationTier::R0;
+        for (auto& t : population().things)
+            t.level = world::RealizationTier::R0;
+        take_saved_levels_locked();
         projectiles_ = m.thrown;
         next_phys_prop_id_ = std::max(next_phys_prop_id_, m.next_thing_id);
         for (const auto& [c, way_us] : m.gates_moving)

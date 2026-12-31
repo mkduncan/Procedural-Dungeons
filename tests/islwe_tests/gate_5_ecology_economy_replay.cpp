@@ -3460,6 +3460,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         }
         std::filesystem::remove(pair_path, pair_ec);
     }
+    levels_by_distance();
 }
 
 } // namespace islwe::tests

@@ -11,6 +11,7 @@ add_library(islwe_runtime STATIC
     src/infinite_world_sound.cpp
     src/infinite_world_walk.cpp
     src/infinite_world_moment.cpp
+    src/infinite_world_levels.cpp
     src/play_moment.cpp
     src/loopback_server.cpp
 )

@@ -207,11 +207,7 @@ void InfiniteWorldStreamer::build_render_scene(
         }
 
         for (const auto& e : population().inhabitants) {
-            if (!e.active) continue;
-            const std::int64_t adx = std::llabs(e.home_chunk.x - origin_chunk_.x);
-            const std::int64_t ady = std::llabs(e.home_chunk.y - origin_chunk_.y);
-            const std::int64_t adz = std::llabs(e.home_chunk.z - origin_chunk_.z);
-            if (std::max({adx, ady, adz}) <= 1) {
+            if (e.active && e.level >= world::RealizationTier::R3) {
                 visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, e.pos_mm, e.yaw,
                                                             e.walk_cycle_phase, e.windup_s, e.rail_max_mm});
             }
@@ -225,8 +221,8 @@ void InfiniteWorldStreamer::build_render_scene(
         }
         local_anchors = guideline_anchors_;
         for (const auto& tm : population().heaps) {
-            if (std::llabs(tm.chunk.x - origin_chunk_.x) <= 1 && std::llabs(tm.chunk.y - origin_chunk_.y) <= 1 &&
-                std::llabs(tm.chunk.z - origin_chunk_.z) <= 1) {
+            if (std::llabs(tm.chunk.x - origin_chunk_.x) <= 2 && std::llabs(tm.chunk.y - origin_chunk_.y) <= 2 &&
+                std::llabs(tm.chunk.z - origin_chunk_.z) <= 2) {
                 local_talus.push_back(tm);
             }
         }
@@ -237,12 +233,7 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
         for (const auto& pp : population().things) {
-            if (!pp.active) continue;
-            if (std::llabs(pp.home_chunk.x - origin_chunk_.x) <= 1 &&
-                std::llabs(pp.home_chunk.y - origin_chunk_.y) <= 1 &&
-                std::llabs(pp.home_chunk.z - origin_chunk_.z) <= 1) {
-                local_phys_props.push_back(pp);
-            }
+            if (pp.active && pp.level >= world::RealizationTier::R3) local_phys_props.push_back(pp);
         }
         local_sparks = spark_particles_;
         snap_has_bc = has_breadcrumb_;
@@ -1043,6 +1034,31 @@ std::size_t InfiniteWorldStreamer::active_entity_count() const {
 
 void InfiniteWorldStreamer::register_spawn_window() {
     const ChunkCoord3D oc = origin_chunk();
+    const bool in_frames = in_async_frame_loop_.load(std::memory_order_relaxed);
+    std::vector<ChunkCoord3D> missing;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        const auto want = [&](ChunkCoord3D c, bool now) {
+            if (spawned_entity_chunks_.contains(c)) return;
+            if (const auto it = plans_.find(c); it != plans_.end() && it->second.plan)
+                pending_spawn_chunks_.insert(c);
+            else if (now || in_frames)
+                missing.push_back(c);
+        };
+        // Their creatures are to stand there before the player is near enough to see them.
+        for (std::int64_t dz = -kRoomsAround; dz <= kRoomsAround; ++dz)
+            for (std::int64_t dy = -kRoomsAround; dy <= kRoomsAround; ++dy)
+                for (std::int64_t dx = -kRoomsAround; dx <= kRoomsAround; ++dx)
+                    want({oc.x + dx, oc.y + dy, oc.z + dz}, false);
+        for (const ChunkCoord3D c : rooms_of_strays_)
+            want(c, true);
+    }
+    for (const ChunkCoord3D c : missing) {
+        if (in_frames)
+            warm_plan_async(c);
+        else
+            (void)ensure_plan(c.x, c.y, c.z);
+    }
     for (std::int64_t dz = -2; dz <= 2; ++dz) {
         for (std::int64_t dx = -2; dx <= 2; ++dx) {
             (void)ensure_plan(oc.x + dx, oc.y, oc.z + dz);
