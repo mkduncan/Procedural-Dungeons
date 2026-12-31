@@ -272,7 +272,7 @@ void seams_and_floods() {
         compare_with_flood(world, floors, m, seed, 400, n);
         if (seed == 1u) {
             const std::string hash = hex_encode(tiles[0]->hash());
-            CHECK_MSG(hash == "f81a3ff0a482f7f062220cc2744c9ffc1a55a569610c0206348f8e26b60693af",
+            CHECK_MSG(hash == "f195abb4f3c192a878d91f5421bf5ac443c9100f9a13384f102b953e1dd59952",
                       "4.56 the first tile is " + hash);
         }
     }

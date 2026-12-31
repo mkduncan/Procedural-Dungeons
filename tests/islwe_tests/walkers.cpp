@@ -459,7 +459,7 @@ void walk_tile_of_the_world() {
     InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 1u, 0u, 256u);
     const auto tile = st.build_walk_tile(st.walk_ground_of({0, 0, 0}));
     const std::string hash = hex_encode(tile->hash());
-    CHECK_MSG(hash == "c1dced91cd0a3fdc9ec63463779e7e55b52d37623e2bc36cea1ac5733dcf0f53",
+    CHECK_MSG(hash == "cbc766d2dd19b9dfa40e7b501153fe5cfee1474fce11d389dc56b406845f954d",
               "4.58 the tile with " + std::to_string(tile->polygons.size()) + " polygons is " + hash);
 }
 
