@@ -716,7 +716,6 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
             const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f * std::cos(turn), -0.82f,
                                                         0.55f * std::sin(turn), true, a.p.fps_ctrl);
             if (hit.triggered_collapse) break;
-            a.step({});
         }
         for (int i = 0; i < later; ++i)
             a.step({});
@@ -727,7 +726,8 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
         const std::vector<std::uint8_t> again = b.resumed ? b.save(file) : std::vector<std::uint8_t>{};
         std::filesystem::remove(file);
         const std::size_t there = pieces(a).size(), heaps = a.w.E.population.heaps.size();
-        const bool same = !kept.empty() && again == kept && pieces(a) == pieces(b);
+        const bool same = !kept.empty() && again == kept && pieces(a) == pieces(b) &&
+                          a.w.compute_authoritative_hash() == b.w.compute_authoritative_hash();
         CHECK_MSG(there >= 2u && same, "6.AN " + std::to_string(later) + " steps after the roof broke, " +
                                            std::to_string(there) + " and " + std::to_string(pieces(b).size()) +
                                            " pieces come down; another moment:" + differ(a, b, kept, again));
@@ -744,6 +744,42 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
                       " after loading: " + std::to_string(pieces(a).size()) + " and " +
                       std::to_string(pieces(b).size()) + " pieces come down;" + what_differs(a, b));
     }
+}
+
+// 6.AO The world itself lets a roof fall, and the player digs on in that room before the streamer has looked there
+// again. The rubble lies there all the same. It used to be missing until the game was loaded.
+void rubble_is_there_when_the_player_digs_on(const std::filesystem::path& dir) {
+    constexpr ChunkCoord3D kRoom{};
+    Game a(42ull, 1u, 0u);
+    for (auto& roof : a.w.Rho.spans) {
+        if (roof.chunk != kRoom) continue;
+        roof.span_mm = 32'000;
+        roof.arch_thickness_mm = 350;
+        roof.gsi = 15;
+    }
+    const std::size_t heaps = a.w.E.population.heaps.size();
+    a.step({}); // The roof comes down at its end.
+    const auto fallen = a.w.Dcal.sdf_edits.find(kRoom);
+    const std::size_t edits = fallen != a.w.Dcal.sdf_edits.end() ? fallen->second.size() : 0u;
+    const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f, -0.82f, 0.0f, true, a.p.fps_ctrl);
+    a.step({});
+    CHECK_MSG(edits >= 2u && hit.carved_voxel && a.w.E.population.heaps.size() == heaps + 1u,
+              "6.AO " + std::to_string(edits) + " changes of the rock by the roof, dug " +
+                  std::to_string(hit.carved_voxel) + ", heaps of rubble " + std::to_string(heaps) + " and then " +
+                  std::to_string(a.w.E.population.heaps.size()));
+    const auto file = dir / "rubble.islwe";
+    const bool saved = !a.save(file).empty();
+    Game b(file, 2u, 0u);
+    std::filesystem::remove(file);
+    int alike = 0;
+    while (saved && b.resumed && alike < 20 && a.feet() == b.feet() &&
+           a.w.compute_authoritative_hash() == b.w.compute_authoritative_hash()) {
+        a.step({});
+        b.step({});
+        ++alike;
+    }
+    CHECK_MSG(alike == 20,
+              "6.AO goes on alike for " + std::to_string(alike) + " of 20 steps after loading:" + what_differs(a, b));
 }
 
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the

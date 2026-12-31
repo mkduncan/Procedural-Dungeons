@@ -1195,6 +1195,8 @@ private:
     void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
                                            std::span<const physics::JoltShardState> shards,
                                            std::size_t most_things = 512u);
+    void apply_edits_from(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits, std::size_t first);
+    void catch_up_with_edits(ChunkCoord3D c);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);

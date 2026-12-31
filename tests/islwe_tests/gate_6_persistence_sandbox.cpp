@@ -3238,6 +3238,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
     a_gate_stays_shut_after_loading(tmp_dir);
     a_save_loads_into_the_running_game(tmp_dir);
     a_fall_of_rock_goes_on(tmp_dir);
+    rubble_is_there_when_the_player_digs_on(tmp_dir);
     // The CI job of the 200 seeds takes all of them (islwe_tests --fights)
     fights_go_on(1ull, 4ull, tmp_dir);
 

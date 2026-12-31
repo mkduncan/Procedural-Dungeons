@@ -3030,6 +3030,39 @@ InfiniteWorldStreamer::PrebakedDcalBatch InfiniteWorldStreamer::compute_dcal_bat
     return batch;
 }
 
+void InfiniteWorldStreamer::apply_edits_from(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits,
+                                             std::size_t first) {
+    for (std::size_t i = first; i < edits.size(); ++i) {
+        apply_chunk_edit(c, edits[i]);
+        if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            const Vec3Mm g_pos{c.x * kChunkExtentMm + edits[i].local_center_mm.x,
+                               c.y * kChunkExtentMm + edits[i].local_center_mm.y,
+                               c.z * kChunkExtentMm + edits[i].local_center_mm.z};
+            add_heap_locked(c, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm));
+            chunk_collapsed_[c] = true;
+        }
+    }
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    applied_dcal_counts_[c] = std::max(applied_dcal_counts_[c], edits.size());
+}
+
+// What the world has done to the rock of a room since the streamer last looked there, such as a roof that came down,
+// goes before what the player does to it.
+void InfiniteWorldStreamer::catch_up_with_edits(ChunkCoord3D c) {
+    if (attached_world_ == nullptr) return;
+    const auto edits = attached_world_->Dcal.sdf_edits.find(c);
+    if (edits == attached_world_->Dcal.sdf_edits.end()) return;
+    std::size_t applied = 0;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        dcal_due_tick_.erase(c);
+        prebaked_dcal_.erase(c);
+        if (const auto it = applied_dcal_counts_.find(c); it != applied_dcal_counts_.end()) applied = it->second;
+    }
+    if (applied < edits->second.size()) apply_edits_from(c, edits->second, applied);
+}
+
 void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bool force_reset, std::uint64_t sim_tick,
                                                        bool deterministic_defer, bool far_too) {
     if (force_reset) {
@@ -3440,22 +3473,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
         }
         if (committed_prebaked) continue;
 
-        for (std::size_t i = already; i < edits.size(); ++i) {
-            apply_chunk_edit(cc, edits[i]);
-            if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
-                                   cc.y * kChunkExtentMm + edits[i].local_center_mm.y,
-                                   cc.z * kChunkExtentMm + edits[i].local_center_mm.z};
-                add_heap_locked(cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm));
-                chunk_collapsed_[cc] = true;
-            }
-            dirty_chunks.insert(cc);
-        }
-        {
-            std::lock_guard<std::mutex> lk(cache_mtx_);
-            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], edits.size());
-        }
+        apply_edits_from(cc, edits, already);
+        dirty_chunks.insert(cc);
     }
 
     // Re-queue mesh rebuilds for modified chunks (sync if force_reset during load, async during live play)
