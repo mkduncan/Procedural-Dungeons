@@ -200,6 +200,38 @@ void things_in_the_way() {
     }
 }
 
+// A tile from a damaged save may hold a polygon without size, so that a step onto it and back costs nothing. The search
+// for a way used to go in a circle there until no memory was left.
+void no_way_goes_in_a_circle() {
+    auto tile = std::make_shared<WalkTile>();
+    tile->chunk = kHere;
+    tile->layers = 1;
+    tile->vertices = {{40, 60, 1'024}, {60, 60, 1'024}, {60, 80, 1'024},
+                      {40, 80, 1'024}, {60, 40, 1'024}, {40, 40, 1'024}};
+    constexpr std::uint16_t kNone = WalkTile::kNoNeighbour;
+    const auto add = [&](std::uint8_t corners, std::array<std::uint16_t, 6> vertex,
+                         std::array<std::uint16_t, 6> neighbour) {
+        WalkTile::Polygon& p = tile->polygons.emplace_back();
+        p.vertices = corners;
+        p.area = WalkArea::Walk;
+        p.vertex = vertex;
+        p.neighbour = neighbour;
+    };
+    add(4, {0, 1, 2, 3}, {1, kNone, kNone, kNone});
+    add(3, {0, 1, 0}, {2, 0, kNone});
+    add(4, {0, 1, 4, 5}, {1, kNone, kNone, kNone});
+    WalkMesh m;
+    m.set_tile(tile);
+    WalkQuery q;
+    q.start_mm = {12'800, 1'024, 12'800};
+    q.goal_mm = {12'800, 1'024, 26'000}; // Beyond the last polygon
+    const Vec3Mm nearest{12'800, 1'024, 15'360};
+    const WalkWay w = m.find_way(q);
+    CHECK_MSG(!w.found && w.nodes == 3u && !w.feet_mm.empty() && w.feet_mm.back() == nearest,
+              "4.67 a polygon without size: " + std::to_string(w.nodes) + " polygons looked at, " +
+                  std::to_string(w.feet_mm.size()) + " places");
+}
+
 // Hills under a roof that follows them, in whole numbers
 struct Hills {
     std::vector<std::array<std::int64_t, 4>> hills; // x, z, radius, height
@@ -510,6 +542,7 @@ void walk_tiles() {
     heights_of_one_tile();
     floors_and_gates_of_one_tile();
     things_in_the_way();
+    no_way_goes_in_a_circle();
     seams_and_floods();
     ramps_between_layers();
     hills_between_layers();

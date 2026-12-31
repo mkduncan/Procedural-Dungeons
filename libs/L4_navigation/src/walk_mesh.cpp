@@ -709,9 +709,13 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
                 nodes.push_back(n);
             } else {
                 const Node& n = nodes[static_cast<std::size_t>(known)];
-                if (n.parent < 0 || cost > n.cost ||
-                    (cost == n.cost && name(nodes[static_cast<std::size_t>(n.parent)]) <= name(here))) {
-                    return;
+                if (n.parent < 0 || cost > n.cost) return;
+                if (cost == n.cost) {
+                    if (name(nodes[static_cast<std::size_t>(n.parent)]) <= name(here)) return;
+                    // Across a polygon without size the way back costs nothing. It must not become a circle.
+                    for (auto i = static_cast<std::int32_t>(top.node); i >= 0;
+                         i = nodes[static_cast<std::size_t>(i)].parent)
+                        if (i == known) return;
                 }
             }
             Node& n = nodes[static_cast<std::size_t>(known)];
