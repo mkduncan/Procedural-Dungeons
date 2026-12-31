@@ -710,7 +710,7 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
         return all;
     };
     for (const int later : {0, 10}) {
-        Game a(42ull, 1u, 0u);
+        Game a(63ull, 1u, 0u); // In most worlds the roof of the first room has come down before the player digs there.
         for (int i = 0; i < 12; ++i) {
             const float turn = static_cast<float>(i) * 0.785f;
             const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f * std::cos(turn), -0.82f,
