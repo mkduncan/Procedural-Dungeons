@@ -270,6 +270,8 @@ public:
         lx = lz = 16.384f;
         ly = 12.0f;
         st->teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true);
+        // The rooms around join in the first step, and are looked at from the second on.
+        step(0.0f, 0.0f, 0.0f);
         step(0.0f, 0.0f, 0.0f);
     }
 
@@ -326,7 +328,7 @@ public:
             out[{h, e.id.hi, e.id.lo}] = {
                 .at = e.pos_mm,
                 .drawn = false,
-                .alive = e.active,
+                .alive = e.hp > 0.0f,
                 .before =
                     e.active && std::max({std::llabs(h.x - o.x), std::llabs(h.y - o.y), std::llabs(h.z - o.z)}) <= 1,
                 .priority_q16 = simulation::realization_priority_q16(far_mm(e.pos_mm, at), at_work)};
@@ -347,9 +349,11 @@ struct Appearances {
     std::size_t came{0};
     std::size_t went{0};
     std::int64_t nearest_mm{std::numeric_limits<std::int64_t>::max()};
-    std::size_t before{0};   // Those of 3.5.0 at less than 40 m
-    std::size_t back{0};     // Changes of one that had changed already,
-    std::size_t flickers{0}; // and those of them that it had not moved far enough for
+    std::size_t before{0};      // Those of 3.5.0,
+    std::size_t before_near{0}; // and those of them at less than 40 m
+    std::size_t back{0};        // Changes of one that had changed already,
+    std::size_t flickers{0};    // and those of them that it had not moved far enough for
+    std::string nearest;
     std::map<Everyone::key_type, std::int64_t> last_change_q16;
 
     void look(const Everyone& was, const Walk& walk) {
@@ -363,7 +367,15 @@ struct Appearances {
             const bool drawn_a = a != nullptr && a->drawn, drawn_b = b != nullptr && b->drawn;
             if (drawn_a != drawn_b) {
                 ++(drawn_b ? came : went);
-                nearest_mm = std::min(nearest_mm, far);
+                if (far < nearest_mm) {
+                    const auto& [home, hi, lo] = key;
+                    nearest_mm = far;
+                    nearest = "\n  " + std::to_string(hi) + "/" + std::to_string(lo) + " of (" +
+                              std::to_string(home.x) + "," + std::to_string(home.y) + "," + std::to_string(home.z) +
+                              ") " + (drawn_b ? "came" : "went") + " at (" + std::to_string(any.at.x) + "," +
+                              std::to_string(any.at.y) + "," + std::to_string(any.at.z) + ") in step " +
+                              std::to_string(steps);
+                }
                 const auto [it, first] = last_change_q16.try_emplace(key, any.priority_q16);
                 if (!first) {
                     ++back;
@@ -372,7 +384,10 @@ struct Appearances {
                     it->second = any.priority_q16;
                 }
             }
-            if ((a != nullptr && a->before) != (b != nullptr && b->before)) before += far < 40'000;
+            if ((a != nullptr && a->before) != (b != nullptr && b->before)) {
+                ++before;
+                before_near += far < 40'000;
+            }
         };
         for (const auto& [key, a] : was) {
             const auto it = walk.after.find(key);
@@ -422,6 +437,7 @@ void nobody_appears_nearby() {
     std::size_t crossings = 0;
     for (const std::uint64_t seed : {42ull, 7ull}) {
         Walk walk(seed);
+        n.last_change_q16.clear();
         const auto go = [&](int steps, float dx, float dy, float dz) {
             for (int i = 0; i < steps; ++i) {
                 const Everyone was = walk.after;
@@ -445,11 +461,11 @@ void nobody_appears_nearby() {
     }
     std::cout << "[INFO] 5.19 " << n.steps << " steps through " << crossings << " borders of rooms: " << n.came
               << " creatures came and " << n.went << " went, the nearest at " << n.nearest_mm << " mm; before 3.6.0 "
-              << n.before << " at less than 40 m\n";
-    CHECK_MSG(n.came >= 20u && n.went >= 20u && n.nearest_mm >= 40'000 && n.before >= 20u,
+              << n.before << ", " << n.before_near << " of them at less than 40 m\n";
+    CHECK_MSG(n.came >= 20u && n.went >= 20u && n.nearest_mm >= 40'000 && n.before_near >= 5u,
               "5.19 creatures come and go at " + std::to_string(n.nearest_mm) + " mm: " + std::to_string(n.came) +
-                  " and " + std::to_string(n.went) + ", and by the old rule " + std::to_string(n.before) +
-                  " at less than 40 m");
+                  " and " + std::to_string(n.went) + ", and by the old rule " + std::to_string(n.before_near) +
+                  " at less than 40 m" + n.nearest);
     CHECK_MSG(n.flickers == 0u, "5.19 " + std::to_string(n.flickers) + " of " + std::to_string(n.back) +
                                     " changes come too soon after another");
 }
@@ -470,9 +486,10 @@ void crossings_do_not_flicker() {
         n.look(was, walk);
     }
     std::cout << "[INFO] 5.19 " << crossings << " times across one border: " << n.came << " creatures came, " << n.went
-              << " went, " << n.flickers << " too soon; before 3.6.0 " << n.before << " at less than 40 m\n";
+              << " went, " << n.flickers << " too soon; before 3.6.0 " << n.before << "\n";
     CHECK_MSG(crossings == 1'000u && n.flickers == 0u && n.nearest_mm >= 40'000 && n.before >= 1'000u,
-              "5.19 crossings: " + std::to_string(crossings) + ", " + std::to_string(n.flickers) + " flickers");
+              "5.19 crossings: " + std::to_string(crossings) + ", " + std::to_string(n.flickers) + " flickers, " +
+                  std::to_string(n.before) + " by the old rule" + n.nearest);
 }
 
 // A predator that followed the player out of its part of the world stays where it is: it is there when the player

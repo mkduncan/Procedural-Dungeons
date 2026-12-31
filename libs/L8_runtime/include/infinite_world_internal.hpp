@@ -245,6 +245,21 @@ ISLWE_FORCEINLINE std::pair<double, double> box_interval_d(double lmin_x, double
     return {bx_lo - 1e-4, bx_hi + 1e-4};
 }
 
+// The nearest place around `base` that has room for an animal, at most 4 m to the side
+template <typename HasRoom> std::optional<Vec3Mm> nearest_room_mm(Vec3Mm base, HasRoom&& has_room) {
+    static constexpr std::array<std::array<std::int64_t, 2>, 8> kSides = {
+        {{500, 0}, {354, 354}, {0, 500}, {-354, 354}, {-500, 0}, {-354, -354}, {0, -500}, {354, -354}}};
+    for (std::int64_t ring = 0; ring <= 8; ++ring) {
+        for (const auto& [sx, sz] : kSides) {
+            for (const std::int64_t rise : {0LL, -150LL, -400LL, 400LL}) {
+                const Vec3Mm at{base.x + ring * sx, base.y + rise, base.z + ring * sz};
+                if (has_room(at)) return at;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 // Exact integer-millimetre + binary64 solid prop collider evaluation (§2.1, AP1-B6)
 inline double eval_collider_mm_d(const SolidColliderMm& c, Vec3Mm rel_mm) noexcept {
     const double dx = static_cast<double>(rel_mm.x - c.local_mm.x);

@@ -194,7 +194,7 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
             pending_spawn_chunks_.erase(best_cc);
             if (!spawned_entity_chunks_.count(best_cc)) {
                 if (auto it = plans_.find(best_cc); it != plans_.end() && it->second.plan) {
-                    spawn_chunk_entities_locked(*it->second.plan);
+                    spawn_chunk_entities_locked(it->second.plan);
                     spawned_any = true;
                 }
             }
@@ -228,7 +228,7 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     for (const auto& cc : ordered) {
         if (!spawned_entity_chunks_.count(cc)) {
             if (auto it = plans_.find(cc); it != plans_.end() && it->second.plan) {
-                spawn_chunk_entities_locked(*it->second.plan);
+                spawn_chunk_entities_locked(it->second.plan);
                 spawned_any = true;
             }
         }
@@ -467,12 +467,15 @@ bool lies_in_place(InteractiveKind kind) {
 
 } // namespace
 
-void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
-    if (spawned_entity_chunks_.count(plan.coord)) return;
-    const std::int64_t r =
-        std::max({std::llabs(plan.coord.x - origin_chunk_.x), std::llabs(plan.coord.y - origin_chunk_.y),
-                  std::llabs(plan.coord.z - origin_chunk_.z)});
-    if (r > 2LL) return;
+void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const ChunkPlan>& planned) {
+    if (spawned_entity_chunks_.count(planned->coord) || !belongs_here_locked(planned->coord)) return;
+    if (!planned->speleothems_ready) { // Its animals look for room between its dripstones.
+        auto upgraded = std::make_shared<ChunkPlan>(*planned);
+        populate_plan_speleothems(*upgraded);
+        planned = std::move(upgraded);
+        plan_state_epoch_.fetch_add(1u, std::memory_order_release);
+    }
+    const ChunkPlan& plan = *planned;
     spawned_entity_chunks_[plan.coord] = true;
     std::vector<WorldInteractiveEntity>& inhabitants = population().inhabitants;
     std::vector<LivePhysicsProp>& things = population().things;
@@ -607,6 +610,27 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     }
 
     // 2. Diverse 12-Species Troglomorphic Fauna & Bioluminescent Harvestable Flora (§11.2)
+    // An animal without room where it would swim or hang goes to the nearest place in its own room that has some. If
+    // there is none within 4 m it is left out. The rooms around may have no plan yet; all they do is take rock away.
+    const auto find_room = [&](WorldInteractiveEntity& e) {
+        constexpr std::int64_t kBelowSurfaceMm = 200; // As in step_living_entities
+        constexpr double kRoomMm = 220.0;
+        ScopedDeterministicFp fp;
+        std::array<std::shared_ptr<const ChunkPlan>, 27> own{};
+        own[13] = planned;
+        const std::int64_t water_mm = std::llround(static_cast<double>(plan.water_ly) * 1000.0);
+        const auto place = nearest_room_mm(e.base_mm, [&](Vec3Mm at) {
+            const Vec3Mm in{at.x - c.x * kChunkExtentMm, at.y - c.y * kChunkExtentMm, at.z - c.z * kChunkExtentMm};
+            if (std::min({in.x, in.y, in.z}) < 0 || std::max({in.x, in.y, in.z}) >= kChunkExtentMm) return false;
+            if (plan.has_water && in.y > water_mm - kBelowSurfaceMm) return false; // No bats live over water.
+            return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, plan.macro_shift, at, own) >= kRoomMm &&
+                   std::ranges::none_of(plan.prop_colliders, [&](const SolidColliderMm& s) {
+                       return !s.climbable && eval_collider_mm_d(s, in) < kRoomMm;
+                   });
+        });
+        e.active = place.has_value();
+        if (place) e.pos_mm = e.base_mm = *place;
+    };
     if (plan.has_water) {
         for (std::uint32_t fi = 0; fi < 4u; ++fi) {
             WorldInteractiveEntity aq{};
@@ -634,6 +658,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             aq.pos_mm = aq.base_mm = chunk_local_f_to_mm(c, aq_x, aq_y, aq_z);
             aq.radius_mm = 350;
             aq.half_h_mm = 240;
+            find_room(aq);
             inhabitants.push_back(aq);
         }
         for (std::uint32_t iso_i = 0; iso_i < 2u; ++iso_i) {
@@ -668,6 +693,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             bat.pos_mm = bat.base_mm = chunk_local_f_to_mm(c, bx, by, bz);
             bat.radius_mm = 360;
             bat.half_h_mm = 240;
+            find_room(bat);
             inhabitants.push_back(bat);
         }
         for (std::uint32_t ci = 0; ci < 2u; ++ci) {
