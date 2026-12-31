@@ -231,7 +231,7 @@ void moment_in_saves(const std::filesystem::path& dir) {
     const auto path = dir / "moment.islwe";
     persistence::PlayerStateSnapshot ps;
     ps.health_hp = 64;
-    ps.write_moment = [&] { return written; };
+    ps.write_moment = [&] { return std::vector<std::uint8_t>(written); };
     auto sc = persistence::SaveContainer::create_new(path, wid, seed);
     CHECK(sc.has_value() && sc->save_world_snapshot(w, true, &ps, OperatingProfile::ULive).has_value());
     if (!sc) return;
