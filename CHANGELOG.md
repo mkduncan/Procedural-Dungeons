@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed (specification)
+- **`SPECIFICATION.md` 3.0.16** gives creatures, things and heaps of loose rock a place in the save (§16.1.3 item 6, `segment_type = 13`), and says what a version without it does. Only what differs from the plan of a room is stored.
+
+### Changed (development)
+- **The world and its save can hold creatures, things and heaps of loose rock.** Nothing in the game fills this place yet, and saves and hashes are the same as before. `fuzz_population` is the ninth fuzz target.
+- **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
+
 ## [3.5.0] - 2026-12-30
 
 *(Creatures walk on the real ground: over stairs, bridges, slopes and rubble, round what stands in their way, and by another way when you close one. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.15`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `10/121` parent units and `258/469` requirement lines `verified`, after `10/121` and `256/467` in `v3.4.3`; no row set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*

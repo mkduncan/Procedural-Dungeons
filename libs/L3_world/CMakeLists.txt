@@ -3,6 +3,7 @@ add_library(islwe_world STATIC
     src/flux_ledger.cpp
     src/stream_director.cpp
     src/mod_sandbox.cpp
+    src/population.cpp
 )
 add_library(ISLWE::world ALIAS islwe_world)
 target_include_directories(islwe_world PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

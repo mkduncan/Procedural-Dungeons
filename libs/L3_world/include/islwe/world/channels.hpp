@@ -8,6 +8,7 @@
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/world/flux_ledger.hpp"
+#include "islwe/world/population.hpp"
 
 #include <array>
 #include <cstdint>
@@ -427,6 +428,7 @@ struct EntityChannel {
     EntitySoaTables soa;
     ActiveEntityIndex active_index;
     std::vector<std::uint32_t> handle_to_dense;
+    Population population;
 
     Result<EntityHandle> spawn(EntityRecord rec);
     bool despawn(ObjectId id);

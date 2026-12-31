@@ -1,0 +1,263 @@
+#include "islwe/world/population.hpp"
+
+#include "islwe/world/number_codec.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <string>
+
+namespace islwe::world {
+
+using numbers::flag;
+using numbers::member;
+using numbers::Reader;
+using numbers::Writer;
+
+namespace {
+
+constexpr std::array<std::uint8_t, 4> kMagic{'P', 'P', 'L', '1'};
+
+// Limits of what a save may say. They leave room for every sum of two of its numbers.
+constexpr std::int64_t kLongestTicks = 1LL << 40;
+constexpr std::uint64_t kMostRooms = 1'000'000;
+constexpr std::uint64_t kMostInRoom = 4'096;
+constexpr std::uint64_t kMostHeaps = 100'000;
+constexpr std::uint64_t kMostWayPoints = 4'096;
+
+Vec3Mm corner_of(ChunkCoord3D c) noexcept {
+    return {c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
+}
+
+// One list of the members for both directions, so that none is written and not read
+template <typename Io, typename State> void inhabitant(Io& io, State& s, Vec3Mm room) {
+    const InhabitantState usual{};
+    const auto place = [&](auto& p) { io.place(p, room); };
+    const auto fine = [&](auto& f) { io.number(f.steps); };
+    const auto small = [&](auto& v) { io.small(v); };
+    const auto number = [&](auto& v) { io.number(v); };
+    io.begin();
+    for (auto m : {&InhabitantState::pos_mm, &InhabitantState::base_mm, &InhabitantState::last_target_mm,
+                   &InhabitantState::last_seen_feet_mm, &InhabitantState::nav_from_mm, &InhabitantState::nav_goal_mm,
+                   &InhabitantState::scent_goal_mm})
+        member(io, s.*m, usual.*m, place);
+    for (auto m : {&InhabitantState::vx, &InhabitantState::vy, &InhabitantState::vz, &InhabitantState::yaw,
+                   &InhabitantState::hp, &InhabitantState::windup_s, &InhabitantState::attack_cooldown_s,
+                   &InhabitantState::vocal_cooldown_s, &InhabitantState::walk_cycle_phase,
+                   &InhabitantState::alert_hold_s, &InhabitantState::idle_pause_s, &InhabitantState::nav_repath_timer_s,
+                   &InhabitantState::nav_off_tiles_s, &InhabitantState::nav_follow_s, &InhabitantState::scent_hold_s})
+        member(io, s.*m, usual.*m, fine);
+    member(io, s.patrol_idx, usual.patrol_idx, small);
+    member(io, s.nav_stuck, usual.nav_stuck, small);
+    member(io, s.nav_wp_idx, usual.nav_wp_idx, [&](auto& v) {
+        if constexpr (Io::kReads)
+            v = static_cast<std::size_t>(io.count(kMostWayPoints, "a way has too many points"));
+        else
+            io.count(v);
+    });
+    member(io, s.nav_waypoints_mm, usual.nav_waypoints_mm, [&](auto& way) {
+        if constexpr (Io::kReads)
+            way.resize(io.count_of(kMostWayPoints, 3, "a way has too many points"));
+        else
+            io.count(way.size());
+        Vec3Mm from = room;
+        for (auto& p : way) {
+            io.place(p, from);
+            from = p;
+        }
+    });
+    auto& swing = s.combat_swing;
+    member(io, swing.phase, usual.combat_swing.phase, [&](auto& phase) {
+        auto v = static_cast<std::uint8_t>(phase);
+        io.small(v);
+        if constexpr (Io::kReads) {
+            if (v > static_cast<std::uint8_t>(physics::CombatPhase::Recovery))
+                io.refuse("an unknown phase of a swing");
+            else
+                phase = static_cast<physics::CombatPhase>(v);
+        }
+    });
+    member(io, swing.phase_start.ticks, usual.combat_swing.phase_start.ticks, number);
+    for (auto m : {&physics::CombatSwingState::windup_ticks, &physics::CombatSwingState::active_ticks,
+                   &physics::CombatSwingState::recovery_ticks}) {
+        member(io, swing.*m, usual.combat_swing.*m, number);
+        if constexpr (Io::kReads) {
+            if (swing.*m < 0 || swing.*m > kLongestTicks) io.refuse("a swing takes too long");
+        }
+    }
+    for (auto m :
+         {&InhabitantState::active, &InhabitantState::toggled, &InhabitantState::alerted_sight,
+          &InhabitantState::alerted_sound, &InhabitantState::hit_delivered_this_arc, &InhabitantState::nav_on_tiles})
+        flag(io, s.*m);
+    io.end();
+}
+
+template <typename Io, typename State> void loose_thing(Io& io, State& s, Vec3Mm room) {
+    const LooseThingState usual{};
+    const auto place = [&](auto& p) { io.place(p, room); };
+    const auto fine = [&](auto& f) { io.number(f.steps); };
+    const auto vector = [&](auto& v) { io.vector(v); };
+    io.begin();
+    member(io, s.pos_mm, usual.pos_mm, place);
+    member(io, s.prev_pos_mm, s.pos_mm, place);
+    member(io, s.vel_mm_s, usual.vel_mm_s, vector);
+    member(io, s.ang_vel_mrad_s, usual.ang_vel_mrad_s, vector);
+    member(io, s.orient_q16, usual.orient_q16, [&](auto& q) {
+        for (auto* v : {&q.x, &q.y, &q.z, &q.w})
+            io.number(*v);
+    });
+    for (auto m : {&LooseThingState::yaw, &LooseThingState::pitch_tilt, &LooseThingState::roll_tilt})
+        member(io, s.*m, usual.*m, fine);
+    member(io, s.tension_mN, usual.tension_mN, [&](auto& v) { io.number(v); });
+    for (auto m :
+         {&LooseThingState::lit, &LooseThingState::active, &LooseThingState::grounded, &LooseThingState::sleeping})
+        flag(io, s.*m);
+    io.end();
+}
+
+template <typename Io, typename Heap> void heap(Io& io, Heap& h) {
+    io.place(h.pos_mm, corner_of(h.chunk));
+    io.number(h.radius_mm);
+    io.number(h.mass_mg);
+    if constexpr (Io::kReads) {
+        if (h.radius_mm <= 0 || h.radius_mm > kChunkExtentMm || h.mass_mg < 0) io.refuse("a heap has no size");
+    }
+}
+
+void write_heaps(Writer& w, const std::vector<RubbleHeap>& heaps) {
+    w.count(heaps.size());
+    ChunkCoord3D from{};
+    for (const RubbleHeap& h : heaps) {
+        w.chunk(h.chunk, from);
+        from = h.chunk;
+        heap(w, h);
+    }
+}
+
+std::unexpected<Error> refused(const char* why) {
+    return std::unexpected(Error{FailureKind::SchemaMismatch, "population",
+                                 std::string("the creatures and things of this save cannot be read: ") + why});
+}
+
+} // namespace
+
+Fine::Fine(float v) noexcept {
+    constexpr double kMost = 0x1p22;
+    const double held = v > -kMost && v < kMost ? static_cast<double>(v) : v > 0.0f ? kMost : v < 0.0f ? -kMost : 0.0;
+    steps = std::llround(held * 0x1p40);
+}
+
+std::shared_ptr<const StoredRoom> store_room(ChunkCoord3D room, const RoomChanges& changes) {
+    Writer w;
+    w.count(changes.inhabitants.size());
+    for (const InhabitantState& s : changes.inhabitants) {
+        w.count(s.id.hi);
+        w.count(s.id.lo);
+        inhabitant(w, s, corner_of(room));
+    }
+    w.count(changes.things.size());
+    for (const LooseThingState& s : changes.things) {
+        w.number(s.id);
+        loose_thing(w, s, corner_of(room));
+    }
+    const Blake3Hash digest = blake3_hash(w.bytes);
+    return std::make_shared<const StoredRoom>(StoredRoom{std::move(w.bytes), digest});
+}
+
+Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> bytes) {
+    constexpr std::uint64_t kAnyId = std::numeric_limits<std::uint64_t>::max();
+    Reader r(bytes);
+    RoomChanges changes;
+    // Nobody takes fewer than seven bytes, and nothing fewer than three.
+    changes.inhabitants.resize(r.count_of(kMostInRoom, 7, "a room has too many inhabitants"));
+    StableId before{}; // Ids are drawn by lot, so two may be equal.
+    for (InhabitantState& s : changes.inhabitants) {
+        s.id.hi = r.count(kAnyId, "");
+        s.id.lo = r.count(kAnyId, "");
+        if (s.id < before) r.refuse("its inhabitants are out of order");
+        before = s.id;
+        inhabitant(r, s, corner_of(room));
+        if (!r.good()) break;
+    }
+    changes.things.resize(r.count_of(kMostInRoom, 3, "a room has too many things"));
+    std::uint32_t last = 0u;
+    for (LooseThingState& s : changes.things) {
+        r.number(s.id);
+        if (s.id < last) r.refuse("its things are out of order");
+        last = s.id;
+        loose_thing(r, s, corner_of(room));
+        if (!r.good()) break;
+    }
+    if (r.good() && changes.inhabitants.empty() && changes.things.empty()) r.refuse("a room is empty");
+    if (r.good() && r.left() != 0u) r.refuse("something follows after the end of a room");
+    if (!r.good()) return refused(r.wrong());
+    return changes;
+}
+
+bool operator==(const Population& a, const Population& b) {
+    return a.heaps == b.heaps && std::ranges::equal(a.away, b.away, [](const auto& x, const auto& y) {
+               return x.first == y.first && x.second->bytes == y.second->bytes;
+           });
+}
+
+std::vector<std::uint8_t> serialize_population(const Population& p) {
+    Writer w;
+    w.bytes.assign(kMagic.begin(), kMagic.end());
+    w.count(p.away.size());
+    ChunkCoord3D from{};
+    for (const auto& [c, room] : p.away) {
+        w.chunk(c, from);
+        from = c;
+        w.count(room->bytes.size());
+        w.bytes.insert(w.bytes.end(), room->bytes.begin(), room->bytes.end());
+    }
+    write_heaps(w, p.heaps);
+    return std::move(w.bytes);
+}
+
+Blake3Hash hash_population(const Population& p) {
+    Writer w;
+    w.count(p.away.size());
+    for (const auto& [c, room] : p.away) {
+        w.chunk(c, {});
+        w.bytes.insert(w.bytes.end(), room->digest.begin(), room->digest.end());
+    }
+    write_heaps(w, p.heaps);
+    return blake3_hash(w.bytes);
+}
+
+Result<Population> deserialize_population(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() < kMagic.size() || !std::equal(kMagic.begin(), kMagic.end(), bytes.begin()))
+        return refused("they are not in a form that this version knows");
+    Reader r(bytes.subspan(kMagic.size()));
+    Population p;
+    // A room takes six bytes or more.
+    const std::uint64_t rooms = r.count_of(kMostRooms, 6, "it has too many rooms");
+    ChunkCoord3D from{};
+    for (std::uint64_t i = 0; i < rooms && r.good(); ++i) {
+        ChunkCoord3D c;
+        r.chunk(c, from);
+        if (i > 0u && !(from < c)) r.refuse("its rooms are out of order");
+        from = c;
+        const std::span<const std::uint8_t> room = r.part(r.count(r.left(), "it ends too early"));
+        if (!r.good()) break;
+        if (const auto read = read_room(c, room); !read) return std::unexpected(read.error());
+        p.away.emplace_hint(p.away.end(), c,
+                            std::make_shared<const StoredRoom>(
+                                StoredRoom{std::vector<std::uint8_t>(room.begin(), room.end()), blake3_hash(room)}));
+    }
+    p.heaps.resize(r.count_of(kMostHeaps, 8, "it has too many heaps"));
+    from = {};
+    for (RubbleHeap& h : p.heaps) {
+        r.chunk(h.chunk, from);
+        from = h.chunk;
+        heap(r, h);
+        if (!r.good()) break;
+    }
+    if (r.good() && r.left() != 0u) r.refuse("something follows after its end");
+    if (!r.good()) return refused(r.wrong());
+    return p;
+}
+
+} // namespace islwe::world

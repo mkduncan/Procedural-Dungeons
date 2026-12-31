@@ -8,6 +8,7 @@ set(ISLWE_TEST_SOURCES
     gate_6_persistence_sandbox.cpp
     gate_7_media_audio_voice_bidi.cpp
     gates_and_levers.cpp
+    population_saves.cpp
     walk_tiles.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp

@@ -659,6 +659,12 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `FUZZ-19` | 2026-12-30 | `87667f8` | `fuzz.yml` manual | Clang 18 | PASS: all 8 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52824934541 | After the merge of #186. |
 | `REL-350a` | 2026-12-30 | `87667f8` | `release.yml` dry run | Win + Linux | **FAIL**: the gate refused the benchmark table, which was from `3.4.2`; both packages were built and passed | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52825019840 | The table is from `CI-186` now, and the document check of each push compares its version. |
 | `CI-188a` | 2026-12-30 | `53a6a65` | `ci.yml` PR #188 | Linux | **FAIL**: the document check compared the version of the table with that of the measured commit, which a clone of depth 1 does not have | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52830012235 | That job has the whole history now. |
+| `CI-188` | 2026-12-30 | `e6a3c3c` | `ci.yml` PR #188 | Win + Linux + ARM64 | PASS 15/15; `247,722` assertions / `4,097` sites; coverage `90.60%` of lines | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52830396171 | Same tree as the merge commit `a7226f1`. |
+| `CI-188m` | 2026-12-30 | `a7226f1` | `ci.yml` push of `main` | Linux | PASS: same tree as `CI-188`, whose jobs count | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52837431250 | After the merge of #188. |
+| `FUZZ-20` | 2026-12-30 | `a7226f1` | `fuzz.yml` manual | Clang 18 | PASS: all 8 fuzz targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52837446762 | On the commit of `v3.5.0`. |
+| `REL-350b` | 2026-12-30 | `a7226f1` | `release.yml` dry run | Win + Linux | PASS 3/3; `publish` skipped | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52837488402 | Gate of `v3.5.0`. |
+| `CI-350t` | 2026-12-30 | `a7226f1` | `ci.yml` tag `v3.5.0` | Linux | PASS: same tree as `CI-188`, whose jobs count | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52842748440 | - |
+| `REL-350` | 2026-12-30 | `a7226f1` | `release.yml` tag `v3.5.0` | Win + Linux | PASS 4/4; `v3.5.0` published | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52842748454 | Both digests equal `SHA256SUMS`. |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -801,6 +807,8 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `proof/3.4.3-gates` (contains `exp/3.5.0-gates`, `-gates-2`, `-gates-3`, `-refs`) | `refs/pull/184/head` | #184 | Closed unmerged; experiments of 3.4.3 (`PROBE-350a`–`PROBE-350e`, `REF-12`). Deleted. |
 | `release/3.4.3` | `12d0354` | #185 | Merged into `main` as `5fae102` (`v3.4.3`, `CI-185` `52717582071`); deleted. |
 | `proof/3.5.0-walkers` (contains `exp/3.5.0-tiles`, `-walkers`, `-walkers-200`, `-walkers-200b`, `-walkers-trace`, `-walkers-trace-2`, `-walkers-trace-3`, `-before-full`, `-pace`, `-tsan-time`, `-tsan-gate3`, `-asan-time`, `-dev-time`) | `refs/pull/187/head` | #187 | Closed unmerged; experiments of 3.5.0 (`PROBE-351a`–`PROBE-351s`). Deleted. |
+| `feat/3.5.0-walkers` | `e74d44c` | #186 | Merged into `main` as `87667f8` (`CI-186` `52816912644`); deleted. |
+| `release/3.5.0-table` | `e6a3c3c` | #188 | Merged into `main` as `a7226f1` (`v3.5.0`, `CI-188` `52830396171`); deleted. |
 ---
 
 ## Architectural Notes & Deferrals

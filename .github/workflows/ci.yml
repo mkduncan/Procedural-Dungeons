@@ -1301,9 +1301,9 @@ jobs:
             -DISLWE_SANITIZE=ON \
             -DISLWE_BUILD_FUZZERS=ON
           cmake --build build/fuzz --target \
-            fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path
+            fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path fuzz_population
           ccache -s
-          for tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path; do
+          for tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak fuzz_local_path fuzz_population; do
             CORPUS="tests/fuzz/corpus/$tgt"
             mkdir -p "$CORPUS"
             echo "=== Running libFuzzer smoke: $tgt ==="
