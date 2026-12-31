@@ -117,11 +117,9 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
     senses_step_ = m.step;
     recent_sounds_ = m.recent_sounds;
     recent_web_steps_ = m.recent_web_steps;
-    if (m.body_taken) {
-        auth_char_body_ = m.body;
-        last_synced_auth_feet_mm_ = m.body_feet_mm;
-        auth_body_synced_ = true;
-    }
+    auth_char_body_ = m.body;
+    last_synced_auth_feet_mm_ = m.body_feet_mm;
+    auth_body_synced_ = m.body_taken; // Not yet in the step in which the player comes back to life
     route_graph_ = {};
     gates_in_gamma_.clear();
     gates_seen_version_ = 0;

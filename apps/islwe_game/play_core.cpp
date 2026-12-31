@@ -291,9 +291,11 @@ bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.sprint_latched = m->held[2];
     st.climb_latched = m->held[3];
     std::vector<ChunkTierTask> tiers;
+    tiers.reserve(m->tiers.size());
     for (const auto& [c, tier] : m->tiers)
         tiers.push_back({c, static_cast<world::RealizationTier>(tier)});
     std::vector<ChunkSyncTask> rooms;
+    rooms.reserve(m->joining.size());
     for (const auto& j : m->joining)
         rooms.push_back({j.chunk, st.next_step + j.due_in});
     st.chunk_sync_queue.restore(std::move(tiers), std::move(rooms));

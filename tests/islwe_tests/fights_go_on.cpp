@@ -661,7 +661,8 @@ void a_save_loads_into_the_running_game(const std::filesystem::path& dir) {
     CHECK_MSG(alike == went.size(), "6.AM goes the same way for " + std::to_string(alike) + " of 600 steps");
 }
 
-// 6.AL A creature leans on a shut gate when the game is saved. The gate stays shut in the loaded game.
+// 6.AL A creature leans on a shut gate when the game is saved. The gate stays shut in the loaded game. The player's
+// body has not followed their eyes yet, as in the step in which they come back to life, and does so in the next one.
 void a_gate_stays_shut_after_loading(const std::filesystem::path& dir) {
     constexpr ChunkCoord3D kRoom{0, 0, 1};
     Game a(80ull, 2u, 0u);
@@ -695,7 +696,7 @@ void a_gate_stays_shut_after_loading(const std::filesystem::path& dir) {
     CHECK_MSG(leans(a) && leans(b) && moving(a, kept) == 0 && moving(b, again) == 0 && again == kept,
               "6.AL gates that move: " + std::to_string(moving(a, kept)) + ", after loading " +
                   std::to_string(moving(b, again)) + "; the creature leans on it: " + std::to_string(leans(a)) +
-                  " and " + std::to_string(leans(b)));
+                  " and " + std::to_string(leans(b)) + "; another moment:" + differ(a, b, kept, again));
 }
 
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the
