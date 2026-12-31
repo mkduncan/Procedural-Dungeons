@@ -113,6 +113,20 @@ bool is_over(const WalkTile& tile, const WalkTile::Polygon& p, Vec3Mm at) noexce
     return left || right;
 }
 
+// The place on the line from a to b that is nearest to `at`, seen from above, and its height
+Vec3Mm nearest_on_line(Vec3Mm a, Vec3Mm b, Vec3Mm at) noexcept {
+    const std::int64_t dx = b.x - a.x, dz = b.z - a.z;
+    const std::int64_t whole = dx * dx + dz * dz;
+    if (whole == 0) return a; // Two corners over each other
+    const std::int64_t part = std::clamp<std::int64_t>((at.x - a.x) * dx + (at.z - a.z) * dz, 0, whole);
+    const auto on = [&](std::int64_t from, std::int64_t d) { return from + floor_div(d * part + whole / 2, whole); };
+    return {on(a.x, dx), on(a.y, b.y - a.y), on(a.z, dz)};
+}
+
+std::int64_t flat_square(Vec3Mm a, Vec3Mm b) noexcept {
+    return (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
+}
+
 struct Portal {
     Vec3Mm left{}, right{};
 };
@@ -171,24 +185,30 @@ std::vector<Vec3Mm> pull_string(Vec3Mm start, Vec3Mm goal, std::vector<Portal> p
 
 std::int64_t WalkTile::height_mm(const Polygon& p, std::int64_t x_mm, std::int64_t z_mm) const noexcept {
     const Vec3Mm at{x_mm, 0, z_mm};
-    std::int64_t nearest = INT64_MAX;
-    std::int64_t height = local(vertices[p.vertex[0]]).y;
-    for (std::uint32_t i = p.first_height; i < p.first_height + p.height_count; ++i) {
-        const auto& t = heights[i];
+    const auto corners_of = [this](std::uint32_t i) {
         std::array<Vec3Mm, 3> c{};
         for (std::size_t k = 0; k < 3; ++k)
-            c[k] = {t[k].x, t[k].y, t[k].z};
+            c[k] = {heights[i][k].x, heights[i][k].y, heights[i][k].z};
+        return c;
+    };
+    for (std::uint32_t i = p.first_height; i < p.first_height + p.height_count; ++i) {
+        const std::array<Vec3Mm, 3> c = corners_of(i);
         const std::int64_t w0 = turn(c[1], c[2], at), w1 = turn(c[2], c[0], at), w2 = turn(c[0], c[1], at);
         const std::int64_t sum = w0 + w1 + w2;
         if (sum != 0 && ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0))) {
             return floor_div(w0 * c[0].y + w1 * c[1].y + w2 * c[2].y, sum);
         }
-        // Just beside every triangle: the nearest corner
-        for (const Vec3Mm& v : c) {
-            const std::int64_t d = (v.x - at.x) * (v.x - at.x) + (v.z - at.z) * (v.z - at.z);
-            if (d >= nearest) continue;
-            nearest = d;
-            height = v.y;
+    }
+    // Just beside every triangle, as a place on an edge is in whole millimetres
+    std::int64_t nearest = INT64_MAX;
+    std::int64_t height = local(vertices[p.vertex[0]]).y;
+    for (std::uint32_t i = p.first_height; i < p.first_height + p.height_count; ++i) {
+        const std::array<Vec3Mm, 3> c = corners_of(i);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3Mm q = nearest_on_line(c[k], c[(k + 1u) % 3u], at);
+            if (flat_square(q, at) >= nearest) continue;
+            nearest = flat_square(q, at);
+            height = q.y;
         }
     }
     return height;
@@ -198,16 +218,10 @@ Vec3Mm WalkTile::nearest_on(const Polygon& p, Vec3Mm at) const noexcept {
     std::int64_t nearest = INT64_MAX;
     Vec3Mm best = at;
     for (std::size_t j = 0; j < p.vertices; ++j) {
-        const Vec3Mm a = local(vertices[p.vertex[j]]);
-        const Vec3Mm b = local(vertices[p.vertex[(j + 1u) % p.vertices]]);
-        const std::int64_t dx = b.x - a.x, dz = b.z - a.z;
-        const std::int64_t whole = dx * dx + dz * dz;
-        if (whole == 0) continue; // Two corners over each other
-        const std::int64_t part = std::clamp<std::int64_t>((at.x - a.x) * dx + (at.z - a.z) * dz, 0, whole);
-        const Vec3Mm q{a.x + floor_div(dx * part + whole / 2, whole), 0, a.z + floor_div(dz * part + whole / 2, whole)};
-        const std::int64_t d = (q.x - at.x) * (q.x - at.x) + (q.z - at.z) * (q.z - at.z);
-        if (d >= nearest) continue;
-        nearest = d;
+        const Vec3Mm q =
+            nearest_on_line(local(vertices[p.vertex[j]]), local(vertices[p.vertex[(j + 1u) % p.vertices]]), at);
+        if (flat_square(q, at) >= nearest) continue;
+        nearest = flat_square(q, at);
         best = q;
     }
     if (is_over(*this, p, at)) best = at;

@@ -232,6 +232,42 @@ void no_way_goes_in_a_circle() {
                   std::to_string(w.feet_mm.size()) + " places");
 }
 
+// The nearest place on a polygon is in whole millimetres, so it can lie just beside every triangle. Its height is that
+// of the ground there all the same, and not that of a corner far away. 3.5.0 found no way from such a place on a slope.
+void heights_at_the_edge() {
+    WalkTile t;
+    const std::array<std::pair<int, int>, 4> corners = {{{10, 10}, {70, 13}, {67, 40}, {7, 37}}};
+    const auto ground = [](std::int64_t x_mm) { return x_mm / 2; };
+    std::array<WalkTile::Point, 4> at_corner{};
+    WalkTile::Polygon& p = t.polygons.emplace_back();
+    p.vertices = 4;
+    p.area = WalkArea::Walk;
+    for (std::size_t j = 0; j < 4; ++j) {
+        const auto [x, z] = corners[j];
+        const auto y = static_cast<std::int32_t>(ground(x * 256));
+        t.vertices.push_back({static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(z), y});
+        at_corner[j] = {x * 256, y, z * 256};
+        p.vertex[j] = static_cast<std::uint16_t>(j);
+    }
+    t.heights = {{at_corner[0], at_corner[1], at_corner[2]}, {at_corner[0], at_corner[2], at_corner[3]}};
+    p.height_count = 2;
+    int outside = 0;
+    std::int64_t most = 0;
+    for (std::size_t j = 0; j < 4; ++j) {
+        const auto& a = at_corner[j];
+        const auto& b = at_corner[(j + 1u) % 4u];
+        const std::int64_t dx = b.x - a.x, dz = b.z - a.z;
+        for (int k = 1; k < 1'000; ++k) {
+            const Vec3Mm beside{a.x + dx * k / 1'000 + dz / 40, 0, a.z + dz * k / 1'000 - dx / 40};
+            const Vec3Mm q = t.nearest_on(p, beside);
+            outside += dx * (q.z - a.z) - dz * (q.x - a.x) < 0;
+            most = std::max<std::int64_t>(most, std::llabs(q.y - ground(q.x)));
+        }
+    }
+    CHECK_MSG(outside > 1'000 && most <= 1, "4.68 " + std::to_string(outside) + " places just beside a slope, up to " +
+                                                std::to_string(most) + " mm off its height");
+}
+
 // Hills under a roof that follows them, in whole numbers
 struct Hills {
     std::vector<std::array<std::int64_t, 4>> hills; // x, z, radius, height
@@ -540,6 +576,7 @@ void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, W
 
 void walk_tiles() {
     heights_of_one_tile();
+    heights_at_the_edge();
     floors_and_gates_of_one_tile();
     things_in_the_way();
     no_way_goes_in_a_circle();
