@@ -275,6 +275,15 @@ template <typename Io, typename Tile> void tile(Io& io, Tile& t) {
         before = 0;
         list(io, b.floors, WalkTile::kCells, 1, [&](auto& f) { step_from(io, f, before); });
     });
+    y = vertex = 0;
+    list(io, t.slopes, kMostPartsOfTile, 6, [&](auto& s) {
+        io.small(s.x);
+        io.small(s.z);
+        io.small(s.side);
+        step_from(io, s.y, y);
+        step_from(io, s.other_y, y);
+        step_from(io, s.polygon, vertex);
+    });
     io.small(t.layers);
     value(io, t.regions_beyond_layers);
 }
@@ -308,6 +317,14 @@ const char* wrong_with(const WalkTile& t) {
         if (b.side > 3u || b.polygon >= t.polygons.size() || b.edge >= t.polygons[b.polygon].vertices || b.from < 0 ||
             b.from + static_cast<std::int64_t>(b.floors.size()) > WalkTile::kCells)
             return "a tile has no such edge";
+    for (std::size_t i = 0; i < t.slopes.size(); ++i) {
+        const auto& s = t.slopes[i];
+        const bool other_layer = s.other_y < 0 || s.other_y > 255;
+        if (s.x >= WalkTile::kCells || s.z >= WalkTile::kCells || s.side > 3u || s.y < 0 || s.y > 255 || !other_layer ||
+            s.polygon >= t.polygons.size() || std::abs(s.y - s.other_y) > navigation::kWalkProfile.max_climb_cells)
+            return "a tile has no such slope";
+        if (i > 0u && !(t.slopes[i - 1u] < s)) return "the slopes of a tile are out of order";
+    }
     return nullptr;
 }
 

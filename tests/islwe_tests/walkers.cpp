@@ -439,11 +439,13 @@ void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
         " stairs=" + std::to_string(n.stairs) + " rubble=" + std::to_string(n.rubble) + "; " +
         std::to_string(n.chases) + " chases, " + std::to_string(n.bites) + " bites, " + std::to_string(n.local) +
         " s by the local search; " + std::to_string(flood.found) + "/" + std::to_string(flood.flooded) + " of " +
-        std::to_string(flood.pairs) + " pairs as the flood; " + std::to_string(n.same) + "/" +
+        std::to_string(flood.pairs) + " pairs as the flood, " + std::to_string(flood.climbed) + "/" +
+        std::to_string(flood.layers) + " of them in two layers of rooms; " + std::to_string(n.same) + "/" +
         std::to_string(n.rebuilt) + " changed tiles as new ones";
     std::cout << "[INFO] 4.50 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     CHECK_MSG(n.creatures > 0u && n.still == 0u, "4.50 walkers: " + summary + n.wrong);
-    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded, "4.51 flood: " + summary + flood.wrong);
+    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded && flood.climbed == flood.layers,
+              "4.51 flood: " + summary + flood.wrong);
     CHECK_MSG(n.rebuilt > 0u && n.same == n.rebuilt, "4.52 changed tiles: " + summary + n.wrong);
 }
 

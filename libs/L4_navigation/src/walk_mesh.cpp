@@ -33,6 +33,18 @@ constexpr ChunkCoord3D beside(ChunkCoord3D c, std::size_t side) noexcept {
     return {c.x + kBeside[side].x, c.y, c.z + kBeside[side].z};
 }
 
+// The chunks that a step up or down can lead to
+constexpr std::array<ChunkCoord3D, 10> kOtherLayers = {{{0, -1, 0},
+                                                        {-1, -1, 0},
+                                                        {0, -1, 1},
+                                                        {1, -1, 0},
+                                                        {0, -1, -1},
+                                                        {0, 1, 0},
+                                                        {-1, 1, 0},
+                                                        {0, 1, 1},
+                                                        {1, 1, 0},
+                                                        {0, 1, -1}}};
+
 constexpr Vec3Mm corner(ChunkCoord3D c) noexcept {
     return {c.x * kExtent, c.y * kExtent, c.z * kExtent};
 }
@@ -99,28 +111,6 @@ bool is_over(const WalkTile& tile, const WalkTile::Polygon& p, Vec3Mm at) noexce
         right &= side <= 0;
     }
     return left || right;
-}
-
-// The point of the polygon that is nearest to `at`, seen from above
-Vec3Mm nearest_on(const WalkTile& tile, const WalkTile::Polygon& p, Vec3Mm at) noexcept {
-    std::int64_t nearest = INT64_MAX;
-    Vec3Mm best = at;
-    for (std::size_t j = 0; j < p.vertices; ++j) {
-        const Vec3Mm a = local(tile.vertices[p.vertex[j]]);
-        const Vec3Mm b = local(tile.vertices[p.vertex[(j + 1u) % p.vertices]]);
-        const std::int64_t dx = b.x - a.x, dz = b.z - a.z;
-        const std::int64_t whole = dx * dx + dz * dz;
-        if (whole == 0) continue; // Two corners over each other
-        const std::int64_t part = std::clamp<std::int64_t>((at.x - a.x) * dx + (at.z - a.z) * dz, 0, whole);
-        const Vec3Mm q{a.x + floor_div(dx * part + whole / 2, whole), 0, a.z + floor_div(dz * part + whole / 2, whole)};
-        const std::int64_t d = (q.x - at.x) * (q.x - at.x) + (q.z - at.z) * (q.z - at.z);
-        if (d >= nearest) continue;
-        nearest = d;
-        best = q;
-    }
-    if (is_over(tile, p, at)) best = at;
-    best.y = tile.height_mm(p, best.x, best.z);
-    return best;
 }
 
 struct Portal {
@@ -204,6 +194,27 @@ std::int64_t WalkTile::height_mm(const Polygon& p, std::int64_t x_mm, std::int64
     return height;
 }
 
+Vec3Mm WalkTile::nearest_on(const Polygon& p, Vec3Mm at) const noexcept {
+    std::int64_t nearest = INT64_MAX;
+    Vec3Mm best = at;
+    for (std::size_t j = 0; j < p.vertices; ++j) {
+        const Vec3Mm a = local(vertices[p.vertex[j]]);
+        const Vec3Mm b = local(vertices[p.vertex[(j + 1u) % p.vertices]]);
+        const std::int64_t dx = b.x - a.x, dz = b.z - a.z;
+        const std::int64_t whole = dx * dx + dz * dz;
+        if (whole == 0) continue; // Two corners over each other
+        const std::int64_t part = std::clamp<std::int64_t>((at.x - a.x) * dx + (at.z - a.z) * dz, 0, whole);
+        const Vec3Mm q{a.x + floor_div(dx * part + whole / 2, whole), 0, a.z + floor_div(dz * part + whole / 2, whole)};
+        const std::int64_t d = (q.x - at.x) * (q.x - at.x) + (q.z - at.z) * (q.z - at.z);
+        if (d >= nearest) continue;
+        nearest = d;
+        best = q;
+    }
+    if (is_over(*this, p, at)) best = at;
+    best.y = height_mm(p, best.x, best.z);
+    return best;
+}
+
 std::vector<WalkMesh::Link> WalkMesh::link(const WalkTile& a, const WalkTile& b, std::uint8_t side) {
     std::vector<Link> out;
     const std::uint8_t opposite = (side + 2u) & 3u;
@@ -252,6 +263,64 @@ void WalkMesh::relink(ChunkCoord3D chunk) {
                 both ? link(*other->second.tile, *it->second.tile, static_cast<std::uint8_t>(opposite))
                      : std::vector<Link>{};
     }
+    link_slopes(chunk);
+    for (const ChunkCoord3D to : kOtherLayers)
+        link_slopes({chunk.x + to.x, chunk.y + to.y, chunk.z + to.z});
+}
+
+void WalkMesh::link_slopes(ChunkCoord3D chunk) {
+    const auto it = tiles_.find(chunk);
+    if (it == tiles_.end()) return;
+    std::vector<SlopeLink>& out = it->second.slopes;
+    out.clear();
+    for (const WalkTile::Slope& s : it->second.tile->slopes) {
+        const std::int64_t x = s.x + kBeside[s.side].x, z = s.z + kBeside[s.side].z;
+        const ChunkCoord3D to{floor_div(x, WalkTile::kCells), s.other_y < 0 ? -1 : 1, floor_div(z, WalkTile::kCells)};
+        const auto other = tiles_.find({chunk.x + to.x, chunk.y + to.y, chunk.z + to.z});
+        if (other == tiles_.end()) continue;
+        // The same step from the other side. Without it, nobody can stand there.
+        const std::int64_t up = to.y * kExtent / kP.ch_mm;
+        WalkTile::Slope back;
+        back.x = static_cast<std::uint8_t>(x - to.x * WalkTile::kCells);
+        back.z = static_cast<std::uint8_t>(z - to.z * WalkTile::kCells);
+        back.side = (s.side + 2u) & 3u;
+        back.y = static_cast<std::int16_t>(s.other_y - up);
+        back.other_y = static_cast<std::int16_t>(s.y - up);
+        const std::vector<WalkTile::Slope>& others = other->second.tile->slopes;
+        const auto same = std::lower_bound(others.begin(), others.end(), back);
+        if (same == others.end() || std::tie(same->x, same->z, same->side, same->y, same->other_y) !=
+                                        std::tie(back.x, back.z, back.side, back.y, back.other_y)) {
+            continue;
+        }
+        if (it->second.tile->polygons[s.polygon].area == WalkArea::None ||
+            other->second.tile->polygons[same->polygon].area == WalkArea::None) {
+            continue;
+        }
+        const bool along_z = (s.side & 1u) == 0u;
+        const auto from = static_cast<std::int16_t>(along_z ? s.z : s.x);
+        const auto line = static_cast<std::int16_t>((along_z ? s.x : s.z) + (s.side == 1u || s.side == 2u ? 1 : 0));
+        const std::int32_t y_mm = s.y * kP.ch_mm;
+        out.push_back(
+            {s.polygon, to, same->polygon, s.side, line, from, static_cast<std::int16_t>(from + 1), y_mm, y_mm});
+    }
+    std::sort(out.begin(), out.end(), [](const SlopeLink& a, const SlopeLink& b) {
+        return std::tie(a.polygon, a.to, a.other, a.side, a.line, a.from, a.from_y_mm) <
+               std::tie(b.polygon, b.to, b.other, b.side, b.line, b.from, b.from_y_mm);
+    });
+    std::size_t kept = 0;
+    for (std::size_t i = 1; i < out.size(); ++i) {
+        SlopeLink& a = out[kept];
+        const SlopeLink& b = out[i];
+        if (std::tie(a.polygon, a.to, a.other, a.side, a.line, a.to_cell) ==
+                std::tie(b.polygon, b.to, b.other, b.side, b.line, b.from) &&
+            std::abs(a.to_y_mm - b.from_y_mm) <= kP.max_climb_mm) {
+            a.to_cell = b.to_cell;
+            a.to_y_mm = b.to_y_mm;
+        } else {
+            out[++kept] = b;
+        }
+    }
+    if (!out.empty()) out.resize(kept + 1u);
 }
 
 void WalkMesh::set_tile(std::shared_ptr<const WalkTile> tile) {
@@ -331,7 +400,7 @@ std::vector<WalkPlace> WalkMesh::find_places(Vec3Mm feet_mm, std::int64_t side_m
                         at.z > b.max.z + side_mm) {
                         continue;
                     }
-                    const Vec3Mm q = nearest_on(tile, p, at);
+                    const Vec3Mm q = tile.nearest_on(p, at);
                     const std::int64_t beside2 = (q.x - at.x) * (q.x - at.x) + (q.z - at.z) * (q.z - at.z);
                     if (beside2 > side_mm * side_mm || q.y - at.y > up_mm || at.y - q.y > down_mm) continue;
                     const std::int64_t d = square(q, at);
@@ -623,9 +692,8 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
         for (std::size_t j = 2; j < p.vertices; ++j)
             area += turn(local(tile.vertices[p.vertex[0]]), local(tile.vertices[p.vertex[j - 1u]]),
                          local(tile.vertices[p.vertex[j]]));
-        // Across the edge from a to b
+        // Through the opening from a on the left to b on the right
         const auto visit = [&](std::uint32_t slot, std::uint32_t polygon, Vec3Mm a, Vec3Mm b) {
-            if (area > 0) std::swap(a, b); // Now a is on the left.
             const Vec3Mm at{(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2};
             const std::int64_t cost = here.cost + distance(here.at, at) * weight(p.area);
             std::int32_t& known = slots[slot].node_of[polygon];
@@ -655,6 +723,11 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
             n.portal = {a, b};
             open.push({cost + n.rest * kLeastWeight, cost, static_cast<std::uint32_t>(known)});
         };
+        // Across the edge from a to b
+        const auto visit_over = [&](std::uint32_t slot, std::uint32_t polygon, Vec3Mm a, Vec3Mm b) {
+            if (area > 0) std::swap(a, b);
+            visit(slot, polygon, a, b);
+        };
         for (std::size_t j = 0; j < p.vertices; ++j) {
             const Vec3Mm va = local(tile.vertices[p.vertex[j]]);
             const Vec3Mm vb = local(tile.vertices[p.vertex[(j + 1u) % p.vertices]]);
@@ -662,7 +735,7 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
             const std::uint16_t next = p.neighbour[j];
             if (next == WalkTile::kNoNeighbour) continue;
             if ((next & WalkTile::kBorderEdge) == 0u) {
-                visit(here.slot, next, a, b);
+                visit_over(here.slot, next, a, b);
                 continue;
             }
             const std::size_t side = next & 3u;
@@ -681,8 +754,25 @@ WalkWay WalkMesh::find_way(const WalkQuery& q) const {
                 c.y = o.y + it->from_y_mm;
                 d.y = o.y + it->to_y_mm;
                 const bool forward = along_z ? vb.z > va.z : vb.x > va.x;
-                visit(slot, it->other, forward ? c : d, forward ? d : c);
+                visit_over(slot, it->other, forward ? c : d, forward ? d : c);
             }
+        }
+        const std::vector<SlopeLink>& slopes = slots[here.slot].resident->slopes;
+        for (auto it = std::lower_bound(slopes.begin(), slopes.end(), here.polygon,
+                                        [](const SlopeLink& l, std::uint32_t polygon) { return l.polygon < polygon; });
+             it != slopes.end() && it->polygon == here.polygon; ++it) {
+            const ChunkCoord3D c = slots[here.slot].chunk;
+            const std::uint32_t slot = slot_of({c.x + it->to.x, c.y + it->to.y, c.z + it->to.z});
+            if (slots[slot].resident == nullptr) continue;
+            const auto end = [&](std::int16_t cell, std::int32_t y_mm) {
+                const std::int64_t line = it->line * kP.cs_mm, along = cell * kP.cs_mm;
+                const bool along_z = (it->side & 1u) == 0u;
+                return Vec3Mm{o.x + (along_z ? line : along), o.y + y_mm, o.z + (along_z ? along : line)};
+            };
+            const Vec3Mm from = end(it->from, it->from_y_mm), to = end(it->to_cell, it->to_y_mm);
+            // Whoever goes to +X or -Z has the higher cells on the left.
+            const bool higher_left = it->side >= 2u;
+            visit(slot, it->other, higher_left ? to : from, higher_left ? from : to);
         }
     }
 

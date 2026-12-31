@@ -1,4 +1,5 @@
 #include "test_harness.hpp"
+#include "walk_flood.hpp"
 
 #include "infinite_world.hpp"
 #include "infinite_world_geom_helpers.hpp"
@@ -4082,6 +4083,35 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                                                               s02_sdf_mm, -1'000'000LL, 512u);
             const bool fl = flood_reaches(s02_open_pts[1], sp_pt);
             CHECK_MSG(!np.found && !fl, "S02: sealed exterior/septum/solid-deck point must be unreachable");
+        }
+
+        // 3) The walkable tiles of the scene against a flood through their cells. The ramp goes from the chunk below
+        // y = 0 up into the one above it, and the lowest tunnel through the seam x = 0.
+        {
+            navigation::WalkGround ground;
+            ground.rock_mm = s02_sdf_mm;
+            std::map<ChunkCoord3D, navigation::WalkFloors> floors;
+            navigation::WalkMesh mesh;
+            for (std::int64_t cy = -1; cy <= 0; ++cy)
+                for (std::int64_t cx = -1; cx <= 0; ++cx)
+                    mesh.set_tile(
+                        navigation::build_walk_tile({cx, cy, 0}, ground, {.floors_out = &floors[{cx, cy, 0}]}));
+            navigation::WalkQuery q;
+            q.start_mm = Vec3Mm{-4'000, -1'500, 12'000};
+            for (const Vec3Mm goal : {Vec3Mm{18'000, -1'500, 12'000}, Vec3Mm{10'000, 3'500, 14'000}}) {
+                q.goal_mm = goal;
+                CHECK_MSG(mesh.find_way(q).found,
+                          "S02: no way over the tiles from the lowest tunnel to y = " + std::to_string(goal.y));
+            }
+            q.goal_mm = Vec3Mm{12'000, 8'500, 12'000};
+            CHECK_MSG(!mesh.find_way(q).found, "S02: only the shaft leads to the highest tunnel");
+            FloodCounts n{};
+            compare_with_flood("S02", floors, mesh, 21002u, 2'000, n);
+            CHECK_MSG(n.flooded >= 200u && n.found == n.flooded && n.beyond == 0u && n.layers >= 50u &&
+                          n.climbed == n.layers,
+                      "S02: " + std::to_string(n.found) + " ways for " + std::to_string(n.flooded) +
+                          " pairs of the flood, " + std::to_string(n.climbed) + " for " + std::to_string(n.layers) +
+                          " in two layers, " + std::to_string(n.beyond) + " beyond it" + n.wrong);
         }
 
         // --- S03 KARST (seed 21003) ---
