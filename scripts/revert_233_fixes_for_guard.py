@@ -27,7 +27,7 @@ def main() -> int:
     # 1. Revert ChunkPlan LRU tie-break / inner-shell protection (3.27)
     replace_exact(
         "libs/L8_runtime/src/infinite_world_meshing.cpp",
-        """            if (r <= 1) continue;
+        """            if (r <= 1 || rooms_of_strays_.contains(it->first)) continue;
             if (victim == plans_.end() || r > victim_r ||
                 (r == victim_r && it->second.last_access_seq < victim->second.last_access_seq)) {
                 victim = it;
@@ -39,11 +39,11 @@ def main() -> int:
             }""",
     )
 
-    # 2. Revert step_living_entities r_home <= 1 active scope limit (3.27)
+    # 2. Revert step_living_entities active scope limit, which is level R4 now (3.27)
     replace_exact(
         "libs/L8_runtime/src/infinite_world_entities.cpp",
-        "        if (r_home > 1) continue;",
-        "        if (r_home > 4) continue;",
+        "            if (se.level == world::RealizationTier::R4) ents_work.push_back(se);",
+        "            ents_work.push_back(se);",
     )
 
     # 3. Revert mining reach cap and overhead-only rockfall damage guard (3.28)
