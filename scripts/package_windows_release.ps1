@@ -521,7 +521,20 @@ try {
             throw "verify_packaged_start_options.py failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, graphics-settings, first-steps, and start-options smoke tests."
+        # (m) A wounded creature is still wounded after saving, quitting and loading
+        Write-Host "--- (m) Unpacked islwe_game.exe wounded creature after saving and loading ---"
+        $winWoundsScript = Join-Path $RepoRoot "scripts\verify_packaged_wounds_stay.py"
+        & $py.Source $winWoundsScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "wounds_stay") `
+            --seed 42 `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_wounds_stay.py failed with exit code $LASTEXITCODE"
+        }
+
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, graphics-settings, first-steps, start-options, and wounded-creature smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

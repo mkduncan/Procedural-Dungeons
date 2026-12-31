@@ -723,7 +723,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
     // 6.5 Hostile Replay JSON bounds & type safety (Part A §1)
     {
         JsonValue p = JsonValue::object();
-        p["format"] = "ISLWE-REPLAY-V3";
+        p["format"] = "ISLWE-REPLAY-V4";
         p["master_seed_hex"] = hex_encode(seed);
         p["preset_id"] = "default";
         p["history_years"] = 200;
@@ -3227,6 +3227,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
     // 6.AB: creatures, things and heaps in the save (§4.2, §16.1.3)
     population_in_saves(tmp_dir);
+    population_in_play(tmp_dir);
+    save_of_3_5_0(tmp_dir);
 
     std::filesystem::remove_all(tmp_dir, ec);
 }

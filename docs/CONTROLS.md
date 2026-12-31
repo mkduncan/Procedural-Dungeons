@@ -51,7 +51,7 @@
 | `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |
 | `--bindings <file.json>` | Load custom JSON keyboard, mouse-button, and gamepad remapping, sensitivity, deadzone, and hold/toggle preferences |
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |
-| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V3` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
+| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V4` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
 | `--slice [--seed <s128>] [--chunk X Z \| --chunk3 X Y Z]` / `--inspect-presentation` | Emit canonical JSON `16×16` volumetric SDF cross-section or presentation/quality-tier diagnostic report |
 | `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce CPU tick, RAM, VRAM, `audio_underflows == 0`, and `0` main-thread mesh stalls |
 

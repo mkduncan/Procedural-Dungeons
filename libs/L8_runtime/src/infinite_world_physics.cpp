@@ -125,7 +125,7 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk_, lx_m, ly_m, lz_m);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (auto& e : entities_) {
+        for (auto& e : population().inhabitants) {
             const float edx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
             const float edz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
             if (e.active && e.kind == InteractiveKind::HostilePredator && det_hypot_f(edx, edz) < 9.5f) {
@@ -338,7 +338,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                 break;
             }
         }
-        for (const auto& e : entities_) {
+        for (const auto& e : population().inhabitants) {
             if (!e.active || e.kind != InteractiveKind::HoistLift) continue;
             const float dx = static_cast<float>(e.pos_mm.x - p_mm.x) * 0.001f;
             const float dy = static_cast<float>(e.pos_mm.y - p_mm.y) * 0.001f;

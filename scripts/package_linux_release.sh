@@ -334,6 +334,19 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
             --seed 42 \
             --force-fast-start
 
+    echo "--- Tarball Xvfb (XCB) a wounded creature after saving and loading ---"
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=4 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        python3 "$REPO_ROOT/scripts/verify_packaged_wounds_stay.py" \
+            --exe "$DIST/bin/islwe_game" \
+            --workdir "$DIST" \
+            --out-dir "$STAGE_ROOT/wounds_stay" \
+            --seed 42 \
+            --force-fast-start
+
     echo "--- Tarball Xvfb (XCB) start screen, start options and world files ---"
     xvfb-run -a -s "-screen 0 1280x720x24" env \
         LP_NUM_THREADS=4 \

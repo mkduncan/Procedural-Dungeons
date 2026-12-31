@@ -1,8 +1,12 @@
-# `ISLWE-REPLAY-V2` Session Replay Format
+# `ISLWE-REPLAY-V4` Session Replay Format
 
-`ISLWE-REPLAY-V2` is the deterministic, BLAKE3-checksummed command-and-state replay container produced by `islwe_headless record` and `islwe_game --record-replay`, and verified by `islwe_headless replay --file` and `islwe_game --replay-file`.
+`ISLWE-REPLAY-V4` is the deterministic, BLAKE3-checksummed command-and-state replay container produced by `islwe_headless record` and `islwe_game --record-replay`, and verified by `islwe_headless replay --file` and `islwe_game --replay-file`.
 
-> **Important scope note:** `ISLWE-REPLAY-V2` records **authoritative simulation commands and periodic world-state checkpoints**, not raw per-frame keyboard/mouse/gamepad input streams, and uses an **unkeyed BLAKE3-256 integrity checksum** (`session_blake3`) to detect accidental corruption or tampering — it is **not** a public-key or HMAC cryptographic signature.
+> **Important scope note:** `ISLWE-REPLAY-V4` records **authoritative simulation commands and periodic world-state checkpoints**, not raw per-frame keyboard/mouse/gamepad input streams, and uses an **unkeyed BLAKE3-256 integrity checksum** (`session_blake3`) to detect accidental corruption or tampering — it is **not** a public-key or HMAC cryptographic signature.
+
+> **What a replay leaves out:** creatures, loose things and heaps of rubble. They belong to the game that is played, not to the commands, and no creature lives in the world that a replay makes. All state hashes of a replay therefore cover the world without them (`World::HashScope::WithoutPopulation`).
+
+> **Older replays:** a file with `"format": "ISLWE-REPLAY-V2"` or `"ISLWE-REPLAY-V3"` is refused with a message that names its version. Play it with the release that recorded it.
 
 ---
 
@@ -14,7 +18,7 @@ Every replay file is UTF-8 canonical JSON (lexicographically sorted object keys,
 {
   "payload": {
     "checkpoints": [
-      { "at_tick": 150, "state_hash": "<64-hex BLAKE3>" }
+      { "at_tick": 18000, "state_hash": "<64-hex BLAKE3>" }
     ],
     "commands": [
       {
@@ -22,7 +26,7 @@ Every replay file is UTF-8 canonical JSON (lexicographically sorted object keys,
         "arg1": 12320,
         "arg2": 15200,
         "arg3": 6029568,
-        "at_tick": 50,
+        "at_tick": 6000,
         "cx": 0,
         "cy": 0,
         "cz": 0,
@@ -30,10 +34,10 @@ Every replay file is UTF-8 canonical JSON (lexicographically sorted object keys,
         "type": "player_state"
       }
     ],
-    "end_tick": 600,
+    "end_tick": 72000,
     "expected_final_hash": "<64-hex BLAKE3>",
-    "fixed_step_ms": 50,
-    "format": "ISLWE-REPLAY-V2",
+    "fixed_step_ticks": 6000,
+    "format": "ISLWE-REPLAY-V4",
     "gameplay_hash": "<64-hex BLAKE3>",
     "history_years": 200,
     "identity_hash": "<64-hex BLAKE3>",
@@ -57,15 +61,15 @@ Every replay file is UTF-8 canonical JSON (lexicographically sorted object keys,
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `format` | string | Must equal `"ISLWE-REPLAY-V2"`. |
+| `format` | string | Must equal `"ISLWE-REPLAY-V4"`. |
 | `master_seed_hex` | string (`32` hex chars) | 128-bit world master seed (`Seed128`). |
 | `preset_id` | string | Rule-stack preset identifier (e.g., `"default"`, `"hardcore_karst"`, `"abyssal_expedition"`, `"peaceful_survey"`, `"determinism_reference"`). |
 | `history_years` | integer (`1..5000`) | Pre-play genesis duration passed to `run_world_genesis(w, history_years)`. |
-| `fixed_step_ms` | integer (`1..10000`) | Fixed simulation tick duration in milliseconds (default `50`, i.e., `20 Hz`). |
-| `end_tick` | integer | Final authoritative `WorldTime::ticks` value at session end. |
+| `fixed_step_ticks` | integer (`120..1200000`) | Length of a fixed step in ticks of `1/120,000 s` (default `6000`, i.e., `50 ms` or `20 Hz`). |
+| `end_tick` | integer | Final authoritative `WorldTime::ticks` value at session end, in ticks of `1/120,000 s`. |
 | `identity_hash` | string (`64` hex chars) | BLAKE3-256 hash of resolved identity rules; must match the local preset on replay. |
 | `gameplay_hash` | string (`64` hex chars) | BLAKE3-256 hash of resolved gameplay rules; must match the local preset on replay. |
-| `expected_final_hash` | string (`64` hex chars) | Authoritative `World::compute_authoritative_hash()` at `end_tick`. |
+| `expected_final_hash` | string (`64` hex chars) | Authoritative `World::compute_authoritative_hash(WithoutPopulation)` at `end_tick`. |
 | `commands` | array of objects | Chronological list of authoritative `RecordedCommand` entries applied during the session. |
 | `checkpoints` | array of objects *(optional)* | Intermediate `(at_tick, state_hash)` snapshots verified step-by-step during replay to pinpoint the first tick of any divergence. |
 
@@ -94,13 +98,13 @@ Each object in `checkpoints` contains:
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `at_tick` | integer | Authoritative tick (`w.Omega.now.ticks`) at which `state_hash` was sampled; must satisfy `0 <= at_tick <= end_tick`. |
-| `state_hash` | string (`64` hex chars) | Authoritative `World::compute_authoritative_hash()` immediately after advancing to `at_tick` (and applying all commands with `cmd.at_tick <= at_tick`). |
+| `state_hash` | string (`64` hex chars) | Authoritative `World::compute_authoritative_hash(WithoutPopulation)` immediately after advancing to `at_tick` (and applying all commands with `cmd.at_tick <= at_tick`). |
 
 During `run_verified_replay`:
 1. `from_json_verified` recomputes `blake3_hash(payload.to_canonical_json())` and compares it to `session_blake3`.
 2. `resolve_rule_stack(preset_id, master_seed)` must match both `identity_hash` and `gameplay_hash`.
 3. `World::create` + `run_world_genesis(w, history_years)` initializes the authoritative world.
-4. Checkpoints are sorted stably by `at_tick`; for each checkpoint, `ClockSession::advance_replay_to(w, cp.at_tick)` executes pending commands and fixed ticks, and compares `w.compute_authoritative_hash()` against `cp.state_hash`. Any mismatch aborts immediately and reports the diverging tick.
+4. Checkpoints are sorted stably by `at_tick`; for each checkpoint, `ClockSession::advance_replay_to(w, cp.at_tick)` executes pending commands and fixed ticks, and compares `w.compute_authoritative_hash(WithoutPopulation)` against `cp.state_hash`. Any mismatch aborts immediately and reports the diverging tick.
 5. Finally, `ClockSession::advance_replay_to(w, end_tick)` finishes the session and compares the final authoritative hash against `expected_final_hash`.
 
 ---

@@ -137,7 +137,7 @@ void smell_on_the_wind() {
                     st_o.step_living_entities(16.384f, 12.4f, 16.384f, ctrl, 0.05f);
                     for (const auto& a : st_o.snapshot_entities())
                         if (a.id == e.id) now = a;
-                    held = std::max(held, now.scent_hold_s);
+                    held = std::max<float>(held, now.scent_hold_s);
                 }
                 const std::int64_t nearer = from_there(e.pos_mm) - from_there(now.pos_mm);
                 const auto& known = wo.Kappa.agent_knowledge[e.id].beliefs;

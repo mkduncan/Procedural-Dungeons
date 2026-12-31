@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.16` (Part 16 Population Segment Amendment)  
+**Version:** `3.0.17` (Part 16 Replay Amendment)  
 **Date:** `2026-12-30`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -90,6 +90,10 @@
 - **`3.0.15` (Work Item 1 of `3.5.0` — Part 12 Walkable Tiles Amendment under Decisions 1 & 2):**
   1. **§12.3.1 Whole Cells:** The profile gave lengths that are no multiple of a cell, and in four places two values for one thing: a radius of `320 mm` and of `1.25` cells, a height of `1,800 mm` and of `14..15` cells, a step of `450 mm` and of `3` cells, and three or four keys for ties. Now stated in whole cells: a step of `3` cells and `450 mm` at most, `2` cells from a wall and `1` from a ledge, a height of `15`, `10` and `6` cells, and ties by all four keys. The keys are named: a portal is the chunk that the way enters, a route the layer, the ordinal the polygon.
   2. **§12.3 Tier 3 (`ALG-NAV-WALK-RECAST-v3`):** What a tile is made from, what a way costs, how gates, changes of the ground and joining work, and what stays unlinked. `Detour` is not used: it adds up costs in fractions and breaks ties by the order in memory. The search over the polygons is the engine's own. Appendix B remains empty (`0` open items).
+- **`3.0.17` (Work Item 2 of `3.6.0` — Part 16 Replay Amendment under Decisions 1 & 2):**
+  1. **§16.1.5 `ISLWE-REPLAY-V4`:** Since §11.4 item 3 the state of the world holds its creatures, things and heaps of loose rock, which the hash of a replay would have to repeat, although a replay holds the commands of the player and no creature lives in the world that it makes. Now stated: all hashes of a replay leave them out, the format has a new version, and a replay of an older version is refused by its name instead of being converted.
+  2. **§16.1.3 Item 6:** Several creatures or things of a room can have the same id, and a room did not say which of them had changed. Now stated: it holds all of them, in the order of the plan. Appendix B remains empty (`0` open items).
+
 - **`3.0.16` (Work Item 1 of `3.6.0` — Part 16 Population Segment Amendment under Decisions 1 & 2):**
   1. **§16.1.3 Item 6 `Population` (`segment_type = 13`):** §11.4 item 3 gives every creature, every thing and every heap of loose rock one owner, `World::E`, but §16.1.3 had no place for them in a save. Now stated: what is stored, in which form, to which `Checkpoint` it belongs, and what a version without the segment does with it. Only what differs from the plan of a room is stored: the rooms streamed in one hour of running hold about `85,000` creatures and things, and with `80,000` of them the hash of the world takes `64 ms` and a save `330 ms`, where a fifth of a step, `10 ms`, is what they may take. Appendix B remains empty (`0` open items).
 
@@ -122,7 +126,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.16`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.17`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -2408,7 +2412,7 @@ public:
 
 6. **`Population` (`segment_type = 13`, `"PPL1"`) — Creatures, Things & Heaps of Loose Rock:**
    - **What it holds:** Of each creature and thing that differs from what the plan of its room makes, the members that can change: place, speed and turn, health, goal and way, what it perceived, the swing of its attack, whether it is dead, broken or in use. And each heap of rock that came down. Everything else is as the plan makes it. The records are kept by the room (`ChunkCoord3D`) that the creature or thing comes from. A room that is no longer streamed stays in the form in which the save holds it, together with its `BLAKE3`, so that neither the hash of the world nor a save has to go through it again.
-   - **Form:** The `BLAKE3` of the raw payload of the `Checkpoint` that it belongs to (`32 B`), then `"PPL1"`, the count of rooms, and for each room in the order of `(x, y, z)` its coordinates as differences from those of the room before, the count of its bytes, and these bytes: the creatures in the order of their `StableId`, then the things in the order of their ids. The heaps follow in the order in which they fell. Whole numbers are written in groups of seven bits, the lowest first and without zeros in front, signed ones doubled, and inverted when negative; places in `mm` from the corner of their room, all measures that are not whole in steps of $2^{-40}$ of their unit. A byte in front of every eight members marks those that differ from their usual value, and only these are written. So a population has exactly one form, and a reader `MUST` refuse every other.
+   - **Form:** The `BLAKE3` of the raw payload of the `Checkpoint` that it belongs to (`32 B`), then `"PPL1"`, the count of rooms, and for each room in the order of `(x, y, z)` its coordinates as differences from those of the room before, the count of its bytes, and these bytes: the creatures in the order of their `StableId`, then the things in the order of their ids. Ids are drawn by lot, so several in a room can have the same one; when one of these differs, all of them are written, in the order in which the plan makes them. The heaps follow in the order in which they fell. Whole numbers are written in groups of seven bits, the lowest first and without zeros in front, signed ones doubled, and inverted when negative; places in `mm` from the corner of their room, all measures that are not whole in steps of $2^{-40}$ of their unit. A byte in front of every eight members marks those that differ from their usual value, and only these are written. So a population has exactly one form, and a reader `MUST` refuse every other.
    - **The `Checkpoint` that it belongs to:** The segment is flagged `SafeToSkip`. A version before `3.6.0` opens the save with creatures and things as their plans make them, and keeps the segment when it saves again. A reader therefore takes the segment only if the hash at its start is that of the `Checkpoint` that it has read; otherwise, and in a save without the segment, creatures and things are as their plans make them.
    - **Never at the cost of the world:** A writer reads the population back before it saves. If it cannot, or if it does not fit into one record, it saves the world with an empty one.
    - **Hash of the world:** After all other channels `compute_authoritative_hash()` takes in one `BLAKE3` over the coordinates and the `BLAKE3` of each room, and over the heaps; if there is nothing to store, it takes in nothing.
@@ -2552,11 +2556,12 @@ inline Result<std::vector<std::uint8_t>> lz_block_decompress(
 - **`FramedLzBlock` (`codec_id = 2`):** Appends `encode_u32_le(crc32c(raw))` to `lz_block_compress(raw)` (falling back to `codec_id = 0` `None` if compressed ratio would exceed `max_decompression_ratio = 64`), and verifies `crc32c(decompressed) == footer_crc32c` on read.
 - **`ZstdFrame` (`codec_id = 3`):** Compresses durable `Checkpoint` and `EventArchive` segments via vendored `zstd` (`level = 6`, window capped at `8 MiB`), enforcing `ZSTD_getFrameContentSize(src) == raw_bytes` and `ParserLimits` before allocation.
 
-### 16.1.5 Deterministic Session Replay Container (`ISLWE-REPLAY-V3`)
+### 16.1.5 Deterministic Session Replay Container (`ISLWE-REPLAY-V4`)
 
-`ISLWE-REPLAY-V3` is the deterministic, BLAKE3-checksummed authoritative command-and-checkpoint container emitted by `islwe_headless record` and `islwe_game --record-replay` and verified fail-closed by `islwe_headless replay --file` and `islwe_game --replay-file`:
+`ISLWE-REPLAY-V4` is the deterministic, BLAKE3-checksummed authoritative command-and-checkpoint container emitted by `islwe_headless record` and `islwe_game --record-replay` and verified fail-closed by `islwe_headless replay --file` and `islwe_game --replay-file`:
 
-- **Scope & Integrity Honesty:** `ISLWE-REPLAY-V3` records authoritative simulation commands and periodic world-state checkpoints (never raw per-frame OS input polling). `session_blake3` is an **unkeyed `BLAKE3-256` integrity checksum** detecting accidental file corruption or editing—never a public-key or HMAC signature.
+- **Scope & Integrity Honesty:** `ISLWE-REPLAY-V4` records authoritative simulation commands and periodic world-state checkpoints (never raw per-frame OS input polling). `session_blake3` is an **unkeyed `BLAKE3-256` integrity checksum** detecting accidental file corruption or editing—never a public-key or HMAC signature.
+- **What a Replay Leaves Out:** the creatures, things and heaps of loose rock of `E` (§11.4 item 3). A replay repeats the commands of the player in a world made by `run_world_genesis`, and no creature lives in it. Each `state_hash` and the `expected_final_hash` are those of the world without them.
 - **Canonical JSON Envelope (§3.6.2 Sorted Keys, No Extraneous Whitespace, Trailing `\n`):**
 
 ```json
@@ -2575,7 +2580,7 @@ inline Result<std::vector<std::uint8_t>> lz_block_decompress(
     "end_tick": 72000,
     "expected_final_hash": "<64-hex BLAKE3>",
     "fixed_step_ticks": 6000,
-    "format": "ISLWE-REPLAY-V3",
+    "format": "ISLWE-REPLAY-V4",
     "gameplay_hash": "<64-hex BLAKE3>",
     "history_years": 200,
     "identity_hash": "<64-hex BLAKE3>",
@@ -2586,7 +2591,7 @@ inline Result<std::vector<std::uint8_t>> lz_block_decompress(
 }
 ```
 
-- **`payload` Schema & V2 Field Migration:** `format` == `"ISLWE-REPLAY-V3"`; `master_seed_hex` (`32` lowercase hex chars); `preset_id`; `history_years` (`1..5000`); `fixed_step_ticks` (`120..1,200,000` at `120 kHz`, default `6,000` = `50 ms` [converting legacy `"ISLWE-REPLAY-V2"` `fixed_step_ms` via `fixed_step_ms * 120`]); `end_tick` (`120 kHz` final `Omega.now.ticks`); `identity_hash`; `gameplay_hash`; `expected_final_hash` (`World::compute_authoritative_hash()` at `end_tick`); chronological `commands[]`; optional `checkpoints[]` (`0 <= at_tick <= end_tick`).
+- **`payload` Schema:** `format` == `"ISLWE-REPLAY-V4"`, and `"ISLWE-REPLAY-V2"` and `"ISLWE-REPLAY-V3"` are refused with a message that names the version of the file; `master_seed_hex` (`32` lowercase hex chars); `preset_id`; `history_years` (`1..5000`); `fixed_step_ticks` (`120..1,200,000` at `120 kHz`, default `6,000` = `50 ms`); `end_tick` (`120 kHz` final `Omega.now.ticks`); `identity_hash`; `gameplay_hash`; `expected_final_hash` (`World::compute_authoritative_hash()` without creatures, things and heaps at `end_tick`); chronological `commands[]`; optional `checkpoints[]` (`0 <= at_tick <= end_tick`).
 - **Command Schema (`commands[]`):** Each entry carries integer `at_tick` (`120 kHz`), `arg0..arg3`, `cx`, `cy`, `cz`, string `type`, and optional non-empty `tag`:
 
 | `type` | `arg0` | `arg1` | `arg2` | `arg3` | `cx, cy, cz` | `tag` | Authoritative Effect |
@@ -2614,7 +2619,7 @@ inline Result<std::vector<std::uint8_t>> lz_block_decompress(
    - The `.islwepak` loader `MUST` reject absolute paths, `..` traversal, drive-relative/UNC/device names, case-insensitive path collisions, symlinks/hardlinks, decompression bombs (`> 64:1` or `> 64 MiB`), nested archives, unvalidated raw SPIR-V shaders, and native executable binaries (`.dll`, `.so`, `.dylib`, `.exe`).
    - Release builds emit `build_manifest.json`, an SPDX/CycloneDX SBOM derived from `third_party.lock.toml`, detached debug symbols, and a privacy-redacted `islwe_support_bundle` exporter (excluding user saves and OS usernames unless opted in).
 3. **Integrated Vulkan Applications & Loopback NDJSON QA Server:**
-   - **`islwe_game`:** Shipping playable subterranean world (links `HudCanvas` only; never `ImmediateDeck`), supporting `127.0.0.1` `--input-listen [port]` (`64 KiB` line cap, canonical NDJSON commands `move`, `look`, `stance`, `pause`, `hammer_tap`, `sluice`, `interact`, `blaze`, `status`) and `ISLWE-REPLAY-V3` deterministic replay verification.
+   - **`islwe_game`:** Shipping playable subterranean world (links `HudCanvas` only; never `ImmediateDeck`), supporting `127.0.0.1` `--input-listen [port]` (`64 KiB` line cap, canonical NDJSON commands `move`, `look`, `stance`, `pause`, `hammer_tap`, `sluice`, `interact`, `blaze`, `status`) and `ISLWE-REPLAY-V4` deterministic replay verification.
    - **`islwe_showcase`:** Integrated Vulkan 6-tab visual, Cluster-DAG/SVT, ReSTIR/DDGI/PT lighting, Jolt/APIC physics, 48 kHz FDN/HRTF audio, and Unit-Selection/Klatt/Bidi QA workbench.
    - **`islwe_editor`:** Integrated Vulkan 3D causal world inspector exposing live *"Why Does This Exist?"* (`Theta`/`Gcal`/`SdfGraph` causal trees), *"Where Did This Come From?"* (`ProvenanceRecord`), *"What Does This NPC Know?"* ($\Kappa_a$ vs. $\Theta$), and *"What Is Simulated Here?"* (`Rcal`/`F0–F3`/`Hcal`/`Rho`) queries + reversible `Dcal` editing.
    - **CLI Suite (`exit 0` pass, `1` runtime/IO error, `2` validation/arg failure):** `islwe_headless`, `islwe_worldtool`, `islwe_mediagen` (including `U-CINE` offline 4K HDR EXR/AV1 + 48 kHz binaural export from immutable snapshots), `islwe_assetc`, and `islwe_bench`.
@@ -2839,7 +2844,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | `19.1` | Mod Sandboxing & Parser Hardening | §16.2 item 2 |
 | `19.2` | Desktop Reference Performance & Memory Budgets | §1.3 (Tier Table `A0–A4`), §16.3.1 |
 | `19.3` | Accessibility | §15.5 |
-| `20.1` | Mandatory Automated Verification Suite (`islwe_tests`) | §16.1.5 (`ISLWE-REPLAY-V3`), §16.3 (`S01`–`S18`), §16.4 (Gates 1–4 + Human QA Panels) |
+| `20.1` | Mandatory Automated Verification Suite (`islwe_tests`) | §16.1.5 (`ISLWE-REPLAY-V4`), §16.3 (`S01`–`S18`), §16.4 (Gates 1–4 + Human QA Panels) |
 | `20.2` | Recommended 10-Phase Implementation Sequence | §16.5 (expanded to mandatory 12-phase Raster-First sequence with Phase 10 `A1` gate) |
 
 ## A.2 Area Supersession Map of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`
@@ -2869,4 +2874,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.16) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.17) -->

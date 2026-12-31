@@ -1,6 +1,6 @@
-# Part 01 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.16`)
+# Part 01 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.17`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.16`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.17`).
 
 ## §1.1 Engine Scope, Flat-Authority Charter & Specification Closure
 
@@ -22,7 +22,7 @@
 | `1.1-R6a` | `§1.1` | Axiom 2a: True pitch-black realism (`L = 0` unlit, zero ambient floor, zero skybox) | `libs/L7_render_vk/shaders/presentation.frag` | `presentation.frag` still adds hardcoded ambient floor; `S01` opens in Phase 10 | `open` |
 | `1.1-R6b` | `§1.1` | Axiom 2b: Seamless `0.25 m`–`2 km+` depth continuity without `96 m` fog curtains or main-thread mesh stalls | `libs/L7_render_vk/shaders/presentation.frag`, `apps/islwe_game/game_cli_modes.cpp` | `presentation.frag` retains `96 m` `horizon_veil` fog curtain; `S04` opens in Phase 10 | `open` |
 | `1.1-R7a` | `§1.1` | Axiom 3a: Strict epistemic separation (`Baseline != (Theta,D) != Kappa_a != C_f`) | `libs/L3_world/include/islwe/world/channels.hpp`, `libs/L5_simulation/` | `gate_5_ecology_economy_epistemic_realization` (tri-modal AI & `HistoricalFrontier` Phase 6) | `open` |
-| `1.1-R7b` | `§1.1` | Axiom 3b: Realization conservation (`R0`–`R4` conserved; `F0`–`F2` authoritative vs `F3` presentation one-way) | `libs/L3_world/`, `libs/L5_simulation/`, `libs/L8_runtime/` | Transient streamer entities/props/talus live outside `World::E`; `F2` HLL & `F3` APIC Phases 5–11 | `open` |
+| `1.1-R7b` | `§1.1` | Axiom 3b: Realization conservation (`R0`–`R4` conserved; `F0`–`F2` authoritative vs `F3` presentation one-way) | `libs/L3_world/`, `libs/L5_simulation/`, `libs/L8_runtime/` | Creatures, things and heaps live in `World::E` alone (`gate_6` `6.AC`); `F2` HLL & `F3` APIC Phases 5–11 | `open` |
 | `1.1-R8a` | `§1.1` | Axiom 4: Cross-compiler & cross-arch authoritative hash invariance (`MSVC == GCC x64 == Clang x64 == GCC ARM64`) | `libs/L0_core/`, `libs/L1_math/`, `libs/L5_simulation/`, `.github/workflows/ci.yml` | `ci.yml` `cross-compiler-determinism` (`70/70` goldens) | `verified` |
 | `1.1-R8b` | `§1.1` | Axiom 4: Hardware tier (`A0`–`A4`) & locale invariance of authoritative hashes | `libs/L1_config/src/config.cpp`, `tests/islwe_tests/gate_1_crypto_math_config.cpp` | Config/genesis tested; runtime `A0`–`A4` tier pipeline invariance awaits Phases 10–11 | `open` |
 | `1.1-R8c` | `§1.1` | Axiom 4: Thread-count (`1T == 4T == 8T`) authoritative hash invariance | `libs/L0_core/src/job_system.cpp`, `libs/L5_simulation/src/living_world.cpp` | `gate_1_crypto_math_config`, `gate_5`; full `S18` streamer/physics `1T == 8T` Phase 12 | `open` |

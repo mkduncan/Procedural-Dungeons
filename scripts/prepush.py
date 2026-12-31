@@ -53,6 +53,7 @@ SCRIPT_CHECKS = (
     "verify_packaged_graphics_settings.py --self-test",
     "verify_packaged_first_steps.py --self-test",
     "verify_packaged_start_options.py --self-test",
+    "verify_packaged_wounds_stay.py --self-test",
 )
 
 PS_PARSE = (

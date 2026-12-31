@@ -458,7 +458,7 @@ void World::drop_derivable_caches() {
     S.chunks.clear();
 }
 
-Blake3Hash World::compute_authoritative_hash() const {
+Blake3Hash World::compute_authoritative_hash(HashScope scope) const {
     std::vector<std::uint8_t> buf;
     buf.reserve(4096u + Hcal.chambers.size() * 320u + Hcal.gas_grids.size() * 49200u +
                 Hcal.surge_grids.size() * 45100u + Theta.events.size() * 128u + E.entities.size() * 256u);
@@ -710,8 +710,8 @@ Blake3Hash World::compute_authoritative_hash() const {
             append_i64_le(buf, u);
         append_i64_le(buf, e.credits);
     }
-    if (!E.population.empty()) { // Without one the hash is as it was before 3.6.0
-        const Blake3Hash population = hash_population(E.population);
+    if (const Population kept = scope == HashScope::Everything ? E.population.stored() : Population{}; !kept.empty()) {
+        const Blake3Hash population = hash_population(kept);
         buf.insert(buf.end(), population.begin(), population.end());
     }
 

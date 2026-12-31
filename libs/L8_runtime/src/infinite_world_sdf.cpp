@@ -274,7 +274,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         }
 
         // Collide against solid dynamic entities using exact integer mm deltas + binary64 math (§2.1, AP1-B6)
-        for (const auto& e : entities_) {
+        for (const auto& e : population().inhabitants) {
             if (!e.active) continue;
             if ((ignore_entity.hi != 0ull || ignore_entity.lo != 0ull) && e.id.hi == ignore_entity.hi &&
                 e.id.lo == ignore_entity.lo) {
@@ -315,7 +315,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         }
 
         // Collide against conserved Hoek-Brown collapse talus rubble mounds (§9.3.1, §2.1)
-        for (const auto& tm : talus_mounds_) {
+        for (const auto& tm : population().heaps) {
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - tm.pos_mm.z;
             if (std::llabs(dx_mm) > 3500LL || std::llabs(dz_mm) > 3500LL) continue;
@@ -349,7 +349,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         }
 
         // Collide against live 3D Rigid-Body Supply Crates & Spall Boulders (§9.3.2)
-        for (const auto& pp : physics_props_) {
+        for (const auto& pp : population().things) {
             if (!pp.active || pp.kind == PhysicsPropKind::HangingLantern) continue;
             const std::int64_t dx_mm = g_mm.x - pp.body.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - pp.body.pos_mm.z;

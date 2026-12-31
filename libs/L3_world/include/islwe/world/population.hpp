@@ -8,9 +8,11 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 // Who and what lives, stands and lies in the rooms (§4.2, §11.4 item 3)
@@ -29,7 +31,8 @@ struct Fine {
     Fine& operator-=(float v) noexcept { return *this = Fine(static_cast<float>(*this) - v); }
     Fine& operator*=(float v) noexcept { return *this = Fine(static_cast<float>(*this) * v); }
     // Only for two of these: what is compared with a float is compared as a float.
-    template <std::same_as<Fine> F> friend constexpr bool operator==(const Fine& a, const F& b) noexcept {
+    template <std::same_as<Fine> A, std::same_as<Fine> B>
+    friend constexpr bool operator==(const A& a, const B& b) noexcept {
         return a.steps == b.steps;
     }
 };
@@ -93,6 +96,70 @@ struct LooseThingState {
     friend bool operator==(const LooseThingState&, const LooseThingState&) = default;
 };
 
+enum class InteractiveKind : std::uint8_t {
+    NpcExplorer = 0,
+    FaunaCreature = 1,
+    PortcullisLever = 2,
+    SluiceWheel = 3,
+    Minecart = 4,
+    CollectibleArtifact = 5,
+    CollectibleMap = 6,
+    CollectibleOre = 7,
+    CollectibleOil = 8,
+    Brazier = 9,
+    HostilePredator = 10,
+    HarvestableFlora = 11,
+    HoistLift = 12,
+    PressureTrap = 13,
+};
+
+// One of them in a room around the player
+struct Inhabitant : InhabitantState {
+    ChunkCoord3D home_chunk{};
+    InteractiveKind kind{InteractiveKind::NpcExplorer};
+    std::uint8_t subtype{
+        0}; // NPC: 0=Delver,1=Deepfolk,2=Warden | Fauna: 0=Fish,1=Salamander,2=Isopod,3=Cricket,4=Bat,5=Glowworm |
+            // Predator: 0=EchoStalker,1=AbyssalLurker
+    std::string name;
+    std::string speech_or_lore;
+    std::int64_t radius_mm{420};
+    std::int64_t half_h_mm{850};
+    std::int64_t rail_min_mm{0}, rail_max_mm{0};
+    Fine max_hp{80.0f};
+    std::uint64_t planned{0}; // Mark of its state as the plan of its room makes it
+    std::uint32_t twin{0};    // Of several in a room with the same id: which one it is, from 1 on
+
+    [[nodiscard]] InhabitantState& state() noexcept { return *this; }
+    [[nodiscard]] const InhabitantState& state() const noexcept { return *this; }
+};
+
+enum class PhysicsPropKind : std::uint8_t {
+    HangingLantern = 0,
+    SupplyCrate = 1,
+    SpallBoulder = 2,
+};
+
+struct LooseThing {
+    ChunkCoord3D home_chunk{};
+    PhysicsPropKind kind{PhysicsPropKind::SupplyCrate};
+    physics::RigidBodyMm body{};
+    bool has_tether{false};
+    physics::XpbdDistanceConstraintMm tether{};
+    Fine yaw{0.0f};
+    Fine pitch_tilt{0.0f};
+    Fine roll_tilt{0.0f};
+    bool lit{true};
+    bool active{true};
+    bool jolt_driven{false}; // A piece of rock in a fall. It becomes part of a heap, and is not saved.
+    std::uint32_t fracture_cluster_id{0};
+    std::uint32_t fracture_shard_index{0};
+    std::uint64_t planned{0};
+    std::uint32_t twin{0};
+
+    [[nodiscard]] LooseThingState state() const noexcept;
+    void set_state(const LooseThingState& s) noexcept;
+};
+
 // A heap of rock that came down
 struct RubbleHeap {
     ChunkCoord3D chunk{};
@@ -103,7 +170,8 @@ struct RubbleHeap {
     friend bool operator==(const RubbleHeap&, const RubbleHeap&) = default;
 };
 
-// What has changed in a room since its plan made it, each list in the order of the ids
+// What has changed in a room since its plan made it, each list in the order of the ids. Of several with the same id all
+// are here when one has changed, in the order of the plan, so that each finds its own state again.
 struct RoomChanges {
     std::vector<InhabitantState> inhabitants;
     std::vector<LooseThingState> things;
@@ -121,11 +189,27 @@ struct StoredRoom {
 [[nodiscard]] std::shared_ptr<const StoredRoom> store_room(ChunkCoord3D room, const RoomChanges& changes);
 [[nodiscard]] Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> bytes);
 
+// Every creature and thing has its one place here: in the rooms around the player in full, elsewhere as what differs
+// from the plan of its room.
 struct Population {
+    std::vector<Inhabitant> inhabitants;
+    std::vector<LooseThing> things;
     std::map<ChunkCoord3D, std::shared_ptr<const StoredRoom>> away; // By the room that they come from
     std::vector<RubbleHeap> heaps;
 
-    [[nodiscard]] bool empty() const noexcept { return away.empty() && heaps.empty(); }
+    [[nodiscard]] bool nobody_present() const noexcept { return inhabitants.empty() && things.empty(); }
+    [[nodiscard]] bool empty() const noexcept { return nobody_present() && away.empty() && heaps.empty(); }
+    // The same with everyone away
+    [[nodiscard]] Population stored() const;
+
+    // For those of a room that its plan has just made, which stand from these places to the end: how they are now is
+    // how the plan makes them,
+    void remember_plan(std::size_t first_inhabitant, std::size_t first_thing);
+    // and this is what has happened to them since
+    void come_back(ChunkCoord3D room, std::size_t first_inhabitant, std::size_t first_thing);
+    void send_away(const std::function<bool(ChunkCoord3D)>& leaves);
+
+    // What is saved of both is the same.
     friend bool operator==(const Population& a, const Population& b);
 };
 

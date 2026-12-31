@@ -36,8 +36,8 @@ struct GateTestAccess {
     }
     static void set_creature(InfiniteWorldStreamer& st, const WorldInteractiveEntity& creature) {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
-        std::erase_if(st.entities_, [&](const auto& e) { return e.id == creature.id; });
-        st.entities_.push_back(creature);
+        std::erase_if(st.population().inhabitants, [&](const auto& e) { return e.id == creature.id; });
+        st.population().inhabitants.push_back(creature);
     }
     // Every chunk with a plan gets its things now, not over the next steps
     static void spawn_everywhere(InfiniteWorldStreamer& st) {
@@ -46,7 +46,7 @@ struct GateTestAccess {
     }
     static void send_creatures_away(InfiniteWorldStreamer& st) {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
-        std::erase_if(st.entities_, [](const auto& e) {
+        std::erase_if(st.population().inhabitants, [](const auto& e) {
             return e.kind == InteractiveKind::HostilePredator || e.kind == InteractiveKind::NpcExplorer ||
                    e.kind == InteractiveKind::FaunaCreature;
         });
@@ -373,6 +373,7 @@ std::string wrong_after_loading(const world::World& w, const GatedRoom& room, bo
     std::string wrong;
     if (!all_levers_say(st, room.chunk, open)) wrong += " levers";
     if (gets_through(st, room.chunk, *room.plan, *room.north) != open) wrong += " gate";
+    if (!(loaded->E.population == w.E.population)) wrong += " population";
     return wrong;
 }
 
@@ -380,7 +381,7 @@ struct GateCounts {
     std::size_t rooms{0}, shut{0}, passable{0}, free_levers{0}, levers{0};
     std::size_t things{0}, own_ids{0}, usable{0}, own_places{0}, over_shafts{0}, lock_things{0}, free_lock_things{0};
     std::array<std::size_t, 2> reached{}, opened{}, walked{}, shut_again{};
-    std::size_t loads{0}, kept{0}, emblems{0}, emblem_opened{0};
+    std::size_t loads{0}, kept{0}, emblems{0}, emblem_opened{0}, came_back{0};
     std::size_t watched{0}, rose{0}, spared_player{0}, spared_creature{0}, held_loads{0}, held{0};
     std::string wrong;
 };
@@ -564,6 +565,16 @@ void use_levers(const GatedRoom& room, bool every_load, GateCounts& n) {
             n.wrong += who + " emblem: " + take.result.prompt_or_status;
         }
         check_loaded(true, "after an emblem");
+        // Whether the player was away in between makes no difference to the world.
+        const world::Population before = w.E.population.stored();
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        st.teleport_to_chunk(room.chunk.x + 40, room.chunk.y, room.chunk.z, lx, ly, lz, false);
+        const bool left = levers_of(st, room.chunk).empty();
+        st.teleport_to_chunk(room.chunk.x, room.chunk.y, room.chunk.z, lx, ly, lz, false);
+        if (left && all_levers_say(st, room.chunk, true) && w.E.population == before)
+            ++n.came_back;
+        else
+            n.wrong += who + " is not as before when the player comes back";
         break;
     }
 }
@@ -781,14 +792,15 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
         std::to_string(n.levers) + " levers stand free; from the south + north: reached on foot " + both(n.reached) +
         ", opened with one pull " + both(n.opened) + ", walked through " + both(n.walked) + ", shut again " +
         both(n.shut_again) + "; " + std::to_string(n.kept) + "/" + std::to_string(n.loads) + " kept by a save; " +
-        std::to_string(n.emblem_opened) + "/" + std::to_string(n.emblems) + " opened by an emblem; " +
-        std::to_string(n.rose) + "/" + std::to_string(n.watched) + " rose in 1.5 s, " +
-        std::to_string(n.spared_player) + " spared the player, " + std::to_string(n.spared_creature) + " a creature, " +
-        std::to_string(n.held) + "/" + std::to_string(n.held_loads) + " hung above a loaded player; " +
-        std::to_string(n.own_ids) + "/" + std::to_string(n.things) + " things with an id of their own, " +
-        std::to_string(n.own_places) + "/" + std::to_string(n.usable) + " with a place of their own, " +
-        std::to_string(n.over_shafts) + " over an open shaft, " + std::to_string(n.free_lock_things) + "/" +
-        std::to_string(n.lock_things) + " of the lock plans on free floor";
+        std::to_string(n.emblem_opened) + "/" + std::to_string(n.emblems) + " opened by an emblem, " +
+        std::to_string(n.came_back) + " as before when the player comes back; " + std::to_string(n.rose) + "/" +
+        std::to_string(n.watched) + " rose in 1.5 s, " + std::to_string(n.spared_player) + " spared the player, " +
+        std::to_string(n.spared_creature) + " a creature, " + std::to_string(n.held) + "/" +
+        std::to_string(n.held_loads) + " hung above a loaded player; " + std::to_string(n.own_ids) + "/" +
+        std::to_string(n.things) + " things with an id of their own, " + std::to_string(n.own_places) + "/" +
+        std::to_string(n.usable) + " with a place of their own, " + std::to_string(n.over_shafts) +
+        " over an open shaft, " + std::to_string(n.free_lock_things) + "/" + std::to_string(n.lock_things) +
+        " of the lock plans on free floor";
     std::cout << "[INFO] 4.40/4.43/4.45 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     const auto everywhere = [&](const std::array<std::size_t, 2>& a) { return a[0] == n.rooms && a[1] == n.rooms; };
     CHECK_MSG(n.rooms > 0u && n.shut == n.rooms && n.passable == n.rooms, "4.40: " + summary + n.wrong);
@@ -799,7 +811,8 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
               "4.46 ids: " + summary + n.wrong);
     CHECK_MSG(n.lock_things > 0u && n.free_lock_things == n.lock_things, "4.46 places: " + summary + n.wrong);
     CHECK_MSG(everywhere(n.walked), "4.43 walks: " + summary + n.wrong);
-    CHECK_MSG(n.kept == n.loads && n.emblems > 0u && n.emblem_opened == n.emblems, "4.43 saves: " + summary + n.wrong);
+    CHECK_MSG(n.kept == n.loads && n.emblems > 0u && n.emblem_opened == n.emblems && n.came_back == n.emblems,
+              "4.43 saves: " + summary + n.wrong);
     CHECK_MSG(n.rose == n.watched, "4.45 way up: " + summary + n.wrong);
     CHECK_MSG(n.spared_player == n.watched && n.spared_creature == n.watched && n.held == n.held_loads,
               "4.45 under a falling gate: " + summary + n.wrong);

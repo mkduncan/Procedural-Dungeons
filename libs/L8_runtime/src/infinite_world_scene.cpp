@@ -88,7 +88,7 @@ void InfiniteWorldStreamer::build_render_scene(
     std::vector<ThrownProjectile> active_projs;
     std::vector<ChalkBlazeMark> local_blazes;
     std::vector<GuidelineAnchor> local_anchors;
-    std::vector<TalusMound> local_talus;
+    std::vector<world::RubbleHeap> local_talus;
     std::vector<TimberShoringPost> local_shoring;
     std::vector<LivePhysicsProp> local_phys_props;
     std::vector<SparkBurstParticle> local_sparks;
@@ -206,7 +206,7 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
 
-        for (const auto& e : entities_) {
+        for (const auto& e : population().inhabitants) {
             if (!e.active) continue;
             const std::int64_t adx = std::llabs(e.home_chunk.x - origin_chunk_.x);
             const std::int64_t ady = std::llabs(e.home_chunk.y - origin_chunk_.y);
@@ -224,7 +224,7 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
         local_anchors = guideline_anchors_;
-        for (const auto& tm : talus_mounds_) {
+        for (const auto& tm : population().heaps) {
             if (std::llabs(tm.chunk.x - origin_chunk_.x) <= 1 && std::llabs(tm.chunk.y - origin_chunk_.y) <= 1 &&
                 std::llabs(tm.chunk.z - origin_chunk_.z) <= 1) {
                 local_talus.push_back(tm);
@@ -236,7 +236,7 @@ void InfiniteWorldStreamer::build_render_scene(
                 local_shoring.push_back(sp);
             }
         }
-        for (const auto& pp : physics_props_) {
+        for (const auto& pp : population().things) {
             if (!pp.active) continue;
             if (std::llabs(pp.home_chunk.x - origin_chunk_.x) <= 1 &&
                 std::llabs(pp.home_chunk.y - origin_chunk_.y) <= 1 &&
@@ -1036,7 +1036,7 @@ std::size_t InfiniteWorldStreamer::cached_plan_count() const {
 std::size_t InfiniteWorldStreamer::active_entity_count() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     std::size_t n = 0;
-    for (const auto& e : entities_)
+    for (const auto& e : population().inhabitants)
         if (e.active) ++n;
     return n;
 }
@@ -1052,7 +1052,7 @@ void InfiniteWorldStreamer::register_spawn_window() {
 
 std::vector<WorldInteractiveEntity> InfiniteWorldStreamer::snapshot_entities() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    return entities_;
+    return population().inhabitants;
 }
 
 LiveStateHashes InfiniteWorldStreamer::live_state_hashes() const {
@@ -1068,14 +1068,14 @@ LiveStateHashes InfiniteWorldStreamer::live_state_hashes() const {
     std::vector<std::uint8_t> props;
     std::vector<std::uint8_t> edits;
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    creatures.reserve(entities_.size() * 88u);
-    props.reserve(physics_props_.size() * 48u);
+    creatures.reserve(population().inhabitants.size() * 88u);
+    props.reserve(population().things.size() * 48u);
     edits.reserve(applied_dcal_counts_.size() * 32u);
-    for (const auto& e : entities_) {
+    for (const auto& e : population().inhabitants) {
         put(creatures, e.id.hi, e.id.lo, e.pos_mm.x, e.pos_mm.y, e.pos_mm.z, std::llround(e.hp * 1000.0f), e.active,
             e.toggled, e.alerted_sight, e.alerted_sound, e.nav_waypoints_mm.size());
     }
-    for (const auto& p : physics_props_) {
+    for (const auto& p : population().things) {
         put(props, p.body.id, p.body.pos_mm.x, p.body.pos_mm.y, p.body.pos_mm.z, p.active, p.lit);
     }
     for (const auto& [c, way_us] : gates_moving_)

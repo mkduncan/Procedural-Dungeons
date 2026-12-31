@@ -3524,8 +3524,9 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
     // 3d. Population: who lives and what lies in the rooms, as far as it differs from their plans, after the hash of
     // the Checkpoint that it belongs to. A version before 3.6.0 passes over it, and keeps it when it saves a later
     // Checkpoint.
+    const world::Population kept = w.E.population.stored();
     if (header_.container_version == kContainerVersionV3 &&
-        (!w.E.population.empty() || entry_of(SegmentTypeV2::Population, w.Omega.world_id) != nullptr)) {
+        (!kept.empty() || entry_of(SegmentTypeV2::Population, w.Omega.world_id) != nullptr)) {
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::Population;
         s.scope_id = w.Omega.world_id;
@@ -3534,7 +3535,7 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         s.flags = kRecordFlagSafeToSkip;
         s.codec = CodecIdV2::ZstdFrame;
         const Blake3Hash checkpoint = blake3_hash(segs[1].raw_payload);
-        std::vector<std::uint8_t> population = world::serialize_population(w.E.population);
+        std::vector<std::uint8_t> population = world::serialize_population(kept);
         // What could not be read again, or does not fit, must not take the world with it.
         if (population.size() > limits_.max_record_raw_bytes - checkpoint.size() ||
             !world::deserialize_population(population))

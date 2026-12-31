@@ -3386,9 +3386,20 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
     return steps;
 }
 
+namespace {
+
+constexpr std::string_view kReplayFormat = "ISLWE-REPLAY-V4";
+
+// No creature lives in the world that a replay makes, so its checks leave them out.
+Blake3Hash replayed_state_hash(const world::World& w) {
+    return w.compute_authoritative_hash(world::World::HashScope::WithoutPopulation);
+}
+
+} // namespace
+
 std::string ReplaySession::to_canonical_json_checksummed(Blake3Hash* out_session_hash) const {
     JsonValue payload = JsonValue::object();
-    payload["format"] = "ISLWE-REPLAY-V3";
+    payload["format"] = kReplayFormat;
     payload["master_seed_hex"] = hex_encode(master_seed);
     payload["preset_id"] = preset_id;
     payload["history_years"] = static_cast<std::int64_t>(history_years);
@@ -3471,9 +3482,13 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                                      "unsupported replay format version"});
     }
     const std::string& fmt = it_fmt->second.as_string();
-    const bool is_v3 = (fmt == "ISLWE-REPLAY-V3");
-    const bool is_v2 = (fmt == "ISLWE-REPLAY-V2");
-    if (!is_v3 && !is_v2) {
+    if (fmt == "ISLWE-REPLAY-V3" || fmt == "ISLWE-REPLAY-V2") {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "this replay was recorded by version 3.5.0 or an older one, and only the version "
+                                     "that recorded it can play it (format " +
+                                         fmt + ", this version plays " + std::string(kReplayFormat) + ")"});
+    }
+    if (fmt != kReplayFormat) {
         return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
                                      "unsupported replay format version"});
     }
@@ -3548,21 +3563,9 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     std::int64_t step_v = kEnvStepTicks20Hz;
     std::int64_t end_v = 0;
     if (auto r = read_bounded_int("history_years", 200, 1, 5000, hist_v); !r) return std::unexpected(r.error());
-    if (is_v3) {
-        if (auto r = read_bounded_int("fixed_step_ticks", kEnvStepTicks20Hz, 120, 1'200'000, step_v); !r)
-            return std::unexpected(r.error());
-        if (auto r = read_bounded_int("end_tick", 0, 0, kMaxReplayEndTick, end_v); !r)
-            return std::unexpected(r.error());
-    } else {
-        std::int64_t step_ms = 50, end_ms = 0;
-        if (auto r = read_bounded_int("fixed_step_ms", 50, 1, 10000, step_ms); !r) return std::unexpected(r.error());
-        if (auto r = read_bounded_int("end_tick", 0, 0, 86'400'000LL, end_ms); !r) return std::unexpected(r.error());
-        if (!checked_mul_i64(step_ms, kTicksPerMillisecond, &step_v) ||
-            !checked_mul_i64(end_ms, kTicksPerMillisecond, &end_v)) {
-            return std::unexpected(Error{FailureKind::Overflow, "ReplaySession::from_json_verified",
-                                         "V2->V3 replay timestamp multiplication overflow"});
-        }
-    }
+    if (auto r = read_bounded_int("fixed_step_ticks", kEnvStepTicks20Hz, 120, 1'200'000, step_v); !r)
+        return std::unexpected(r.error());
+    if (auto r = read_bounded_int("end_tick", 0, 0, kMaxReplayEndTick, end_v); !r) return std::unexpected(r.error());
     if (end_v / step_v > kMaxReplaySteps) {
         return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
                                      "replay step count (end_tick / fixed_step_ticks) exceeds limit"});
@@ -3600,16 +3603,10 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                 return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
                                              "command at_tick must be int"});
             }
-            const std::int64_t raw_cmd_tick = (it_t != co.end()) ? it_t->second.as_int(0) : 0;
-            if (raw_cmd_tick < 0 ||
-                raw_cmd_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
+            const std::int64_t cmd_tick = (it_t != co.end()) ? it_t->second.as_int(0) : 0;
+            if (cmd_tick < 0 || cmd_tick > s.end_tick.ticks) {
                 return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
                                              "command at_tick out of range"});
-            }
-            std::int64_t cmd_tick = raw_cmd_tick;
-            if (!is_v3 && !checked_mul_i64(raw_cmd_tick, kTicksPerMillisecond, &cmd_tick)) {
-                return std::unexpected(Error{FailureKind::Overflow, "ReplaySession::from_json_verified",
-                                             "V2->V3 command at_tick overflow"});
             }
             rc.at_tick = WorldTime{cmd_tick};
             auto it_ty = co.find("type");
@@ -3667,16 +3664,10 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                 return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
                                              "checkpoint at_tick must be int"});
             }
-            const std::int64_t raw_cp_tick = (it_ct != cpo.end()) ? it_ct->second.as_int(0) : 0;
-            if (raw_cp_tick < 0 ||
-                raw_cp_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
+            const std::int64_t cp_tick = (it_ct != cpo.end()) ? it_ct->second.as_int(0) : 0;
+            if (cp_tick < 0 || cp_tick > s.end_tick.ticks) {
                 return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
                                              "checkpoint at_tick out of range"});
-            }
-            std::int64_t cp_tick = raw_cp_tick;
-            if (!is_v3 && !checked_mul_i64(raw_cp_tick, kTicksPerMillisecond, &cp_tick)) {
-                return std::unexpected(Error{FailureKind::Overflow, "ReplaySession::from_json_verified",
-                                             "V2->V3 checkpoint at_tick overflow"});
             }
             ReplayCheckpoint cp{};
             cp.at_tick = WorldTime{cp_tick};
@@ -3755,7 +3746,7 @@ ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
             return out;
         }
         clock.advance_replay_to(w, cp.at_tick);
-        const Blake3Hash cur_h = w.compute_authoritative_hash();
+        const Blake3Hash cur_h = replayed_state_hash(w);
         if (cur_h != cp.state_hash) {
             out.steps_executed = clock.total_steps();
             out.commands_applied = clock.commands_applied();
@@ -3771,7 +3762,7 @@ ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
 
     out.steps_executed = clock.total_steps();
     out.commands_applied = clock.commands_applied();
-    out.actual_final_hash = w.compute_authoritative_hash();
+    out.actual_final_hash = replayed_state_hash(w);
     out.ok = (out.actual_final_hash == session.expected_final_hash);
     if (!out.ok) {
         out.error = "authoritative_hash mismatch after deterministic replay";

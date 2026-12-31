@@ -6043,8 +6043,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "3.32h: raising the gate must reach Gamma");
                 st_h.sync_chunk_to_world(wh, gate_c);
                 CHECK(gate_edge(wh) == raised && raised->door_open);
+                st_h.set_attached_world(nullptr);
             }
-            st_h.set_attached_world(nullptr);
         }
 
         // (i) A stalker that smells a room behind solid rock takes the way round, not the straight line into the wall.
