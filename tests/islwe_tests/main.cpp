@@ -29,6 +29,7 @@ int main(int argc, char** argv) try {
     int stress_stop_after_failures = 0;
     std::uint64_t gates_first_seed = 0u, gates_last_seed = 0u;
     std::uint64_t walkers_first_seed = 0u, walkers_last_seed = 0u;
+    std::uint64_t fights_first_seed = 0u, fights_last_seed = 0u;
     bool walkers_in_time = false;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
@@ -38,7 +39,7 @@ int main(int argc, char** argv) try {
                 << "islwe_tests " << kEngineVersion << "\n"
                 << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu] "
                    "[--stress-async-streaming <N>] [--stop-after-failures <K>] [--gates <first seed> <last seed>] "
-                   "[--walkers <first seed> <last seed>] [--walkers-in-time]\n";
+                   "[--walkers <first seed> <last seed>] [--walkers-in-time] [--fights <first seed> <last seed>]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -68,9 +69,13 @@ int main(int argc, char** argv) try {
                 return 2;
             }
             stress_stop_after_failures = static_cast<int>(k_long);
-        } else if ((arg == "--gates" || arg == "--walkers") && i + 2 < argc) {
-            auto& first = (arg == "--gates") ? gates_first_seed : walkers_first_seed;
-            auto& last = (arg == "--gates") ? gates_last_seed : walkers_last_seed;
+        } else if ((arg == "--gates" || arg == "--walkers" || arg == "--fights") && i + 2 < argc) {
+            auto& first = (arg == "--gates")    ? gates_first_seed
+                          : (arg == "--fights") ? fights_first_seed
+                                                : walkers_first_seed;
+            auto& last = (arg == "--gates")    ? gates_last_seed
+                         : (arg == "--fights") ? fights_last_seed
+                                               : walkers_last_seed;
             first = std::strtoull(argv[++i], nullptr, 10);
             last = std::strtoull(argv[++i], nullptr, 10);
             if (first == 0u || last < first || last > 10'000u) {
@@ -102,6 +107,11 @@ int main(int argc, char** argv) try {
 
     if (walkers_first_seed != 0u) {
         walkers(walkers_first_seed, walkers_last_seed);
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (fights_first_seed != 0u) {
+        fights_go_on(fights_first_seed, fights_last_seed, std::filesystem::temp_directory_path());
         return g_failures == 0 ? 0 : 1;
     }
 

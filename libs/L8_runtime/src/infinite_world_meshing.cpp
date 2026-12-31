@@ -3022,6 +3022,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     if (force_reset) {
         flush_streaming();
         forget_walk_tiles();
+        recent_sounds_.clear();
+        recent_web_steps_.clear();
         {
             std::lock_guard<std::mutex> flk(fracture_mtx_);
             active_fracture_debris_.clear();
@@ -3077,6 +3079,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             sluice_water_deltas_.clear();
             sluice_target_deltas_.clear();
             sluice_built_deltas_.clear();
+            projectiles_.clear();
             std::set<ChunkCoord3D> touched_nb;
             for (const auto& cc : cleared) {
                 for (std::int64_t dz = -1; dz <= 1; ++dz) {

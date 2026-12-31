@@ -186,6 +186,7 @@ public:
     // Nothing walks over the polygons in and below a box until their tile is replaced.
     void close(ChunkCoord3D chunk, const AabbMm& box_mm);
     [[nodiscard]] const WalkTile* tile(ChunkCoord3D chunk) const;
+    [[nodiscard]] std::shared_ptr<const WalkTile> shared_tile(ChunkCoord3D chunk) const;
     [[nodiscard]] std::size_t tiles() const noexcept { return tiles_.size(); }
     [[nodiscard]] std::vector<ChunkCoord3D> chunks() const;
 

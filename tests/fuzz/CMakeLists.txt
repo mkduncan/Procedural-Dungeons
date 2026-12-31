@@ -32,3 +32,6 @@ target_link_libraries(fuzz_local_path PRIVATE ISLWE::navigation ISLWE::world ISL
 
 islwe_add_fuzzer(fuzz_population fuzz_population.cpp)
 target_link_libraries(fuzz_population PRIVATE ISLWE::world ISLWE::core)
+
+islwe_add_fuzzer(fuzz_moment fuzz_moment.cpp)
+target_link_libraries(fuzz_moment PRIVATE ISLWE::runtime ISLWE::navigation ISLWE::world ISLWE::core)

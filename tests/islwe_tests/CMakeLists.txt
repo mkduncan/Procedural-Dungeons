@@ -9,10 +9,13 @@ set(ISLWE_TEST_SOURCES
     gate_7_media_audio_voice_bidi.cpp
     gates_and_levers.cpp
     population_saves.cpp
+    fights_go_on.cpp
+    moment_in_saves.cpp
     population_in_play.cpp
     walk_tiles.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp
+    ../../apps/islwe_game/play_core.cpp
 )
 if(NOT ISLWE_HEADLESS_ONLY)
     list(APPEND ISLWE_TEST_SOURCES

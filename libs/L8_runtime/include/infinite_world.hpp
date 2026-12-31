@@ -664,6 +664,8 @@ struct HammerStrikeResult {
     std::string report;
 };
 
+struct PlayMoment;
+
 // Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
@@ -712,6 +714,10 @@ public:
     // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
                                     bool deterministic_defer = false);
+    // What a save holds of the streamer besides the world (§16.1.3 item 7), so that the next step after loading is the
+    // one that would have come. `resume_moment` comes after `sync_world_edits_from_dcal` with `force_reset`.
+    void keep_moment(PlayMoment& m);
+    void resume_moment(const PlayMoment& m);
     // Creatures, things and heaps live in the world that is attached. They go with the streamer into one that has none,
     // and stay with it as they were when there is no world any more.
     void set_attached_world(world::World* w);
@@ -1289,7 +1295,11 @@ private:
     };
     void step_walk_tiles(ChunkCoord3D here); // With the chunk of the player
     void forget_walk_tiles();
-    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps);
+    // With `water_rise_m`: the water as it was when the build of the tile once began
+    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps,
+                         const std::array<float, 27>* water_rise_m = nullptr);
+    void drop_walk_task(WalkLane& lane);
+    void find_bases_of_walk_tiles(ChunkCoord3D here);
     void work_in_walk_lane(WalkLane& lane);
     [[nodiscard]] bool walk_water_changed(ChunkCoord3D chunk, const std::array<float, 27>& rise_m) const;
     bool walk_tiles_on_{false};
@@ -1301,7 +1311,8 @@ private:
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
     bool walk_stop_{false};
-    std::array<WalkLane, 2> walk_lanes_; // For new tiles, and for tiles whose ground has changed
+    // For new tiles, for tiles whose ground has changed, and for the bases of tiles that came from a save
+    std::array<WalkLane, 3> walk_lanes_;
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;

@@ -36,6 +36,7 @@ jobs:
           - fuzz_islwepak
           - fuzz_local_path
           - fuzz_population
+          - fuzz_moment
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

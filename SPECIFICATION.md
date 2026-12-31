@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.17` (Part 16 Replay Amendment)  
+**Version:** `3.0.18` (Part 16 Moment of Play Amendment)  
 **Date:** `2026-12-30`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -90,6 +90,9 @@
 - **`3.0.15` (Work Item 1 of `3.5.0` — Part 12 Walkable Tiles Amendment under Decisions 1 & 2):**
   1. **§12.3.1 Whole Cells:** The profile gave lengths that are no multiple of a cell, and in four places two values for one thing: a radius of `320 mm` and of `1.25` cells, a height of `1,800 mm` and of `14..15` cells, a step of `450 mm` and of `3` cells, and three or four keys for ties. Now stated in whole cells: a step of `3` cells and `450 mm` at most, `2` cells from a wall and `1` from a ledge, a height of `15`, `10` and `6` cells, and ties by all four keys. The keys are named: a portal is the chunk that the way enters, a route the layer, the ordinal the polygon.
   2. **§12.3 Tier 3 (`ALG-NAV-WALK-RECAST-v3`):** What a tile is made from, what a way costs, how gates, changes of the ground and joining work, and what stays unlinked. `Detour` is not used: it adds up costs in fractions and breaks ties by the order in memory. The search over the polygons is the engine's own. Appendix B remains empty (`0` open items).
+- **`3.0.18` (Work Item 2 of `3.6.0` — Part 16 Moment of Play Amendment under Decisions 1 & 2):**
+  1. **§16.1.3 item 7 `PlayMoment` (`segment_type = 14`):** §11.4 item 3 makes the state of creatures and things authoritative, but no place said that a loaded game goes on as one that was not left, nor where a save keeps what a step reads besides: blows, sounds, gates on their way and the known ground. Now stated, with a form that has one spelling, and with what a reader does without it. Appendix B remains empty (`0` open items).
+
 - **`3.0.17` (Work Item 2 of `3.6.0` — Part 16 Replay Amendment under Decisions 1 & 2):**
   1. **§16.1.5 `ISLWE-REPLAY-V4`:** Since §11.4 item 3 the state of the world holds its creatures, things and heaps of loose rock, which the hash of a replay would have to repeat, although a replay holds the commands of the player and no creature lives in the world that it makes. Now stated: all hashes of a replay leave them out, the format has a new version, and a replay of an older version is refused by its name instead of being converted. Appendix B remains empty (`0` open items).
 
@@ -125,7 +128,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.17`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.18`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -2377,7 +2380,7 @@ public:
 1. **116-Byte `DirectoryEntryV3` & `segment_type` Registry:**
    - `Directory` payload: `u32_le entry_count` ($\le 262{,}144$) + `entry_count × 116-byte` `DirectoryEntryV3` records (`0x00 segment_type(u32)` | `0x04 scope_id(16B)` | `0x14 logical_sequence(u64)` | `0x1C record_offset(u64)` | `0x24 record_length(u64)` | `0x2C payload_hash(32B)` | `0x4C state_class(u8)` | `0x4D pad[3]=0` | `0x50 flags(u32)` | `0x54 semantic_hash(32B)`).
    - **Complete `segment_type` Enumeration:**
-     `1 = EventArchive`, `2 = DeltaArchive`, `3 = Checkpoint` (`WLD5` native V3; `WLD3`/`WLD4` V2 import), `4 = DerivedCache`, `5 = PhysicalProjection`, `6 = Provenance`, `7 = MigrationEpoch`, `8 = AutosaveMarker`, `9 = RuleConfig`, `10 = PlayerState` (`PLS4` native V3 [`120 kHz` ticks, `mK`]; `PLS1`/`PLS2`/`PLS3` V2 import), **`11 = FluxLedgerArchive` (`UPGX` 86-byte `FluxReceipt` batches)**, **`12 = EventStubArchive` (compacted `EventStub` summary anchors)**, **`13 = Population` (creatures, things and heaps of loose rock, item 6)**.
+     `1 = EventArchive`, `2 = DeltaArchive`, `3 = Checkpoint` (`WLD5` native V3; `WLD3`/`WLD4` V2 import), `4 = DerivedCache`, `5 = PhysicalProjection`, `6 = Provenance`, `7 = MigrationEpoch`, `8 = AutosaveMarker`, `9 = RuleConfig`, `10 = PlayerState` (`PLS4` native V3 [`120 kHz` ticks, `mK`]; `PLS1`/`PLS2`/`PLS3` V2 import), **`11 = FluxLedgerArchive` (`UPGX` 86-byte `FluxReceipt` batches)**, **`12 = EventStubArchive` (compacted `EventStub` summary anchors)**, **`13 = Population` (creatures, things and heaps of loose rock, item 6)**, **`14 = PlayMoment` (what the next step of the game needs besides, item 7)**.
 
 2. **Exact `124-Byte`-Base `EventStub` Wire Layout (`record_type = 7` / `segment_type = 12`):**
    - Payload begins with `u32_le stub_count`, followed by `stub_count` variable-length little-endian `EventStub` records:
@@ -2415,6 +2418,12 @@ public:
    - **The `Checkpoint` that it belongs to:** The segment is flagged `SafeToSkip`. A version before `3.6.0` opens the save with creatures and things as their plans make them, and keeps the segment when it saves again. A reader therefore takes the segment only if the hash at its start is that of the `Checkpoint` that it has read; otherwise, and in a save without the segment, creatures and things are as their plans make them.
    - **Never at the cost of the world:** A writer reads the population back before it saves. If it cannot, or if it does not fit into one record, it saves the world with an empty one.
    - **Hash of the world:** After all other channels `compute_authoritative_hash()` takes in one `BLAKE3` over the coordinates and the `BLAKE3` of each room, and over the heaps; if there is nothing to store, it takes in nothing.
+
+7. **`PlayMoment` (`segment_type = 14`, `"PMT1"`) — What the Next Step of the Game Needs Besides:**
+   - **Rule:** A game that is saved and loaded `MUST` go on exactly as one that was not, step for step, as long as the same commands follow: the same places, turns, health and goals of all creatures and things, and the same hash of the world. This holds from the first step after loading, in the middle of a fight too.
+   - **What it holds:** All that a step reads and that is neither in the `Checkpoint` nor in `PlayerState` nor in the `Population`: the speed, posture, breath, blow and hit marks of the player down to the last bit; the number of the step, by which creatures take turns to listen; the last sounds that the player made; what was thrown and still flies; how far each gate has moved and which locks are open; the height of the water behind each sluice wheel; the tiles of the walkable ground that creatures know (§12.3.1), and which of them were being drawn and when they are due; the rooms that wait to join the world, and the passages, layers of rock and echoes of those that joined.
+   - **Form:** The `BLAKE3` of the raw payload of the `Checkpoint` that it belongs to (`32 B`), then `"PMT1"`, then the members in a fixed order, written as in item 6. A writer first brings the game into the state in which a reader takes it up: it begins a tile that was being drawn anew when its ground has changed since, and lets all digging that waits join the world.
+   - **Derivable, and never needed:** Its `state_class` is `Derivable` and it is flagged `SafeToSkip`, so it is not part of `world_checkpoint_hash`. A reader `MUST` refuse a moment that is not in this form, that names a place, room, corner or level that cannot be, or that belongs to another `Checkpoint`. It then opens the save without it: the player stands in the same place, creatures and things are as the `Population` has them, and the rest is worked out anew within the first seconds. The same holds for a save of an earlier version.
 
 ### 16.1.4 Verbatim Ring-0 `LzBlock` (`codec_id = 1`), `FramedLzBlock` (`codec_id = 2`) & `ZstdFrame` (`codec_id = 3`)
 
@@ -2873,4 +2882,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.17) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.18) -->

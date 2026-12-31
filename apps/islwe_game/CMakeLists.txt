@@ -9,6 +9,7 @@ add_executable(islwe_game
     hit_marks.cpp
     first_session_guide.cpp
     game_cli_modes.cpp
+    play_core.cpp
 )
 target_link_libraries(islwe_game PRIVATE
     ISLWE::core
