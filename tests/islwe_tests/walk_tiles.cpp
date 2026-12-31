@@ -341,12 +341,12 @@ void ramps_between_layers() {
                 CHECK_MSG(again.found == up.found && again.cost == up.cost && again.feet_mm == up.feet_mm,
                           "4.60 " + which + " depends on the order of the tiles");
             }
-            // Without the tile above, the way ends in front of the face.
+            // Without the tile above, the way goes up the ramp as far as the ground below the face goes.
             for (const ChunkCoord3D c : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}})
                 m.remove_tile(c);
             const WalkWay cut = way(m, {mid - 11'000 * dx, kLow, 16'000 - 11'000 * dz},
                                     {mid + 11'000 * dx, kHigh, 16'000 + 11'000 * dz});
-            CHECK_MSG(!cut.found && !cut.feet_mm.empty() && std::llabs(cut.feet_mm.back().y) < 1'000,
+            CHECK_MSG(!cut.found && !cut.feet_mm.empty() && cut.feet_mm.back().y > -2'500 && cut.feet_mm.back().y < 500,
                       "4.60 " + which + ": without the chunk above " + end_of(cut));
         }
     }
