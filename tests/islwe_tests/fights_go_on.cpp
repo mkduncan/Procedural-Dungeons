@@ -2,6 +2,7 @@
 
 #include "game_saves.hpp"
 #include "infinite_world.hpp"
+#include "infinite_world_internal.hpp"
 #include "play_core.hpp"
 #include "play_moment.hpp"
 
@@ -100,6 +101,19 @@ public:
         }
         st->sync_chunk_to_world(w, st->origin_chunk());
         st->sync_world_edits_from_dcal(w, false);
+    }
+
+    // Goes on with a save in the running game (F9)
+    void load(const std::filesystem::path& file) {
+        resumed = false;
+        auto sc = persistence::open_or_migrate_world_container(file);
+        if (!sc) return;
+        auto loaded = sc->load_world_snapshot();
+        const auto ps = sc->load_player_state();
+        if (!loaded || !ps) return;
+        w = std::move(*loaded);
+        st->set_attached_world(&w);
+        resumed = game::restore_player_state_snapshot(*ps, w, *st, p);
     }
 
     Game(const Game&) = delete;
@@ -607,6 +621,81 @@ void a_save_between_two_layers_goes_on(const std::filesystem::path& dir) {
     CHECK_MSG(a.feet().y < 0 && a.st->origin_chunk().y == 0 && b.resumed && !kept.empty() && again == kept,
               "6.AK feet at " + std::to_string(a.feet().y) + " mm, eyes in room " +
                   std::to_string(a.st->origin_chunk().y) + ", taken up " + std::to_string(b.resumed));
+}
+
+// 6.AM A save is loaded into the game that wrote it and went on. Nothing stays of what happened since: the game holds
+// the moment of the save again, and goes the same way as after the save.
+void a_save_loads_into_the_running_game(const std::filesystem::path& dir) {
+    Game a(1ull, 1u, 0u);
+    CHECK(meet_a_predator(a));
+    int i = 0;
+    while (i < 40 || (i < 400 && !in_a_fight(a)))
+        play_step(a, i++);
+    const auto file = dir / "loaded_while_running.islwe", second = dir / "loaded_while_running_2.islwe";
+    const std::vector<std::uint8_t> kept = a.save(file);
+    std::vector<Blake3Hash> went;
+    for (int k = 0; k < 600; ++k) {
+        play_step(a, i + k);
+        went.push_back(a.w.compute_authoritative_hash());
+    }
+    const auto next_thing = [&](const std::vector<std::uint8_t>& bytes) {
+        const auto m = runtime::deserialize_moment(a.w.Omega.world_key, bytes);
+        return m ? m->next_thing_id : 0u;
+    };
+    const auto then = next_thing(kept), since = next_thing(a.save(second));
+    std::filesystem::remove(second);
+    a.load(file);
+    std::filesystem::remove(file);
+    const std::vector<std::uint8_t> again = a.resumed ? a.save(second) : std::vector<std::uint8_t>{};
+    std::filesystem::remove(second);
+    CHECK_MSG(a.resumed && since > then && !kept.empty() && again == kept,
+              "6.AM taken up " + std::to_string(a.resumed) + ", next piece of rock " + std::to_string(then) +
+                  " in the save, " + std::to_string(since) + " before loading, " + std::to_string(next_thing(again)) +
+                  " after");
+    std::size_t alike = 0;
+    while (alike < went.size()) {
+        play_step(a, i + static_cast<int>(alike));
+        if (a.w.compute_authoritative_hash() != went[alike]) break;
+        ++alike;
+    }
+    CHECK_MSG(alike == went.size(), "6.AM goes the same way for " + std::to_string(alike) + " of 600 steps");
+}
+
+// 6.AL A creature leans on a shut gate when the game is saved. The gate stays shut in the loaded game.
+void a_gate_stays_shut_after_loading(const std::filesystem::path& dir) {
+    constexpr ChunkCoord3D kRoom{0, 0, 1};
+    Game a(80ull, 2u, 0u);
+    const auto plan = a.st->ensure_plan(kRoom.x, kRoom.y, kRoom.z);
+    const auto* shut = runtime::detail::shut_gate_of(*plan);
+    auto& all = a.w.E.population.inhabitants;
+    const auto one = std::ranges::find_if(all, [](const WorldInteractiveEntity& e) {
+        return e.active && (e.kind == InteractiveKind::HostilePredator || e.kind == InteractiveKind::NpcExplorer);
+    });
+    CHECK(shut != nullptr && one != all.end());
+    if (shut == nullptr || one == all.end()) return;
+    const StableId id = one->id;
+    one->pos_mm = Vec3Mm{shut->local_mm.x, shut->local_mm.y - shut->half_extents_mm.y,
+                         kRoom.z * kChunkExtentMm + shut->local_mm.z + shut->half_extents_mm.z + one->radius_mm - 20};
+    const auto leans = [&](const Game& g) {
+        return std::ranges::any_of(g.w.E.population.inhabitants, [&](const WorldInteractiveEntity& e) {
+            const Vec3Mm at{e.pos_mm.x, e.pos_mm.y, e.pos_mm.z - kRoom.z * kChunkExtentMm};
+            return e.id == id && runtime::detail::stands_in_gate(*shut, at, e.radius_mm, 2LL * e.half_h_mm);
+        });
+    };
+    const auto file = dir / "shut_gate.islwe";
+    const std::vector<std::uint8_t> kept = a.save(file);
+    Game b(file, 2u, 0u);
+    std::filesystem::remove(file);
+    const std::vector<std::uint8_t> again = b.resumed ? b.save(file) : std::vector<std::uint8_t>{};
+    std::filesystem::remove(file);
+    const auto moving = [&](const Game& g, const std::vector<std::uint8_t>& bytes) {
+        const auto m = runtime::deserialize_moment(g.w.Omega.world_key, bytes);
+        return m ? static_cast<int>(m->gates_moving.size()) : -1;
+    };
+    CHECK_MSG(leans(a) && leans(b) && moving(a, kept) == 0 && moving(b, again) == 0 && again == kept,
+              "6.AL gates that move: " + std::to_string(moving(a, kept)) + ", after loading " +
+                  std::to_string(moving(b, again)) + "; the creature leans on it: " + std::to_string(leans(a)) +
+                  " and " + std::to_string(leans(b)));
 }
 
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the

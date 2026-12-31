@@ -142,7 +142,8 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
             t.level = world::RealizationTier::R0;
         take_saved_levels_locked();
         projectiles_ = m.thrown;
-        next_phys_prop_id_ = std::max(next_phys_prop_id_, m.next_thing_id);
+        next_phys_prop_id_ = std::max(1u, m.next_thing_id);
+        gates_moving_.clear(); // A gate at rest stays shut when somebody leans on it.
         for (const auto& [c, way_us] : m.gates_moving)
             if (gate_open_states_.contains(c)) gates_moving_[c] = std::clamp<std::int64_t>(way_us, 0, kGateWayUs);
         dungeon_unlocked_gate_mask_ = m.gate_locks;
