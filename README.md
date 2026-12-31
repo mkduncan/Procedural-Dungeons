@@ -165,7 +165,7 @@ All 8 executables report version `3.6.0` via `--version`, accept `--help` (exit 
 
 ### Automated Verification Suite (`ctest`)
 
-`islwe_tests` registers **8 independent CTest gates** (with `180 s` / `300 s` / `420 s` timeouts, `SKIP_RETURN_CODE 77` on `--skip-gpu`, and a 0-assertion failure guard) reporting both **distinct check sites** (`__FILE__:__LINE__`) and **executed assertions** (per-sample/per-vertex loop inflation has been collapsed into honest aggregate checks):
+`islwe_tests` registers **8 independent CTest gates** and two entries for the long tests of gates 4 to 6 (`long_walks_of_gates_4_and_5`, `long_games_of_gate_6`) (with `180 s` / `300 s` / `420 s` timeouts, `SKIP_RETURN_CODE 77` on `--skip-gpu`, and a 0-assertion failure guard) reporting both **distinct check sites** (`__FILE__:__LINE__`) and **executed assertions** (per-sample/per-vertex loop inflation has been collapsed into honest aggregate checks):
 
 | CTest Target | Scope | Distinct Check Sites | Executed Assertions |
 | :--- | :--- | :---: | :---: |

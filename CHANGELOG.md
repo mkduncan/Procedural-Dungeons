@@ -12,7 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **What you did to creatures and things stays done.** A creature that you hurt or killed, a crate that you pushed, a lantern that you broke, and a heap of rubble stay as they are when you walk away and come back, and when you save and load. Until now a room made its creatures and things anew each time.
-- **A game goes on where you left it, in the middle of a fight too.** A save now holds what was under way: a blow, a creature that hunts you, a stone in the air, a gate that opens, and the ground that creatures know. A loaded game takes the same steps as one that was never left.
+- **A game goes on where you left it, in the middle of a fight too.** A save now holds what was under way: a blow, a creature that hunts you, a stone in the air, a gate that opens, and the ground that creatures know. A loaded game takes the same steps as one that was never left. If this part of a save is damaged, the game opens without it: you stand where you stood, what you did is done, and creatures begin anew with what they were about.
 - **Creatures no longer appear or vanish while you look.** They used to come and go when you crossed from one 33 m part of the world into the next, and one that hunted you vanished beside you once you were three parts away from its own. Now they come and go at 57 m or more. One that hunts you follows you out of its own part of the world, and is still where you left it when you come back.
 - **Creatures follow slopes from one level of rooms into the next.** The rooms lie in layers of 32.768 m. Until now a slope that goes through the level between two layers was no way for a creature: it stopped there, or used the coarse search of earlier releases.
 
@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - **Rock that you dug keeps its dripstones when you load a save.** Beside a place where you had dug, stalactites and stalagmites could be missing after loading, because the game made that rock again without them when it had not yet planned the rooms around it.
 - **Rubble is there when you dig on at once.** When a roof came down by itself and you dug in the same room before the game had taken it over (within 0.6 s in the room next to yours), the rubble and the hole above it were missing until you loaded a save.
+- **A creature in a hollow or on the edge of a slope finds its way.** At 28 of 11.6 million places in the worlds of 200 seeds no way began in `3.5.0`, because the map gave a height too far above the ground there.
 
 ### Changed (specification)
 - **`SPECIFICATION.md` 3.0.20** says how the walkable ground of two layers of rooms is joined where a slope goes through the level between them (§12.3.1).
@@ -33,6 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed (development)
 - **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target, and `fuzz_moment` the tenth.
 - **CI saves and loads in the middle of fights.** Two games of the same world, one of them loaded, are compared after each of 600 steps: 4 worlds on each of the four targets, and 200 worlds in the job with 200 seeds.
+- **The long tests of gates 4 to 6 have two entries of their own in `ctest`,** `long_walks_of_gates_4_and_5` and `long_games_of_gate_6`, with their own time limits. `islwe_tests` without arguments runs them as before.
 - **What a step of play does is in a file of its own,** `play_core.cpp`, so that the tests play the same steps as the game.
 - **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
 
