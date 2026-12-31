@@ -1,6 +1,6 @@
-# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.19`)
+# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.19`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`).
 
 ## §12.1 Six-Mode Millimetre Character Controller, Siphon Diving & Thermoregulation (`L4_physics`)
 
@@ -28,4 +28,5 @@
 | `12.3-R2c` | `§12.3` | `§12.3.1`: Tier 3 multi-layer walking tiles by vendored `Recast` under `RecastReferenceProfileV3` (`ALG-NAV-WALK-RECAST-v3`), and the ways of creatures over them | `libs/L4_navigation/src/recast_tiles.cpp`, `walk_mesh.cpp`, `libs/L8_runtime/src/infinite_world_walk.cpp`, `infinite_world_entities.cpp` | `gate_4` `4.54`–`4.59` (slopes, steps, holes, bridges, gates, seams, order of joining, changes, things in the way; pinned hashes on four targets) and the CI job over 200 seeds: `4.50` no creature stands for more than 10 s with a goal that it can reach, `4.51` a way wherever a flood over the same cells gets, `4.52` changed tiles as new ones, `4.53` no step waits for a tile | `verified` |
 | `12.3-R2d` | `§12.3` | Tier 3 through water and air (`ALG-NAV-VOLUME-SPARSE3D-v3`): octree with leaves of `512 mm`, `14` moves on the ground, `26` neighbours in the volume, crawling at `680 mm`; used by fish, bats and divers | `libs/L4_navigation/src/sparse_volume_tree.cpp`, `src/navigation.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_4` `4.25` against a flood over the same moves; fish, salamanders and bats use it (`gate_5` `5.1b`). Nobody in the game dives through a siphon yet (Phase 6) | `open` |
 | `12.3-R2e` | `§12.3` | Deterministic avoidance between creatures (`ALG-CROWD-ORCA-v3`) | None | Unimplemented (Phase 7) | `open` |
-| `12.3-R2f` | `§12.3` | Off-mesh links `Climb`, `Ladder`, `Rope`, `HoistLift`, and floors on both sides of the horizontal face between two chunks | None | Creatures do not climb, and use the local search where a slope goes through such a face. The edge between two areas may lie up to `1.3` cells (`333 mm`) inside the lower one, because `Recast` simplifies it | `open` |
+| `12.3-R2f` | `§12.3` | Off-mesh links `Climb`, `Ladder`, `Rope`, `HoistLift` | None | Creatures do not climb. The edge between two areas may lie up to `1.3` cells (`333 mm`) inside the lower one, because `Recast` simplifies it | `open` |
+| `12.3-R2g` | `§12.3` | Floors on both sides of the horizontal face between two chunks: tiles of two layers of rooms joined where a slope goes through the level between them | `libs/L4_navigation/src/recast_tiles.cpp`, `walk_mesh.cpp` | `gate_4` `4.60` (a ramp up and down, and cut through), scene `S02` (`4.25`), and `4.51` over 200 seeds: a way for each pair of places in two layers that a flood joins | `verified` |

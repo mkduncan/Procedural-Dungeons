@@ -631,8 +631,128 @@ void add_border_edge(const rcCompactHeightfield& chf, const rcPolyMesh& mesh, st
     tile.border.push_back(std::move(out));
 }
 
-void take_over(const rcCompactHeightfield& chf, const rcPolyMesh& mesh, const rcPolyMeshDetail& detail,
-               WalkTile& tile) {
+const rcCompactSpan* span_at(const rcCompactHeightfield& chf, int column, int y) {
+    const rcCompactCell& c = chf.cells[column];
+    for (unsigned i = c.index; i < c.index + static_cast<unsigned>(c.count); ++i)
+        if (chf.spans[i].y == y) return &chf.spans[i];
+    return nullptr;
+}
+
+constexpr bool in_chunk(int level) noexcept {
+    return level >= kBelow && level < kBelow + 256;
+}
+
+// Calls `see` for every step from a floor of the chunk to one above or below the chunk.
+template <typename See> void each_slope(const GroundField& field, See&& see) {
+    for (int x = 0; x < kInner; ++x) {
+        for (int z = 0; z < kInner; ++z) {
+            const int column = column_of(x + kBorder, z + kBorder);
+            for (std::uint8_t side = 0; side < 4; ++side) {
+                for (int i = field.first(column); i < field.first(column + 1); ++i) {
+                    const Floor& f = field.floors()[static_cast<std::size_t>(i)];
+                    if (f.area == WalkArea::None || f.beside[side] < 0) continue;
+                    const Floor& other = field.floors()[static_cast<std::size_t>(f.beside[side])];
+                    if (!in_chunk(other.y)) see(x, z, side, f, other);
+                }
+            }
+        }
+    }
+}
+
+// Recast leaves out a region that is small and stands alone. Its ground can go on above or below the chunk, so each of
+// its cells becomes a polygon. Returns the cells, and gives those of each region a number.
+std::vector<const rcCompactSpan*> keep_small_slopes(const GroundField& field, rcCompactHeightfield& chf,
+                                                    std::vector<int>& columns) {
+    std::vector<const rcCompactSpan*> cells;
+    each_slope(field, [&](int x, int z, std::uint8_t, const Floor& f, const Floor&) {
+        const rcCompactSpan* const first = span_at(chf, column_of(x + kBorder, z + kBorder), f.y);
+        if (first == nullptr || first->reg != 0u) return;
+        const auto region = ++chf.maxRegions;
+        const auto take = [&](int column, const rcCompactSpan* s) {
+            chf.spans[s - chf.spans].reg = region;
+            cells.push_back(s);
+            columns.push_back(column);
+        };
+        std::size_t next = cells.size();
+        take(column_of(x + kBorder, z + kBorder), first);
+        for (; next < cells.size(); ++next) {
+            for (std::size_t d = 0; d < 4; ++d) {
+                const int con = rcGetCon(*cells[next], static_cast<int>(d));
+                if (con == RC_NOT_CONNECTED) continue;
+                const int column = columns[next] + kStepX[d] + kStepZ[d] * kWidth;
+                const unsigned i = chf.cells[column].index + static_cast<unsigned>(con);
+                if (chf.spans[i].reg == 0u && chf.areas[i] != RC_NULL_AREA) take(column, &chf.spans[i]);
+            }
+        }
+    });
+    return cells;
+}
+
+void add_small_slopes(const rcCompactHeightfield& chf, const std::vector<const rcCompactSpan*>& cells,
+                      const std::vector<int>& columns, const std::vector<std::uint8_t>& layer_of, WalkTile& tile) {
+    const std::size_t first = tile.polygons.size();
+    for (std::size_t n = 0; n < cells.size(); ++n) {
+        const rcCompactSpan& s = *cells[n];
+        const int x = columns[n] % kWidth - kBorder, z = columns[n] / kWidth - kBorder;
+        const auto y_mm = static_cast<std::int32_t>((s.y - kBelow) * kCh);
+        WalkTile::Polygon p;
+        p.vertices = 4;
+        p.layer = layer_of[s.reg];
+        const std::uint8_t area = chf.areas[&s - chf.spans];
+        p.area = p.layer == UINT8_MAX ? WalkArea::None : static_cast<WalkArea>(area & (kGateBit - 1u));
+        p.gate = (area & kGateBit) != 0u;
+        p.first_height = static_cast<std::uint32_t>(tile.heights.size());
+        p.height_count = 2;
+        std::array<WalkTile::Point, 4> corners{};
+        for (std::size_t j = 0; j < 4; ++j) { // The edge after corner j is that on side j.
+            const int cx = x + (j == 2u || j == 3u ? 1 : 0), cz = z + (j == 1u || j == 2u ? 1 : 0);
+            corners[j] = {static_cast<std::int32_t>(cx * kCs), y_mm, static_cast<std::int32_t>(cz * kCs)};
+            p.vertex[j] = static_cast<std::uint16_t>(tile.vertices.size());
+            tile.vertices.push_back({static_cast<std::uint16_t>(cx), static_cast<std::uint16_t>(cz), y_mm});
+            p.neighbour[j] = WalkTile::kNoNeighbour;
+            const int con = rcGetCon(s, static_cast<int>(j));
+            if (con == RC_NOT_CONNECTED) continue;
+            const rcCompactSpan* const other =
+                &chf.spans[chf.cells[columns[n] + kStepX[j] + kStepZ[j] * kWidth].index + static_cast<unsigned>(con)];
+            const auto at = std::find(cells.begin(), cells.end(), other);
+            if (at != cells.end())
+                p.neighbour[j] = static_cast<std::uint16_t>(first + static_cast<std::size_t>(at - cells.begin()));
+        }
+        tile.heights.push_back({corners[0], corners[1], corners[2]});
+        tile.heights.push_back({corners[0], corners[2], corners[3]});
+        tile.polygons.push_back(p);
+    }
+}
+
+void add_slopes(const GroundField& field, const rcCompactHeightfield& chf, const std::vector<std::uint16_t>& regions,
+                WalkTile& tile) {
+    each_slope(field, [&](int x, int z, std::uint8_t side, const Floor& f, const Floor& other) {
+        const rcCompactSpan* const s = span_at(chf, column_of(x + kBorder, z + kBorder), f.y);
+        if (s == nullptr || s->reg == 0u || (s->reg & RC_BORDER_REG) != 0u) return;
+        const Vec3Mm at{x * kCs + kCs / 2, (f.y - kBelow) * kCh, z * kCs + kCs / 2};
+        // The outline of a region is simpler than its cells, so a cell at its edge can lie beside it.
+        std::int64_t nearest = (2 * kCs) * (2 * kCs) + 1;
+        std::size_t polygon = tile.polygons.size();
+        for (std::size_t i = 0; i < tile.polygons.size(); ++i) {
+            if (regions[i] != s->reg && regions[i] != RC_MULTIPLE_REGS) continue;
+            const Vec3Mm q = tile.nearest_on(tile.polygons[i], at);
+            if (regions[i] == RC_MULTIPLE_REGS && std::llabs(q.y - at.y) > kP.max_climb_cells * kCh) continue;
+            const std::int64_t d = (q.x - at.x) * (q.x - at.x) + (q.z - at.z) * (q.z - at.z);
+            if (d >= nearest) continue;
+            nearest = d;
+            polygon = i;
+        }
+        if (polygon == tile.polygons.size()) return;
+        tile.slopes.push_back({static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(z), side,
+                               static_cast<std::int16_t>(f.y - kBelow), static_cast<std::int16_t>(other.y - kBelow),
+                               static_cast<std::uint16_t>(polygon)});
+    });
+}
+
+void take_over(const GroundField& field, rcCompactHeightfield& chf, const rcPolyMesh& mesh,
+               const rcPolyMeshDetail& detail, WalkTile& tile) {
+    std::vector<int> small_columns;
+    const std::vector<const rcCompactSpan*> small = keep_small_slopes(field, chf, small_columns);
     const std::vector<std::uint8_t> layer_of = number_layers(chf, tile);
     tile.vertices.reserve(static_cast<std::size_t>(mesh.nverts));
     for (int i = 0; i < mesh.nverts; ++i) {
@@ -684,6 +804,11 @@ void take_over(const rcCompactHeightfield& chf, const rcPolyMesh& mesh, const rc
                             tile);
         }
     }
+    std::vector<std::uint16_t> regions(mesh.regs, mesh.regs + mesh.npolys);
+    for (const rcCompactSpan* s : small)
+        regions.push_back(s->reg);
+    add_small_slopes(chf, small, small_columns, layer_of, tile);
+    add_slopes(field, chf, regions, tile);
 }
 
 } // namespace
@@ -759,7 +884,7 @@ std::shared_ptr<const WalkTile> build_walk_tile(ChunkCoord3D chunk, const WalkGr
                                *detail)) {
         return nullptr;
     }
-    take_over(*chf, *mesh, *detail, *tile);
+    take_over(field, *chf, *mesh, *detail, *tile);
     return tile;
 }
 
@@ -771,7 +896,7 @@ Blake3Hash WalkTile::hash() const {
     };
     put(layers);
     put(regions_beyond_layers);
-    for (const std::size_t n : {vertices.size(), polygons.size(), heights.size(), border.size()})
+    for (const std::size_t n : {vertices.size(), polygons.size(), heights.size(), border.size(), slopes.size()})
         put(static_cast<std::int64_t>(n));
     for (const Vertex& v : vertices) {
         put(v.x);
@@ -804,6 +929,10 @@ Blake3Hash WalkTile::hash() const {
         for (const std::int16_t y : e.floors)
             put(y);
     }
+    for (const Slope& s : slopes)
+        for (const std::int64_t v : {std::int64_t{s.x}, std::int64_t{s.z}, std::int64_t{s.side}, std::int64_t{s.y},
+                                     std::int64_t{s.other_y}, std::int64_t{s.polygon}})
+            put(v);
     return blake3_hash(bytes);
 }
 

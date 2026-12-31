@@ -1,6 +1,6 @@
-# Part 05 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.19`)
+# Part 05 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.19`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`).
 
 ## §5.1 3D Voronoi Tectonic Provinces & 6 Crustal Depth Regimes (`L4_generation::geology`)
 

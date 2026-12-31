@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.19` (Part 11 Realization Levels Amendment)  
+**Version:** `3.0.20` (Part 12 Layers of Rooms Amendment)  
 **Date:** `2026-12-30`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -90,6 +90,9 @@
 - **`3.0.15` (Work Item 1 of `3.5.0` — Part 12 Walkable Tiles Amendment under Decisions 1 & 2):**
   1. **§12.3.1 Whole Cells:** The profile gave lengths that are no multiple of a cell, and in four places two values for one thing: a radius of `320 mm` and of `1.25` cells, a height of `1,800 mm` and of `14..15` cells, a step of `450 mm` and of `3` cells, and three or four keys for ties. Now stated in whole cells: a step of `3` cells and `450 mm` at most, `2` cells from a wall and `1` from a ledge, a height of `15`, `10` and `6` cells, and ties by all four keys. The keys are named: a portal is the chunk that the way enters, a route the layer, the ordinal the polygon.
   2. **§12.3 Tier 3 (`ALG-NAV-WALK-RECAST-v3`):** What a tile is made from, what a way costs, how gates, changes of the ground and joining work, and what stays unlinked. `Detour` is not used: it adds up costs in fractions and breaks ties by the order in memory. The search over the polygons is the engine's own. Appendix B remains empty (`0` open items).
+- **`3.0.20` (Work Item 4 of `3.6.0` — Part 12 Layers of Rooms Amendment under Decisions 1 & 2):**
+  1. **§12.3 `ALG-NAV-WALK-RECAST-v3`:** Tiles of chunks above each other had no passage, so a slope through the level between two layers of rooms had none either, and scene `S02` asks for one. Now stated which tile a floor belongs to, how a step between two of them joins their polygons, and what becomes of ground too small for `Recast`. Appendix B remains empty (`0` open items).
+
 - **`3.0.19` (Work Item 3 of `3.6.0` — Part 11 Realization Levels Amendment under Decisions 1 & 2):**
   1. **§11.4 item 3 `ALG-REALIZATION-ASSIGN-v3`:** The contract named five levels, a bonus, an order and a tag, but neither what a priority is, nor from which one on a creature has a level, nor how many each level holds, nor what an animal is in the books. Now stated, with what each level does and when it changes. The `1,500` of `R4` are those of the retired draft 2.2.1; all other numbers are chosen so that a creature comes and goes `57 m` away or farther. Appendix B remains empty (`0` open items).
 
@@ -132,7 +135,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.19`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.20`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -1493,7 +1496,8 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
     - **Gates:** The ground under a gate is a polygon of its own. It is open to a creature exactly when the gate lets that creature through.
     - **Joining:** A tile is built beside the running world and joins it in a step that is fixed when its build begins: `60` steps later for a new tile, `12` for one that is built again. Where the ground changes, the polygons there `MUST` close in the same step; what a change opens joins with the new tile. A tile that is built again after a change `MUST` equal one that is built anew.
     - **Use in the game:** Creatures that walk follow such a way when the chunks at both of its ends have tiles. Until then, and where the tiles give no way, they use the local search below. The first `4 m` of a way lead around things that are not in the tiles (minecarts, other creatures), over cells of `256 mm`. A creature comes within `300 mm` of things and of rock. One that gets no farther than `300 mm` in `0.6 s` looks for another way. The second time in a row, or the third time in five, it uses the local search for `3 s`, and unless it hunts, it goes to its next goal instead. Where neither finds a way, it does not walk there. Chunks within `2` of the player get tiles, the nearest first, when a creature wants to go there.
-    - **Not linked:** Floors on both sides of the horizontal face between two chunks, and places that need climbing, a ladder, a rope or a hoist (semantic off-mesh links `Climb`, `Ladder`, `Rope`, `HoistLift`).
+    - **Between layers of rooms:** A floor belongs to the tile of the chunk that its first open cell lies in. A step from there to a floor of the chunk above or below (§12.3.1) joins a polygon of the one tile to a polygon of the other, across the common edge of the two cells; cells side by side make one passage. The polygon of a cell is the nearest one of its region, at most `512 mm` away. Ground that `Recast` leaves out because it is small, and that goes on in the other chunk, is kept: each of its cells is a polygon. A flood over the cells and the search over the polygons `MUST` reach the same places in both layers.
+    - **Not linked:** Places that need climbing, a ladder, a rope or a hoist (semantic off-mesh links `Climb`, `Ladder`, `Rope`, `HoistLift`).
   - **Tier 3 Volumetric Swim/Fly (`ALG-NAV-VOLUME-SPARSE3D-v3`) & Crowd Avoidance (`ALG-CROWD-ORCA-v3`):** Sparse 3D octree A\* (`512 mm` leaf cells) for `blind_cavefish`, `cave_bat`, and submerged siphon divers, plus deterministic stable-ID ORCA local velocity steering.
     - **Octree:** One tree per chunk. A block of at most `4,096 mm` whose middle proves it wholly open (more than `200 mm` from rock) or wholly solid is one node. A search through blocks `MUST` give the same way as one through single leaves.
     - **On the ground (`14` moves):** One step rises `450 mm` at most, a drop is `2,048 mm` deep at most, and a crawler needs `680 mm` of height.
@@ -2895,4 +2899,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.19) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.20) -->

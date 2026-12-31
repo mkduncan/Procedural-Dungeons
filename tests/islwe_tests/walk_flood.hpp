@@ -15,6 +15,8 @@ struct FloodCounts {
     std::size_t flooded{0}; // of which so many are joined for a flood,
     std::size_t found{0};   // and for so many of these there is a way.
     std::size_t beyond{0};  // Ways to places that the flood does not get to
+    std::size_t layers{0};  // Of those flooded: from a chunk to one above or below,
+    std::size_t climbed{0}; // and with a way
     std::string wrong;
 };
 

@@ -281,6 +281,118 @@ void seams_and_floods() {
                   std::to_string(n.beyond) + " beyond it" + n.wrong);
 }
 
+// A ramp from one chunk up into the next, in every direction, and over the edge where four chunks meet
+void ramps_between_layers() {
+    constexpr std::int64_t kLow = -4'000, kHigh = 4'000;
+    const auto end_of = [](const WalkWay& w) {
+        return (w.found ? "to " : "not found, to ") +
+               (w.feet_mm.empty() ? std::string("nowhere") : text_of(w.feet_mm.back()));
+    };
+    // Its height is that of the polygon there.
+    const auto arrives = [](const WalkWay& w, Vec3Mm goal) {
+        const Vec3Mm end = w.feet_mm.empty() ? Vec3Mm{} : w.feet_mm.back();
+        return end.x == goal.x && end.z == goal.z && std::llabs(end.y - goal.y) <= 300;
+    };
+    for (const auto& [dx, dz] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+        for (const std::int64_t mid : {std::int64_t{16'000}, std::int64_t{kChunkExtentMm}}) {
+            // Along the ramp, from its middle, where it goes from one chunk into the other
+            const auto along = [&, dx = dx, dz = dz](Vec3Mm p) { return (p.x - mid) * dx + (p.z - 16'000) * dz; };
+            WalkGround g;
+            g.rock_mm = [&](Vec3Mm p) {
+                const std::int64_t top = std::clamp<std::int64_t>(along(p) / 2, kLow, kHigh);
+                const std::int64_t walls = 14'000 - std::max(std::llabs(p.x - mid), std::llabs(p.z - 16'000));
+                return std::min({(p.y - top) * 8 / 10, 9'000 - p.y, walls});
+            };
+            WalkMesh m, backwards;
+            std::map<ChunkCoord3D, WalkFloors> floors;
+            std::vector<std::shared_ptr<const WalkTile>> tiles;
+            std::size_t steps = 0;
+            for (std::int64_t y = -1; y <= 0; ++y)
+                for (std::int64_t x = 0; x <= 1; ++x) {
+                    tiles.push_back(build_walk_tile({x, y, 0}, g, {.floors_out = &floors[{x, y, 0}]}));
+                    steps += tiles.back()->slopes.size();
+                }
+            for (const auto& t : tiles)
+                m.set_tile(t);
+            for (auto t = tiles.rbegin(); t != tiles.rend(); ++t)
+                backwards.set_tile(*t);
+            const std::string which =
+                "ramp to (" + std::to_string(dx) + "," + std::to_string(dz) + ") at " + std::to_string(mid);
+            for (const std::int64_t aside : {-3'000, 0, 3'000}) {
+                const Vec3Mm low{mid - 11'000 * dx + aside * dz, kLow, 16'000 - 11'000 * dz + aside * dx};
+                const Vec3Mm high{mid + 11'000 * dx + aside * dz, kHigh, 16'000 + 11'000 * dz + aside * dx};
+                const WalkWay up = way(m, low, high), down = way(m, high, low);
+                CHECK_MSG(up.found && down.found && arrives(up, high) && arrives(down, low),
+                          "4.60 " + which + ": up " + end_of(up) + " for " + text_of(high) + ", down " + end_of(down) +
+                              " for " + text_of(low) + ", " + std::to_string(steps) + " steps between layers");
+                // Straight up, so not much longer than the ramp, and on its surface everywhere
+                std::int64_t length = 0, off = 0;
+                for (std::size_t i = 1; i < up.feet_mm.size(); ++i) {
+                    const Vec3Mm a = up.feet_mm[i - 1u], b = up.feet_mm[i];
+                    length += static_cast<std::int64_t>(
+                        isqrt64(static_cast<std::uint64_t>((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z))));
+                    off = std::max<std::int64_t>(off,
+                                                 std::llabs(b.y - std::clamp<std::int64_t>(along(b) / 2, kLow, kHigh)));
+                }
+                CHECK_MSG(length >= 22'000 && length < 22'600 && off <= 400,
+                          "4.60 " + which + ": a way of " + std::to_string(length) + " mm, " + std::to_string(off) +
+                              " mm off the ground");
+                const WalkWay again = way(backwards, low, high);
+                CHECK_MSG(again.found == up.found && again.cost == up.cost && again.feet_mm == up.feet_mm,
+                          "4.60 " + which + " depends on the order of the tiles");
+            }
+            // Without the tile above, the way goes up the ramp as far as the ground below the face goes.
+            for (const ChunkCoord3D c : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}})
+                m.remove_tile(c);
+            const WalkWay cut = way(m, {mid - 11'000 * dx, kLow, 16'000 - 11'000 * dz},
+                                    {mid + 11'000 * dx, kHigh, 16'000 + 11'000 * dz});
+            CHECK_MSG(!cut.found && !cut.feet_mm.empty() && cut.feet_mm.back().y > -2'500 && cut.feet_mm.back().y < 500,
+                      "4.60 " + which + ": without the chunk above " + end_of(cut));
+        }
+    }
+}
+
+// Hills whose floor goes up and down through the face between two chunks: as good as a flood, and the same everywhere
+void hills_between_layers() {
+    FloodCounts n{};
+    std::size_t steps = 0;
+    for (const std::uint32_t seed : {1u, 2u, 3u, 4u}) {
+        const Hills hills(seed);
+        const std::string world = "hills through a face " + std::to_string(seed);
+        const std::int64_t level = 9'000 + 300 * static_cast<std::int64_t>(seed);
+        const ChunkCoord3D far{-30'000, -7, 12'345};
+        const Vec3Mm shift{far.x * kChunkExtentMm, far.y * kChunkExtentMm, far.z * kChunkExtentMm};
+        WalkGround g, g_far;
+        g.rock_mm = [&](Vec3Mm p) { return hills.rock_mm({p.x, p.y + level, p.z}); };
+        g_far.rock_mm = [&](Vec3Mm p) { return g.rock_mm({p.x - shift.x, p.y - shift.y, p.z - shift.z}); };
+        std::map<ChunkCoord3D, WalkFloors> floors;
+        WalkMesh m, away;
+        for (std::int64_t y = -1; y <= 0; ++y) {
+            for (std::int64_t x = 0; x < 2; ++x) {
+                const auto t = build_walk_tile({x, y, 0}, g, {.floors_out = &floors[{x, y, 0}]});
+                steps += t->slopes.size();
+                m.set_tile(t);
+                away.set_tile(build_walk_tile({far.x + x, far.y + y, far.z}, g_far));
+            }
+        }
+        compare_with_flood(world, floors, m, seed, 400, n);
+        for (std::int64_t z = 3'000; z < 30'000; z += 3'000) {
+            const Vec3Mm a{4'000, 0, z}, b{61'000, 0, 32'000 - z};
+            const WalkWay w = way(m, a, b);
+            WalkWay w_away =
+                way(away, {a.x + shift.x, a.y + shift.y, a.z + shift.z}, {b.x + shift.x, b.y + shift.y, b.z + shift.z});
+            for (Vec3Mm& p : w_away.feet_mm)
+                p = {p.x - shift.x, p.y - shift.y, p.z - shift.z};
+            CHECK_MSG(w.found == w_away.found && w.cost == w_away.cost && w.feet_mm == w_away.feet_mm,
+                      "4.60 " + world + ": the way from " + text_of(a) + " depends on where it lies");
+        }
+    }
+    CHECK_MSG(steps > 200u && n.layers > 100u && n.climbed == n.layers && n.found == n.flooded && n.beyond == 0u,
+              "4.60 " + std::to_string(n.climbed) + " ways for " + std::to_string(n.layers) + " pairs in two layers, " +
+                  std::to_string(n.found) + " for " + std::to_string(n.flooded) + " in all, " +
+                  std::to_string(n.beyond) + " beyond the flood, " + std::to_string(steps) + " steps" + n.wrong);
+}
+
 // A tile that is built again from the rock it kept is the same as a new one.
 void a_change_of_one_tile() {
     const Hills hills(3u);
@@ -335,17 +447,22 @@ void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, W
                 Cell next{here.chunk, here.x + dx, here.z + dz, 0};
                 next.chunk.x += floor_div(next.x, kCells);
                 next.chunk.z += floor_div(next.z, kCells);
-                if (!floors.contains(next.chunk)) continue;
                 next.x = (next.x + kCells) % kCells;
                 next.z = (next.z + kCells) % kCells;
-                for (next.floor = 0; next.floor < static_cast<int>(column(next).size()); ++next.floor) {
-                    const WalkFloor& other = at(next);
-                    // Gates are shut.
-                    if (other.area == WalkArea::None || std::abs(other.y - me.y) > 3 || other.gate != me.gate ||
-                        std::min(other.y + other.clear, me.y + me.clear) - std::max(other.y, me.y) < 6) {
-                        continue;
+                for (const int up : {0, -1, 1}) { // A floor within a step can belong to the chunk below or above.
+                    if ((up < 0 && me.y >= 3) || (up > 0 && me.y < 253)) continue;
+                    next.chunk.y = here.chunk.y + up;
+                    if (!floors.contains(next.chunk)) continue;
+                    for (next.floor = 0; next.floor < static_cast<int>(column(next).size()); ++next.floor) {
+                        const WalkFloor& other = at(next);
+                        const int y = other.y + 256 * up;
+                        // Gates are shut.
+                        if (other.area == WalkArea::None || std::abs(y - me.y) > 3 || other.gate != me.gate ||
+                            std::min(y + other.clear, me.y + me.clear) - std::max(y, int{me.y}) < 6) {
+                            continue;
+                        }
+                        if (area.emplace(next, areas).second) reached.push_back(next);
                     }
-                    if (area.emplace(next, areas).second) reached.push_back(next);
                 }
             }
         }
@@ -379,6 +496,8 @@ void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, W
         }
         ++n.flooded;
         n.found += w.found;
+        n.layers += a.chunk.y != b.chunk.y;
+        n.climbed += a.chunk.y != b.chunk.y && w.found;
         if (!w.found) {
             n.wrong += "\n  " + world + ": no way from " + text_of(from) + " to " + text_of(to) + ", " +
                        std::to_string(w.nodes) + " polygons" +
@@ -392,6 +511,8 @@ void walk_tiles() {
     floors_and_gates_of_one_tile();
     things_in_the_way();
     seams_and_floods();
+    ramps_between_layers();
+    hills_between_layers();
     a_change_of_one_tile();
 }
 
