@@ -29,3 +29,6 @@ target_link_libraries(fuzz_islwepak PRIVATE ISLWE::tools_common ISLWE::world ISL
 
 islwe_add_fuzzer(fuzz_local_path fuzz_local_path.cpp)
 target_link_libraries(fuzz_local_path PRIVATE ISLWE::navigation ISLWE::world ISLWE::core)
+
+islwe_add_fuzzer(fuzz_population fuzz_population.cpp)
+target_link_libraries(fuzz_population PRIVATE ISLWE::world ISLWE::core)

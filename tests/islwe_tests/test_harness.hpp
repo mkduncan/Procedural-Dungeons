@@ -47,6 +47,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 #endif
 std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, bool whole);
 void gates_of_older_saves();
+void population_in_saves(const std::filesystem::path& dir);
 void walk_tiles();
 void walk_tile_of_the_world();
 void walkers(std::uint64_t first_seed, std::uint64_t last_seed);
