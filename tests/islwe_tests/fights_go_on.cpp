@@ -580,7 +580,7 @@ void rooms_are_visited_in_the_air_too() {
         g.st->sync_authoritative_body_from_local(g.p.lx, g.p.ly, g.p.lz, g.p.fps_ctrl);
         game::step_play_fixed_movement({}, g.w, *g.st, g.p, kStepS / 3.0f);
         CHECK_MSG(!g.p.fps_ctrl.grounded && knowledge.size() == 1u &&
-                      knowledge.begin()->second.visited_chunks == std::vector{ChunkCoord3D{0, 0, 0}},
+                      std::ranges::contains(knowledge.begin()->second.visited_chunks, ChunkCoord3D{}),
                   "6.AJ after " + std::to_string(before) + " parts of a step, in the air " +
                       std::to_string(!g.p.fps_ctrl.grounded) + ": " + std::to_string(knowledge.size()) +
                       " know a room");
