@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [3.6.0] - 2026-12-31
+## [3.6.0] - 2027-01-01
 
 *(What you did to them stays done: creatures, crates, lanterns and heaps of rubble stay as you left them, when you walk away and when you save, and a loaded game goes on in the middle of a fight. A save of `3.5.0` opens in `3.6.0`: you stand where you stood, with what you carry and what you dug. Its creatures and things begin as their rooms make them, because `3.5.0` did not save what happened to them. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.20`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `12/121` parent units and `264/472` requirement lines `verified`, after `10/121` and `258/469` in `v3.5.0`; no row was set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
 
@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **Rock that you dug keeps its dripstones when you load a save.** Beside a place where you had dug, stalactites and stalagmites could be missing after loading, because the game made that rock again without them when it had not yet planned the rooms around it.
+- **Rubble is there when you dig on at once.** When a roof came down by itself and you dug in the same room before the game had taken it over (within 0.6 s in the room next to yours), the rubble and the hole above it were missing until you loaded a save.
 
 ### Changed (specification)
 - **`SPECIFICATION.md` 3.0.20** says how the walkable ground of two layers of rooms is joined where a slope goes through the level between them (§12.3.1).
@@ -38,10 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Regressions and known limitations (compared with 3.5.0)
 - **Do not go on in `3.5.0` with a save of `3.6.0`.** It opens there, but creatures and things are new in it, and what this version had stored about them is lost with the next save.
 - **A save is larger and takes longer to write.** After two walks of 80 seconds it has 143 and 220 KB, where `3.5.0` had 69 and 130 KB. One of 191 KB is written in 13 ms and read in 8 ms, one of 62 KB in 4 and 2 ms before. The hash of the world takes 1.2 ms after 0.7 ms.
-- **A loaded game shows its first picture 60 ms later** (1.39 s after 1.33 s on a CI machine without a graphics card). A new game starts as before (1.13 s after 1.12 s) and needs as much memory (300 MB after the start, 460 MB at the peak of a walk of 80 seconds; `3.5.0`: 297 and 464 MB). The list of receipts of the world, which stays in memory and is not saved, grows by an estimated 1.4 MB for each hour of walking.
+- **A loaded game shows its first picture 60 ms later** (1.39 s after 1.33 s on a CI machine without a graphics card). A new game starts as before (1.13 s after 1.12 s) and needs as much memory (300 MB after the start, 460 MB at the peak of a walk of 80 seconds; `3.5.0`: 297 and 464 MB).
+- **The longer you play, the more memory the game needs, as in `3.5.0`:** 38 MB more for each minute in which you stand still, in both versions, so about 2.3 GB for each hour (measured over 10 minutes: 339 to 718 MB). The game never shortens its list of what flowed from where to where, such as air and warmth. *What you can do:* after some hours, quit and go on from your save. The list is not in it.
 - **A creature more than 49 m away stands still** until you come nearer. What it was about to do goes on then.
-- **After a start, a death or a jump to another place, creatures above and below you come one room after another,** within about seven seconds. Those on your level are there at once.
-- **A fall of rock that is under way when you save begins anew after loading.**
+- **After a start, a death or a jump to another place, creatures above and below you come one room after another,** within about six seconds. Those on your level are there at once.
 - **As in `3.5.0`, a creature that died is no longer drawn,** and a crate can be pushed but not opened.
 - **Not on the map:** ways that need climbing, a ladder, a rope or a hoist. Creatures do not crawl either.
 - **A creature may still stand up to 333 mm inside a place that is too low for it,** as in `3.5.0`. No repair kept every way that creatures find today: the one without such places loses 5 of 464,266 ways in 200 seeds.

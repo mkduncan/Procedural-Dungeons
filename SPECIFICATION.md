@@ -3,7 +3,7 @@
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
 **Version:** `3.0.20` (Part 12 Layers of Rooms Amendment)  
-**Date:** `2026-12-30`  
+**Date:** `2026-12-31`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
 **Language Baseline:** ISO C++23 (`-std=c++23` / `/std:c++latest`), optional feature-probed ISO C++26; strict ISO C11 (`-std=c11`) compatibility on external C-ABI headers  
