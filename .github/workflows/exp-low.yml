@@ -38,9 +38,9 @@ jobs:
 
       - name: Put the two repairs in
         run: |
-          cp scripts/e2_low.py "$RUNNER_TEMP/"
+          cp scripts/e3_low.py scripts/s_low.py "$RUNNER_TEMP/"
           git checkout -q 21ea9c0934ad90b11d9c66140030236d55f714d9
-          python3 -I "$RUNNER_TEMP/e2_low.py" "$PWD"
+          python3 -I "$RUNNER_TEMP/e3_low.py" "$PWD" "$RUNNER_TEMP/s_low.py"
 
       - name: Cache apt archives (many-seeds)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -108,6 +108,7 @@ jobs:
         run: |
           set -o pipefail
           T=$(find build -name islwe_tests -type f | head -1)
+          if [ "${{ matrix.first }}" = 1 ]; then "$T" --gate 4 2>&1 | grep -E "FAIL|4.61|4.56|4.58|Gate 4" | cut -c1-1500 || true; fi
           a=${{ matrix.first }}
           pids=()
           for part in 0 1 2 3; do
