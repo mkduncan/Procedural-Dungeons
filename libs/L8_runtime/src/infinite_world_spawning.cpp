@@ -780,7 +780,6 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             lev.kind = InteractiveKind::PortcullisLever;
             lev.name = "Counterweight Portcullis Lever";
             lev.speech_or_lore = "Raises or lowers the forged-iron sanctum portcullis.";
-            lev.toggled = gate_open_locked(c);
             for (std::size_t side = 0; side < plan.gate_levers_mm.size(); ++side) { // One on each side of the gate
                 lev.id = StableId{(side == 0u) ? kSouthLeverIds : kNorthLeverIds, id_base + 30u};
                 lev.pos_mm = lev.base_mm = in_world(plan.gate_levers_mm[side]);
@@ -845,7 +844,6 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                     lev.speech_or_lore =
                         "Non-consumable counterweight lever placed in room " + std::to_string(lkp.placed_in_room) + ".";
                     lev.pos_mm = lev.base_mm = in_world(at);
-                    lev.toggled = gate_open_locked(c);
                     inhabitants.push_back(lev);
                 }
             }
@@ -1200,6 +1198,11 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (attached_world_ != nullptr) {
         const auto open = saved_gate_open_locked(*attached_world_, c);
         if (open && *open != gate_open_locked(c)) set_gate_open_locked(c, *open);
+    }
+    // The levers stand as their gate does. The plan has them shut, whether the gate was opened before or not.
+    for (std::size_t ei = first_new_entity; ei < inhabitants.size(); ++ei) {
+        auto& e = inhabitants[ei];
+        if (e.kind == InteractiveKind::PortcullisLever) e.toggled = gate_open_locked(c);
     }
 }
 
