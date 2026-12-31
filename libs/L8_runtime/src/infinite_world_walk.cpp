@@ -266,10 +266,8 @@ bool InfiniteWorldStreamer::walk_water_changed(ChunkCoord3D chunk, const std::ar
 void InfiniteWorldStreamer::find_bases_of_walk_tiles(ChunkCoord3D here) {
     WalkLane& lane = walk_lanes_[2];
     if (lane.task) {
-        {
-            std::lock_guard<std::mutex> lk(walk_mtx_);
-            if (!lane.task->done) return;
-        }
+        std::lock_guard<std::mutex> lk(walk_mtx_);
+        if (!lane.task->done) return;
         const auto it = walk_residents_.find(lane.task->ground.chunk);
         if (it != walk_residents_.end() && !it->second.base) it->second.base = lane.task->base;
         lane.task.reset();
