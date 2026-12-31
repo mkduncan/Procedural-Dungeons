@@ -1,6 +1,6 @@
-# Part 02 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.16`)
+# Part 02 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.17`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.16`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.17`).
 
 ## §2.1 Compiler, Floating-Point, and Sanitizer Discipline
 
