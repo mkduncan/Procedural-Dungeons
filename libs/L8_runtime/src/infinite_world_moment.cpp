@@ -91,6 +91,7 @@ void InfiniteWorldStreamer::take_up_rooms(const PlayMoment& m) {
         if (turn <= 1u) (void)ensure_plan(c.x, c.y, c.z);
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
+    rooms_come_when_asked_ = true;
     const auto leaves = [&](ChunkCoord3D c) {
         const auto room = rooms.find(c);
         return room == rooms.end() || room->second != 0u;
@@ -133,7 +134,6 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         levels_to_come_ = m.levels;
-        reconcile_spawn_window_locked();
         for (auto& e : population().inhabitants)
             e.level = world::RealizationTier::R0;
         for (auto& t : population().things)
