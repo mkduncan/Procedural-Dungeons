@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <span>
@@ -54,7 +55,8 @@ WalkTile a_tile(ChunkCoord3D c) {
     t.heights = {{{{0, 900, 0}, {0, 900, 10'240}, {16'384, 1'000, 10'240}}},
                  {{{0, 900, 0}, {16'384, 1'000, 10'240}, {16'384, 1'000, 0}}},
                  {{{16'384, 1'000, 0}, {16'384, 1'000, 10'240}, {32'768, 1'250, 10'240}}}};
-    t.border = {{0, 0, 0, 3, {900, 901, WalkTile::kNoFloor, 899}}};
+    t.border = {{0, 0, 0, 3, {7, 8, WalkTile::kNoFloor, 6}}};
+    t.slopes = {{10, 20, 1, 254, 257, 1}, {11, 20, 1, 1, -2, 0}};
     t.layers = 2;
     t.regions_beyond_layers = 1;
     return t;
@@ -220,6 +222,27 @@ void moment_in_saves(const std::filesystem::path& dir) {
                [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.heights.pop_back(); }); });
     is_refused("a tile has no such edge",
                [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.border[0].from = 125; }); });
+    is_refused("a tile has no such edge",
+               [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.border[0].edge = 1; }); });
+    is_refused("an edge of a tile has no such floor",
+               [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.border[0].floors[1] = 256; }); });
+    is_refused("a tile has too many layers", [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.layers = 17; }); });
+    is_refused("a tile has too many layers",
+               [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.regions_beyond_layers = 1u << 16u; }); });
+    is_refused("a polygon has no such layer",
+               [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.polygons[1].layer = 2; }); });
+    is_refused("a polygon has no such area", [&](PlayMoment& m) {
+        with_tile(m, [](WalkTile& t) { t.polygons[1].area = static_cast<navigation::WalkArea>(5); });
+    });
+    for (const auto& change : std::vector<std::function<void(WalkTile::Slope&)>>{
+             [](WalkTile::Slope& s) { s.polygon = 2; }, [](WalkTile::Slope& s) { s.x = 128; },
+             [](WalkTile::Slope& s) { s.side = 4; }, [](WalkTile::Slope& s) { s.y = 256; },
+             [](WalkTile::Slope& s) { s.other_y = 255; }, [](WalkTile::Slope& s) { s.other_y = 258; }}) {
+        is_refused("a tile has no such slope",
+                   [&](PlayMoment& m) { with_tile(m, [&](WalkTile& t) { change(t.slopes[0]); }); });
+    }
+    is_refused("the slopes of a tile are out of order",
+               [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { std::swap(t.slopes[0], t.slopes[1]); }); });
     is_refused("a tile is too large",
                [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.heights[0][1].x = 1 << 30; }); });
     is_refused("a tile is too large", [&](PlayMoment& m) { with_tile(m, [](WalkTile& t) { t.vertices[0].x = 129; }); });

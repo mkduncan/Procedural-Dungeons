@@ -293,7 +293,8 @@ template <typename Io, typename Tile> void tile(Io& io, Tile& t) {
 
 // Everything that the search for a way takes for granted
 const char* wrong_with(const WalkTile& t) {
-    if (t.layers > 16u) return "a tile has too many layers";
+    if (t.layers > navigation::kWalkProfile.max_layers_per_tile || t.regions_beyond_layers > kMostPartsOfTile)
+        return "a tile has too many layers";
     for (const auto& v : t.vertices)
         if (v.x > WalkTile::kCells || v.z > WalkTile::kCells) return "a tile is too large";
     constexpr std::int32_t kFarthest = 8 * kChunkExtentMm;
@@ -306,6 +307,7 @@ const char* wrong_with(const WalkTile& t) {
     std::uint64_t heights = 0;
     for (const auto& p : t.polygons) {
         if (p.area > navigation::WalkArea::ShallowWater) return "a polygon has no such area";
+        if (p.area != navigation::WalkArea::None && p.layer >= t.layers) return "a polygon has no such layer";
         for (std::size_t i = 0; i < p.vertices; ++i) {
             const std::uint16_t n = p.neighbour[i];
             const bool border = (n & WalkTile::kBorderEdge) != 0u;
@@ -316,15 +318,20 @@ const char* wrong_with(const WalkTile& t) {
         heights += p.height_count;
     }
     if (heights != t.heights.size()) return "a tile has too many or too few heights";
-    for (const auto& b : t.border)
-        if (b.side > 3u || b.polygon >= t.polygons.size() || b.edge >= t.polygons[b.polygon].vertices || b.from < 0 ||
+    const auto in_chunk = [](int level) { return level >= 0 && level <= 255; };
+    for (const auto& b : t.border) {
+        if (b.side > 3u || b.polygon >= t.polygons.size() || b.edge >= t.polygons[b.polygon].vertices ||
+            t.polygons[b.polygon].neighbour[b.edge] != (WalkTile::kBorderEdge | b.side) || b.from < 0 ||
             b.from + static_cast<std::int64_t>(b.floors.size()) > WalkTile::kCells)
             return "a tile has no such edge";
+        if (std::ranges::any_of(b.floors, [&](int f) { return f != WalkTile::kNoFloor && !in_chunk(f); }))
+            return "an edge of a tile has no such floor";
+    }
     for (std::size_t i = 0; i < t.slopes.size(); ++i) {
         const auto& s = t.slopes[i];
-        const bool other_layer = s.other_y < 0 || s.other_y > 255;
-        if (s.x >= WalkTile::kCells || s.z >= WalkTile::kCells || s.side > 3u || s.y < 0 || s.y > 255 || !other_layer ||
-            s.polygon >= t.polygons.size() || std::abs(s.y - s.other_y) > navigation::kWalkProfile.max_climb_cells)
+        if (s.x >= WalkTile::kCells || s.z >= WalkTile::kCells || s.side > 3u || !in_chunk(s.y) ||
+            in_chunk(s.other_y) || s.polygon >= t.polygons.size() ||
+            std::abs(s.y - s.other_y) > navigation::kWalkProfile.max_climb_cells)
             return "a tile has no such slope";
         if (i > 0u && !(t.slopes[i - 1u] < s)) return "the slopes of a tile are out of order";
     }
