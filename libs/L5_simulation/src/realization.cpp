@@ -110,7 +110,10 @@ bool book_realization(world::World& w, std::span<const RealizationMove> moves) {
         if (came < 0) book(StableId{}, herd, came);
         book(one_by_one, StableId{}, m.died);
     }
-    return receipts.empty() || w.flux_gate.commit_batch(receipts, w.flux_gate.revision(), 0u).has_value();
+    if (receipts.empty()) return true;
+    if (!w.flux_gate.commit_batch(receipts, w.flux_gate.revision(), 0u)) return false;
+    ++w.level_bookings;
+    return true;
 }
 
 std::optional<AnimalCount> booked_animals(const world::World& w, ChunkCoord3D room, std::uint8_t species) {

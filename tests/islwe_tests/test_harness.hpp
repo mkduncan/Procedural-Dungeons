@@ -54,6 +54,7 @@ void save_of_3_5_0(const std::filesystem::path& dir);
 void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::filesystem::path& dir);
 void save_of_3_5_0_goes_on(const std::filesystem::path& dir);
 void receipts_count_alike_after_loading();
+void replay_goes_as_the_game_did();
 void moment_in_saves(const std::filesystem::path& dir);
 void walk_tiles();
 void walk_tile_of_the_world();

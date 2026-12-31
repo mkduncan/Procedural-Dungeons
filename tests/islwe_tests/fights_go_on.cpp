@@ -67,7 +67,8 @@ std::int64_t aside_mm(Vec3Mm a, Vec3Mm b) {
 // are as many and as late as one likes, which must not change anything.
 class Game {
 public:
-    Game(std::uint64_t seed, std::uint32_t workers, std::uint32_t late_us) : workers_(workers), late_us_(late_us) {
+    Game(std::uint64_t seed, std::uint32_t workers, std::uint32_t late_us, bool records = false)
+        : workers_(workers), late_us_(late_us), records_(records) {
         const Seed128 s = seed128_from_u64(0ull, seed);
         const auto rules = config::resolve_rule_stack("default", s);
         w = world::World::create(s, *rules);
@@ -120,7 +121,8 @@ public:
             game::step_play_fixed_movement(wish, w, *st, p, kStepS / 3.0f);
         auto done = game::step_play_creatures(w, *st, p, false, n, kStepS);
         bitten = done.events.player_attacked;
-        game::step_play_rooms(w, *st, p, false, false, true, n);
+        game::step_play_rooms(w, *st, p, false, records_, true, n);
+        if (records_ && n > 0u && n % 2u == 0u) replay.checkpoints.push_back({w.Omega.now, hash_for_replay()});
         simulation::step_world_tick(w, kEnvStepTicks20Hz);
     }
 
@@ -129,9 +131,14 @@ public:
         return {at.x_mm, at.y_mm, at.z_mm};
     }
 
+    [[nodiscard]] Blake3Hash hash_for_replay() const {
+        return w.compute_authoritative_hash(world::World::HashScope::WithoutPopulation);
+    }
+
     world::World w{};
     std::unique_ptr<InfiniteWorldStreamer> st;
     game::PlayCore p;
+    simulation::ReplaySession replay; // What a game that records writes down
     bool resumed{false};
     bool bitten{false};
 
@@ -141,10 +148,12 @@ private:
         st->set_async_worker_delay_us(late_us_);
         st->set_walk_tiles(true);
         st->set_attached_world(&w);
+        if (records_) st->set_world_command_sink([this](const auto& command) { replay.commands.push_back(command); });
     }
 
     std::uint32_t workers_;
     std::uint32_t late_us_;
+    bool records_{false};
 };
 
 std::vector<WorldInteractiveEntity> predators_by_distance(const Game& g) {
@@ -530,6 +539,31 @@ void save_of_3_5_0_goes_on(const std::filesystem::path& dir) {
     }
     CHECK_MSG(alike == 200, "6.AG only " + std::to_string(alike) + " of 200 steps are alike, after " +
                                 std::to_string(bites) + " bites:" + what_differs(a, b));
+}
+
+// 6.AI A replay has no creatures, so what the game does and books for them must not change the rest of its world.
+void replay_goes_as_the_game_did() {
+    for (const std::uint64_t seed : {2026ull, 42ull, 7ull}) {
+        Game g(seed, 2u, 0u, true);
+        game::MovementWish wish;
+        wish.wish_z = -1.0f;
+        for (int i = 0; i < 40; ++i)
+            g.step(wish);
+        auto& r = g.replay;
+        r.master_seed = g.w.Omega.master_seed;
+        r.history_years = 50u;
+        r.identity_hash = g.w.Omega.rules.identity_hash;
+        r.gameplay_hash = g.w.Omega.rules.gameplay_hash;
+        r.end_tick = g.w.Omega.now;
+        r.expected_final_hash = g.hash_for_replay();
+        const auto done = simulation::run_verified_replay(r);
+        CHECK_MSG(done.ok && done.checkpoints_verified == 19u && g.w.level_bookings > 0u,
+                  "6.AI seed " + std::to_string(seed) + ": " + done.error + ", " +
+                      std::to_string(done.checkpoints_verified) + " of 19 checkpoints, " +
+                      std::to_string(g.w.level_bookings) + " bookings of levels, " +
+                      std::to_string(done.final_world.next_flux_tx_ordinal) + "/" +
+                      std::to_string(g.w.next_flux_tx_ordinal) + " receipts");
+    }
 }
 
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the

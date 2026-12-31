@@ -1735,7 +1735,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
         }
     }
 
-    const bool gate_active = (w.Omega.now.ticks > 0LL || w.flux_gate.revision() > 0u);
+    const bool gate_active = (w.Omega.now.ticks > 0LL || w.flux_gate.revision() > w.level_bookings);
     if (gate_active && parent_chamber_idx < w.Hcal.chambers.size()) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, parent_chamber_idx);
         const StableId gg_oid = gas_grid_flux_owner(chunk);
