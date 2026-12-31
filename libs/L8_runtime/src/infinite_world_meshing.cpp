@@ -3022,8 +3022,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     if (force_reset) {
         flush_streaming();
         forget_walk_tiles();
-        recent_sounds_.clear();
-        recent_web_steps_.clear();
+        recent_sounds_ = {};
+        recent_web_steps_ = {};
         {
             std::lock_guard<std::mutex> flk(fracture_mtx_);
             active_fracture_debris_.clear();
