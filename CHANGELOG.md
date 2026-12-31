@@ -6,10 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-31
+
+*(What you did to them stays done: creatures, crates, lanterns and heaps of rubble stay as you left them, when you walk away and when you save, and a loaded game goes on in the middle of a fight. A save of `3.5.0` opens in `3.6.0`: you stand where you stood, with what you carry and what you dug. Its creatures and things begin as their rooms make them, because `3.5.0` did not save what happened to them. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.20`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `12/121` parent units and `264/472` requirement lines `verified`, after `10/121` and `258/469` in `v3.5.0`; no row was set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Added
 - **What you did to creatures and things stays done.** A creature that you hurt or killed, a crate that you pushed, a lantern that you broke, and a heap of rubble stay as they are when you walk away and come back, and when you save and load. Until now a room made its creatures and things anew each time.
 - **A game goes on where you left it, in the middle of a fight too.** A save now holds what was under way: a blow, a creature that hunts you, a stone in the air, a gate that opens, and the ground that creatures know. A loaded game takes the same steps as one that was never left.
-- **Creatures no longer appear or vanish while you look.** They used to come and go when you crossed from one 33 m part of the world into the next, some of them a few steps away from you. Now they come and go at 57 m or more. One that hunts you follows you out of its own part of the world, and is still where you left it when you come back.
+- **Creatures no longer appear or vanish while you look.** They used to come and go when you crossed from one 33 m part of the world into the next, and one that hunted you vanished beside you once you were three parts away from its own. Now they come and go at 57 m or more. One that hunts you follows you out of its own part of the world, and is still where you left it when you come back.
 - **Creatures follow slopes from one level of rooms into the next.** The rooms lie in layers of 32.768 m. Until now a slope that goes through the level between two layers was no way for a creature: it stopped there, or used the coarse search of earlier releases.
 
 ### Changed behaviour
@@ -27,9 +31,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed (development)
 - **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target, and `fuzz_moment` the tenth.
-- **CI saves and loads in the middle of fights.** Two games of the same world, one of them loaded, are compared after each of 600 steps, in 200 worlds and on all four targets.
+- **CI saves and loads in the middle of fights.** Two games of the same world, one of them loaded, are compared after each of 600 steps: 4 worlds on each of the four targets, and 200 worlds in the job with 200 seeds.
 - **What a step of play does is in a file of its own,** `play_core.cpp`, so that the tests play the same steps as the game.
 - **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
+
+### Regressions and known limitations (compared with 3.5.0)
+- **Do not go on in `3.5.0` with a save of `3.6.0`.** It opens there, but creatures and things are new in it, and what this version had stored about them is lost with the next save.
+- **A save is larger and takes longer to write.** After two walks of 80 seconds it has 143 and 220 KB, where `3.5.0` had 69 and 130 KB. One of 191 KB is written in 13 ms and read in 8 ms, one of 62 KB in 4 and 2 ms before. The hash of the world takes 1.2 ms after 0.7 ms.
+- **A loaded game shows its first picture 60 ms later** (1.39 s after 1.33 s on a CI machine without a graphics card). A new game starts as before (1.13 s after 1.12 s) and needs as much memory (300 MB after the start, 460 MB at the peak of a walk of 80 seconds; `3.5.0`: 297 and 464 MB). The list of receipts of the world, which stays in memory and is not saved, grows by an estimated 1.4 MB for each hour of walking.
+- **A creature more than 49 m away stands still** until you come nearer. What it was about to do goes on then.
+- **After a start, a death or a jump to another place, creatures above and below you come one room after another,** within about seven seconds. Those on your level are there at once.
+- **A fall of rock that is under way when you save begins anew after loading.**
+- **As in `3.5.0`, a creature that died is no longer drawn,** and a crate can be pushed but not opened.
+- **Not on the map:** ways that need climbing, a ladder, a rope or a hoist. Creatures do not crawl either.
+- **A creature may still stand up to 333 mm inside a place that is too low for it,** as in `3.5.0`. No repair kept every way that creatures find today: the one without such places loses 5 of 464,266 ways in 200 seeds.
+- **A step of play takes about as long as in `3.5.0`, but some slow ones are slower.** On three CI machines, at the pace of the game, half of the steps of two fights take 4.2 to 5.3 ms, as before. The slowest 1% take 12 to 15 ms after 13 to 16 ms in one of them, and 18 to 26 ms after 19 to 23 ms in the other. The benchmark, which leaves no time between two steps, finds 46 to 67 ms after 37 to 50 ms for the slowest 1% of the second fight.
 
 ## [3.5.0] - 2026-12-30
 
