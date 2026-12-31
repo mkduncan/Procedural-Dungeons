@@ -713,7 +713,7 @@ public:
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
                                     bool deterministic_defer = false);
     // Creatures, things and heaps live in the world that is attached. They go with the streamer into one that has none,
-    // and stay with it as they were when there is no world any more.
+    // and stay with it as they were when it is taken away: call that with null before the world itself ends.
     void set_attached_world(world::World* w);
     [[nodiscard]] bool should_trigger_piezo_flash(const world::World& w, ChunkCoord3D c);
     [[nodiscard]] static const char* chalk_blaze_symbol_name(std::uint8_t sym) noexcept;
