@@ -108,7 +108,7 @@ struct Visit {
 
     void go_to(ChunkCoord3D c) {
         float x = 16.384f, y = 12.4f, z = 16.384f;
-        st->teleport_to_chunk(c.x, c.y, c.z, x, y, z, false);
+        st->teleport_to_chunk(c.x, c.y, c.z, x, y, z, true);
         st->register_spawn_window();
     }
 
@@ -241,7 +241,7 @@ void save_of_3_5_0(const std::filesystem::path& dir) {
         CHECK(!sc->read_segment(persistence::SegmentTypeV2::Population, w->Omega.world_id).has_value());
         CHECK(w->E.population.empty());
     }
-    const Seed128 s = seed128_from_u64(0ull, 42ull);
+    const Seed128 s = seed128_from_u64(0x1517E2026ull, 42ull); // What the game makes of `--seed 42`
     CHECK(w->Omega.master_seed == s);
     const Blake3Hash hash = w->compute_authoritative_hash();
 
