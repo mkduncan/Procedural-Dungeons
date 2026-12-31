@@ -31,6 +31,7 @@ int main(int argc, char** argv) try {
     std::uint64_t walkers_first_seed = 0u, walkers_last_seed = 0u;
     std::uint64_t fights_first_seed = 0u, fights_last_seed = 0u;
     bool walkers_in_time = false;
+    bool long_tests = true, other_tests = true;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
@@ -39,7 +40,8 @@ int main(int argc, char** argv) try {
                 << "islwe_tests " << kEngineVersion << "\n"
                 << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu] "
                    "[--stress-async-streaming <N>] [--stop-after-failures <K>] [--gates <first seed> <last seed>] "
-                   "[--walkers <first seed> <last seed>] [--walkers-in-time] [--fights <first seed> <last seed>]\n";
+                   "[--walkers <first seed> <last seed>] [--walkers-in-time] [--fights <first seed> <last seed>] "
+                   "[--without-long | --only-long]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -84,6 +86,10 @@ int main(int argc, char** argv) try {
             }
         } else if (arg == "--walkers-in-time") {
             walkers_in_time = true;
+        } else if (arg == "--without-long") {
+            long_tests = false;
+        } else if (arg == "--only-long") {
+            other_tests = false;
         } else if (arg == "--gate" && i + 1 < argc) {
             char* end = nullptr;
             const long g_long = std::strtol(argv[++i], &end, 10);
@@ -143,9 +149,21 @@ int main(int argc, char** argv) try {
     run_gate(1, "crypto_math_config", gate_1_crypto_math_config);
     run_gate(2, "spatial_and_predicates", gate_2_spatial_and_predicates);
     run_gate(3, "sdf_surfacenets_portal_lattice", gate_3_sdf_surfacenets_portal_lattice);
-    run_gate(4, "geology_hydro_gas_structure_dungeons", gate_4_geology_hydro_gas_structure_dungeons);
-    run_gate(5, "ecology_economy_epistemic_realization", gate_5_ecology_economy_epistemic_realization);
-    run_gate(6, "persistence_crash_recovery_sandbox", gate_6_persistence_crash_recovery_sandbox);
+    // CTest runs the long tests of the next three gates in groups of their own, with their own time limits.
+    run_gate(4, "geology_hydro_gas_structure_dungeons", [&] {
+        if (other_tests) gate_4_geology_hydro_gas_structure_dungeons();
+        if (!long_tests) return;
+        smell_on_the_wind();
+        walks_between_layers();
+    });
+    run_gate(5, "ecology_economy_epistemic_realization", [&] {
+        if (other_tests) gate_5_ecology_economy_epistemic_realization();
+        if (long_tests) levels_by_distance();
+    });
+    run_gate(6, "persistence_crash_recovery_sandbox", [&] {
+        if (other_tests) gate_6_persistence_crash_recovery_sandbox();
+        if (long_tests) games_go_on();
+    });
     run_gate(7, "media_audio_klatt_bidi", gate_7_media_audio_klatt_bidi);
     bool skipped_explicit_gate8 = false;
 #ifndef ISLWE_HEADLESS_ONLY

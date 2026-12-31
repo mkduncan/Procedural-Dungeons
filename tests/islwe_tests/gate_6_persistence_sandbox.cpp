@@ -3230,17 +3230,6 @@ void gate_6_persistence_crash_recovery_sandbox() {
     population_in_play(tmp_dir);
     save_of_3_5_0(tmp_dir);
     moment_in_saves(tmp_dir);
-    save_of_3_5_0_goes_on(tmp_dir);
-    receipts_count_alike_after_loading();
-    replay_goes_as_the_game_did();
-    rooms_are_visited_in_the_air_too();
-    a_save_between_two_layers_goes_on(tmp_dir);
-    a_gate_stays_shut_after_loading(tmp_dir);
-    a_save_loads_into_the_running_game(tmp_dir);
-    a_fall_of_rock_goes_on(tmp_dir);
-    rubble_is_there_when_the_player_digs_on(tmp_dir);
-    // The CI job of the 200 seeds takes all of them (islwe_tests --fights)
-    fights_go_on(1ull, 4ull, tmp_dir);
 
     std::filesystem::remove_all(tmp_dir, ec);
 }

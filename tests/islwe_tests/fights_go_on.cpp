@@ -516,6 +516,8 @@ void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::
     CHECK_MSG(n.same_bytes == n.worlds && n.same_end == n.worlds, "6.AD moments: " + summary + n.wrong);
 }
 
+namespace {
+
 // 6.AG A player's save of 3.5.0 holds no moment of play. The game opens it where they stood, goes on, and what it saves
 // from then on goes on as one that was not left.
 void save_of_3_5_0_goes_on(const std::filesystem::path& dir) {
@@ -811,6 +813,28 @@ void receipts_count_alike_after_loading() {
     CHECK_MSG(w.compute_authoritative_hash() == loaded.compute_authoritative_hash(),
               "6.AH the loaded world goes on with receipt " + std::to_string(loaded.next_flux_tx_ordinal) +
                   ", the other with " + std::to_string(w.next_flux_tx_ordinal));
+}
+
+} // namespace
+
+// The long tests of gate 6: games that are saved, loaded and gone on with
+void games_go_on() {
+    const auto dir = std::filesystem::temp_directory_path() / "islwe_games_go_on";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    save_of_3_5_0_goes_on(dir);
+    receipts_count_alike_after_loading();
+    replay_goes_as_the_game_did();
+    rooms_are_visited_in_the_air_too();
+    a_save_between_two_layers_goes_on(dir);
+    a_gate_stays_shut_after_loading(dir);
+    a_save_loads_into_the_running_game(dir);
+    a_fall_of_rock_goes_on(dir);
+    rubble_is_there_when_the_player_digs_on(dir);
+    // The CI job of the 200 seeds takes all of them (islwe_tests --fights)
+    fights_go_on(1ull, 4ull, dir);
+    std::filesystem::remove_all(dir, ec);
 }
 
 } // namespace islwe::tests

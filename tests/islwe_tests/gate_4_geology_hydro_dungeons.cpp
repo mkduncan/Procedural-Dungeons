@@ -48,8 +48,6 @@
 
 namespace islwe::tests {
 
-namespace {
-
 // 4.39 A blind stalker follows the smell the wind brings into its room, and none that blows away from it. The
 // player stands still in the dark and leaves no smell of its own.
 void smell_on_the_wind() {
@@ -177,6 +175,8 @@ void smell_on_the_wind() {
                                                              std::to_string(on_scent));
     std::cout << "[INFO] 4.39 " << smell_o << "; " << on_scent << " still follow it when the origin moves\n";
 }
+
+namespace {
 
 // 4.40b Walking, crawling and climbing against a shut portcullis gets nobody past it; opening it does.
 void shut_gate_stops_the_controller() {
@@ -10533,7 +10533,6 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         }
     }
 
-    smell_on_the_wind();
     // The CI job of the 200 seeds takes all of them (islwe_tests --gates)
     CHECK(gates_and_levers(1ull, 20ull, false) >= 8u);
     gates_of_older_saves();

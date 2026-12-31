@@ -581,9 +581,12 @@ void walk_tiles() {
     things_in_the_way();
     no_way_goes_in_a_circle();
     seams_and_floods();
+    a_change_of_one_tile();
+}
+
+void walks_between_layers() {
     ramps_between_layers();
     hills_between_layers();
-    a_change_of_one_tile();
 }
 
 } // namespace islwe::tests

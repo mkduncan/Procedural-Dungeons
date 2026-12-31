@@ -105,10 +105,13 @@ endif()
 add_test(NAME gate_1_crypto_math_config                    COMMAND islwe_tests --gate 1)
 add_test(NAME gate_2_spatial_and_predicates                COMMAND islwe_tests --gate 2)
 add_test(NAME gate_3_sdf_surfacenets_portal_lattice        COMMAND islwe_tests --gate 3)
-add_test(NAME gate_4_geology_hydro_gas_structure_dungeons  COMMAND islwe_tests --gate 4)
-add_test(NAME gate_5_ecology_economy_epistemic_realization COMMAND islwe_tests --gate 5)
-add_test(NAME gate_6_persistence_crash_recovery_sandbox    COMMAND islwe_tests --gate 6)
+add_test(NAME gate_4_geology_hydro_gas_structure_dungeons  COMMAND islwe_tests --gate 4 --without-long)
+add_test(NAME gate_5_ecology_economy_epistemic_realization COMMAND islwe_tests --gate 5 --without-long)
+add_test(NAME gate_6_persistence_crash_recovery_sandbox    COMMAND islwe_tests --gate 6 --without-long)
 add_test(NAME gate_7_media_audio_klatt_bidi                COMMAND islwe_tests --gate 7)
+# The long tests of gates 4 to 6: creatures on their ways, and games that are saved, loaded and gone on with
+add_test(NAME long_walks_of_gates_4_and_5                  COMMAND islwe_tests --gate 4 --gate 5 --only-long)
+add_test(NAME long_games_of_gate_6                         COMMAND islwe_tests --gate 6 --only-long)
 set(_islwe_gate_timeout 180)
 set(_islwe_gate3_timeout 420)
 set(_islwe_gate4_timeout 180)
@@ -136,6 +139,8 @@ set_tests_properties(
     gate_2_spatial_and_predicates
     gate_6_persistence_crash_recovery_sandbox
     gate_7_media_audio_klatt_bidi
+    long_walks_of_gates_4_and_5
+    long_games_of_gate_6
     PROPERTIES TIMEOUT ${_islwe_gate_timeout}
 )
 # Gate 3 runs 20-seed 6-face unrounded seams, 27-chunk manifoldness, & full LOD1/LOD2 horizon verification (B-11)
