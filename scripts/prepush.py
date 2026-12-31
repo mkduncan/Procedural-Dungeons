@@ -246,6 +246,7 @@ def run_syntax_checks(compiler: str) -> list[str]:
                 f'-DISLWE_VERSION_STRING="{ver_str}"',
                 "-DISLWE_BUILD_DETERMINISM=1",
                 '-DISLWE_TEST_REF_DIR="references"',
+                '-DISLWE_TEST_FIXTURES_DIR="fixtures"',
                 *wsl_incs,
                 rel,
             ]
@@ -269,6 +270,7 @@ def run_syntax_checks(compiler: str) -> list[str]:
                 f'/DISLWE_VERSION_STRING="{ver_str}"',
                 "/DISLWE_BUILD_DETERMINISM=1",
                 '/DISLWE_TEST_REF_DIR="references"',
+                '/DISLWE_TEST_FIXTURES_DIR="fixtures"',
                 "/DNOMINMAX",
                 "/DWIN32_LEAN_AND_MEAN",
                 "/D_CRT_SECURE_NO_WARNINGS",
