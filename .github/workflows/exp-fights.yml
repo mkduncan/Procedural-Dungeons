@@ -1,0 +1,117 @@
+# Experiment for 3.6.0, never merged: worlds saved in a fight go on after loading as those that were not saved.
+name: Experiment fights
+on:
+  push:
+    branches: ["experiment/3.6.0-fights"]
+permissions:
+  contents: read
+concurrency:
+  group: exp-fights-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: "42 108 777 2026 99999"
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  MESA_LAVAPIPE_VERSION: "26.3.2"
+  MESA_LAVAPIPE_SHA256: "2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b"
+  GLSLANG_VERSION: "16.7.0"
+jobs:
+  fights:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, first: 1, last: 20 }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache apt archives (many-seeds)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-many-seeds-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-many-seeds-
+
+      - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \
+            python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Restore prebuilt Ring-1 vendor libraries (linux-gcc)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-gcc
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-gcc)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Build islwe_tests and islwe_game
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_COMPRESS: "1"
+        run: |
+          set -euo pipefail
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-gcc" \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_tests islwe_game
+      - name: Fights
+        if: always()
+        run: |
+          set -o pipefail
+          T=$(find build -name islwe_tests -type f | head -1)
+          time "$T" --fights ${{ matrix.first }} ${{ matrix.last }} 2>&1 | cut -c1-3000
+      - name: Gates 5 and 6
+        if: always()
+        run: |
+          set -o pipefail
+          T=$(find build -name islwe_tests -type f | head -1)
+          time "$T" --skip-gpu --gate 5 --gate 6 2>&1 | cut -c1-3000 | tail -60
+      - name: Gates 1, 2, 3, 4 and 7
+        if: always()
+        run: |
+          set -o pipefail
+          T=$(find build -name islwe_tests -type f | head -1)
+          time "$T" --skip-gpu --gate 1 --gate 2 --gate 3 --gate 4 --gate 7 2>&1 | cut -c1-3000 | tail -60
+      - name: Walkers
+        if: always()
+        run: |
+          set -o pipefail
+          T=$(find build -name islwe_tests -type f | head -1)
+          time "$T" --walkers 1 10 2>&1 | cut -c1-3000 | tail -20
