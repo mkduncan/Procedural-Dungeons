@@ -1,5 +1,7 @@
 #include "play_core.hpp"
 
+#include "play_moment.hpp"
+
 #include "islwe/platform/platform.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -7,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
 
 namespace islwe::game {
 
@@ -180,10 +183,32 @@ build_player_state_snapshot(const world::World& w, runtime::InfiniteWorldStreame
         }
     }
     ps.visited_chunks = streamer.snapshot_visited_chunks();
+
+    // All that was dug joins the ground now, as it does after loading.
+    streamer.sync_world_edits_from_dcal(w, false, 0u, false, true);
+    auto m = std::make_shared<runtime::PlayMoment>();
+    streamer.keep_moment(*m);
+    m->player = st.fps_ctrl;
+    m->lx = st.lx;
+    m->ly = st.ly;
+    m->lz = st.lz;
+    m->yaw = st.yaw;
+    m->pitch = st.pitch;
+    m->origin = oc;
+    m->held = {st.crouch_latched, st.crawl_latched, st.sprint_latched, st.climb_latched};
+    const auto due_in = [&](std::uint64_t due) {
+        return static_cast<std::uint32_t>(due - std::min(due, st.next_step));
+    };
+    for (const ChunkSyncTask& t : st.chunk_sync_queue.pending_sync_tasks())
+        m->joining.push_back({t.chunk, due_in(t.due_tick)});
+    for (const ChunkTierTask& t : st.chunk_sync_queue.pending_tiers())
+        m->tiers.emplace_back(t.chunk, static_cast<std::uint8_t>(t.tier));
+    m->joined_around = st.prev_acoustics_chunk;
+    ps.write_moment = [m] { return runtime::serialize_moment(*m); };
     return ps;
 }
 
-void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
+bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
                                    runtime::InfiniteWorldStreamer& streamer, PlayCore& st,
                                    bool immediate_neighbors_only) {
     streamer.set_macro_shift_for_load(ps.macro_shift);
@@ -240,6 +265,29 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
 
     st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
     st.chunk_sync_queue.clear();
+    if (ps.moment.empty()) return false;
+    const auto m = runtime::deserialize_moment(w.Omega.world_key, ps.moment);
+    if (!m || m->origin != ChunkCoord3D{tcx, tcy, tcz}) return false;
+    streamer.resume_moment(*m);
+    st.fps_ctrl = m->player;
+    st.lx = st.prev_lx = m->lx;
+    st.ly = st.prev_ly = m->ly;
+    st.lz = st.prev_lz = m->lz;
+    st.yaw = m->yaw;
+    st.pitch = m->pitch;
+    st.crouch_latched = m->held[0];
+    st.crawl_latched = m->held[1];
+    st.sprint_latched = m->held[2];
+    st.climb_latched = m->held[3];
+    std::vector<ChunkTierTask> tiers;
+    for (const auto& [c, tier] : m->tiers)
+        tiers.push_back({c, static_cast<world::RealizationTier>(tier)});
+    std::vector<ChunkSyncTask> rooms;
+    for (const auto& j : m->joining)
+        rooms.push_back({j.chunk, st.next_step + j.due_in});
+    st.chunk_sync_queue.restore(std::move(tiers), std::move(rooms));
+    st.prev_acoustics_chunk = m->joined_around;
+    return true;
 }
 
 void step_play_fixed_movement(const MovementWish& mv, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
@@ -371,6 +419,7 @@ PlayStep step_play_creatures(world::World& w, runtime::InfiniteWorldStreamer& st
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
         dst += (t1 >= t0) ? (t1 - t0) : 0u;
     };
+    streamer.run_in_frames(!offscreen); // From the first step after loading on
     const std::uint64_t dcal_t0 = timing_out ? platform::Platform::monotonic_time_us() : 0u;
     streamer.sync_world_edits_from_dcal(w, false, sim_step_index, !offscreen);
     if (timing_out) add_elapsed(timing_out->dcal_us, dcal_t0);

@@ -3229,6 +3229,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
     population_in_saves(tmp_dir);
     population_in_play(tmp_dir);
     save_of_3_5_0(tmp_dir);
+    moment_in_saves(tmp_dir);
+    save_of_3_5_0_goes_on(tmp_dir);
+    // The CI job of the 200 seeds takes all of them (islwe_tests --fights)
+    fights_go_on(1ull, 4ull, tmp_dir);
 
     std::filesystem::remove_all(tmp_dir, ec);
 }

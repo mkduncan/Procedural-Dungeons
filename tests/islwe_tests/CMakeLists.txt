@@ -9,6 +9,8 @@ set(ISLWE_TEST_SOURCES
     gate_7_media_audio_voice_bidi.cpp
     gates_and_levers.cpp
     population_saves.cpp
+    fights_go_on.cpp
+    moment_in_saves.cpp
     population_in_play.cpp
     walk_tiles.cpp
     walkers.cpp

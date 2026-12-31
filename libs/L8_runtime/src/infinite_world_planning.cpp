@@ -618,12 +618,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         if (auto it = plans_.find(key); it != plans_.end() && it->second.plan) {
             it->second.last_used_frame = cur_frame;
             it->second.last_access_seq = ++plan_access_seq_;
-            const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
-                                             std::llabs(key.z - origin_chunk_.z)});
-            if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&
-                r <= 2LL) {
-                pending_spawn_chunks_.insert(key);
-            }
+            if (register_pending_spawn) pend_room_looked_at_locked(key);
             if (it->second.plan->speleothems_ready || !speleo_domain_intersects(*it->second.plan, speleo_domain_mm)) {
                 return it->second.plan;
             }
@@ -677,10 +672,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         plan_state_epoch_.fetch_add(1u, std::memory_order_release);
         const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
                                          std::llabs(key.z - origin_chunk_.z)});
-        if (register_pending_spawn && !detail::g_in_async_job_dispatch && !spawned_entity_chunks_.count(key) &&
-            r <= 2LL) {
-            pending_spawn_chunks_.insert(key);
-        }
+        if (register_pending_spawn) pend_room_looked_at_locked(key);
         total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
         if (!detail::g_in_async_job_dispatch) {
             const world::streaming::StreamItemKey plan_skey{world::streaming::StreamableKind::ChunkPlan, StableId{},

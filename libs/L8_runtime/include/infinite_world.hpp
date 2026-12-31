@@ -664,6 +664,8 @@ struct HammerStrikeResult {
     std::string report;
 };
 
+struct PlayMoment;
+
 // Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
@@ -711,7 +713,11 @@ public:
     // edits on load). When deterministic_defer is true during live async play, neighbor (cheb_dist == 1) edits are
     // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
-                                    bool deterministic_defer = false);
+                                    bool deterministic_defer = false, bool far_too = false);
+    // What a save holds of the streamer besides the world (§16.1.3 item 7), so that the next step after loading is the
+    // one that would have come. `resume_moment` comes after `sync_world_edits_from_dcal` with `force_reset`.
+    void keep_moment(PlayMoment& m);
+    void resume_moment(const PlayMoment& m);
     // Creatures, things and heaps live in the world that is attached. They go with the streamer into one that has none,
     // and stay with it as they were when it is taken away: call that with null before the world itself ends.
     void set_attached_world(world::World* w);
@@ -922,6 +928,10 @@ public:
     [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
     [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
+    // In frames, workers prepare what later steps need; otherwise each step has all of it done before it goes on.
+    // `update_player` sets this for the steps after it.
+    void run_in_frames(bool on) noexcept { in_async_frame_loop_.store(on, std::memory_order_relaxed); }
+
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
@@ -1109,8 +1119,11 @@ private:
     static void restore_saved_state(const world::World& w, WorldInteractiveEntity& e);
     [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
+    void take_up_rooms(const PlayMoment& m);
     void sort_canonical_entities_and_props_locked();
     void pend_spawn_window_locked();
+    void pend_room_looked_at_locked(ChunkCoord3D room);
+    void ask_for_rooms_locked(std::vector<ChunkCoord3D>& now, std::vector<ChunkCoord3D>& later);
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
@@ -1287,9 +1300,14 @@ private:
         std::vector<AabbMm> changed_mm; // Not in the tile yet
         bool water_changed{false};
     };
+    void notice_changed_ground();
     void step_walk_tiles(ChunkCoord3D here); // With the chunk of the player
     void forget_walk_tiles();
-    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps);
+    // With `water_rise_m`: the water as it was when the build of the tile once began
+    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps,
+                         const std::array<float, 27>* water_rise_m = nullptr);
+    void drop_walk_task(WalkLane& lane);
+    void find_bases_of_walk_tiles(ChunkCoord3D here);
     void work_in_walk_lane(WalkLane& lane);
     [[nodiscard]] bool walk_water_changed(ChunkCoord3D chunk, const std::array<float, 27>& rise_m) const;
     bool walk_tiles_on_{false};
@@ -1301,7 +1319,8 @@ private:
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
     bool walk_stop_{false};
-    std::array<WalkLane, 2> walk_lanes_; // For new tiles, and for tiles whose ground has changed
+    // For new tiles, for tiles whose ground has changed, and for the bases of tiles that came from a save
+    std::array<WalkLane, 3> walk_lanes_;
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
@@ -1362,6 +1381,9 @@ private:
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
     std::set<ChunkCoord3D> synced_speleothem_chunks_;
     std::set<ChunkCoord3D> pending_spawn_chunks_;
+    // In the game a room comes when a step asks for it, never because a worker happens to have its plan ready.
+    bool rooms_come_when_asked_{false};
+    std::map<ChunkCoord3D, std::uint8_t> rooms_due_; // Asked for, and in how many steps they come
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
     std::vector<ChunkCoord3D> ready_plan_queue_;
     std::shared_ptr<HeroLodMeshEntry> hero_lod_mesh_;

@@ -8,16 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **What you did to creatures and things stays done.** A creature that you hurt or killed, a crate that you pushed, a lantern that you broke, and a heap of rubble stay as they are when you walk away and come back, and when you save and load. Until now a room made its creatures and things anew each time.
+- **A game goes on where you left it, in the middle of a fight too.** A save now holds what was under way: a blow, a creature that hunts you, a stone in the air, a gate that opens, and the ground that creatures know. A loaded game takes the same steps as one that was never left.
 
 ### Changed behaviour
 - **Replays recorded by `3.5.0` and older are refused,** with a message that names their version. *What you must do:* play them with the version that recorded them, or record them again.
 
+### Fixed
+- **Rock that you dug keeps its dripstones when you load a save.** Beside a place where you had dug, stalactites and stalagmites could be missing after loading, because the game made that rock again without them when it had not yet planned the rooms around it.
+
 ### Changed (specification)
+- **`SPECIFICATION.md` 3.0.18** says that a loaded game goes on step for step as one that was not left, and what a save holds for it (§16.1.3 item 7, `segment_type = 14`). A save without it opens as before.
 - **`SPECIFICATION.md` 3.0.17** says that the hashes of a replay leave out creatures, things and heaps, because no creature lives in the world that a replay makes. The format is now `ISLWE-REPLAY-V4`.
 - **`SPECIFICATION.md` 3.0.16** gives creatures, things and heaps of loose rock a place in the save (§16.1.3 item 6, `segment_type = 13`), and says what a version without it does. Only what differs from the plan of a room is stored.
 
 ### Changed (development)
-- **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target.
+- **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target, and `fuzz_moment` the tenth.
+- **CI saves and loads in the middle of fights.** Two games of the same world, one of them loaded, are compared after each of 600 steps, in 200 worlds and on all four targets.
+- **What a step of play does is in a file of its own,** `play_core.cpp`, so that the tests play the same steps as the game.
 - **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
 
 ## [3.5.0] - 2026-12-30

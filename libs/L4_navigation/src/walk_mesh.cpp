@@ -284,6 +284,11 @@ void WalkMesh::remove_tile(ChunkCoord3D chunk) {
     if (tiles_.erase(chunk) != 0u) relink(chunk);
 }
 
+std::shared_ptr<const WalkTile> WalkMesh::shared_tile(ChunkCoord3D chunk) const {
+    const auto it = tiles_.find(chunk);
+    return it != tiles_.end() ? it->second.tile : nullptr;
+}
+
 const WalkTile* WalkMesh::tile(ChunkCoord3D chunk) const {
     const auto it = tiles_.find(chunk);
     return it != tiles_.end() ? it->second.tile.get() : nullptr;

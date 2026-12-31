@@ -888,8 +888,9 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
         upload_game_pbr_atlas_13(vk, w.Omega.world_key, last_pbr_size);
     }
 
+    bool goes_on = false; // As a game that was not left, with its room as it was
     if (has_player_state) {
-        restore_player_state_snapshot(ps, w, *streamer_ptr, st);
+        goes_on = restore_player_state_snapshot(ps, w, *streamer_ptr, st);
     } else {
         for (const auto& ent : w.E.entities) {
             if (ent.kind == world::EntityKind::Player) {
@@ -914,8 +915,10 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
         st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
         st.chunk_sync_queue.clear();
     }
-    streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
-    streamer_ptr->sync_world_edits_from_dcal(w, false);
+    if (!goes_on) {
+        streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
+        streamer_ptr->sync_world_edits_from_dcal(w, false);
+    }
     {
         const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -2826,8 +2829,9 @@ int run_play(const tools::CliArgs& args) {
             [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
     }
 
+    bool goes_on = false;
     if (loaded_existing_world && loaded_player_state) {
-        restore_player_state_snapshot(init_player_state, w, *streamer_ptr, st, fast_live_startup);
+        goes_on = restore_player_state_snapshot(init_player_state, w, *streamer_ptr, st, fast_live_startup);
     } else {
         streamer_ptr->sync_chunk_to_world(w, *chunk_res);
         streamer_ptr->sync_world_edits_from_dcal(w, loaded_existing_world);
@@ -2835,12 +2839,15 @@ int run_play(const tools::CliArgs& args) {
                                         fast_live_startup);
     }
     if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
+        goes_on = false;
         streamer_ptr->sync_chunk_to_world(w, *chunk_res);
         streamer_ptr->teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true,
                                         fast_live_startup);
     }
-    streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
-    streamer_ptr->sync_world_edits_from_dcal(w, false);
+    if (!goes_on) {
+        streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
+        streamer_ptr->sync_world_edits_from_dcal(w, false);
+    }
     if (!offscreen) {
         const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
         for (std::int64_t dz = -1; dz <= 1; ++dz) {

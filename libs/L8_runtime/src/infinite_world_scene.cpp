@@ -1043,11 +1043,22 @@ std::size_t InfiniteWorldStreamer::active_entity_count() const {
 
 void InfiniteWorldStreamer::register_spawn_window() {
     const ChunkCoord3D oc = origin_chunk();
-    for (std::int64_t dz = -2; dz <= 2; ++dz) {
-        for (std::int64_t dx = -2; dx <= 2; ++dx) {
-            (void)ensure_plan(oc.x + dx, oc.y, oc.z + dz);
-        }
+    std::vector<ChunkCoord3D> now, later;
+    if (in_async_frame_loop_.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        rooms_come_when_asked_ = true;
+        ask_for_rooms_locked(now, later);
     }
+    for (const ChunkCoord3D c : later)
+        warm_plan_async(c);
+    for (std::int64_t dz = -2; dz <= 2; ++dz)
+        for (std::int64_t dx = -2; dx <= 2; ++dx)
+            now.push_back({oc.x + dx, oc.y, oc.z + dz});
+    for (const ChunkCoord3D c : now)
+        (void)ensure_plan(c.x, c.y, c.z);
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (const ChunkCoord3D c : now)
+        if (!spawned_entity_chunks_.contains(c)) pending_spawn_chunks_.insert(c);
 }
 
 std::vector<WorldInteractiveEntity> InfiniteWorldStreamer::snapshot_entities() const {

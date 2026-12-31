@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
+#include <vector>
 
 namespace islwe::runtime {
 
@@ -140,6 +142,7 @@ void InfiniteWorldStreamer::sort_canonical_entities_and_props_locked() {
 }
 
 void InfiniteWorldStreamer::pend_spawn_window_locked() {
+    if (rooms_come_when_asked_) return;
     const ChunkCoord3D oc = origin_chunk_;
     for (const auto& [cc, slot] : plans_) {
         if (!slot.plan) continue;
@@ -148,6 +151,49 @@ void InfiniteWorldStreamer::pend_spawn_window_locked() {
             pending_spawn_chunks_.insert(cc);
         }
     }
+}
+
+// Before the game runs, and when it puts the player somewhere else, a room comes because something looks at it.
+void InfiniteWorldStreamer::pend_room_looked_at_locked(ChunkCoord3D room) {
+    if (rooms_come_when_asked_ && in_async_frame_loop_.load(std::memory_order_relaxed)) return;
+    if (!detail::g_in_async_job_dispatch && !spawned_entity_chunks_.contains(room) &&
+        chebyshev_radius(room, origin_chunk_) <= 2LL)
+        pending_spawn_chunks_.insert(room);
+}
+
+// Creatures are to stand in the rooms around the player before the player is near enough to see them. The rooms beside
+// that of the player come at once. Those above and below come one in each step, the first a second after it was asked
+// for. By then the workers have its plan; if they have not, the step waits for it, so that it comes when it should.
+void InfiniteWorldStreamer::ask_for_rooms_locked(std::vector<ChunkCoord3D>& now, std::vector<ChunkCoord3D>& later) {
+    constexpr std::uint8_t kLeadSteps = 20, kLatest = 250;
+    const auto missing = [&](ChunkCoord3D c) {
+        return !spawned_entity_chunks_.contains(c) && !pending_spawn_chunks_.contains(c);
+    };
+    const ChunkCoord3D o = origin_chunk_;
+    std::erase_if(rooms_due_,
+                  [&](const auto& room) { return chebyshev_radius(room.first, o) > 2LL || !missing(room.first); });
+    std::uint8_t last = kLeadSteps - 1u;
+    for (auto& [c, steps] : rooms_due_) {
+        if (--steps == 0u) now.push_back(c);
+        last = std::max(last, steps);
+    }
+    std::erase_if(rooms_due_, [](const auto& room) { return room.second == 0u; });
+
+    std::vector<std::pair<std::int64_t, ChunkCoord3D>> asked;
+    for (std::int64_t dz = -2; dz <= 2; ++dz)
+        for (std::int64_t dy = -2; dy <= 2; ++dy)
+            for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                const ChunkCoord3D c{o.x + dx, o.y + dy, o.z + dz};
+                if (dy != 0 && missing(c) && !rooms_due_.contains(c) && !std::ranges::contains(now, c))
+                    asked.emplace_back(chebyshev_radius(c, o), c);
+            }
+    std::ranges::sort(asked);
+    for (const auto& [distance, c] : asked) {
+        if (last < kLatest) ++last;
+        rooms_due_[c] = last;
+    }
+    for (const auto& [c, steps] : rooms_due_)
+        if (steps <= kLeadSteps) later.push_back(c);
 }
 
 void InfiniteWorldStreamer::reconcile_spawn_window_locked() {

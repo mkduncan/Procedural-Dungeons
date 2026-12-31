@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <span>
 #include <string>
@@ -79,6 +80,7 @@ enum class SegmentTypeV2 : std::uint32_t {
     FluxLedgerArchive = 11,
     EventStubArchive = 12,
     Population = 13,
+    PlayMoment = 14,
 };
 using SegmentTypeV3 = SegmentTypeV2;
 
@@ -220,6 +222,10 @@ struct PlayerStateSnapshot {
     Vec3Mm breadcrumb_mm{};
     std::array<std::int64_t, 18> inventory_units{};
     std::vector<ChunkCoord3D> visited_chunks;
+    // What the next step of the game needs besides (§16.1.3 item 7): what a save holds of it, or nothing if the save
+    // has none that belongs to its world, and the function that makes it on the thread that saves
+    std::vector<std::uint8_t> moment;
+    std::function<std::vector<std::uint8_t>()> write_moment;
 };
 
 struct MigrationReport;

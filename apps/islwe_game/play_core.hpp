@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // The part of the game that goes on without a screen or sound: how the player moves, which rooms join the world and
@@ -39,6 +40,14 @@ public:
     void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick = 0u);
 
     [[nodiscard]] std::vector<ChunkTierTask> pop_tier_batch(std::size_t max_count);
+
+    // What waits in it, for a save, and the same again after loading
+    [[nodiscard]] const std::vector<ChunkTierTask>& pending_tiers() const noexcept { return tier_tasks_; }
+    void restore(std::vector<ChunkTierTask> tiers, std::vector<ChunkSyncTask> rooms) {
+        tier_tasks_ = std::move(tiers);
+        sync_tasks_ = std::move(rooms);
+        rebuild_sync_chunks();
+    }
 
     // Pops only front entries whose due_tick <= current_tick (never skips an unready front entry).
     [[nodiscard]] std::vector<ChunkCoord3D> pop_due_sync_chunks(std::uint64_t current_tick, std::size_t max_count = 1u);
@@ -150,7 +159,8 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
 
 [[nodiscard]] persistence::PlayerStateSnapshot
 build_player_state_snapshot(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayCore& st);
-void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
+// Whether the save held the moment of play, so that the next step is the one that would have come
+bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
                                    runtime::InfiniteWorldStreamer& streamer, PlayCore& st,
                                    bool immediate_neighbors_only = false);
 

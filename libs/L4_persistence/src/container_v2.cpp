@@ -103,7 +103,7 @@ inline bool is_all_zero_hash(const Blake3Hash& h) noexcept {
 
 inline bool is_known_segment(std::uint32_t type) noexcept {
     return type >= static_cast<std::uint32_t>(SegmentTypeV2::EventArchive) &&
-           type <= static_cast<std::uint32_t>(SegmentTypeV2::Population);
+           type <= static_cast<std::uint32_t>(SegmentTypeV2::PlayMoment);
 }
 
 inline std::uint64_t align8(std::uint64_t v) noexcept {
@@ -3545,7 +3545,26 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         segs.push_back(std::move(s));
     }
 
-    // 3e. DeltaArchive ("SBK3") for compacted SparseChunkVolume bricks (§7.1)
+    // 3e. PlayMoment, after the hash of the Checkpoint that it belongs to. A save without it opens as well.
+    if (header_.container_version == kContainerVersionV3 && player_state != nullptr) {
+        const std::vector<std::uint8_t> moment =
+            player_state->write_moment ? player_state->write_moment() : player_state->moment;
+        const Blake3Hash checkpoint = blake3_hash(segs[1].raw_payload);
+        if (!moment.empty() && moment.size() <= limits_.max_record_raw_bytes - checkpoint.size()) {
+            SegmentWriteSpec s{};
+            s.segment_type = SegmentTypeV2::PlayMoment;
+            s.scope_id = w.Omega.world_id;
+            s.logical_sequence = lseq;
+            s.state_class = world::StateClass::Derivable;
+            s.flags = kRecordFlagSafeToSkip;
+            s.codec = CodecIdV2::ZstdFrame;
+            s.raw_payload.assign(checkpoint.begin(), checkpoint.end());
+            s.raw_payload.insert(s.raw_payload.end(), moment.begin(), moment.end());
+            segs.push_back(std::move(s));
+        }
+    }
+
+    // 3f. DeltaArchive ("SBK3") for compacted SparseChunkVolume bricks (§7.1)
     for (const auto& [cc, vol] : w.V.chunks) {
         if (!vol || vol->compaction_count() == 0u) continue;
         std::array<std::uint8_t, 24> scope_buf{};
@@ -3842,7 +3861,16 @@ Result<PlayerStateSnapshot> SaveContainer::load_player_state() const {
     const WorldId wid = decode_stable_id_le(header_.world_id);
     auto ps_res = read_segment(SegmentTypeV2::PlayerState, wid);
     if (!ps_res) return std::unexpected(ps_res.error());
-    return deserialize_player_state(*ps_res);
+    auto ps = deserialize_player_state(*ps_res);
+    if (!ps || entry_of(SegmentTypeV2::PlayMoment, wid) == nullptr) return ps;
+    // Without it, or with one of another Checkpoint, the player goes on from the rest.
+    const auto moment = read_segment(SegmentTypeV2::PlayMoment, wid);
+    const auto world = read_segment(SegmentTypeV2::Checkpoint, wid);
+    if (!moment || !world) return ps;
+    const Blake3Hash checkpoint = blake3_hash(*world);
+    if (moment->size() > checkpoint.size() && std::equal(checkpoint.begin(), checkpoint.end(), moment->begin()))
+        ps->moment.assign(moment->begin() + static_cast<std::ptrdiff_t>(checkpoint.size()), moment->end());
+    return ps;
 }
 
 Result<SuperblockPayloadV3> SaveContainer::append_flux_ledger_batch(StableId scope_id, std::uint64_t logical_sequence,
