@@ -90,7 +90,7 @@ jobs:
             -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-gcc" \
             -DISLWE_ENABLE_GPU_TESTS=ON \
             -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
-          cmake --build --preset determinism --target islwe_tests islwe_game
+          cmake --build --preset determinism --target islwe_tests islwe_game -- -k 0
       - name: Fights
         if: always()
         run: |
