@@ -78,14 +78,6 @@ struct WorldSnapshotHeader {
     friend constexpr bool operator==(const WorldSnapshotHeader&, const WorldSnapshotHeader&) noexcept = default;
 };
 
-enum class RealizationTier : std::uint8_t {
-    R0 = 0, // Latent seed + Theta/Dcal
-    R1 = 1, // Statistical basin/hold aggregates
-    R2 = 2, // Abstract graph cohorts/caravans
-    R3 = 3, // 3D millimetre kinematics
-    R4 = 4, // Full physical + GPU + 48 kHz FDN audio
-};
-
 // 1. Omega — Global World Context (Authoritative)
 struct OmegaChannel {
     WorldId world_id{};

@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -12,14 +11,6 @@
 namespace islwe::runtime {
 
 using namespace detail;
-
-namespace {
-
-std::int64_t rooms_between(ChunkCoord3D a, ChunkCoord3D b) noexcept {
-    return std::max({std::llabs(a.x - b.x), std::llabs(a.y - b.y), std::llabs(a.z - b.z)});
-}
-
-} // namespace
 
 void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
     if (walk_tiles_on_) notice_changed_ground();
@@ -60,12 +51,13 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
     for (const auto& room : spawned_entity_chunks_)
         m.rooms.emplace(room.first, std::uint8_t{0});
     for (const ChunkCoord3D c : pending_spawn_chunks_)
-        if (rooms_between(c, origin_chunk_) <= 2LL) m.rooms.emplace(c, std::uint8_t{1});
+        if (belongs_here_locked(c)) m.rooms.emplace(c, std::uint8_t{1});
     for (const auto& [c, steps] : rooms_due_)
         m.rooms.emplace(c, static_cast<std::uint8_t>(steps + 1u));
     m.thrown = projectiles_;
     m.next_thing_id = next_phys_prop_id_;
     m.gates_moving = gates_moving_;
+    m.levels = saved_levels_locked();
     m.gate_locks = dungeon_unlocked_gate_mask_;
     m.excavations = chunk_excavations_;
     m.water_m = sluice_water_deltas_;
@@ -87,7 +79,11 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
 // Creatures and things are there from the same rooms as when the game was left, and from no other.
 void InfiniteWorldStreamer::take_up_rooms(const PlayMoment& m) {
     std::map<ChunkCoord3D, std::uint8_t> rooms = m.rooms;
-    std::erase_if(rooms, [&](const auto& room) { return rooms_between(room.first, m.origin) > 2LL; });
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        find_strays_locked();
+        std::erase_if(rooms, [&](const auto& room) { return !belongs_here_locked(room.first); });
+    }
     // All workers together
     for (const auto& [c, turn] : rooms)
         if (turn <= 1u) warm_plan_async(c);
@@ -139,6 +135,12 @@ void InfiniteWorldStreamer::resume_moment(const PlayMoment& m) {
     take_up_rooms(m);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        levels_to_come_ = m.levels;
+        for (auto& e : population().inhabitants)
+            e.level = world::RealizationTier::R0;
+        for (auto& t : population().things)
+            t.level = world::RealizationTier::R0;
+        take_saved_levels_locked();
         projectiles_ = m.thrown;
         next_phys_prop_id_ = std::max(next_phys_prop_id_, m.next_thing_id);
         for (const auto& [c, way_us] : m.gates_moving)

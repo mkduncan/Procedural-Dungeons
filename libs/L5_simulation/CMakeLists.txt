@@ -3,6 +3,7 @@ add_library(islwe_simulation STATIC
     src/rock_mechanics.cpp
     src/living_world.cpp
     src/perception.cpp
+    src/realization.cpp
 )
 add_library(ISLWE::simulation ALIAS islwe_simulation)
 target_include_directories(islwe_simulation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

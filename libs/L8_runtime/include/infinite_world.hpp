@@ -18,6 +18,7 @@
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/perception.hpp"
+#include "islwe/simulation/realization.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/population.hpp"
 #include "islwe/world/stream_director.hpp"
@@ -714,6 +715,14 @@ public:
     // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
                                     bool deterministic_defer = false, bool far_too = false);
+    // How many creatures and things have each level since the last step (§11.4 item 3), how often the books changed in
+    // all, and how often they would not agree
+    struct LevelCounts {
+        std::array<std::uint32_t, 5> objects{};
+        std::uint64_t moves{0};
+        std::uint64_t not_booked{0};
+    };
+    [[nodiscard]] LevelCounts level_counts() const;
     // What a save holds of the streamer besides the world (§16.1.3 item 7), so that the next step after loading is the
     // one that would have come. `resume_moment` comes after `sync_world_edits_from_dcal` with `force_reset`.
     void keep_moment(PlayMoment& m);
@@ -1100,7 +1109,7 @@ private:
     }
 
     void init_subject_templates();
-    void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    void spawn_chunk_entities_locked(std::shared_ptr<const ChunkPlan>& planned);
     // A portcullis has one state, whichever lever or emblem moved it, and one entry in the save (§10.2)
     [[nodiscard]] std::uint64_t entity_id_base(ChunkCoord3D c) const noexcept;
     [[nodiscard]] StableId gate_entry_id(ChunkCoord3D c) const noexcept;
@@ -1119,6 +1128,21 @@ private:
     static void restore_saved_state(const world::World& w, WorldInteractiveEntity& e);
     [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
+    // Rooms whose creatures and things are here: those around the player, and those from which one strayed to there
+    static constexpr std::int64_t kRoomsAround = 2;
+    [[nodiscard]] bool belongs_here_locked(ChunkCoord3D room) const;
+    void find_strays_locked();
+    void assign_levels_locked(Vec3Mm player_mm);
+    void take_saved_levels_locked();
+    [[nodiscard]] std::map<ChunkCoord3D, std::vector<std::uint8_t>> saved_levels_locked() const;
+    struct RoomHerds {
+        ChunkCoord3D room{}; // Counted from the middle of the world, whatever the province
+        std::array<simulation::AnimalCount, 12> animals{}; // By species
+
+        friend bool operator==(const RoomHerds&, const RoomHerds&) = default;
+    };
+    [[nodiscard]] std::vector<RoomHerds> count_herds_locked() const;
+    void book_levels_locked();
     void take_up_rooms(const PlayMoment& m);
     void sort_canonical_entities_and_props_locked();
     void pend_spawn_window_locked();
@@ -1255,6 +1279,12 @@ private:
     std::map<ChunkCoord3D, PlanCacheSlot> plans_;
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
+    std::set<ChunkCoord3D> rooms_of_strays_;
+    std::map<ChunkCoord3D, std::vector<std::uint8_t>> levels_to_come_; // From a save, until its rooms are here
+    std::vector<simulation::RealizationCandidate> level_candidates_;
+    simulation::RealizationBudgets level_budgets_{};
+    std::vector<RoomHerds> herds_; // As they are booked
+    LevelCounts level_counts_{};
     std::map<ChunkCoord3D, bool> gate_open_states_;
     std::map<ChunkCoord3D, std::int64_t> gates_moving_; // How much of its way up each has behind it, in microseconds
     std::map<ChunkCoord3D, bool> gates_in_gamma_;

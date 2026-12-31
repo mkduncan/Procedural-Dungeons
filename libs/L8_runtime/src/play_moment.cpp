@@ -23,6 +23,7 @@ using world::numbers::Writer;
 
 constexpr std::array<std::uint8_t, 4> kMagic{'P', 'M', 'T', '1'};
 constexpr std::uint64_t kMostRooms = 1'000;
+constexpr std::uint64_t kMostInRoom = 100'000;
 constexpr std::uint8_t kLatestTurn = 251;
 constexpr std::uint64_t kMostExcavations = 1'000'000;
 constexpr std::uint64_t kMostThrown = 10'000;
@@ -447,6 +448,14 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
     });
     list(io, m.thrown, kMostThrown, 2, [&](auto& t) { thrown(io, t); });
     rooms(io, m.gates_moving, kMostRooms, 4, [&](auto& v) { io.number(v); });
+    rooms(io, m.levels, kMostRooms, 5, [&](auto& levels) {
+        list(io, levels, kMostInRoom, 1, [&](auto& l) {
+            io.small(l);
+            if constexpr (Io::kReads) {
+                if (l > static_cast<std::uint8_t>(world::RealizationTier::R4)) io.refuse("somebody has no such level");
+            }
+        });
+    });
     rooms(io, m.gate_locks, kMostExcavations, 4, [&](auto& v) { io.small(v); });
     rooms(io, m.excavations, kMostExcavations, 4, [&](auto& v) { io.number(v); });
     for (auto* water : {&m.water_m, &m.water_goal_m, &m.water_drawn_m})

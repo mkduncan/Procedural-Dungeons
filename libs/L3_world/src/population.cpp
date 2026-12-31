@@ -199,6 +199,21 @@ std::map<ChunkCoord3D, RoomChanges> changes_in(const Population& p,
     return rooms;
 }
 
+ChunkCoord3D room_at(Vec3Mm at) {
+    return {floor_div(at.x, kChunkExtentMm), floor_div(at.y, kChunkExtentMm), floor_div(at.z, kChunkExtentMm)};
+}
+
+std::vector<ChunkCoord3D> strayed_from(ChunkCoord3D room, const RoomChanges& changes) {
+    std::set<ChunkCoord3D> ways;
+    const auto look = [&](const auto& s) {
+        const ChunkCoord3D at = room_at(s.pos_mm);
+        if (s.active && at != room) ways.insert({at.x - room.x, at.y - room.y, at.z - room.z});
+    };
+    std::ranges::for_each(changes.inhabitants, look);
+    std::ranges::for_each(changes.things, look);
+    return {ways.begin(), ways.end()};
+}
+
 // Numbers those with the same id, from the place `first` on.
 template <typename T> void number_twins(std::vector<T>& all, std::size_t first) {
     for (std::size_t i = first; i < all.size(); ++i) {
@@ -249,7 +264,7 @@ std::shared_ptr<const StoredRoom> store_room(ChunkCoord3D room, const RoomChange
         loose_thing(w, s, corner_of(room));
     }
     const Blake3Hash digest = blake3_hash(w.bytes);
-    return std::make_shared<const StoredRoom>(StoredRoom{std::move(w.bytes), digest});
+    return std::make_shared<const StoredRoom>(StoredRoom{std::move(w.bytes), digest, strayed_from(room, changes)});
 }
 
 Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> bytes) {
@@ -360,6 +375,20 @@ void Population::send_away(const std::function<bool(ChunkCoord3D)>& leaves) {
     std::erase_if(things, [&](const LooseThing& t) { return leaves(t.home_chunk); });
 }
 
+std::set<ChunkCoord3D> Population::rooms_of_strays(const std::function<bool(ChunkCoord3D)>& near) const {
+    std::set<ChunkCoord3D> rooms;
+    for (const Inhabitant& e : inhabitants)
+        if (e.active && !near(e.home_chunk) && near(room_at(e.pos_mm))) rooms.insert(e.home_chunk);
+    for (const LooseThing& t : things)
+        if (t.active && !near(t.home_chunk) && near(room_at(t.body.pos_mm))) rooms.insert(t.home_chunk);
+    for (const auto& [c, room] : away)
+        if (!near(c) && std::ranges::any_of(room->strayed, [&](ChunkCoord3D way) {
+                return near({c.x + way.x, c.y + way.y, c.z + way.z});
+            }))
+            rooms.insert(c);
+    return rooms;
+}
+
 Population Population::stored() const {
     Population p;
     p.away = away;
@@ -419,10 +448,12 @@ Result<Population> deserialize_population(std::span<const std::uint8_t> bytes) {
         from = c;
         const std::span<const std::uint8_t> room = r.part(r.count(r.left(), "it ends too early"));
         if (!r.good()) break;
-        if (const auto read = read_room(c, room); !read) return std::unexpected(read.error());
-        p.away.emplace_hint(p.away.end(), c,
-                            std::make_shared<const StoredRoom>(
-                                StoredRoom{std::vector<std::uint8_t>(room.begin(), room.end()), blake3_hash(room)}));
+        const auto read = read_room(c, room);
+        if (!read) return std::unexpected(read.error());
+        p.away.emplace_hint(
+            p.away.end(), c,
+            std::make_shared<const StoredRoom>(StoredRoom{std::vector<std::uint8_t>(room.begin(), room.end()),
+                                                          blake3_hash(room), strayed_from(c, *read)}));
     }
     p.heaps.resize(r.count_of(kMostHeaps, 8, "it has too many heaps"));
     from = {};

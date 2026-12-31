@@ -61,9 +61,9 @@ void live_creatures() {
             for (const auto& e : st_j.snapshot_entities()) {
                 const bool near_wet = std::max({std::llabs(e.home_chunk.x - wet.x), std::llabs(e.home_chunk.y - wet.y),
                                                 std::llabs(e.home_chunk.z - wet.z)}) <= 1;
-                if (e.active && near_wet && e.kind == runtime::InteractiveKind::FaunaCreature &&
+                if (near_wet && e.kind == runtime::InteractiveKind::FaunaCreature &&
                     (e.subtype == 0u || e.subtype == 1u || e.subtype == 4u)) {
-                    ++placed;
+                    ++placed; // Or left out
                 }
             }
             std::map<StableId, Vec3Mm> first;
@@ -3460,6 +3460,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         }
         std::filesystem::remove(pair_path, pair_ec);
     }
+    levels_by_distance();
 }
 
 } // namespace islwe::tests

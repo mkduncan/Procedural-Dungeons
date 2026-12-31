@@ -186,6 +186,11 @@ private:
             const ChunkCoord3D h = e.home_chunk;
             if (std::max({std::llabs(h.x - here.x), std::llabs(h.y - here.y), std::llabs(h.z - here.z)}) > 1) continue;
             Watched& w = watched_[{e.id.hi, e.id.lo}];
+            if (e.level != world::RealizationTier::R4) { // Too far away to be at work (5.19)
+                w = {};
+                w.since = e.pos_mm;
+                continue;
+            }
             count_ground(e, w);
             if (steps_ % 20 != 0) continue;
             // Biting, facing the player, or having a rest

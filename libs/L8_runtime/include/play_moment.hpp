@@ -37,7 +37,8 @@ struct PlayMoment {
 
     std::vector<ThrownProjectile> thrown;
     std::uint32_t next_thing_id{1};
-    std::map<ChunkCoord3D, std::int64_t> gates_moving; // As in the streamer, like all that follow
+    std::map<ChunkCoord3D, std::int64_t> gates_moving;        // As in the streamer, like all that follow
+    std::map<ChunkCoord3D, std::vector<std::uint8_t>> levels; // Of creatures, then things, where one is R3 or more
     std::map<ChunkCoord3D, std::uint8_t> gate_locks;
     std::map<ChunkCoord3D, std::uint32_t> excavations;
     std::map<ChunkCoord3D, float> water_m, water_goal_m, water_drawn_m; // By sluice wheels

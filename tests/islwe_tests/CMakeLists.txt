@@ -12,6 +12,7 @@ set(ISLWE_TEST_SOURCES
     fights_go_on.cpp
     moment_in_saves.cpp
     population_in_play.cpp
+    levels_by_distance.cpp
     walk_tiles.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp

@@ -1,6 +1,6 @@
-# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.18`)
+# Part 11 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.19`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.18`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.19`).
 
 ## §11.1 Finite Genesis Envelope & Lazy `HistoricalFrontier` Civilizations (`Theta`, `Sigma`)
 
@@ -32,5 +32,5 @@
 | `11.4-R1c` | `§11.4` | Smell (`ALG-PERCEPTION-CHEMICAL-v3`): scent carried downwind by the airflow of `Hcal` | `libs/L5_simulation/src/perception.cpp`, `libs/L5_simulation/src/hydro_gas_fire.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_5` `5.5d`: only downwind, never stronger than its source; `gate_4` `4.39`: a stalker follows it upwind, and learns nothing when the wind blows the other way | `verified` |
 | `11.4-R1d` | `§11.4` | Parchment maps hold what their author believes, also where a collapse or flood has changed the way since | `libs/L5_simulation/src/living_world.cpp` | `gate_5` shows a map outdated by a moved artifact, not by a collapse or flood (Phase 6) | `open` |
 | `11.4-R1e` | `§11.4` | An overdue guild party is followed by a rescue expedition with lamp, piton, rope and medicine along the filed route | `libs/L5_simulation/src/living_world.cpp` | `gate_5`: sent from the stock of the hold and moved from chunk to chunk of the filed list, whether or not a way leads there (Phase 6) | `open` |
-| `11.4-R2a` | `§11.4` | Single-owner `R0`–`R4` realization in `World::E` with `FluxReceipt` conservation and hysteresis (`ALG-REALIZATION-ASSIGN-v3`) | `libs/L3_world/include/islwe/world/population.hpp`, `libs/L5_simulation/src/living_world.cpp`, `libs/L8_runtime/` | `World::E.population` is the only owner of creatures, things and heaps (`gate_6` `6.AC`); **open:** the levels, their bonus and their receipts | `open` |
+| `11.4-R2a` | `§11.4` | Single-owner `R0`–`R4` realization in `World::E` with `FluxReceipt` conservation and hysteresis (`ALG-REALIZATION-ASSIGN-v3`) | `libs/L3_world/include/islwe/world/population.hpp`, `libs/L5_simulation/src/realization.cpp`, `libs/L8_runtime/src/infinite_world_levels.cpp` | `World::E.population` is the only owner of creatures, things and heaps (`gate_6` `6.AC`); levels, bonus at `8,191`/`8,192`/`8,193`, full budgets, ties, 1,000 walks over a border, 1,000 changes with `0 mg` left, and nobody comes or goes within `40 m` (`gate_5` `5.19`) | `verified` |
 | `11.4-R2b` | `§11.4` | `§11.4.1`: every clock driver advances the one `120 kHz` simulation, with a bounded catch-up and without dropped steps (`SlowWorld`) | `libs/L5_simulation/src/living_world.cpp` | Ceiling of `1,200,000` ticks verified in `gate_5` (PR #28); the drivers are not checked one by one (Phase 6) | `open` |
