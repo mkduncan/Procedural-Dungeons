@@ -426,7 +426,9 @@ void save_and_go_on(std::uint64_t seed, const std::filesystem::path& dir, Resume
     n.save_us += us_since(before_save);
     Game b(file, 3u, 2'000u);
     if (kept.empty() || !b.resumed) {
-        n.wrong += who + "the moment was not taken up";
+        const auto m = runtime::deserialize_moment(a.w.Omega.world_key, kept);
+        n.wrong += who + "the moment was not taken up: " +
+                   (m ? "feet at " + std::to_string(a.feet().y) + " mm" : m.error().message);
         return;
     }
     n.bytes += std::filesystem::file_size(file);
@@ -585,6 +587,26 @@ void rooms_are_visited_in_the_air_too() {
                       std::to_string(!g.p.fps_ctrl.grounded) + ": " + std::to_string(knowledge.size()) +
                       " know a room");
     }
+}
+
+// 6.AK The player is in the room of their eyes. Their feet can be in the one below, on a slope through the level
+// between two layers of rooms for example. A save from there goes on as any other.
+void a_save_between_two_layers_goes_on(const std::filesystem::path& dir) {
+    Game a(42ull, 2u, 0u);
+    for (int i = 0; i < 10; ++i)
+        a.step({});
+    a.p.ly = 0.5f;
+    a.p.fps_ctrl.grounded = false;
+    a.st->sync_authoritative_body_from_local(a.p.lx, a.p.ly, a.p.lz, a.p.fps_ctrl);
+    const auto file = dir / "between_layers.islwe";
+    const std::vector<std::uint8_t> kept = a.save(file);
+    Game b(file, 2u, 0u);
+    std::filesystem::remove(file);
+    const std::vector<std::uint8_t> again = b.resumed ? b.save(file) : std::vector<std::uint8_t>{};
+    std::filesystem::remove(file);
+    CHECK_MSG(a.feet().y < 0 && a.st->origin_chunk().y == 0 && b.resumed && !kept.empty() && again == kept,
+              "6.AK feet at " + std::to_string(a.feet().y) + " mm, eyes in room " +
+                  std::to_string(a.st->origin_chunk().y) + ", taken up " + std::to_string(b.resumed));
 }
 
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the

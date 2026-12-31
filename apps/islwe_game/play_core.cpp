@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 
 namespace islwe::game {
 
@@ -212,15 +213,26 @@ bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
                                    runtime::InfiniteWorldStreamer& streamer, PlayCore& st,
                                    bool immediate_neighbors_only) {
     streamer.set_macro_shift_for_load(ps.macro_shift);
-    const std::int64_t tcx = floor_div(ps.auth_body_pos.x_mm, kChunkExtentMm);
-    const std::int64_t tcy = floor_div(ps.auth_body_pos.y_mm, kChunkExtentMm);
-    const std::int64_t tcz = floor_div(ps.auth_body_pos.z_mm, kChunkExtentMm);
-    streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true, immediate_neighbors_only);
+    // The room of the feet. While the game runs, the player is in the room of the eyes, which can be the one above.
+    ChunkCoord3D room{floor_div(ps.auth_body_pos.x_mm, kChunkExtentMm),
+                      floor_div(ps.auth_body_pos.y_mm, kChunkExtentMm),
+                      floor_div(ps.auth_body_pos.z_mm, kChunkExtentMm)};
+    std::optional<runtime::PlayMoment> moment;
+    if (!ps.moment.empty()) {
+        auto read = runtime::deserialize_moment(w.Omega.world_key, ps.moment);
+        const auto beside = [](std::int64_t a, std::int64_t b) { return std::llabs(a - b) <= 1; };
+        if (read && beside(read->origin.x, room.x) && beside(read->origin.y, room.y) &&
+            beside(read->origin.z, room.z)) {
+            room = read->origin;
+            moment = std::move(*read);
+        }
+    }
+    streamer.teleport_to_chunk(room.x, room.y, room.z, st.lx, st.ly, st.lz, true, immediate_neighbors_only);
     streamer.restore_authoritative_character_body(ps.auth_body_pos, ps.auth_body_vel_mm_s, ps.posture, ps.stamina_ticks,
                                                   ps.pulmonary_o2_ticks, ps.auth_eye_offset_mm, ps.auth_grounded);
-    st.lx = static_cast<float>(ps.auth_body_pos.x_mm - tcx * kChunkExtentMm) * 0.001f;
-    st.ly = static_cast<float>((ps.auth_body_pos.y_mm + ps.auth_eye_offset_mm) - tcy * kChunkExtentMm) * 0.001f;
-    st.lz = static_cast<float>(ps.auth_body_pos.z_mm - tcz * kChunkExtentMm) * 0.001f;
+    st.lx = static_cast<float>(ps.auth_body_pos.x_mm - room.x * kChunkExtentMm) * 0.001f;
+    st.ly = static_cast<float>((ps.auth_body_pos.y_mm + ps.auth_eye_offset_mm) - room.y * kChunkExtentMm) * 0.001f;
+    st.lz = static_cast<float>(ps.auth_body_pos.z_mm - room.z * kChunkExtentMm) * 0.001f;
     st.prev_lx = st.lx;
     st.prev_ly = st.ly;
     st.prev_lz = st.lz;
@@ -265,9 +277,8 @@ bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
 
     st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
     st.chunk_sync_queue.clear();
-    if (ps.moment.empty()) return false;
-    const auto m = runtime::deserialize_moment(w.Omega.world_key, ps.moment);
-    if (!m || m->origin != ChunkCoord3D{tcx, tcy, tcz}) return false;
+    if (!moment) return false;
+    const runtime::PlayMoment* const m = &*moment;
     streamer.resume_moment(*m);
     st.fps_ctrl = m->player;
     st.lx = st.prev_lx = m->lx;
