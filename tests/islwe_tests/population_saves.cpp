@@ -214,6 +214,48 @@ void population_in_saves(const std::filesystem::path& dir) {
         CHECK(both.has_value() && *both == twins.stored());
     }
 
+    // Whichever of three with the same id has changed, each finds its own state again, in whatever order they stand.
+    {
+        const ChunkCoord3D c{4, -2, 0};
+        const auto as_planned = [&] {
+            Population p;
+            for (const std::uint64_t lo : {8u, 9u, 9u, 9u}) {
+                world::Inhabitant e;
+                e.id = {5u, lo};
+                e.home_chunk = c;
+                p.inhabitants.push_back(e);
+                world::LooseThing t;
+                t.body.id = static_cast<std::uint32_t>(lo);
+                t.home_chunk = c;
+                p.things.push_back(t);
+            }
+            p.remember_plan(0u, 0u);
+            return p;
+        };
+        CHECK(as_planned().stored() == Population{});
+        std::size_t own = 0, kept = 0;
+        for (std::size_t who = 0; who < 4u; ++who) {
+            Population p = as_planned();
+            p.inhabitants[who].hp = 12.5f;
+            p.things[who].active = false;
+            std::ranges::reverse(p.inhabitants);
+            std::ranges::reverse(p.things);
+            const auto saved = world::deserialize_population(world::serialize_population(p));
+            CHECK(saved.has_value() && saved->away.size() == 1u);
+            p.send_away([](ChunkCoord3D) { return true; });
+            kept += saved == p;
+            Population again = as_planned();
+            again.away = p.away;
+            again.come_back(c, 0u, 0u);
+            for (std::size_t i = 0; i < 4u; ++i)
+                own +=
+                    again.inhabitants[i].hp == Fine(i == who ? 12.5f : 80.0f) && again.things[i].active == (i != who);
+            kept += again.stored() == p;
+        }
+        CHECK_MSG(own == 16u && kept == 8u,
+                  std::to_string(own) + " of 16 with their own state, " + std::to_string(kept) + " of 8 stored alike");
+    }
+
     // Each member that changes makes another hash and comes back from the save.
     {
         const ChunkCoord3D c = rooms.changes.begin()->first;

@@ -127,6 +127,7 @@ struct Inhabitant : InhabitantState {
     std::int64_t rail_min_mm{0}, rail_max_mm{0};
     Fine max_hp{80.0f};
     std::uint64_t planned{0}; // Mark of its state as the plan of its room makes it
+    std::uint32_t twin{0};    // Of several in a room with the same id: which one it is, from 1 on
 
     [[nodiscard]] InhabitantState& state() noexcept { return *this; }
     [[nodiscard]] const InhabitantState& state() const noexcept { return *this; }
@@ -153,6 +154,7 @@ struct LooseThing {
     std::uint32_t fracture_cluster_id{0};
     std::uint32_t fracture_shard_index{0};
     std::uint64_t planned{0};
+    std::uint32_t twin{0};
 
     [[nodiscard]] LooseThingState state() const noexcept;
     void set_state(const LooseThingState& s) noexcept;
@@ -168,7 +170,8 @@ struct RubbleHeap {
     friend bool operator==(const RubbleHeap&, const RubbleHeap&) = default;
 };
 
-// What has changed in a room since its plan made it, each list in the order of the ids
+// What has changed in a room since its plan made it, each list in the order of the ids. Of several with the same id all
+// are here when one has changed, in the order of the plan, so that each finds its own state again.
 struct RoomChanges {
     std::vector<InhabitantState> inhabitants;
     std::vector<LooseThingState> things;

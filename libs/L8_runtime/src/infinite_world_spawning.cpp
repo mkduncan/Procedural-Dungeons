@@ -32,12 +32,12 @@ namespace {
 
 [[nodiscard]] bool entity_canonical_less(const WorldInteractiveEntity& a, const WorldInteractiveEntity& b) noexcept {
     if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
-    return a.id < b.id;
+    return a.id == b.id ? a.twin < b.twin : a.id < b.id;
 }
 
 [[nodiscard]] bool prop_canonical_less(const LivePhysicsProp& a, const LivePhysicsProp& b) noexcept {
     if (!(a.home_chunk == b.home_chunk)) return canonical_chunk_less(a.home_chunk, b.home_chunk);
-    return a.body.id < b.body.id;
+    return a.body.id == b.body.id ? a.twin < b.twin : a.body.id < b.body.id;
 }
 
 [[nodiscard]] bool blaze_canonical_less(const ChalkBlazeMark& a, const ChalkBlazeMark& b) noexcept {

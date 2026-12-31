@@ -6,8 +6,11 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace islwe::world {
 
@@ -147,22 +150,66 @@ std::uint64_t mark_of(const LooseThing& t, Writer& w) {
     return mark_of(w);
 }
 
+StableId id_of(const Inhabitant& e) {
+    return e.id;
+}
+
+std::uint32_t id_of(const LooseThing& t) {
+    return t.body.id;
+}
+
+// Those of the rooms of interest that differ from the plan, and their twins, as RoomChanges has them
+template <typename T>
+std::map<ChunkCoord3D, std::vector<const T*>> changed_among(const std::vector<T>& all,
+                                                            const std::function<bool(ChunkCoord3D)>& of_interest) {
+    std::map<ChunkCoord3D, std::vector<const T*>> rooms;
+    std::vector<const T*> twins;
+    Writer w;
+    for (const T& x : all) {
+        if (!of_interest(x.home_chunk)) continue;
+        if constexpr (std::is_same_v<T, LooseThing>) {
+            if (x.jolt_driven) continue;
+        }
+        if (mark_of(x, w) != x.planned)
+            rooms[x.home_chunk].push_back(&x);
+        else if (x.twin != 0u)
+            twins.push_back(&x);
+    }
+    for (const T* x : twins) {
+        const auto room = rooms.find(x->home_chunk);
+        if (room != rooms.end() &&
+            std::ranges::any_of(room->second, [x](const T* other) { return id_of(*other) == id_of(*x); }))
+            room->second.push_back(x);
+    }
+    for (auto& [c, room] : rooms)
+        std::ranges::sort(room, {}, [](const T* x) { return std::pair{id_of(*x), x->twin}; });
+    return rooms;
+}
+
 // What differs from the plan in the rooms of interest
 std::map<ChunkCoord3D, RoomChanges> changes_in(const Population& p,
                                                const std::function<bool(ChunkCoord3D)>& of_interest) {
     std::map<ChunkCoord3D, RoomChanges> rooms;
-    Writer w;
-    for (const Inhabitant& e : p.inhabitants)
-        if (of_interest(e.home_chunk) && mark_of(e, w) != e.planned)
-            rooms[e.home_chunk].inhabitants.push_back(e.state());
-    for (const LooseThing& t : p.things)
-        if (of_interest(t.home_chunk) && !t.jolt_driven && mark_of(t, w) != t.planned)
-            rooms[t.home_chunk].things.push_back(t.state());
-    for (auto& [c, room] : rooms) {
-        std::ranges::stable_sort(room.inhabitants, {}, &InhabitantState::id);
-        std::ranges::stable_sort(room.things, {}, &LooseThingState::id);
-    }
+    for (const auto& [c, changed] : changed_among(p.inhabitants, of_interest))
+        for (const Inhabitant* e : changed)
+            rooms[c].inhabitants.push_back(e->state());
+    for (const auto& [c, changed] : changed_among(p.things, of_interest))
+        for (const LooseThing* t : changed)
+            rooms[c].things.push_back(t->state());
     return rooms;
+}
+
+// Numbers those with the same id, from the place `first` on.
+template <typename T> void number_twins(std::vector<T>& all, std::size_t first) {
+    for (std::size_t i = first; i < all.size(); ++i) {
+        for (std::size_t k = i; k > first; --k) {
+            T& before = all[k - 1u];
+            if (id_of(before) != id_of(all[i])) continue;
+            before.twin = std::max(before.twin, 1u);
+            all[i].twin = before.twin + 1u;
+            break;
+        }
+    }
 }
 
 void write_heaps(Writer& w, const std::vector<RubbleHeap>& heaps) {
@@ -275,6 +322,8 @@ void Population::remember_plan(std::size_t first_inhabitant, std::size_t first_t
         inhabitants[i].planned = mark_of(inhabitants[i], w);
     for (std::size_t i = first_thing; i < things.size(); ++i)
         things[i].planned = mark_of(things[i], w);
+    number_twins(inhabitants, first_inhabitant);
+    number_twins(things, first_thing);
 }
 
 void Population::come_back(ChunkCoord3D room, std::size_t first_inhabitant, std::size_t first_thing) {
