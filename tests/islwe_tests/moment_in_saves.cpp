@@ -157,6 +157,10 @@ void moment_in_saves(const std::filesystem::path& dir) {
     CHECK_MSG(same.has_value() && runtime::serialize_moment(*same) == written, same ? "" : same.error().message);
     const std::vector<std::uint8_t> empty = runtime::serialize_moment({});
     CHECK(read(empty).has_value() && runtime::serialize_moment(*read(empty)) == empty);
+    PlayMoment long_game; // The layers of rock of rooms above and below stay when the player goes away.
+    for (int i = 0; i < 1'500; ++i)
+        long_game.fields.chunks[{i, 0, 0}].chunk = {i, 0, 0};
+    CHECK(read(runtime::serialize_moment(long_game)).has_value());
     if (same) {
         CHECK(same->player.last_death_cause == "a bite" && same->player.vy == 0x1p-140f);
         CHECK(same->ground.size() == 2u && same->ground[0].tile->hash() == a_tile(kHere).hash());

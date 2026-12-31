@@ -521,7 +521,7 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
     io.chunk(m.joined_around, ChunkCoord3D{});
 
     passages(io, m.passages, m.world_key);
-    rooms(io, m.fields.chunks, kMostRooms, 4, [&](auto& f) {
+    rooms(io, m.fields.chunks, kMostExcavations, 4, [&](auto& f) {
         using F = world::ChunkSdfLayers;
         io.begin();
         members(io, f, F{}, &F::geology_root, &F::natural_void_root, &F::constructed_void_root, &F::water_surface_y_mm);
