@@ -942,7 +942,12 @@ struct World {
     void drop_derivable_caches();
 
     // Canonical authoritative state hash (invariant under dropping derivable/presentation caches & quality tiers)
-    [[nodiscard]] Blake3Hash compute_authoritative_hash() const;
+    enum class HashScope : std::uint8_t {
+        Everything,
+        // For a replay: it repeats the commands of the player, and no creature lives in its world
+        WithoutPopulation,
+    };
+    [[nodiscard]] Blake3Hash compute_authoritative_hash(HashScope scope = HashScope::Everything) const;
     [[nodiscard]] JsonValue summarize_canonical() const;
 };
 

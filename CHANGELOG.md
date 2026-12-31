@@ -6,11 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **What you did to creatures and things stays done.** A creature that you hurt or killed, a crate that you pushed, a lantern that you broke, and a heap of rubble stay as they are when you walk away and come back, and when you save and load. Until now a room made its creatures and things anew each time.
+
+### Changed behaviour
+- **Replays recorded by `3.5.0` and older are refused,** with a message that names their version. *What you must do:* play them with the version that recorded them, or record them again.
+
 ### Changed (specification)
+- **`SPECIFICATION.md` 3.0.17** says that the hashes of a replay leave out creatures, things and heaps, because no creature lives in the world that a replay makes. The format is now `ISLWE-REPLAY-V4`.
 - **`SPECIFICATION.md` 3.0.16** gives creatures, things and heaps of loose rock a place in the save (§16.1.3 item 6, `segment_type = 13`), and says what a version without it does. Only what differs from the plan of a room is stored.
 
 ### Changed (development)
-- **The world and its save can hold creatures, things and heaps of loose rock.** Nothing in the game fills this place yet, and saves and hashes are the same as before. `fuzz_population` is the ninth fuzz target.
+- **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target.
 - **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
 
 ## [3.5.0] - 2026-12-30

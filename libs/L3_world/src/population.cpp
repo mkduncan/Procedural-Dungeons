@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace islwe::world {
 
@@ -125,6 +126,45 @@ template <typename Io, typename Heap> void heap(Io& io, Heap& h) {
     }
 }
 
+std::uint64_t mark_of(const Writer& w) {
+    const Blake3Hash digest = blake3_hash(w.bytes);
+    std::uint64_t mark = 0;
+    for (std::size_t i = 0; i < sizeof mark; ++i)
+        mark = mark << 8 | digest[i];
+    return mark;
+}
+
+std::uint64_t mark_of(const Inhabitant& e, Writer& w) {
+    w.bytes.clear();
+    inhabitant(w, e.state(), corner_of(e.home_chunk));
+    return mark_of(w);
+}
+
+std::uint64_t mark_of(const LooseThing& t, Writer& w) {
+    w.bytes.clear();
+    const LooseThingState s = t.state();
+    loose_thing(w, s, corner_of(t.home_chunk));
+    return mark_of(w);
+}
+
+// What differs from the plan in the rooms of interest
+std::map<ChunkCoord3D, RoomChanges> changes_in(const Population& p,
+                                               const std::function<bool(ChunkCoord3D)>& of_interest) {
+    std::map<ChunkCoord3D, RoomChanges> rooms;
+    Writer w;
+    for (const Inhabitant& e : p.inhabitants)
+        if (of_interest(e.home_chunk) && mark_of(e, w) != e.planned)
+            rooms[e.home_chunk].inhabitants.push_back(e.state());
+    for (const LooseThing& t : p.things)
+        if (of_interest(t.home_chunk) && !t.jolt_driven && mark_of(t, w) != t.planned)
+            rooms[t.home_chunk].things.push_back(t.state());
+    for (auto& [c, room] : rooms) {
+        std::ranges::stable_sort(room.inhabitants, {}, &InhabitantState::id);
+        std::ranges::stable_sort(room.things, {}, &LooseThingState::id);
+    }
+    return rooms;
+}
+
 void write_heaps(Writer& w, const std::vector<RubbleHeap>& heaps) {
     w.count(heaps.size());
     ChunkCoord3D from{};
@@ -195,13 +235,100 @@ Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> b
     return changes;
 }
 
+LooseThingState LooseThing::state() const noexcept {
+    return {.id = body.id,
+            .pos_mm = body.pos_mm,
+            .prev_pos_mm = body.prev_pos_mm,
+            .vel_mm_s = body.vel_mm_s,
+            .orient_q16 = body.orient_q16,
+            .ang_vel_mrad_s = body.ang_vel_mrad_s,
+            .yaw = yaw,
+            .pitch_tilt = pitch_tilt,
+            .roll_tilt = roll_tilt,
+            .tension_mN = tether.tension_mN,
+            .lit = lit,
+            .active = active,
+            .grounded = body.grounded,
+            .sleeping = body.sleeping};
+}
+
+void LooseThing::set_state(const LooseThingState& s) noexcept {
+    body.id = s.id;
+    body.pos_mm = s.pos_mm;
+    body.prev_pos_mm = s.prev_pos_mm;
+    body.vel_mm_s = s.vel_mm_s;
+    body.orient_q16 = s.orient_q16;
+    body.ang_vel_mrad_s = s.ang_vel_mrad_s;
+    yaw = s.yaw;
+    pitch_tilt = s.pitch_tilt;
+    roll_tilt = s.roll_tilt;
+    tether.tension_mN = s.tension_mN;
+    lit = s.lit;
+    active = s.active;
+    body.grounded = s.grounded;
+    body.sleeping = s.sleeping;
+}
+
+void Population::remember_plan(std::size_t first_inhabitant, std::size_t first_thing) {
+    Writer w;
+    for (std::size_t i = first_inhabitant; i < inhabitants.size(); ++i)
+        inhabitants[i].planned = mark_of(inhabitants[i], w);
+    for (std::size_t i = first_thing; i < things.size(); ++i)
+        things[i].planned = mark_of(things[i], w);
+}
+
+void Population::come_back(ChunkCoord3D room, std::size_t first_inhabitant, std::size_t first_thing) {
+    const auto stored = away.find(room);
+    if (stored == away.end()) return;
+    // Who is no longer in the plan of the room, because another version made it, is gone.
+    if (auto changes = read_room(room, stored->second->bytes)) {
+        std::vector<bool> known(inhabitants.size() - first_inhabitant);
+        for (InhabitantState& s : changes->inhabitants) {
+            for (std::size_t i = first_inhabitant; i < inhabitants.size(); ++i) {
+                if (known[i - first_inhabitant] || inhabitants[i].id != s.id) continue;
+                inhabitants[i].state() = std::move(s);
+                known[i - first_inhabitant] = true;
+                break;
+            }
+        }
+        known.assign(things.size() - first_thing, false);
+        for (const LooseThingState& s : changes->things) {
+            for (std::size_t i = first_thing; i < things.size(); ++i) {
+                if (known[i - first_thing] || things[i].body.id != s.id) continue;
+                things[i].set_state(s);
+                known[i - first_thing] = true;
+                break;
+            }
+        }
+    }
+    away.erase(stored);
+}
+
+void Population::send_away(const std::function<bool(ChunkCoord3D)>& leaves) {
+    for (const auto& [c, room] : changes_in(*this, leaves))
+        away[c] = store_room(c, room);
+    std::erase_if(inhabitants, [&](const Inhabitant& e) { return leaves(e.home_chunk); });
+    std::erase_if(things, [&](const LooseThing& t) { return leaves(t.home_chunk); });
+}
+
+Population Population::stored() const {
+    Population p;
+    p.away = away;
+    p.heaps = heaps;
+    for (const auto& [c, room] : changes_in(*this, [](ChunkCoord3D) { return true; }))
+        p.away[c] = store_room(c, room);
+    return p;
+}
+
 bool operator==(const Population& a, const Population& b) {
+    if (!a.nobody_present() || !b.nobody_present()) return a.stored() == b.stored();
     return a.heaps == b.heaps && std::ranges::equal(a.away, b.away, [](const auto& x, const auto& y) {
                return x.first == y.first && x.second->bytes == y.second->bytes;
            });
 }
 
 std::vector<std::uint8_t> serialize_population(const Population& p) {
+    if (!p.nobody_present()) return serialize_population(p.stored());
     Writer w;
     w.bytes.assign(kMagic.begin(), kMagic.end());
     w.count(p.away.size());
@@ -217,6 +344,7 @@ std::vector<std::uint8_t> serialize_population(const Population& p) {
 }
 
 Blake3Hash hash_population(const Population& p) {
+    if (!p.nobody_present()) return hash_population(p.stored());
     Writer w;
     w.count(p.away.size());
     for (const auto& [c, room] : p.away) {

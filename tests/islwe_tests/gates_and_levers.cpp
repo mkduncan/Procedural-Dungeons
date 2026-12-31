@@ -36,8 +36,8 @@ struct GateTestAccess {
     }
     static void set_creature(InfiniteWorldStreamer& st, const WorldInteractiveEntity& creature) {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
-        std::erase_if(st.entities_, [&](const auto& e) { return e.id == creature.id; });
-        st.entities_.push_back(creature);
+        std::erase_if(st.population().inhabitants, [&](const auto& e) { return e.id == creature.id; });
+        st.population().inhabitants.push_back(creature);
     }
     // Every chunk with a plan gets its things now, not over the next steps
     static void spawn_everywhere(InfiniteWorldStreamer& st) {
@@ -46,7 +46,7 @@ struct GateTestAccess {
     }
     static void send_creatures_away(InfiniteWorldStreamer& st) {
         std::lock_guard<std::mutex> lk(st.cache_mtx_);
-        std::erase_if(st.entities_, [](const auto& e) {
+        std::erase_if(st.population().inhabitants, [](const auto& e) {
             return e.kind == InteractiveKind::HostilePredator || e.kind == InteractiveKind::NpcExplorer ||
                    e.kind == InteractiveKind::FaunaCreature;
         });

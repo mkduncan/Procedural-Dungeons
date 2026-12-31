@@ -2020,7 +2020,8 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         drain_play_chunk_sync_queue(w, streamer, st, false, sim_step_index, timing_out);
     }
     if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
-        replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
+        replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{
+            w.Omega.now, w.compute_authoritative_hash(world::World::HashScope::WithoutPopulation)});
     }
     streamer.register_spawn_window();
     return env;
@@ -3823,7 +3824,7 @@ int run_play(const tools::CliArgs& args) {
 
     if (recording_replay) {
         replay_rec.end_tick = w.Omega.now;
-        replay_rec.expected_final_hash = w.compute_authoritative_hash();
+        replay_rec.expected_final_hash = w.compute_authoritative_hash(world::World::HashScope::WithoutPopulation);
         if (!replay_rec.save_to_file(record_replay_path)) {
             const auto raw_tel = plat.raw_mouse_telemetry();
             audio_dev.stop();

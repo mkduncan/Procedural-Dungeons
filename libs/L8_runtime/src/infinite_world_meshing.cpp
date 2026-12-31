@@ -2206,7 +2206,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     std::vector<std::pair<float, float>> predator_xz;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (const auto& e : entities_) {
+        for (const auto& e : population().inhabitants) {
             if (e.active && e.kind == InteractiveKind::HostilePredator && e.home_chunk == dest_c) {
                 predator_xz.emplace_back(static_cast<float>(e.pos_mm.x - dest_c.x * kChunkExtentMm) * 0.001f,
                                          static_cast<float>(e.pos_mm.z - dest_c.z * kChunkExtentMm) * 0.001f);
@@ -2432,7 +2432,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         predator_xz.clear();
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            for (const auto& e : entities_) {
+            for (const auto& e : population().inhabitants) {
                 if (e.active && e.kind == InteractiveKind::HostilePredator && e.home_chunk == dest_c) {
                     predator_xz.emplace_back(static_cast<float>(e.pos_mm.x - dest_c.x * kChunkExtentMm) * 0.001f,
                                              static_cast<float>(e.pos_mm.z - dest_c.z * kChunkExtentMm) * 0.001f);
@@ -2547,9 +2547,10 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         chunk_excavations_.clear();
         chunk_shoring_count_.clear();
         chunk_collapsed_.clear();
-        talus_mounds_.clear();
-        entities_.clear();
-        physics_props_.clear();
+        // What the world keeps of them belongs to the province where the player comes to
+        population().inhabitants.clear();
+        population().things.clear();
+        if (attached_world_ == nullptr) population() = {};
         shoring_posts_.clear();
         spark_particles_.clear();
         projectiles_.clear();
@@ -2646,15 +2647,13 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             nxt.insert(shift_c(c));
         synced_speleothem_chunks_ = std::move(nxt);
     }
-    for (auto& e : entities_) {
+    shift_chunk_map(population().away); // The places in it count from the corner of their room
+    for (auto& e : population().inhabitants) {
         e.home_chunk = shift_c(e.home_chunk);
         e.pos_mm = shift_mm(e.pos_mm);
         e.base_mm = shift_mm(e.base_mm);
-        e.last_target_mm = shift_mm(e.last_target_mm);
-        e.scent_goal_mm = shift_mm(e.scent_goal_mm);
-        e.last_seen_feet_mm = shift_mm(e.last_seen_feet_mm);
-        e.nav_goal_mm = shift_mm(e.nav_goal_mm);
-        e.nav_from_mm = shift_mm(e.nav_from_mm);
+        for (Vec3Mm* p : {&e.last_target_mm, &e.scent_goal_mm, &e.last_seen_feet_mm, &e.nav_goal_mm, &e.nav_from_mm})
+            if (!(*p == Vec3Mm{})) *p = shift_mm(*p); // Otherwise there is none
         if (e.kind == InteractiveKind::HoistLift) {
             e.rail_min_mm -= dy_mm;
             e.rail_max_mm -= dy_mm;
@@ -2665,19 +2664,14 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         for (auto& wp : e.nav_waypoints_mm)
             wp = shift_mm(wp);
     }
-    for (auto it = physics_props_.begin(); it != physics_props_.end();) {
-        if (it->jolt_driven) {
-            it = physics_props_.erase(it);
-            continue;
-        }
-        auto& pp = *it;
+    std::erase_if(population().things, [](const LivePhysicsProp& pp) { return pp.jolt_driven; });
+    for (auto& pp : population().things) {
         pp.home_chunk = shift_c(pp.home_chunk);
         pp.body.pos_mm = shift_mm(pp.body.pos_mm);
         pp.body.prev_pos_mm = shift_mm(pp.body.prev_pos_mm);
         pp.tether.world_anchor_mm = shift_mm(pp.tether.world_anchor_mm);
-        ++it;
     }
-    for (auto& tm : talus_mounds_) {
+    for (auto& tm : population().heaps) {
         tm.chunk = shift_c(tm.chunk);
         tm.pos_mm = shift_mm(tm.pos_mm);
     }
@@ -2838,7 +2832,7 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
 
 void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
                                                               std::span<const physics::JoltShardState> shards) {
-    for (std::size_t si = 0; si < shards.size() && physics_props_.size() < 512u; ++si) {
+    for (std::size_t si = 0; si < shards.size() && population().things.size() < 512u; ++si) {
         const auto& st = shards[si];
         LivePhysicsProp spall{};
         spall.home_chunk = hc;
@@ -2859,8 +2853,16 @@ void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, s
         spall.body.pos_mm = st.pos_mm;
         spall.body.prev_pos_mm = st.pos_mm;
         spall.body.vel_mm_s = st.vel_mm_s;
-        physics_props_.push_back(spall);
+        population().things.push_back(spall);
     }
+}
+
+void InfiniteWorldStreamer::add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm) {
+    auto& heaps = population().heaps;
+    if (std::ranges::any_of(heaps, [&](const auto& h) { return h.chunk == chunk && h.pos_mm == at_mm; })) return;
+    constexpr std::int64_t kRockKgPerM3 = 2'600;
+    const std::int64_t volume_mm3 = simulation::structure::dome_volume_mm3(static_cast<std::int32_t>(radius_mm));
+    heaps.push_back(world::RubbleHeap{chunk, at_mm, radius_mm, volume_mm3 / 1'000 * kRockKgPerM3});
 }
 
 void InfiniteWorldStreamer::commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id,
@@ -2869,8 +2871,8 @@ void InfiniteWorldStreamer::commit_baked_talus_to_world(ChunkCoord3D chunk, Stab
     apply_chunk_edit(chunk, talus_edit);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        talus_mounds_.push_back(TalusMound{chunk, talus_world_mm, talus_edit.radius_mm});
-        std::erase_if(physics_props_, [cluster_id](const LivePhysicsProp& pp) {
+        add_heap_locked(chunk, talus_world_mm, talus_edit.radius_mm);
+        std::erase_if(population().things, [cluster_id](const LivePhysicsProp& pp) {
             return pp.jolt_driven && pp.fracture_cluster_id == cluster_id;
         });
     }
@@ -3053,7 +3055,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             hero_lod_desired_ = false;
             pending_gpu_clear_all_ = true;
             pending_gpu_evictions_.clear();
-            talus_mounds_.clear();
+            if (&w != attached_world_) population().heaps.clear();
             chalk_blazes_.clear();
             guideline_anchors_.clear();
             shoring_posts_.clear();
@@ -3065,7 +3067,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             chunk_excavations_.clear();
             chunk_shoring_count_.clear();
             chunk_collapsed_.clear();
-            std::erase_if(physics_props_, [](const LivePhysicsProp& pp) { return pp.jolt_driven; });
+            std::erase_if(population().things, [](const LivePhysicsProp& pp) { return pp.jolt_driven; });
             for (const auto& sp : w.Rho.spans) {
                 if (sp.collapsed) chunk_collapsed_[sp.chunk] = true;
             }
@@ -3132,8 +3134,9 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E/Gamma (AP2-D24, 2.9)
             gate_open_states_.clear();
             gates_moving_.clear();
+            reconcile_spawn_window_locked();
             std::set<ChunkCoord3D> gated;
-            for (auto& e : entities_) {
+            for (auto& e : population().inhabitants) {
                 if (e.kind == InteractiveKind::PortcullisLever) gated.insert(e.home_chunk);
                 restore_saved_state(w, e);
             }
@@ -3409,8 +3412,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                             const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
                                                cc.y * kChunkExtentMm + edits[i].local_center_mm.y,
                                                cc.z * kChunkExtentMm + edits[i].local_center_mm.z};
-                            talus_mounds_.push_back(
-                                TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm)});
+                            add_heap_locked(cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm));
                             chunk_collapsed_[cc] = true;
                         }
                     }
@@ -3429,7 +3431,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
                                    cc.y * kChunkExtentMm + edits[i].local_center_mm.y,
                                    cc.z * kChunkExtentMm + edits[i].local_center_mm.z};
-                talus_mounds_.push_back(TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm)});
+                add_heap_locked(cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm));
                 chunk_collapsed_[cc] = true;
             }
             dirty_chunks.insert(cc);

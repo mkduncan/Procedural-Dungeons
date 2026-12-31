@@ -81,6 +81,38 @@ template <typename T, typename Cmp> void merge_appended_canonical(std::vector<T>
 
 } // namespace
 
+void InfiniteWorldStreamer::set_attached_world(world::World* w) {
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (w == nullptr) {
+            if (attached_world_ != nullptr) own_population_ = attached_world_->E.population;
+            attached_world_ = nullptr;
+        } else {
+            const bool own_moves_in = attached_world_ == nullptr && w->E.population.empty();
+            attached_world_ = w;
+            if (own_moves_in) {
+                w->E.population = std::move(own_population_);
+            } else {
+                // Another world, or the same one after a save was loaded into it
+                spawned_entity_chunks_.clear();
+                for (const auto& e : population().inhabitants)
+                    spawned_entity_chunks_[e.home_chunk] = true;
+                for (const auto& t : population().things)
+                    spawned_entity_chunks_[t.home_chunk] = true;
+                pend_spawn_window_locked();
+            }
+            own_population_ = {};
+        }
+    }
+    route_graph_ = navigation::HierNavGraph{};
+    gates_seen_version_ = 0u;
+    if (w) {
+        geo_ctx_.geothermal_bias_mK_per_m = w->Omega.rules.identity.geothermal_bias_mK_per_m;
+        geo_ctx_.karst_solubility_scale_u16 = w->Omega.rules.identity.karst_solubility_scale_u16;
+        geo_ctx_.ore_richness_u16 = w->Omega.rules.identity.ore_richness_u16;
+    }
+}
+
 void InfiniteWorldStreamer::evict_distant_entities_locked() {
     // Keep strictly the deterministic Chebyshev r <= 2 chunk window around origin_chunk_ so
     // entity/prop/blaze residency never depends on worker completion timing or vector-size caps.
@@ -88,25 +120,10 @@ void InfiniteWorldStreamer::evict_distant_entities_locked() {
     auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
         return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > 2LL;
     };
-    std::set<ChunkCoord3D> evicted_chunks;
-    entities_.erase(std::remove_if(entities_.begin(), entities_.end(),
-                                   [&](const WorldInteractiveEntity& e) {
-                                       if (is_far(e.home_chunk)) {
-                                           evicted_chunks.insert(e.home_chunk);
-                                           return true;
-                                       }
-                                       return false;
-                                   }),
-                    entities_.end());
-    physics_props_.erase(std::remove_if(physics_props_.begin(), physics_props_.end(),
-                                        [&](const LivePhysicsProp& pp) { return is_far(pp.home_chunk); }),
-                         physics_props_.end());
+    population().send_away(is_far);
     chalk_blazes_.erase(std::remove_if(chalk_blazes_.begin(), chalk_blazes_.end(),
                                        [&](const ChalkBlazeMark& b) { return !b.player_placed && is_far(b.chunk); }),
                         chalk_blazes_.end());
-    for (const auto& ec : evicted_chunks) {
-        spawned_entity_chunks_.erase(ec);
-    }
     for (auto it = spawned_entity_chunks_.begin(); it != spawned_entity_chunks_.end();) {
         if (is_far(it->first)) {
             it = spawned_entity_chunks_.erase(it);
@@ -117,13 +134,12 @@ void InfiniteWorldStreamer::evict_distant_entities_locked() {
 }
 
 void InfiniteWorldStreamer::sort_canonical_entities_and_props_locked() {
-    std::sort(entities_.begin(), entities_.end(), entity_canonical_less);
-    std::sort(physics_props_.begin(), physics_props_.end(), prop_canonical_less);
+    std::ranges::sort(population().inhabitants, entity_canonical_less);
+    std::ranges::sort(population().things, prop_canonical_less);
     std::sort(chalk_blazes_.begin(), chalk_blazes_.end(), blaze_canonical_less);
 }
 
-void InfiniteWorldStreamer::reconcile_spawn_window_locked() {
-    evict_distant_entities_locked();
+void InfiniteWorldStreamer::pend_spawn_window_locked() {
     const ChunkCoord3D oc = origin_chunk_;
     for (const auto& [cc, slot] : plans_) {
         if (!slot.plan) continue;
@@ -132,6 +148,11 @@ void InfiniteWorldStreamer::reconcile_spawn_window_locked() {
             pending_spawn_chunks_.insert(cc);
         }
     }
+}
+
+void InfiniteWorldStreamer::reconcile_spawn_window_locked() {
+    evict_distant_entities_locked();
+    pend_spawn_window_locked();
     flush_pending_spawns_locked(true);
     sort_canonical_entities_and_props_locked();
 }
@@ -165,8 +186,8 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
             ++it;
         }
         bool spawned_any = false;
-        const std::size_t n_ent0 = entities_.size();
-        const std::size_t n_prop0 = physics_props_.size();
+        const std::size_t n_ent0 = population().inhabitants.size();
+        const std::size_t n_prop0 = population().things.size();
         const std::size_t n_blaze0 = chalk_blazes_.size();
         if (found_best) {
             pending_spawn_chunks_.erase(best_cc);
@@ -178,8 +199,8 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
             }
         }
         if (spawned_any) {
-            merge_appended_canonical(entities_, n_ent0, entity_canonical_less);
-            merge_appended_canonical(physics_props_, n_prop0, prop_canonical_less);
+            merge_appended_canonical(population().inhabitants, n_ent0, entity_canonical_less);
+            merge_appended_canonical(population().things, n_prop0, prop_canonical_less);
             merge_appended_canonical(chalk_blazes_, n_blaze0, blaze_canonical_less);
         }
         return;
@@ -253,7 +274,7 @@ bool InfiniteWorldStreamer::gate_open_locked(ChunkCoord3D c) const {
 void InfiniteWorldStreamer::set_gate_open_locked(ChunkCoord3D c, bool open) {
     gate_open_states_[c] = open;
     gates_moving_.erase(c);
-    for (auto& e : entities_) {
+    for (auto& e : population().inhabitants) {
         if (e.kind == InteractiveKind::PortcullisLever && e.home_chunk == c) e.toggled = open;
     }
 }
@@ -291,7 +312,7 @@ std::int64_t player_reach_in_gate_mm(const physics::CharacterBody& body) noexcep
 } // namespace
 
 bool InfiniteWorldStreamer::creature_in_gate_locked(const SolidColliderMm& shut, ChunkCoord3D c) const {
-    return std::any_of(entities_.begin(), entities_.end(), [&](const WorldInteractiveEntity& e) {
+    return std::ranges::any_of(population().inhabitants, [&](const WorldInteractiveEntity& e) {
         const bool creature = e.kind == InteractiveKind::NpcExplorer || e.kind == InteractiveKind::HostilePredator ||
                               e.kind == InteractiveKind::FaunaCreature;
         return creature && e.active && stands_in_gate(shut, local_mm(c, e.pos_mm), e.radius_mm, 2LL * e.half_h_mm);
@@ -328,12 +349,13 @@ void InfiniteWorldStreamer::step_gates(Vec3Mm player_mm, const FpsControllerStat
                 return true;
             }
             return creature_in_gate_locked(*shut, c) ||
-                   std::any_of(entities_.begin(), entities_.end(),
-                               [&](const WorldInteractiveEntity& e) {
-                                   return e.active && e.kind == InteractiveKind::Minecart &&
-                                          stands_in_gate(*shut, local_mm(c, e.pos_mm), e.radius_mm, 2LL * e.half_h_mm);
-                               }) ||
-                   std::any_of(physics_props_.begin(), physics_props_.end(), [&](const LivePhysicsProp& p) {
+                   std::ranges::any_of(population().inhabitants,
+                                       [&](const WorldInteractiveEntity& e) {
+                                           return e.active && e.kind == InteractiveKind::Minecart &&
+                                                  stands_in_gate(*shut, local_mm(c, e.pos_mm), e.radius_mm,
+                                                                 2LL * e.half_h_mm);
+                                       }) ||
+                   std::ranges::any_of(population().things, [&](const LivePhysicsProp& p) {
                        const Vec3Mm half = p.body.half_extents_mm;
                        return p.active && !p.has_tether &&
                               stands_in_gate(
@@ -368,7 +390,7 @@ void InfiniteWorldStreamer::hold_gates_over_bodies() {
     std::vector<ChunkCoord3D> shut_gates;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (const auto& e : entities_) {
+        for (const auto& e : population().inhabitants) {
             if (e.kind == InteractiveKind::PortcullisLever && !e.toggled &&
                 std::find(shut_gates.begin(), shut_gates.end(), e.home_chunk) == shut_gates.end()) {
                 shut_gates.push_back(e.home_chunk);
@@ -397,7 +419,7 @@ std::optional<bool> InfiniteWorldStreamer::saved_gate_open_locked(const world::W
     const auto& doors = w.Dcal.door_states;
     if (const auto own = doors.find(gate_entry_id(c)); own != doors.end()) return own->second;
     std::optional<bool> open;
-    for (const auto& e : entities_) {
+    for (const auto& e : population().inhabitants) {
         if (!(e.home_chunk == c) || (e.kind != InteractiveKind::PortcullisLever && !is_gate_emblem(e))) continue;
         if (const auto old = doors.find(id_before_3_5(e.id)); old != doors.end())
             open = open.value_or(false) || old->second;
@@ -451,7 +473,10 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                   std::llabs(plan.coord.z - origin_chunk_.z)});
     if (r > 2LL) return;
     spawned_entity_chunks_[plan.coord] = true;
-    const std::size_t first_new_entity = entities_.size();
+    std::vector<WorldInteractiveEntity>& inhabitants = population().inhabitants;
+    std::vector<LivePhysicsProp>& things = population().things;
+    const std::size_t first_new_entity = inhabitants.size();
+    const std::size_t first_new_thing = things.size();
 
     const auto c = plan.coord;
     const std::int64_t gcx = c.x + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
@@ -527,7 +552,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         ny_l = eval_chamber_floor_ly(plan, nx_l, nz_l);
         npc.pos_mm = npc.base_mm = chunk_local_f_to_mm(c, nx_l, ny_l, nz_l);
         npc.yaw = keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 702u) * 2.0f * kPiF;
-        entities_.push_back(npc);
+        inhabitants.push_back(npc);
 
         // NPC Surveyors leave deterministic mineral chalk blazes on nearby solid prop surfaces in Dcal (§12.3, AP3-A8).
         // Never float mid-air blazes or invoke locking SDF queries while holding cache_mtx_.
@@ -608,7 +633,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             aq.pos_mm = aq.base_mm = chunk_local_f_to_mm(c, aq_x, aq_y, aq_z);
             aq.radius_mm = 350;
             aq.half_h_mm = 240;
-            entities_.push_back(aq);
+            inhabitants.push_back(aq);
         }
         for (std::uint32_t iso_i = 0; iso_i < 2u; ++iso_i) {
             WorldInteractiveEntity iso{};
@@ -624,7 +649,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             iso.pos_mm = iso.base_mm = chunk_local_f_to_mm(c, ix, iy, iz);
             iso.radius_mm = 420;
             iso.half_h_mm = 250;
-            entities_.push_back(iso);
+            inhabitants.push_back(iso);
         }
     } else {
         for (std::uint32_t bi = 0; bi < 3u; ++bi) {
@@ -642,7 +667,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             bat.pos_mm = bat.base_mm = chunk_local_f_to_mm(c, bx, by, bz);
             bat.radius_mm = 360;
             bat.half_h_mm = 240;
-            entities_.push_back(bat);
+            inhabitants.push_back(bat);
         }
         for (std::uint32_t ci = 0; ci < 2u; ++ci) {
             WorldInteractiveEntity crit{};
@@ -658,7 +683,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             crit.pos_mm = crit.base_mm = chunk_local_f_to_mm(c, cx_l, cy_l, cz_l);
             crit.radius_mm = 320;
             crit.half_h_mm = 250;
-            entities_.push_back(crit);
+            inhabitants.push_back(crit);
         }
     }
 
@@ -684,7 +709,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         flora.pos_mm = flora.base_mm = chunk_local_f_to_mm(c, fx, fy, fz);
         flora.radius_mm = 550;
         flora.half_h_mm = 450;
-        entities_.push_back(flora);
+        inhabitants.push_back(flora);
     }
 
     // 3. Hostile Subterranean Predators (§11.2 #12, §11.4, §12.3)
@@ -741,7 +766,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         pred.pos_mm = pred.base_mm = chunk_local_f_to_mm(c, px_l, py_l, pz_l);
         pred.radius_mm = 680;
         pred.half_h_mm = 720;
-        entities_.push_back(pred);
+        inhabitants.push_back(pred);
     }
 
     // 4. Archetype-Specific Interactive Mechanisms, Secret-Vault Treasures & Collectibles (§10, §11.4)
@@ -759,7 +784,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             for (std::size_t side = 0; side < plan.gate_levers_mm.size(); ++side) { // One on each side of the gate
                 lev.id = StableId{(side == 0u) ? kSouthLeverIds : kNorthLeverIds, id_base + 30u};
                 lev.pos_mm = lev.base_mm = in_world(plan.gate_levers_mm[side]);
-                entities_.push_back(lev);
+                inhabitants.push_back(lev);
             }
         }
         WorldInteractiveEntity item{};
@@ -775,7 +800,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly + 0.52f, plan.hub_lz - 3.2f);
         item.radius_mm = 350;
         item.half_h_mm = 300;
-        entities_.push_back(item);
+        inhabitants.push_back(item);
 
         if (plan.has_secret_vault) {
             WorldInteractiveEntity relic{};
@@ -788,7 +813,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 chunk_local_f_to_mm(c, plan.secret_vault_lx, plan.floor_ly + 0.35f, plan.secret_vault_lz);
             relic.radius_mm = 420;
             relic.half_h_mm = 350;
-            entities_.push_back(relic);
+            inhabitants.push_back(relic);
         }
 
         // Spawn LockKeyPlan mechanisms (CounterweightLever, KeyRingEmblem, HydraulicSluiceWheel) in their planned
@@ -809,7 +834,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                     emb.pos_mm = emb.base_mm = in_world(Vec3Mm{at.x, at.y + 420LL, at.z});
                     emb.radius_mm = 350;
                     emb.half_h_mm = 300;
-                    entities_.push_back(emb);
+                    inhabitants.push_back(emb);
                 } else if (lkp.mechanism == generation::constructed::GateMechanismKind::CounterweightLever) {
                     WorldInteractiveEntity lev{};
                     lev.id = numbered_id(0xC0C0ull, static_cast<std::uint32_t>(li), id_base + 60u + li);
@@ -821,7 +846,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                         "Non-consumable counterweight lever placed in room " + std::to_string(lkp.placed_in_room) + ".";
                     lev.pos_mm = lev.base_mm = in_world(at);
                     lev.toggled = gate_open_locked(c);
-                    entities_.push_back(lev);
+                    inhabitants.push_back(lev);
                 }
             }
             if (plan.dungeon_plan.lock_plan.has_water_puzzle) {
@@ -833,7 +858,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 sw.speech_or_lore = "Reversible sluice wheel draining flooded dungeon cut edge in room " +
                                     std::to_string(plan.dungeon_plan.lock_plan.sluice_wheel_room) + ".";
                 sw.pos_mm = sw.base_mm = in_world(plan.sluice_wheel_mm);
-                entities_.push_back(sw);
+                inhabitants.push_back(sw);
             }
         }
 
@@ -850,7 +875,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             trap.pos_mm = trap.base_mm = chunk_local_f_to_mm(c, plan.hub_lx - 2.8f, plan.floor_ly, plan.hub_lz + 3.6f);
             trap.radius_mm = 680;
             trap.half_h_mm = 250;
-            entities_.push_back(trap);
+            inhabitants.push_back(trap);
 
             std::uint32_t extra_traps = 0u;
             for (const auto& rm : plan.dungeon_plan.rooms) {
@@ -874,7 +899,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 tr2.pos_mm = tr2.base_mm = in_world(plan.room_traps_mm[extra_traps]);
                 tr2.radius_mm = 620;
                 tr2.half_h_mm = 280;
-                entities_.push_back(tr2);
+                inhabitants.push_back(tr2);
                 ++extra_traps;
             }
         }
@@ -900,7 +925,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
             cart.radius_mm = 720;
             cart.half_h_mm = 550;
-            entities_.push_back(cart);
+            inhabitants.push_back(cart);
         }
 
         // Per-ore mineral assemblage drives collectible cobble name (§5.3.1, AP3-A9)
@@ -918,7 +943,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         ore.pos_mm = ore.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx - 2.4f, plan.floor_ly + 0.16f, plan.hub_lz + 1.6f);
         ore.radius_mm = 320;
-        entities_.push_back(ore);
+        inhabitants.push_back(ore);
 
         // Abandoned mine archaeology: discarded tools & secondary ore pile (§10.3, AP3-A6, AP3-D2)
         if (plan.has_mine_plan && plan.mine_plan_v3.base.abandoned && plan.mine_plan_v3.base.has_abandoned_remains) {
@@ -932,7 +957,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             tool_rem.pos_mm = tool_rem.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx + 2.6f, plan.floor_ly + 0.18f, plan.hub_lz + 2.2f);
             tool_rem.radius_mm = 340;
-            entities_.push_back(tool_rem);
+            inhabitants.push_back(tool_rem);
 
             WorldInteractiveEntity ore_pile{};
             ore_pile.id = StableId{0xD190ull, id_base + 53u};
@@ -944,7 +969,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             ore_pile.pos_mm = ore_pile.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx - 2.9f, plan.floor_ly + 0.18f, plan.hub_lz - 2.4f);
             ore_pile.radius_mm = 380;
-            entities_.push_back(ore_pile);
+            inhabitants.push_back(ore_pile);
         }
 
         if (plan.portal_down && (!plan.has_mine_plan || plan.mine_plan_v3.base.has_counterweight_hoist)) {
@@ -960,7 +985,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             hoist.rail_min_mm = hoist.pos_mm.y - kChunkExtentMm;
             hoist.radius_mm = 1080;
             hoist.half_h_mm = 1200;
-            entities_.push_back(hoist);
+            inhabitants.push_back(hoist);
         }
     } else if (plan.archetype == ChunkArchetype::SubterraneanSettlement) {
         WorldInteractiveEntity smith{};
@@ -973,7 +998,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                                "iron trip-hammer without burning scarce timber!";
         smith.pos_mm = smith.base_mm = chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly, plan.hub_lz + 4.0f);
         smith.yaw = -1.2f;
-        entities_.push_back(smith);
+        inhabitants.push_back(smith);
 
         if (!plan.has_settlement || plan.city_plan_v3.hydraulics.has_sluice_gate) {
             WorldInteractiveEntity sluice{};
@@ -987,7 +1012,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 chunk_local_f_to_mm(c, plan.hub_lx + 3.6f, plan.floor_ly, plan.hub_lz - 4.2f);
             sluice.radius_mm = 450;
             sluice.half_h_mm = 650;
-            entities_.push_back(sluice);
+            inhabitants.push_back(sluice);
         }
 
         WorldInteractiveEntity ingot{};
@@ -999,7 +1024,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         ingot.pos_mm = ingot.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx + 4.4f, plan.floor_ly + 0.32f, plan.hub_lz + 3.4f);
         ingot.radius_mm = 320;
-        entities_.push_back(ingot);
+        inhabitants.push_back(ingot);
 
         WorldInteractiveEntity chart{};
         chart.id = numbered_id(0xD000ull, 1u, id_base + 64u);
@@ -1010,7 +1035,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         chart.pos_mm = chart.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx - 4.2f, plan.floor_ly + 0.36f, plan.hub_lz - 5.2f);
         chart.radius_mm = 350;
-        entities_.push_back(chart);
+        inhabitants.push_back(chart);
     } else if (plan.has_water) {
         WorldInteractiveEntity sluice{};
         sluice.id = numbered_id(0xC200ull, 1u, id_base + 60u);
@@ -1024,7 +1049,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         sluice.pos_mm = sluice.base_mm = chunk_local_f_to_mm(c, sx_l, sy_l, sz_l);
         sluice.radius_mm = 450;
         sluice.half_h_mm = 650;
-        entities_.push_back(sluice);
+        inhabitants.push_back(sluice);
     }
 
     // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§9.3.2)
@@ -1072,7 +1097,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             lamp.tether.rest_length_mm = chain_len_mm;
             lamp.tether.compliance_mm_per_kN = 0;
             lamp.tether.unilateral_rope = true;
-            physics_props_.push_back(lamp);
+            things.push_back(lamp);
 
             float cx_l = plan.hub_lx - 5.15f;
             float cz_l = plan.hub_lz + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -5.8f : 2.15f);
@@ -1095,7 +1120,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 crate.body.pos_mm =
                     Vec3Mm{base_c.x, base_c.y + 282LL + static_cast<std::int64_t>(st_i) * 564LL, base_c.z};
                 crate.body.prev_pos_mm = crate.body.pos_mm;
-                physics_props_.push_back(crate);
+                things.push_back(crate);
             }
         } else {
             float bx_l = plan.hub_lx + 4.85f;
@@ -1117,7 +1142,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             bld.body.cross_section_cm2 = 2'600;
             bld.body.pos_mm = Vec3Mm{base_b.x, base_b.y + 310LL, base_b.z};
             bld.body.prev_pos_mm = bld.body.pos_mm;
-            physics_props_.push_back(bld);
+            things.push_back(bld);
         }
     }
 
@@ -1130,8 +1155,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, at, only_this, nullptr, {}, false) >
                    300.0;
         };
-        for (std::size_t ei = first_new_entity; ei < entities_.size(); ++ei) {
-            auto& e = entities_[ei];
+        for (std::size_t ei = first_new_entity; ei < inhabitants.size(); ++ei) {
+            auto& e = inhabitants[ei];
             if (!(e.home_chunk == c) || !lies_in_place(e.kind)) continue;
             const float x = static_cast<float>(e.pos_mm.x - c.x * kChunkExtentMm) * 0.001f;
             const float z = static_cast<float>(e.pos_mm.z - c.z * kChunkExtentMm) * 0.001f;
@@ -1148,7 +1173,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 const float nz = plan.down_shaft_lz + (ux * sa + uz * ca) * (plan.down_shaft_r + 0.9f);
                 const Vec3Mm place = chunk_local_f_to_mm(c, nx, eval_chamber_floor_ly(plan, nx, nz) + above_floor, nz);
                 const bool beside_another =
-                    std::any_of(entities_.begin() + static_cast<std::ptrdiff_t>(first_new_entity), entities_.end(),
+                    std::any_of(inhabitants.begin() + static_cast<std::ptrdiff_t>(first_new_entity), inhabitants.end(),
                                 [&](const auto& o) {
                                     const std::int64_t dx = o.pos_mm.x - place.x, dz = o.pos_mm.z - place.z;
                                     return &o != &e &&
@@ -1163,12 +1188,16 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
     }
 
+    population().remember_plan(first_new_entity, first_new_thing);
     // Reconcile newly spawned chunk entities with persisted World::Dcal & World::E state (AP2-D24)
     if (attached_world_ != nullptr) {
-        for (std::size_t ei = first_new_entity; ei < entities_.size(); ++ei) {
-            auto& e = entities_[ei];
+        for (std::size_t ei = first_new_entity; ei < inhabitants.size(); ++ei) {
+            auto& e = inhabitants[ei];
             if (e.home_chunk == c) restore_saved_state(*attached_world_, e);
         }
+    }
+    population().come_back(c, first_new_entity, first_new_thing);
+    if (attached_world_ != nullptr) {
         const auto open = saved_gate_open_locked(*attached_world_, c);
         if (open && *open != gate_open_locked(c)) set_gate_open_locked(c, *open);
     }

@@ -1247,7 +1247,7 @@ void gate_5_ecology_economy_epistemic_realization() {
     CHECK(map_item.contains_outdated_drift);
     CHECK(map_item.known_chunks.size() == 2u);
 
-    // 5.7 BLAKE3-Checksummed Deterministic Session Replay V2 (ISLWE-REPLAY-V2) & Tamper Rejection (§11.4, §16.1.5)
+    // 5.7 BLAKE3-Checksummed Deterministic Session Replay (ISLWE-REPLAY-V4) & Tamper Rejection (§11.4, §16.1.5)
     {
         const Seed128 rseed = seed128_from_u64(0x9988776655443322ull, 0x1122334455667788ull);
         const auto rrules = *config::resolve_rule_stack("default", rseed);
@@ -1999,14 +1999,14 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "A-03: 30/60/144 Hz frame loops produced divergent CharacterBody kinematics!");
         }
 
-        // J. Backward-compatible ISLWE-REPLAY-V2 import converts ms durations -> 120 kHz ticks
-        {
+        // J. A replay of an older version is refused with a message that says so: its hashes are of another kind
+        for (const auto* old_format : {"ISLWE-REPLAY-V2", "ISLWE-REPLAY-V3", "ISLWE-REPLAY-V4"}) {
             JsonValue pay = JsonValue::object();
-            pay["format"] = "ISLWE-REPLAY-V2";
+            pay["format"] = old_format;
             pay["master_seed_hex"] = hex_encode(s1);
             pay["preset_id"] = "default";
             pay["history_years"] = 200;
-            pay["fixed_step_ms"] = 50;
+            pay["fixed_step_ticks"] = 6'000;
             pay["end_tick"] = 100;
             pay["identity_hash"] = hex_encode(rs.identity_hash);
             pay["gameplay_hash"] = hex_encode(rs.gameplay_hash);
@@ -2015,10 +2015,15 @@ void gate_5_ecology_economy_epistemic_realization() {
             JsonValue env_j = JsonValue::object();
             env_j["payload"] = pay;
             env_j["session_blake3"] = hex_encode(blake3_hash(pay.to_canonical_json()));
-            const auto v2_parsed = simulation::ReplaySession::from_json_verified(env_j.to_canonical_json());
-            CHECK_MSG(v2_parsed.has_value() && v2_parsed->fixed_step_ticks == 6'000 &&
-                          v2_parsed->end_tick.ticks == 12'000,
-                      "ISLWE-REPLAY-V2 backward-compatible ms->ticks import failed");
+            const auto read = simulation::ReplaySession::from_json_verified(env_j.to_canonical_json());
+            const bool current = std::string_view(old_format) == "ISLWE-REPLAY-V4";
+            CHECK_MSG(read.has_value() == current,
+                      std::string("5.J: the reader of replays decides wrongly on ") + old_format);
+            if (!read) {
+                CHECK(read.error().kind == FailureKind::SchemaMismatch &&
+                      read.error().message.find("only the version that recorded it can play it") != std::string::npos &&
+                      read.error().message.find(old_format) != std::string::npos);
+            }
         }
 
         // K. Stage 2 (Phase 2): 23-channel World, H/L/T, EventStub (124B+), FrontierContract, ActiveEntityIndex &
@@ -2775,7 +2780,7 @@ void gate_5_ecology_economy_epistemic_realization() {
             if (parsed) {
                 const auto ver = simulation::run_verified_replay(*parsed);
                 CHECK_MSG(ver.ok && ver.commands_applied == sess.commands.size() && ver.checkpoints_verified == 1u,
-                          "10-command ISLWE-REPLAY-V3 session failed bit-identical replay verification");
+                          "10-command ISLWE-REPLAY-V4 session failed bit-identical replay verification");
             }
 
             // Negative: reject uppercase hex in master_seed_hex even with valid session_blake3 (§16.1.5)

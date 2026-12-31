@@ -156,7 +156,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
                 base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
         }
     }
-    for (const auto& e : entities_) {
+    for (const auto& e : population().inhabitants) {
         if (e.active && e.kind == InteractiveKind::HostilePredator) {
             const float dx = static_cast<float>(player_mm.x - e.pos_mm.x) * 0.001f;
             const float dz = static_cast<float>(player_mm.z - e.pos_mm.z) * 0.001f;
@@ -377,7 +377,7 @@ std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float c
     std::vector<PromptCandidate> candidates;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (const auto& e : entities_) {
+        for (const auto& e : population().inhabitants) {
             if (!e.active) continue;
             const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
             const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
@@ -464,7 +464,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         };
         float best_score = 4.2f;
         WorldInteractiveEntity* best = nullptr;
-        for (auto& e : entities_) {
+        for (auto& e : population().inhabitants) {
             if (!e.active) continue;
             const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
             const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
@@ -593,7 +593,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                     // Resolve the actual NPC author in this chunk (or nearest NPC), never hardcoding (0,0) (2.11)
                     ObjectId author_id = best->id;
                     float best_npc_d2 = 1.0e18f;
-                    for (const auto& cand : entities_) {
+                    for (const auto& cand : population().inhabitants) {
                         if (!cand.active || cand.kind != InteractiveKind::NpcExplorer) continue;
                         if (cand.home_chunk == best->home_chunk) {
                             author_id = cand.id;
@@ -751,7 +751,7 @@ bool InfiniteWorldStreamer::toggle_nearest_sluice(float cam_lx, float cam_ly, fl
         std::lock_guard<std::mutex> lk(cache_mtx_);
         WorldInteractiveEntity* best_sluice = nullptr;
         float best_d2 = 1.0e9f;
-        for (auto& e : entities_) {
+        for (auto& e : population().inhabitants) {
             if (!e.active || e.kind != InteractiveKind::SluiceWheel) continue;
             const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
             const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f;
@@ -903,7 +903,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             const float max_melee_reach = excavate_rock ? 2.65f : kMeleeReachM;
-            for (const auto& e : entities_) {
+            for (const auto& e : population().inhabitants) {
                 if (!e.active) continue;
                 const bool is_pred = (e.kind == InteractiveKind::HostilePredator);
                 const bool is_fauna = (e.kind == InteractiveKind::FaunaCreature);
@@ -980,13 +980,14 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
 
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            std::size_t best_idx = entities_.size();
+            auto& inhabitants = population().inhabitants;
+            std::size_t best_idx = inhabitants.size();
             float best_dist = 0.0f;
             bool best_is_pred = false;
             if (best_cand_idx < candidates.size()) {
                 const auto& win = candidates[best_cand_idx];
-                for (std::size_t ei = 0; ei < entities_.size(); ++ei) {
-                    if (entities_[ei].active && entities_[ei].id == win.id) {
+                for (std::size_t ei = 0; ei < inhabitants.size(); ++ei) {
+                    if (inhabitants[ei].active && inhabitants[ei].id == win.id) {
                         best_idx = ei;
                         best_dist = win.eff_t;
                         best_is_pred = win.is_pred;
@@ -995,8 +996,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 }
             }
 
-            if (best_idx < entities_.size() && !best_is_pred && !excavate_rock) {
-                for (const auto& pp : physics_props_) {
+            if (best_idx < inhabitants.size() && !best_is_pred && !excavate_rock) {
+                for (const auto& pp : population().things) {
                     if (!pp.active || pp.home_chunk != cur_origin) continue;
                     const float pdx = static_cast<float>(pp.body.pos_mm.x - player_mm.x) * 0.001f;
                     const float pdy = static_cast<float>(pp.body.pos_mm.y - player_mm.y) * 0.001f;
@@ -1004,14 +1005,14 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     const float pdist = std::sqrt(pdx * pdx + pdy * pdy + pdz * pdz);
                     if (pdist >= 1e-3f && pdist <= 2.5f && pdist < best_dist &&
                         ((pdx * ux + pdy * uy + pdz * uz) / pdist) >= 0.85f) {
-                        best_idx = entities_.size();
+                        best_idx = inhabitants.size();
                         break;
                     }
                 }
             }
 
-            if (best_idx < entities_.size()) {
-                auto& e = entities_[best_idx];
+            if (best_idx < inhabitants.size()) {
+                auto& e = inhabitants[best_idx];
                 if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Recovery ||
                     (ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc &&
                      ctrl.pending_strike_hit_delivered)) {
@@ -1099,7 +1100,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     std::snprintf(cbuf, sizeof(cbuf),
                                   is_pred ? "[COMBAT] Struck %s with Survey Hammer! (Predator HP: %.0f/%.0f)"
                                           : "[COMBAT] Struck %s with Survey Hammer! (Creature HP: %.0f/%.0f)",
-                                  e.name.c_str(), e.hp, e.max_hp);
+                                  e.name.c_str(), static_cast<double>(e.hp), static_cast<double>(e.max_hp));
                     out.report = cbuf;
                 }
                 melee_done = true;
@@ -1123,7 +1124,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             }
             if (safe_mm.x != kb_start_mm.x || safe_mm.z != kb_start_mm.z) {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                for (auto& e : entities_) {
+                for (auto& e : population().inhabitants) {
                     if (e.id == kb_id && e.active) {
                         e.pos_mm.x = safe_mm.x;
                         e.pos_mm.z = safe_mm.z;
@@ -1154,7 +1155,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     // 1b. Check direct kinetic hammer strike against LivePhysicsProp (§12.1)
     if (!excavate_rock) {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (auto& pp : physics_props_) {
+        for (auto& pp : population().things) {
             if (!pp.active || pp.home_chunk != cur_origin) continue;
             const float dx = static_cast<float>(pp.body.pos_mm.x - player_mm.x) * 0.001f;
             const float dy = static_cast<float>(pp.body.pos_mm.y - player_mm.y) * 0.001f;
@@ -1743,7 +1744,7 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
 
 std::vector<LivePhysicsProp> InfiniteWorldStreamer::snapshot_physics_props() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    return physics_props_;
+    return population().things;
 }
 
 std::size_t InfiniteWorldStreamer::shoring_post_count(ChunkCoord3D c) const {

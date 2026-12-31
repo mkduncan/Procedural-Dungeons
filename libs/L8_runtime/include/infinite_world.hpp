@@ -19,6 +19,7 @@
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
+#include "islwe/world/population.hpp"
 #include "islwe/world/stream_director.hpp"
 
 #include <array>
@@ -129,68 +130,8 @@ struct SolidColliderMm {
     }
 };
 
-enum class InteractiveKind : std::uint8_t {
-    NpcExplorer = 0,
-    FaunaCreature = 1,
-    PortcullisLever = 2,
-    SluiceWheel = 3,
-    Minecart = 4,
-    CollectibleArtifact = 5,
-    CollectibleMap = 6,
-    CollectibleOre = 7,
-    CollectibleOil = 8,
-    Brazier = 9,
-    HostilePredator = 10,
-    HarvestableFlora = 11,
-    HoistLift = 12,
-    PressureTrap = 13,
-};
-
-struct WorldInteractiveEntity {
-    StableId id{};
-    ChunkCoord3D home_chunk{};
-    InteractiveKind kind{InteractiveKind::NpcExplorer};
-    std::uint8_t subtype{
-        0}; // NPC: 0=Delver,1=Deepfolk,2=Warden | Fauna: 0=Fish,1=Salamander,2=Isopod,3=Cricket,4=Bat,5=Glowworm |
-            // Predator: 0=EchoStalker,1=AbyssalLurker
-    std::string name;
-    std::string speech_or_lore;
-    Vec3Mm pos_mm{}; // Exact integer mm relative to current MacroCoord origin
-    Vec3Mm base_mm{};
-    float vx{0.0f}, vy{0.0f}, vz{0.0f};
-    float yaw{0.0f};
-    std::int64_t radius_mm{420};
-    std::int64_t half_h_mm{850};
-    std::int64_t rail_min_mm{0}, rail_max_mm{0};
-    float hp{80.0f};
-    float max_hp{80.0f};
-    float windup_s{0.0f};
-    float attack_cooldown_s{0.0f};
-    float vocal_cooldown_s{2.5f};
-    float walk_cycle_phase{0.0f};
-    float alert_hold_s{0.0f};
-    float idle_pause_s{0.0f};
-    float nav_repath_timer_s{0.0f};
-    Vec3Mm last_target_mm{};
-    std::uint8_t patrol_idx{0};
-    std::size_t nav_wp_idx{0};
-    std::vector<Vec3Mm> nav_waypoints_mm;
-    bool nav_on_tiles{false};    // The way leads over walkable tiles (§12.3.1); otherwise the local search found it.
-    float nav_off_tiles_s{0.0f}; // So long it keeps to the local search, because it got no farther over the tiles
-    std::uint8_t nav_stuck{0};   // Two more each time that it got no farther, one less each time that it did
-    float nav_follow_s{0.0f};    // So long it has walked since it stood at nav_from_mm
-    Vec3Mm nav_from_mm{};
-    Vec3Mm nav_goal_mm{};       // Where the feet are to go
-    Vec3Mm last_seen_feet_mm{}; // last_target_mm with the height at which the feet of the player were
-    bool active{true};
-    bool toggled{false}; // Lever/gate open, sluice open, brazier lit
-    bool alerted_sight{false};
-    bool alerted_sound{false};
-    float scent_hold_s{0.0f}; // An echo stalker follows a smell for so long,
-    Vec3Mm scent_goal_mm{};   // to here
-    physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 66'000, 16'800, 103'200};
-    bool hit_delivered_this_arc{false};
-};
+using world::InteractiveKind;
+using WorldInteractiveEntity = world::Inhabitant;
 
 struct GuidelineAnchor {
     Vec3Mm pos_mm{};
@@ -215,27 +156,8 @@ struct LocalEnvironmentSample {
     float radiant_heat_kw{0.0f}; // Inverse-square radiant flux from braziers, forges, flares & vents
 };
 
-enum class PhysicsPropKind : std::uint8_t {
-    HangingLantern = 0,
-    SupplyCrate = 1,
-    SpallBoulder = 2,
-};
-
-struct LivePhysicsProp {
-    ChunkCoord3D home_chunk{};
-    PhysicsPropKind kind{PhysicsPropKind::SupplyCrate};
-    physics::RigidBodyMm body{};
-    bool has_tether{false};
-    physics::XpbdDistanceConstraintMm tether{};
-    float yaw{0.0f};
-    float pitch_tilt{0.0f};
-    float roll_tilt{0.0f};
-    bool lit{true};
-    bool active{true};
-    bool jolt_driven{false};
-    std::uint32_t fracture_cluster_id{0};
-    std::uint32_t fracture_shard_index{0};
-};
+using world::PhysicsPropKind;
+using LivePhysicsProp = world::LooseThing;
 
 struct TimberShoringPost {
     ChunkCoord3D chunk{};
@@ -790,16 +712,9 @@ public:
     // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
                                     bool deterministic_defer = false);
-    void set_attached_world(world::World* w) {
-        attached_world_ = w;
-        route_graph_ = navigation::HierNavGraph{};
-        gates_seen_version_ = 0u;
-        if (w) {
-            geo_ctx_.geothermal_bias_mK_per_m = w->Omega.rules.identity.geothermal_bias_mK_per_m;
-            geo_ctx_.karst_solubility_scale_u16 = w->Omega.rules.identity.karst_solubility_scale_u16;
-            geo_ctx_.ore_richness_u16 = w->Omega.rules.identity.ore_richness_u16;
-        }
-    }
+    // Creatures, things and heaps live in the world that is attached. They go with the streamer into one that has none,
+    // and stay with it as they were when there is no world any more.
+    void set_attached_world(world::World* w);
     [[nodiscard]] bool should_trigger_piezo_flash(const world::World& w, ChunkCoord3D c);
     [[nodiscard]] static const char* chalk_blaze_symbol_name(std::uint8_t sym) noexcept;
     [[nodiscard]] static std::uint8_t chalk_blaze_symbol_from_name(std::string_view tag) noexcept;
@@ -1071,7 +986,7 @@ public:
     [[nodiscard]] std::size_t active_entity_count() const;
     [[nodiscard]] std::size_t talus_mound_count() const {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        return talus_mounds_.size();
+        return population().heaps.size();
     }
     [[nodiscard]] std::size_t prebaked_dcal_count() const {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -1195,6 +1110,7 @@ private:
     [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
     void sort_canonical_entities_and_props_locked();
+    void pend_spawn_window_locked();
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
@@ -1239,6 +1155,7 @@ private:
     [[nodiscard]] std::uint16_t planned_portal_mask(ChunkCoord3D from, int axis, int dir);
     void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
                                            std::span<const physics::JoltShardState> shards);
+    void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
@@ -1266,13 +1183,15 @@ private:
     mutable std::array<std::atomic<std::uint32_t>, 27> template_inst_counts_{};
     std::uint32_t last_scene_template_mask_{0};
 
-    struct TalusMound {
-        ChunkCoord3D chunk{};
-        Vec3Mm pos_mm{};
-        std::int64_t radius_mm{1350};
-    };
-
     world::World* attached_world_{nullptr};
+    // Of creatures, things and heaps, while there is no world
+    world::Population own_population_;
+    [[nodiscard]] world::Population& population() noexcept {
+        return attached_world_ != nullptr ? attached_world_->E.population : own_population_;
+    }
+    [[nodiscard]] const world::Population& population() const noexcept {
+        return attached_world_ != nullptr ? attached_world_->E.population : own_population_;
+    }
     std::function<void(const simulation::RecordedCommand&)> world_command_sink_{};
 
     mutable std::mutex region_net_mtx_;
@@ -1404,12 +1323,9 @@ private:
     std::uint64_t baked_talus_count_{0};
     std::int64_t last_baked_talus_volume_mm3_{0};
     std::int32_t last_baked_talus_radius_mm_{0};
-    std::vector<TalusMound> talus_mounds_;
     std::vector<TimberShoringPost> shoring_posts_;
-    std::vector<LivePhysicsProp> physics_props_;
     std::vector<SparkBurstParticle> spark_particles_;
     std::uint32_t next_phys_prop_id_{1};
-    std::vector<WorldInteractiveEntity> entities_;
     std::vector<ThrownProjectile> projectiles_;
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};

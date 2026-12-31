@@ -180,8 +180,9 @@ private:
     std::size_t replay_cursor_{0};
 };
 
-// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V3", with V2 import, §11.4, §16.1.5)
-// Records authoritative commands and intermediate state checkpoints (not raw per-frame input).
+// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V4", §11.4, §16.1.5)
+// Records authoritative commands and intermediate state checkpoints (not raw per-frame input, and not the creatures and
+// things: the hashes are those of World::HashScope::WithoutPopulation).
 struct ReplayCheckpoint {
     WorldTime at_tick{};
     Blake3Hash state_hash{};

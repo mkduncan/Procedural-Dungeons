@@ -165,16 +165,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::map<ChunkCoord3D, bool> gate_states_snap;
     std::vector<std::pair<ChunkCoord3D, std::int64_t>> gates_moving_snap;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_snap;
-    std::vector<TalusMound> talus_snap;
+    std::vector<world::RubbleHeap> talus_snap;
     std::vector<TimberShoringPost> shoring_snap;
     std::vector<LivePhysicsProp> phys_props_snap;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         flush_pending_spawns_locked();
         macro_snap = macro_shift_;
-        ents_work.reserve(entities_.size());
-        solid_ents_snap.reserve(entities_.size());
-        for (const auto& se : entities_) {
+        ents_work.reserve(population().inhabitants.size());
+        solid_ents_snap.reserve(population().inhabitants.size());
+        for (const auto& se : population().inhabitants) {
             if (!se.active) continue;
             if (!stalker_nearby && se.kind == InteractiveKind::HostilePredator && se.subtype == 0u) {
                 const float sdx = static_cast<float>(player_mm.x - se.pos_mm.x) * 0.001f;
@@ -200,9 +200,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         gate_states_snap = fully_open_gates_locked();
         gates_moving_snap.assign(gates_moving_.begin(), gates_moving_.end());
         sparse_edits_snap = sparse_edits_;
-        talus_snap = talus_mounds_;
+        talus_snap = population().heaps;
         shoring_snap = shoring_posts_;
-        phys_props_snap = physics_props_;
+        phys_props_snap = population().things;
         if (attached_world_ != nullptr) {
             resident_chunks_snap.reserve(attached_world_->Gcal.chunk_cache.size());
             for (const auto& [rc, ge] : attached_world_->Gcal.chunk_cache) {
@@ -1642,7 +1642,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             e.alerted_sight = found && found->sense == simulation::Sense::Sight;
             e.alerted_sound = found && found->sense == simulation::Sense::Hearing;
             if (found) {
-                e.alert_hold_s = std::max(e.alert_hold_s, 1.85f);
+                e.alert_hold_s = std::max<float>(e.alert_hold_s, 1.85f);
                 e.last_target_mm = found->place_mm;
                 believe(e, *found);
             }
@@ -1836,8 +1836,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     float wvx = arrived ? 0.0f : (tdx / tdist) * chase_spd;
                     float wvz = arrived ? 0.0f : (tdz / tdist) * chase_spd;
                     follow_way(e, chase_spd, 0.70f, wvx, wvz);
-                    steer_and_ground_walker(e, wvx, wvz, 8.5f, 5.6f, arrived ? e.yaw : det_atan2_f(tdx, -tdz), false,
-                                            4.6f, *here_p);
+                    steer_and_ground_walker(e, wvx, wvz, 8.5f, 5.6f, arrived ? float{e.yaw} : det_atan2_f(tdx, -tdz),
+                                            false, 4.6f, *here_p);
                 }
             } else {
                 e.windup_s = std::max(0.0f, e.windup_s - dt * 2.0f);
@@ -1919,8 +1919,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     }
                     if (voice_reaches) {
                         out_events->predator_mimic_speech =
-                            ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u) ? "Over here, hold the light."
-                                                                                          : "Help, below the stone.";
+                            ((senses_step_ & 1u) == 0u) ? "Over here, hold the light." : "Help, below the stone.";
                         out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
                         out_events->predator_pos_mm = e.pos_mm;
                         e.vocal_cooldown_s = 9.5f;
@@ -2060,18 +2059,19 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        auto& inhabitants = population().inhabitants;
         std::size_t di = 0;
         for (auto& src : ents_work) {
             std::size_t scan = di;
-            while (scan < entities_.size() && entities_[scan].id != src.id)
+            while (scan < inhabitants.size() && inhabitants[scan].id != src.id)
                 ++scan;
-            if (scan == entities_.size()) {
+            if (scan == inhabitants.size()) {
                 scan = 0;
-                while (scan < di && entities_[scan].id != src.id)
+                while (scan < di && inhabitants[scan].id != src.id)
                     ++scan;
                 if (scan == di) continue;
             }
-            auto& dst = entities_[scan];
+            auto& dst = inhabitants[scan];
             if (dst.active) {
                 dst.pos_mm = src.pos_mm;
                 dst.base_mm = src.base_mm;
@@ -2205,7 +2205,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                for (auto& pp : physics_props_) {
+                for (auto& pp : population().things) {
                     if (!pp.active || pp.home_chunk != pplan->coord) continue;
                     const float px = static_cast<float>(pp.body.pos_mm.x - pr.pos_mm.x) * 0.001f;
                     const float pz = static_cast<float>(pp.body.pos_mm.z - pr.pos_mm.z) * 0.001f;
@@ -2277,13 +2277,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::vector<Vec3Mm> prev_vels;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            for (std::size_t i = 0; i < physics_props_.size(); ++i) {
-                auto& pp = physics_props_[i];
+            auto& things = population().things;
+            for (std::size_t i = 0; i < things.size(); ++i) {
+                auto& pp = things[i];
                 if (!pp.active || pp.jolt_driven || pp.home_chunk != cur_origin) continue;
                 if (pp.kind == PhysicsPropKind::HangingLantern) {
                     const float prop_phase = static_cast<float>(pp.body.id & 0x3FFu) * (2.0f * kPiF / 1024.0f);
-                    const float gust = det_sin_f(
-                        static_cast<float>(frame_counter_.load(std::memory_order_relaxed)) * 0.045f + prop_phase);
+                    const float gust = det_sin_f(static_cast<float>(senses_step_) * 0.045f + prop_phase);
                     pp.body.vel_mm_s.x += static_cast<std::int64_t>((cur_p->wind_vx * 180.0f + gust * 95.0f) * dt);
                     pp.body.vel_mm_s.z += static_cast<std::int64_t>((cur_p->wind_vz * 180.0f - gust * 75.0f) * dt);
                 } else if (!ctrl.free_fly && !ctrl.is_dead) {
@@ -2332,11 +2332,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                                                      flood_v, wy_mm);
 
             std::lock_guard<std::mutex> lk(cache_mtx_);
+            auto& things = population().things;
             std::size_t ti = 0;
             for (std::size_t bi = 0; bi < prop_indices.size(); ++bi) {
                 const std::size_t idx = prop_indices[bi];
-                if (idx >= physics_props_.size()) continue;
-                auto& dst = physics_props_[idx];
+                if (idx >= things.size()) continue;
+                auto& dst = things[idx];
                 const Vec3Mm dv{bodies_step[bi].vel_mm_s.x - prev_vels[bi].x,
                                 bodies_step[bi].vel_mm_s.y - prev_vels[bi].y,
                                 bodies_step[bi].vel_mm_s.z - prev_vels[bi].z};
@@ -2419,7 +2420,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         if (!shard_syncs.empty()) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             for (const auto& batch : shard_syncs) {
-                for (auto& pp : physics_props_) {
+                for (auto& pp : population().things) {
                     if (!pp.jolt_driven || pp.fracture_cluster_id != batch.cluster_id) continue;
                     if (pp.fracture_shard_index < batch.states.size()) {
                         const auto& st = batch.states[pp.fracture_shard_index];
