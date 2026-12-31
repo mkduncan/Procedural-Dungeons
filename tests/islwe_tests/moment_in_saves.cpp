@@ -159,7 +159,7 @@ void moment_in_saves(const std::filesystem::path& dir) {
     if (same) {
         CHECK(same->player.last_death_cause == "a bite" && same->player.vy == 0x1p-140f);
         CHECK(same->ground.size() == 2u && same->ground[0].tile->hash() == a_tile(kHere).hash());
-        CHECK(same->passages.nodes.size() == 2u && same->passages.nodes[0].id == StableId{1u, 2u});
+        CHECK((same->passages.nodes.size() == 2u && same->passages.nodes[0].id == StableId{1u, 2u}));
     }
 
     std::size_t cuts_read = 0, other_read = 0, wrong = 0;
