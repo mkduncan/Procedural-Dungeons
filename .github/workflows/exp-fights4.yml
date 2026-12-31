@@ -1,0 +1,416 @@
+# Experiment for 3.6.0, never merged: saved and loaded in the fights of 200 seeds, on the other three targets.
+name: Experiment fights on three targets
+on:
+  push:
+    branches: ["experiment/3.6.0-final"]
+permissions:
+  contents: read
+concurrency:
+  group: exp-fights4-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: "42 108 777 2026 99999"
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  MESA_LAVAPIPE_VERSION: "26.3.2"
+  MESA_LAVAPIPE_SHA256: "2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b"
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  windows-msvc:
+    name: Windows x64 (MSVC Determinism)
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: c7c4956209ac8658ce1215cf38e89117d7747484
+
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install and verify pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) {
+            throw "Vulkan SDK SHA256 mismatch: expected $($env:VULKAN_SDK_SHA256), got $actual"
+          }
+          Write-Host "Verified Vulkan SDK $ver SHA256: $actual"
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          if (-not (Test-Path "$sdk\Include\vulkan\vulkan.h")) {
+            throw "Expected pinned Vulkan SDK headers at $sdk\Include\vulkan\vulkan.h"
+          }
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+          & "$sdk\Bin\glslangValidator.exe" --version
+          & "$sdk\Bin\glslc.exe" --version
+
+      - name: Verify and install Vulkan Runtime loader (even on SDK cache hit)
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          $rt = "$sdk\Helpers\VulkanRT.exe"
+          if (-not (Test-Path $rt)) {
+            throw "Expected bundled VulkanRT installer at $rt"
+          }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $rt).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_RT_SHA256) {
+            throw "VulkanRT.exe SHA256 mismatch: expected $($env:VULKAN_RT_SHA256), got $actual"
+          }
+          $dll = "C:\Windows\System32\vulkan-1.dll"
+          $needRt = -not (Test-Path $dll)
+          if (-not $needRt) {
+            $pv = (Get-Item $dll).VersionInfo.ProductVersion
+            Write-Host "Existing vulkan-1.dll ProductVersion: $pv"
+            try {
+              $parsed = [version](($pv -split '[-\s]')[0])
+              if ($parsed -lt [version]"1.4.363.0") { $needRt = $true }
+            } catch {
+              $needRt = $true
+            }
+          }
+          if ($needRt) {
+            Write-Host "Installing VulkanRT.exe /S (vulkan-1.dll missing or older than 1.4.363.0)"
+            $proc = Start-Process -FilePath $rt -ArgumentList "/S" -Wait -PassThru -NoNewWindow
+            if ($proc.ExitCode -ne 0) { throw "VulkanRT.exe exited with code $($proc.ExitCode)" }
+          }
+          if (-not (Test-Path $dll)) {
+            throw "$dll is still missing after VulkanRT install"
+          }
+          $valJson = "$sdk\Bin\VkLayer_khronos_validation.json"
+          if (-not (Test-Path $valJson)) {
+            throw "Expected validation layer manifest at $valJson"
+          }
+          $layerKey = "HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers"
+          if (-not (Test-Path $layerKey)) { New-Item -Path $layerKey -Force | Out-Null }
+          New-ItemProperty -Path $layerKey -Name $valJson -Value 0 -PropertyType DWord -Force | Out-Null
+          Write-Host "OK: $dll ($((Get-Item $dll).VersionInfo.ProductVersion)) present; validation layer registered in HKLM; VulkanRT SHA256 verified: $actual"
+
+      - name: Cache pinned Mesa Lavapipe software Vulkan driver (${{ env.MESA_LAVAPIPE_VERSION }})
+        id: lavapipecache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\mesa-lavapipe-${{ env.MESA_LAVAPIPE_VERSION }}
+          key: mesa-lavapipe-win64-${{ env.MESA_LAVAPIPE_VERSION }}-${{ env.MESA_LAVAPIPE_SHA256 }}
+
+      - name: Install and verify pinned Mesa Lavapipe (${{ env.MESA_LAVAPIPE_VERSION }})
+        shell: pwsh
+        run: |
+          $ver = $env:MESA_LAVAPIPE_VERSION
+          $dest = "C:\mesa-lavapipe-$ver"
+          if (-not (Test-Path "$dest\lvp_icd.x86_64.json")) {
+            $url = "https://github.com/mmozeiko/build-mesa/releases/download/$ver/mesa-lavapipe-x64-$ver.7z"
+            $archive = "$env:RUNNER_TEMP\mesa-lavapipe-x64-$ver.7z"
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+            $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+            if ($actual -ne $env:MESA_LAVAPIPE_SHA256) {
+              throw "Mesa Lavapipe SHA256 mismatch: expected $($env:MESA_LAVAPIPE_SHA256), got $actual"
+            }
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+            $szExe = if ($sevenZip) { $sevenZip.Source } else { "C:\Program Files\7-Zip\7z.exe" }
+            & $szExe x -y "-o$dest" $archive
+            if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with exit code $LASTEXITCODE" }
+            Remove-Item -Force $archive
+          }
+          if (-not (Test-Path "$dest\lvp_icd.x86_64.json")) {
+            throw "Expected $dest\lvp_icd.x86_64.json after Mesa Lavapipe setup"
+          }
+          $icdJson = "$dest\lvp_icd.x86_64.json"
+          $drvKey = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          if (-not (Test-Path $drvKey)) { New-Item -Path $drvKey -Force | Out-Null }
+          New-ItemProperty -Path $drvKey -Name $icdJson -Value 0 -PropertyType DWord -Force | Out-Null
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          foreach ($vi in @("$sdk\Bin\vulkaninfo.exe", "$sdk\Bin\vulkaninfoSDK.exe")) {
+            if (Test-Path $vi) {
+              Write-Host "=== $vi --summary ==="
+              & $vi --summary
+              break
+            }
+          }
+          Write-Host "OK: Mesa Lavapipe $ver ready and registered in HKLM at $icdJson"
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Record toolchain versions and ensure Ninja and ccache are installed
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          if (-not (Get-Command ccache -ErrorAction SilentlyContinue)) {
+            choco install ccache -y --no-progress
+          }
+          cl 2>&1 | Select-Object -First 2
+          cmake --version
+          ninja --version
+          ccache --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (windows-msvc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\islwe-vendor-msvc
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (windows-msvc)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-windows-msvc-
+
+      - name: Configure and build (Determinism preset)
+        shell: pwsh
+        env:
+          CCACHE_DIR: C:\islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+        run: |
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON -DISLWE_PREBUILT_VENDOR_DIR=C:\islwe-vendor-msvc -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build --preset determinism
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir C:\islwe-vendor-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ccache -s
+
+      - name: Save and load in the fights of 200 seeds
+        shell: bash
+        run: |
+          T=$(find build -name "islwe_tests*" -type f -perm -u+x | grep -E "islwe_tests([.]exe)?$" | head -1)
+          pids=()
+          for part in 0 1 2 3; do
+            a=$((1 + part * 50))
+            "$T" --fights "$a" $((a + 49)) > "fights_$part.log" 2>&1 & pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          cat fights_*.log | cut -c1-3000 | tail -120
+          exit $rc
+
+  linux-clang:
+    name: Linux x64 (Clang 18 Determinism)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: c7c4956209ac8658ce1215cf38e89117d7747484
+
+      - name: Cache apt archives (linux-clang)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-
+
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake ccache curl \
+            ca-certificates libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin \
+            wayland-protocols weston libxcb1-dev libasound2-dev xvfb xauth \
+            python3
+          clang++-18 --version
+          cmake --version
+          ninja --version
+          wayland-scanner --version
+          weston --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-clang)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-clang
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-clang)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-clang-
+
+      - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+        run: |
+          set -o pipefail
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-clang" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_clang.log
+          grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_clang.log
+          grep -q "ISLWE Linux XCB backend enabled" cmake_configure_clang.log
+          cmake --build --preset determinism
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/linux-clang"
+          ccache -s
+
+      - name: Save and load in the fights of 200 seeds
+        shell: bash
+        run: |
+          T=$(find build -name "islwe_tests*" -type f -perm -u+x | grep -E "islwe_tests([.]exe)?$" | head -1)
+          pids=()
+          for part in 0 1 2 3; do
+            a=$((1 + part * 50))
+            "$T" --fights "$a" $((a + 49)) > "fights_$part.log" 2>&1 & pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          cat fights_*.log | cut -c1-3000 | tail -120
+          exit $rc
+
+  linux-arm64:
+    name: Linux ARM64 (GCC 14 Determinism)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: c7c4956209ac8658ce1215cf38e89117d7747484
+
+      - name: Cache apt archives (linux-arm64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, XCB, ALSA, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
+          uname -m
+          g++-14 --version
+          cmake --version
+          ninja --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-arm64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-arm64
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-arm64)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-arm64-
+
+      - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+        run: |
+          set -o pipefail
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-arm64" \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_arm64.log
+          grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_arm64.log
+          grep -q "ISLWE Linux XCB backend enabled" cmake_configure_arm64.log
+          cmake --build --preset determinism
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/linux-arm64"
+          ccache -s
+
+      - name: Save and load in the fights of 200 seeds
+        shell: bash
+        run: |
+          T=$(find build -name "islwe_tests*" -type f -perm -u+x | grep -E "islwe_tests([.]exe)?$" | head -1)
+          pids=()
+          for part in 0 1 2 3; do
+            a=$((1 + part * 50))
+            "$T" --fights "$a" $((a + 49)) > "fights_$part.log" 2>&1 & pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          cat fights_*.log | cut -c1-3000 | tail -120
+          exit $rc
