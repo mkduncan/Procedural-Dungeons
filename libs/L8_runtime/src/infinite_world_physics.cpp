@@ -62,7 +62,11 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
 
     if (use_bc) {
         flush_streaming();
-        origin_chunk_ = bc_chunk;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            origin_chunk_ = bc_chunk;
+            evict_distant_entities_locked();
+        }
         lx_m = static_cast<float>(bc_mm.x - bc_chunk.x * kChunkExtentMm) * 0.001f;
         const float foot_ly = static_cast<float>(bc_mm.y - bc_chunk.y * kChunkExtentMm) * 0.001f - 0.30f;
         lz_m = static_cast<float>(bc_mm.z - bc_chunk.z * kChunkExtentMm) * 0.001f;
