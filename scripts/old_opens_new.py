@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Experiment, never merged: 3.5.0 goes on from a save of 3.6.0, 3.6.0 goes on from that, and from a save of 3.5.0."""
+import argparse, json, pathlib, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import verify_packaged_quit_save as qs
+import verify_packaged_wounds_stay as ws
+from verify_packaged_expeditions import Game
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--new", required=True)
+    p.add_argument("--old", required=True)
+    p.add_argument("--out-dir", required=True)
+    p.add_argument("--seed", type=int, default=42)
+    a = p.parse_args()
+    pathlib.Path(a.out_dir).mkdir(parents=True, exist_ok=True)
+    def args(folder: str) -> argparse.Namespace:
+        return argparse.Namespace(exe=str(pathlib.Path(folder) / "bin" / "islwe_game"), workdir=folder, out_dir=a.out_dir,
+                                  seed=a.seed, force_fast_start=True)
+    failures = []
+    def sizes(root: pathlib.Path) -> list:
+        return sorted((str(f.relative_to(root)), f.stat().st_size) for f in root.rglob("*.islwe"))
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        report = {"struck": {}, "before": {}, "after": {}, "exit_codes": {}}
+        with Game(args(a.new), root, "1_new", ["--seed", str(a.seed)]) as g:
+            ws.wound_one(g, report)
+            first = qs._pose_dict(g.status())
+            print("new: wounded", report["before"], "pose", first, "exit", g.close_normally())
+        print("saves", sizes(root))
+        beast = int(report["before"]["id_lo"])
+        for name, folder in (("2_old", a.old), ("3_new_again", a.new)):
+            with Game(args(folder), root, name, ["--continue"]) as g:
+                pose, seen = qs._pose_dict(g.status()), ws._find(g, beast)
+                code = g.close_normally()
+            print(name, "pose", pose, "creature", seen, "exit", code)
+            far = qs._dist_3d_m(first, pose)
+            if far > 1.0 or code != 0:
+                failures.append(f"{name}: {far:.2f} m from where the player was, exit {code}")
+            first = pose
+            print("saves", sizes(root))
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        with Game(args(a.old), root, "4_old", ["--seed", str(a.seed)]) as g:
+            g.keys.set_w(True)
+            qs._wait_for_frames(g.qa, 60)
+            g.keys.set_w(False)
+            first = qs._pose_dict(g.status())
+            code = g.close_normally()
+        print("old: pose", first, "exit", code, "saves", sizes(root))
+        with Game(args(a.new), root, "5_new", ["--continue"]) as g:
+            pose = qs._pose_dict(g.status())
+            code = g.close_normally()
+        print("new from old: pose", pose, "exit", code, "saves", sizes(root))
+        if qs._dist_3d_m(first, pose) > 1.0 or code != 0:
+            failures.append(f"new from old: {qs._dist_3d_m(first, pose):.2f} m, exit {code}")
+    for f in failures:
+        print("FAIL:", f)
+    for log in sorted(pathlib.Path(a.out_dir).glob("std*_*.log")):
+        text = log.read_text(errors="replace").strip()
+        print("==", log.name, "\n", text[-1500:])
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
