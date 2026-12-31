@@ -1105,7 +1105,7 @@ private:
     }
 
     void init_subject_templates();
-    void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    void spawn_chunk_entities_locked(std::shared_ptr<const ChunkPlan>& planned);
     // A portcullis has one state, whichever lever or emblem moved it, and one entry in the save (§10.2)
     [[nodiscard]] std::uint64_t entity_id_base(ChunkCoord3D c) const noexcept;
     [[nodiscard]] StableId gate_entry_id(ChunkCoord3D c) const noexcept;

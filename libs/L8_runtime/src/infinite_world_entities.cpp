@@ -1172,29 +1172,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                   floor_div(p.z, kChunkExtentMm)};
             return cc == e.home_chunk && (swims ? (p.y <= water_mm - kBelowSurfaceMm) : (p.y > water_mm + kBodyMm));
         };
-        // The plan places animals without looking at the rock. Before its first move, one that has no room there goes
-        // to the nearest place that has; without such a place within 4 m it is left out.
-        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm &&
-            (!in_medium(e.base_mm) || distance_ray(e.base_mm) < kPlaceMm)) {
-            static constexpr std::array<std::array<std::int64_t, 2>, 8> kSides = {
-                {{500, 0}, {354, 354}, {0, 500}, {-354, 354}, {-500, 0}, {-354, -354}, {0, -500}, {354, -354}}};
-            bool placed = false;
-            for (std::int64_t ring = 0; ring <= 8 && !placed; ++ring) {
-                for (std::size_t side = 0; side < kSides.size() && !placed; ++side) {
-                    for (const std::int64_t rise : {0LL, -150LL, -400LL, 400LL}) {
-                        const Vec3Mm at{e.base_mm.x + ring * kSides[side][0], e.base_mm.y + rise,
-                                        e.base_mm.z + ring * kSides[side][1]};
-                        if (!in_medium(at) || distance_ray(at) < kPlaceMm) continue;
-                        e.pos_mm = e.base_mm = at;
-                        placed = true;
-                        break;
-                    }
-                }
-            }
-            if (!placed) {
+        // It has room in the plan of its room. When something else has taken that before its first move, it goes to the
+        // nearest place that has; without such a place within 4 m it is left out.
+        const auto has_room = [&](Vec3Mm at) { return in_medium(at) && distance_ray(at) >= kPlaceMm; };
+        if (e.patrol_idx == 0u && e.pos_mm == e.base_mm && !has_room(e.base_mm)) {
+            const auto at = nearest_room_mm(e.base_mm, has_room);
+            if (!at) {
                 e.active = false;
                 return;
             }
+            e.pos_mm = e.base_mm = *at;
         }
         auto way_is_clear = [&](Vec3Mm to) {
             const Vec3Mm by{to.x - e.pos_mm.x, to.y - e.pos_mm.y, to.z - e.pos_mm.z};
