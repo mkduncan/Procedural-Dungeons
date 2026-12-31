@@ -102,7 +102,7 @@ PlayMoment one_of_each() {
     m.step = 72'001;
     m.recent_sounds[1][2] = 61;
     m.recent_web_steps[3] = true;
-    m.rooms = {{kHere, 0u}, {{0, 0, 0}, 1u}, {kThere, 21u}};
+    m.rooms = {{kHere, 0u}, {ChunkCoord3D{}, 1u}, {kThere, 21u}};
     m.thrown.push_back({at(kHere, 14'000, 2'000, 29'000), 4.5f, 1.25f, -3.0f, 21.95f, false, true, false});
     m.next_thing_id = 400;
     m.gates_moving[kHere] = 350'000;
