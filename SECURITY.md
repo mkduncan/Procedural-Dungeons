@@ -2,17 +2,18 @@
 
 ## Supported Versions
 
-Security fixes are applied to the latest `main` branch and current `3.5.x` / `3.4.x` / `3.3.x` / `3.2.x` / `3.1.x` / `3.0.x` releases.
+Security fixes are applied to the latest `main` branch and current `3.6.x` / `3.5.x` / `3.4.x` / `3.3.x` / `3.2.x` / `3.1.x` / `3.0.x` releases.
 
 | Version | Supported |
 | :--- | :--- |
-| `3.5.x` / `main` | Yes |
-| `3.4.x` | Security fixes via upgrade to `3.5.x` |
-| `3.3.x` | Security fixes via upgrade to `3.5.x` |
-| `3.2.x` | Security fixes via upgrade to `3.5.x` |
-| `3.1.x` | Security fixes via upgrade to `3.5.x` |
-| `3.0.x` | Security fixes via upgrade to `3.5.x` |
-| `2.3.x` | Security fixes via upgrade to `3.5.x` |
+| `3.6.x` / `main` | Yes |
+| `3.5.x` | Security fixes via upgrade to `3.6.x` |
+| `3.4.x` | Security fixes via upgrade to `3.6.x` |
+| `3.3.x` | Security fixes via upgrade to `3.6.x` |
+| `3.2.x` | Security fixes via upgrade to `3.6.x` |
+| `3.1.x` | Security fixes via upgrade to `3.6.x` |
+| `3.0.x` | Security fixes via upgrade to `3.6.x` |
+| `2.3.x` | Security fixes via upgrade to `3.6.x` |
 | `<= 2.2.x` | No |
 
 ## Threat Model & Hardening Boundaries
@@ -33,6 +34,8 @@ Optional libFuzzer harnesses live under `tests/fuzz/` (`-DISLWE_BUILD_FUZZERS=ON
 - `fuzz_utf8_json` — RFC 3629 UTF-8, canonical JSON, and TOML parsers
 - `fuzz_replay_json` — `ReplaySession::from_json_verified`
 - `fuzz_islwepak` — `verify_islwepak_bytes`
+- `fuzz_population` — creatures, things and heaps of rubble in a save (`"PPL1"`)
+- `fuzz_moment` — the moment of play in a save (`"PMT1"`)
 - `fuzz_local_path` — no parser: the creatures' local search must give the same way through blocks as through single cells
 
 ## Reporting a Vulnerability
