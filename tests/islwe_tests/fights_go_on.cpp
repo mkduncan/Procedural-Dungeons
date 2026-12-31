@@ -144,12 +144,13 @@ std::vector<WorldInteractiveEntity> predators_by_distance(const Game& g) {
 }
 
 // What the player does in a step follows from the world alone: they look for the nearest predator, go up to it and back
-// from it, strike, throw a flare or a stone, jump, and dig into the rock.
+// from it, strike, throw a flare or a stone, jump, and dig into the rock. For three seconds of eight they stand and do
+// nothing, so that it can bite.
 void play_step(Game& g, int i) {
     game::MovementWish wish;
     const auto predators = predators_by_distance(g);
     const Vec3Mm at = g.feet();
-    if (!predators.empty()) {
+    if (!predators.empty() && i % 160 < 100) {
         const Vec3Mm to = predators.front().pos_mm;
         const double dx = static_cast<double>(to.x - at.x), dz = static_cast<double>(to.z - at.z);
         const double length = std::max(1.0, std::hypot(dx, dz));
@@ -316,12 +317,46 @@ std::string which_part(const runtime::PlayMoment& a, const runtime::PlayMoment& 
     return out;
 }
 
-std::string differ(const world::World& w, const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
-    const auto ma = runtime::deserialize_moment(w.Omega.world_key, a);
-    const auto mb = runtime::deserialize_moment(w.Omega.world_key, b);
+// The rooms whose tiles are not the same, and what new tiles say about their ground
+std::string which_ground(Game& a, Game& b, const runtime::PlayMoment& ma, const runtime::PlayMoment& mb) {
+    std::string out;
+    if (ma.ground.size() != mb.ground.size())
+        return " with " + std::to_string(ma.ground.size()) + "/" + std::to_string(mb.ground.size()) + " tiles";
+    for (std::size_t i = 0; i < ma.ground.size() && out.size() < 800u; ++i) {
+        const auto &x = ma.ground[i], &y = mb.ground[i];
+        const ChunkCoord3D c = x.tile->chunk;
+        std::string what;
+        if (c != y.tile->chunk) what += " another room";
+        if (!std::ranges::equal(x.changed_mm, y.changed_mm,
+                                [](const AabbMm& p, const AabbMm& q) { return p.min == q.min && p.max == q.max; }))
+            what += " changed " + std::to_string(x.changed_mm.size()) + "/" + std::to_string(y.changed_mm.size());
+        if (x.water_changed != y.water_changed) what += " water_changed";
+        for (std::size_t k = 0; k < x.water_rise_m.size(); ++k)
+            if (x.water_rise_m[k] != y.water_rise_m[k])
+                what += " water " + std::to_string(k) + ": " + std::to_string(x.water_rise_m[k]) + "/" +
+                        std::to_string(y.water_rise_m[k]);
+        if (x.tile->hash() != y.tile->hash()) {
+            const auto new_a = a.st->build_walk_tile(a.st->walk_ground_of(c));
+            const auto new_b = b.st->build_walk_tile(b.st->walk_ground_of(c));
+            what += " tile of " + std::to_string(x.tile->polygons.size()) + "/" +
+                    std::to_string(y.tile->polygons.size()) + " polygons, " +
+                    (new_a->hash() == x.tile->hash() ? "as" : "not as") + " a new one and " +
+                    (new_b->hash() == y.tile->hash() ? "as" : "not as") + " a new one, which are " +
+                    (new_a->hash() == new_b->hash() ? "the same" : "not the same");
+        }
+        if (!what.empty())
+            out += " (" + std::to_string(c.x) + "," + std::to_string(c.y) + "," + std::to_string(c.z) + "):" + what;
+    }
+    return out;
+}
+
+std::string differ(Game& a, Game& b, const std::vector<std::uint8_t>& bytes_a,
+                   const std::vector<std::uint8_t>& bytes_b) {
+    const auto ma = runtime::deserialize_moment(a.w.Omega.world_key, bytes_a);
+    const auto mb = runtime::deserialize_moment(a.w.Omega.world_key, bytes_b);
     if (!ma) return " the first cannot be read: " + ma.error().message;
     if (!mb) return " the second cannot be read: " + mb.error().message;
-    return which_part(*ma, *mb);
+    return which_part(*ma, *mb) + which_ground(a, b, *ma, *mb);
 }
 
 void save_and_go_on(std::uint64_t seed, const std::filesystem::path& dir, ResumeCounts& n) {
@@ -361,7 +396,7 @@ void save_and_go_on(std::uint64_t seed, const std::filesystem::path& dir, Resume
     if (again == kept)
         ++n.same_bytes;
     else
-        n.wrong += who + "right after loading the moment differs:" + differ(a.w, kept, again);
+        n.wrong += who + "right after loading the moment differs:" + differ(a, b, kept, again);
     if (a.w.compute_authoritative_hash() != b.w.compute_authoritative_hash())
         n.wrong += who + "right after loading the world differs:" + what_differs(a, b);
 
@@ -393,7 +428,7 @@ void save_and_go_on(std::uint64_t seed, const std::filesystem::path& dir, Resume
     if (end_a == end_b)
         ++n.same_end;
     else
-        n.wrong += who + "at the end the moment differs:" + differ(a.w, end_a, end_b);
+        n.wrong += who + "at the end the moment differs:" + differ(a, b, end_a, end_b);
 }
 
 } // namespace
