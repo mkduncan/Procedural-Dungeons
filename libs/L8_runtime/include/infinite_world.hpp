@@ -1185,6 +1185,7 @@ private:
     std::shared_ptr<const detail::ChunkEvalAccelerator> get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                    MacroCoord macro_snap);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
+    void visit_room_at(Vec3Mm place_mm);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
     // Brings the portcullis states into Gamma and the route graph up to date with it (§12.3).
     void refresh_route_graph(world::World& w);

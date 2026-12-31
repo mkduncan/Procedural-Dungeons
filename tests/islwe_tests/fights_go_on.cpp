@@ -566,6 +566,27 @@ void replay_goes_as_the_game_did() {
     }
 }
 
+// 6.AJ A room that the player falls or jumps into counts as visited at once. It used to count when they next looked
+// around, which is three times a second, and no save keeps when.
+void rooms_are_visited_in_the_air_too() {
+    for (const int before : {0, 5}) { // The player looks around in the first of these parts of a step.
+        Game g(42ull, 2u, 0u);
+        for (int i = 0; i < before; ++i)
+            game::step_play_fixed_movement({}, g.w, *g.st, g.p, kStepS / 3.0f);
+        auto& knowledge = g.w.Kappa.agent_knowledge;
+        knowledge.clear();
+        g.p.ly += 1.0f;
+        g.p.fps_ctrl.grounded = false;
+        g.st->sync_authoritative_body_from_local(g.p.lx, g.p.ly, g.p.lz, g.p.fps_ctrl);
+        game::step_play_fixed_movement({}, g.w, *g.st, g.p, kStepS / 3.0f);
+        CHECK_MSG(!g.p.fps_ctrl.grounded && knowledge.size() == 1u &&
+                      knowledge.begin()->second.visited_chunks == std::vector{ChunkCoord3D{0, 0, 0}},
+                  "6.AJ after " + std::to_string(before) + " parts of a step, in the air " +
+                      std::to_string(!g.p.fps_ctrl.grounded) + ": " + std::to_string(knowledge.size()) +
+                      " know a room");
+    }
+}
+
 // 6.AH When the air of a room gets a grid of its own, its heat is booked in one receipt or in two. That depends on the
 // balance of the room, which no save keeps: a loaded world must count its receipts on as one that was not left.
 void receipts_count_alike_after_loading() {
