@@ -16,7 +16,9 @@ constexpr std::int64_t kExtent = kP.tile_extent_mm;
 constexpr std::array<ChunkCoord3D, 4> kBeside = {{{-1, 0, 0}, {0, 0, 1}, {1, 0, 0}, {0, 0, -1}}};
 
 // How far a place may be from where a creature stands, and from where it wants to go
-constexpr std::int64_t kStartSideMm = 1'280, kStartUpMm = 768, kStartDownMm = 1'536;
+constexpr std::int64_t kStartSideMm = 1'280, kStartDownMm = 1'536;
+// A polygon knows its height every six cells. A hollow between two such places can be three steps deep.
+constexpr std::int64_t kStartUpMm = std::int64_t{kP.max_climb_cells} * kP.ch_mm * (kP.detail_sample_dist_cells / 2);
 constexpr std::int64_t kGoalSideMm = 1'536, kGoalUpMm = 3'072, kGoalDownMm = 6'144;
 // Where two tiles meet over each other, a creature stands on the floors of both.
 constexpr std::int64_t kSamePlaceMm = 512;

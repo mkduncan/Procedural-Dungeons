@@ -434,6 +434,7 @@ void flood_of_the_world(std::uint64_t seed, int pairs, FloodCounts& n) {
 void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
     WalkCounts n{};
     FloodCounts flood{};
+    flood.every_place = true;
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
         Hunt(s, n).run();
         flood_of_the_world(s, 2'000, flood);
@@ -445,11 +446,13 @@ void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
         std::to_string(n.chases) + " chases, " + std::to_string(n.bites) + " bites, " + std::to_string(n.local) +
         " s by the local search; " + std::to_string(flood.found) + "/" + std::to_string(flood.flooded) + " of " +
         std::to_string(flood.pairs) + " pairs as the flood, " + std::to_string(flood.climbed) + "/" +
-        std::to_string(flood.layers) + " of them in two layers of rooms; " + std::to_string(n.same) + "/" +
+        std::to_string(flood.layers) + " of them in two layers of rooms; " + std::to_string(flood.nowhere) + " of " +
+        std::to_string(flood.places) + " places not on the map; " + std::to_string(n.same) + "/" +
         std::to_string(n.rebuilt) + " changed tiles as new ones";
     std::cout << "[INFO] 4.50 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     CHECK_MSG(n.creatures > 0u && n.still == 0u, "4.50 walkers: " + summary + n.wrong);
-    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded && flood.climbed == flood.layers,
+    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded && flood.climbed == flood.layers &&
+                  flood.places > 0u && flood.nowhere == 0u,
               "4.51 flood: " + summary + flood.wrong);
     CHECK_MSG(n.rebuilt > 0u && n.same == n.rebuilt, "4.52 changed tiles: " + summary + n.wrong);
 }

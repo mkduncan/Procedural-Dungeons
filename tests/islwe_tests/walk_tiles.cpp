@@ -549,6 +549,14 @@ void compare_with_flood(const std::string& world, const std::map<ChunkCoord3D, W
         return Vec3Mm{c.chunk.x * kChunkExtentMm + c.x * 256 + 128, c.chunk.y * kChunkExtentMm + at(c).y * 128,
                       c.chunk.z * kChunkExtentMm + c.z * 256 + 128};
     };
+    if (n.every_place) {
+        n.places += places.size();
+        for (const Cell& c : places) {
+            if (way(mesh, feet(c), feet(c)).nodes != 0u) continue;
+            ++n.nowhere;
+            n.wrong += "\n  " + world + ": no ground on the map at " + text_of(feet(c));
+        }
+    }
     const auto random = [&] {
         seed = seed * 1'664'525u + 1'013'904'223u;
         return static_cast<std::size_t>(seed >> 8u);
