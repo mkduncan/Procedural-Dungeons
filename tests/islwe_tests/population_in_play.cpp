@@ -109,7 +109,12 @@ struct Visit {
     void go_to(ChunkCoord3D c) {
         float x = 16.384f, y = 12.4f, z = 16.384f;
         st->teleport_to_chunk(c.x, c.y, c.z, x, y, z, true);
-        st->register_spawn_window();
+        // The rooms around join when the player comes and their plans are there.
+        for (std::int64_t dz = -2; dz <= 2; ++dz)
+            for (std::int64_t dy = -1; dy <= 1; ++dy)
+                for (std::int64_t dx = -2; dx <= 2; ++dx)
+                    (void)st->ensure_plan(c.x + dx, c.y + dy, c.z + dz);
+        st->teleport_to_chunk(c.x, c.y, c.z, x, y, z, true);
     }
 
     std::unique_ptr<world::World> w;
