@@ -1043,6 +1043,7 @@ std::size_t InfiniteWorldStreamer::active_entity_count() const {
 
 void InfiniteWorldStreamer::register_spawn_window() {
     const ChunkCoord3D oc = origin_chunk();
+    if (in_async_frame_loop_.load(std::memory_order_relaxed)) rooms_come_when_asked_ = true;
     for (std::int64_t dz = -2; dz <= 2; ++dz) {
         for (std::int64_t dx = -2; dx <= 2; ++dx) {
             (void)ensure_plan(oc.x + dx, oc.y, oc.z + dz);

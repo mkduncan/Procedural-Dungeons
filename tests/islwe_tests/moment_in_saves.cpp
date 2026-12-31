@@ -102,6 +102,7 @@ PlayMoment one_of_each() {
     m.step = 72'001;
     m.recent_sounds[1][2] = 61;
     m.recent_web_steps[3] = true;
+    m.rooms = {{kHere, 0u}, {kThere, 1u}};
     m.thrown.push_back({at(kHere, 14'000, 2'000, 29'000), 4.5f, 1.25f, -3.0f, 21.95f, false, true, false});
     m.next_thing_id = 400;
     m.gates_moving[kHere] = 350'000;
@@ -197,6 +198,7 @@ void moment_in_saves(const std::filesystem::path& dir) {
     is_refused("a measure is no number", [](PlayMoment& m) { m.yaw = std::numeric_limits<float>::quiet_NaN(); });
     is_refused("the player is far from their room", [](PlayMoment& m) { m.lz = 40'000.0f; });
     is_refused("the player is too fast", [](PlayMoment& m) { m.player.vz = -1e30f; });
+    is_refused("the creatures of a room come at no such time", [](PlayMoment& m) { m.rooms[kHere] = 2u; });
     is_refused("a thing in the air is too fast", [](PlayMoment& m) { m.thrown[0].vx = 1e30f; });
     is_refused("the player has no size", [](PlayMoment& m) { m.body.radius_mm = 0; });
     is_refused("a climb takes no time", [](PlayMoment& m) { m.body.mantle_duration_ticks = 0; });

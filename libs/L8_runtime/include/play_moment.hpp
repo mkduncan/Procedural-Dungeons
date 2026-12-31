@@ -31,6 +31,9 @@ struct PlayMoment {
     std::array<simulation::SoundBandsDb, 4> recent_sounds{};
     std::array<bool, 4> recent_web_steps{};
 
+    // Where creatures and things are there (0), or wait for their turn to come (1)
+    std::map<ChunkCoord3D, std::uint8_t> rooms;
+
     std::vector<ThrownProjectile> thrown;
     std::uint32_t next_thing_id{1};
     std::map<ChunkCoord3D, std::int64_t> gates_moving; // As in the streamer, like all that follow

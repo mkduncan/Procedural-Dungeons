@@ -438,6 +438,12 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
             if (std::fabs(speed) > kFastest) io.refuse("the player is too fast");
     }
 
+    rooms(io, m.rooms, kMostRooms, 4, [&](auto& turn) {
+        io.small(turn);
+        if constexpr (Io::kReads) {
+            if (turn > 1u) io.refuse("the creatures of a room come at no such time");
+        }
+    });
     list(io, m.thrown, kMostThrown, 2, [&](auto& t) { thrown(io, t); });
     rooms(io, m.gates_moving, kMostRooms, 4, [&](auto& v) { io.number(v); });
     rooms(io, m.gate_locks, kMostExcavations, 4, [&](auto& v) { io.small(v); });
