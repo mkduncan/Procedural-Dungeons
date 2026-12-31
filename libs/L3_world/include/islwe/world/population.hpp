@@ -69,7 +69,6 @@ struct InhabitantState {
     Vec3Mm scent_goal_mm{};  // to here
     physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 66'000, 16'800, 103'200};
     bool hit_delivered_this_arc{false};
-    bool changed{false}; // Since the plan of its room made it, as far as is known
 
     friend bool operator==(const InhabitantState&, const InhabitantState&) = default;
 };
@@ -90,7 +89,6 @@ struct LooseThingState {
     bool active{true}; // Not broken
     bool grounded{false};
     bool sleeping{false};
-    bool changed{false}; // Since the plan of its room made it, as far as is known
 
     friend bool operator==(const LooseThingState&, const LooseThingState&) = default;
 };

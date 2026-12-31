@@ -1,5 +1,7 @@
 #include "islwe/world/population.hpp"
 
+#include "islwe/world/number_codec.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -8,13 +10,16 @@
 
 namespace islwe::world {
 
+using numbers::flag;
+using numbers::member;
+using numbers::Reader;
+using numbers::Writer;
+
 namespace {
 
 constexpr std::array<std::uint8_t, 4> kMagic{'P', 'P', 'L', '1'};
 
 // Limits of what a save may say. They leave room for every sum of two of its numbers.
-constexpr std::int64_t kFarthestChunk = 1LL << 40;
-constexpr std::int64_t kFarthestMm = 1LL << 40; // From the room that a creature or a thing comes from
 constexpr std::int64_t kLongestTicks = 1LL << 40;
 constexpr std::uint64_t kMostRooms = 1'000'000;
 constexpr std::uint64_t kMostInRoom = 4'096;
@@ -25,160 +30,11 @@ Vec3Mm corner_of(ChunkCoord3D c) noexcept {
     return {c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
 }
 
-// Writes numbers in groups of seven bits, the lowest first. A signed one is doubled, and turned over if it is negative.
-class Writer {
-public:
-    static constexpr bool kReads = false;
-    std::vector<std::uint8_t> bytes;
-
-    void count(std::uint64_t v) {
-        for (; v >= 0x80u; v >>= 7)
-            bytes.push_back(static_cast<std::uint8_t>(v | 0x80u));
-        bytes.push_back(static_cast<std::uint8_t>(v));
-    }
-    void whole(std::int64_t v) { count((static_cast<std::uint64_t>(v) << 1) ^ static_cast<std::uint64_t>(v >> 63)); }
-
-    void small(std::uint8_t v) { bytes.push_back(v); }
-    void number(std::uint32_t v) { count(v); }
-    void number(std::int32_t v) { whole(v); }
-    void number(std::int64_t v) { whole(v); }
-    void fine(Fine v) { whole(v.steps); }
-    void vector(const Vec3Mm& v) {
-        whole(v.x);
-        whole(v.y);
-        whole(v.z);
-    }
-    void place(const Vec3Mm& v, const Vec3Mm& from) { vector({v.x - from.x, v.y - from.y, v.z - from.z}); }
-
-    // The marks of the next eight members stand in a byte in front of them.
-    void begin() noexcept { marks_ = 8u; }
-    void mark(bool set) {
-        if (marks_ == 8u) {
-            marks_at_ = bytes.size();
-            marks_ = 0u;
-            small(0);
-        }
-        if (set) bytes[marks_at_] = static_cast<std::uint8_t>(bytes[marks_at_] | (1u << marks_));
-        ++marks_;
-    }
-    void end() noexcept {}
-
-private:
-    std::size_t marks_at_{0};
-    unsigned marks_{8u};
-};
-
-class Reader {
-public:
-    static constexpr bool kReads = true;
-    explicit Reader(std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
-
-    [[nodiscard]] const char* wrong() const noexcept { return wrong_; }
-    [[nodiscard]] bool good() const noexcept { return wrong_ == nullptr; }
-    [[nodiscard]] std::size_t left() const noexcept { return bytes_.size() - at_; }
-    void refuse(const char* why) noexcept {
-        if (wrong_ == nullptr) wrong_ = why;
-    }
-
-    std::uint64_t count(std::uint64_t most, const char* why) {
-        std::uint64_t v = 0;
-        for (unsigned shift = 0; good(); shift += 7u) {
-            if (left() == 0u) {
-                refuse("it ends too early");
-                break;
-            }
-            const std::uint8_t b = bytes_[at_++];
-            const std::uint64_t part = b & 0x7Fu;
-            if (shift == 63u && part > 1u) refuse("a number is too long");
-            v |= part << shift;
-            if ((b & 0x80u) != 0u) {
-                if (shift == 63u) refuse("a number is too long");
-                continue;
-            }
-            if (b == 0u && shift != 0u) refuse("a number has zeros in front of it");
-            if (v > most) refuse(why);
-            break;
-        }
-        return good() ? v : 0u;
-    }
-    std::int64_t whole(std::int64_t farthest, const char* why) {
-        const std::uint64_t v = count(std::numeric_limits<std::uint64_t>::max(), why);
-        const auto n = static_cast<std::int64_t>((v >> 1) ^ (~(v & 1u) + 1u));
-        if (n > farthest || n < -farthest) refuse(why);
-        return good() ? n : 0;
-    }
-
-    std::span<const std::uint8_t> part(std::uint64_t n) {
-        if (n > left()) refuse("it ends too early");
-        const auto part = bytes_.subspan(at_, good() ? static_cast<std::size_t>(n) : 0u);
-        at_ += part.size();
-        return part;
-    }
-    void small(std::uint8_t& v) { v = left() > 0u ? bytes_[at_++] : (refuse("it ends too early"), std::uint8_t{0}); }
-    void number(std::uint32_t& v) {
-        v = static_cast<std::uint32_t>(count(std::numeric_limits<std::uint32_t>::max(), "a number is too large"));
-    }
-    void number(std::int32_t& v) {
-        v = static_cast<std::int32_t>(whole(std::numeric_limits<std::int32_t>::max(), "a number is too large"));
-    }
-    void number(std::int64_t& v) { v = whole(1LL << 62, "a number is too large"); }
-    void fine(Fine& v) { v.steps = whole(1LL << 62, "a measure is too large"); }
-    void vector(Vec3Mm& v) {
-        v.x = whole(kFarthestMm, "a place is too far away");
-        v.y = whole(kFarthestMm, "a place is too far away");
-        v.z = whole(kFarthestMm, "a place is too far away");
-    }
-    void place(Vec3Mm& v, const Vec3Mm& from) {
-        vector(v);
-        v = {v.x + from.x, v.y + from.y, v.z + from.z};
-    }
-
-    void begin() noexcept { marks_ = 8u; }
-    [[nodiscard]] bool mark() {
-        if (marks_ == 8u) {
-            small(marked_);
-            marks_ = 0u;
-        }
-        return ((unsigned{marked_} >> marks_++) & 1u) != 0u;
-    }
-    void end() {
-        if ((unsigned{marked_} >> marks_) != 0u) refuse("an unknown mark is set");
-    }
-
-private:
-    std::uint8_t marked_{0};
-    unsigned marks_{8u};
-    std::span<const std::uint8_t> bytes_;
-    std::size_t at_{0};
-    const char* wrong_{nullptr};
-};
-
-// A member with its usual value takes only a mark.
-template <typename Io, typename V, typename Usual, typename Rest>
-void member(Io& io, V& v, const Usual& usual, Rest rest) {
-    if constexpr (Io::kReads) {
-        v = usual;
-        if (!io.mark()) return;
-        rest(v);
-        if (v == usual) io.refuse("a usual value is written out");
-    } else {
-        io.mark(!(v == usual));
-        if (!(v == usual)) rest(v);
-    }
-}
-
-template <typename Io, typename Flag> void flag(Io& io, Flag& f) {
-    if constexpr (Io::kReads)
-        f = io.mark();
-    else
-        io.mark(f);
-}
-
 // One list of the members for both directions, so that none is written and not read
 template <typename Io, typename State> void inhabitant(Io& io, State& s, Vec3Mm room) {
     const InhabitantState usual{};
     const auto place = [&](auto& p) { io.place(p, room); };
-    const auto fine = [&](auto& f) { io.fine(f); };
+    const auto fine = [&](auto& f) { io.number(f.steps); };
     const auto small = [&](auto& v) { io.small(v); };
     const auto number = [&](auto& v) { io.number(v); };
     io.begin();
@@ -202,8 +58,7 @@ template <typename Io, typename State> void inhabitant(Io& io, State& s, Vec3Mm 
     });
     member(io, s.nav_waypoints_mm, usual.nav_waypoints_mm, [&](auto& way) {
         if constexpr (Io::kReads)
-            way.resize(static_cast<std::size_t>(
-                io.count(std::min<std::uint64_t>(kMostWayPoints, io.left() / 3u), "a way has too many points")));
+            way.resize(io.count_of(kMostWayPoints, 3, "a way has too many points"));
         else
             io.count(way.size());
         Vec3Mm from = room;
@@ -231,9 +86,9 @@ template <typename Io, typename State> void inhabitant(Io& io, State& s, Vec3Mm 
             if (swing.*m < 0 || swing.*m > kLongestTicks) io.refuse("a swing takes too long");
         }
     }
-    for (auto m : {&InhabitantState::active, &InhabitantState::toggled, &InhabitantState::alerted_sight,
-                   &InhabitantState::alerted_sound, &InhabitantState::hit_delivered_this_arc,
-                   &InhabitantState::nav_on_tiles, &InhabitantState::changed})
+    for (auto m :
+         {&InhabitantState::active, &InhabitantState::toggled, &InhabitantState::alerted_sight,
+          &InhabitantState::alerted_sound, &InhabitantState::hit_delivered_this_arc, &InhabitantState::nav_on_tiles})
         flag(io, s.*m);
     io.end();
 }
@@ -241,7 +96,7 @@ template <typename Io, typename State> void inhabitant(Io& io, State& s, Vec3Mm 
 template <typename Io, typename State> void loose_thing(Io& io, State& s, Vec3Mm room) {
     const LooseThingState usual{};
     const auto place = [&](auto& p) { io.place(p, room); };
-    const auto fine = [&](auto& f) { io.fine(f); };
+    const auto fine = [&](auto& f) { io.number(f.steps); };
     const auto vector = [&](auto& v) { io.vector(v); };
     io.begin();
     member(io, s.pos_mm, usual.pos_mm, place);
@@ -255,8 +110,8 @@ template <typename Io, typename State> void loose_thing(Io& io, State& s, Vec3Mm
     for (auto m : {&LooseThingState::yaw, &LooseThingState::pitch_tilt, &LooseThingState::roll_tilt})
         member(io, s.*m, usual.*m, fine);
     member(io, s.tension_mN, usual.tension_mN, [&](auto& v) { io.number(v); });
-    for (auto m : {&LooseThingState::lit, &LooseThingState::active, &LooseThingState::grounded,
-                   &LooseThingState::sleeping, &LooseThingState::changed})
+    for (auto m :
+         {&LooseThingState::lit, &LooseThingState::active, &LooseThingState::grounded, &LooseThingState::sleeping})
         flag(io, s.*m);
     io.end();
 }
@@ -270,28 +125,11 @@ template <typename Io, typename Heap> void heap(Io& io, Heap& h) {
     }
 }
 
-void write_chunk(Writer& w, ChunkCoord3D c, ChunkCoord3D from) {
-    w.whole(c.x - from.x);
-    w.whole(c.y - from.y);
-    w.whole(c.z - from.z);
-}
-
-ChunkCoord3D read_chunk(Reader& r, ChunkCoord3D from) {
-    constexpr const char* kFar = "a room is too far away";
-    ChunkCoord3D c{};
-    c.x = from.x + r.whole(2 * kFarthestChunk, kFar);
-    c.y = from.y + r.whole(2 * kFarthestChunk, kFar);
-    c.z = from.z + r.whole(2 * kFarthestChunk, kFar);
-    for (const std::int64_t v : {c.x, c.y, c.z})
-        if (v > kFarthestChunk || v < -kFarthestChunk) r.refuse(kFar);
-    return r.good() ? c : ChunkCoord3D{};
-}
-
 void write_heaps(Writer& w, const std::vector<RubbleHeap>& heaps) {
     w.count(heaps.size());
     ChunkCoord3D from{};
     for (const RubbleHeap& h : heaps) {
-        write_chunk(w, h.chunk, from);
+        w.chunk(h.chunk, from);
         from = h.chunk;
         heap(w, h);
     }
@@ -332,8 +170,7 @@ Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> b
     Reader r(bytes);
     RoomChanges changes;
     // Nobody takes fewer than seven bytes, and nothing fewer than three.
-    changes.inhabitants.resize(static_cast<std::size_t>(
-        r.count(std::min<std::uint64_t>(kMostInRoom, r.left() / 7u), "a room has too many inhabitants")));
+    changes.inhabitants.resize(r.count_of(kMostInRoom, 7, "a room has too many inhabitants"));
     StableId before{};
     for (InhabitantState& s : changes.inhabitants) {
         s.id.hi = r.count(kAnyId, "");
@@ -343,8 +180,7 @@ Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> b
         inhabitant(r, s, corner_of(room));
         if (!r.good()) break;
     }
-    changes.things.resize(static_cast<std::size_t>(
-        r.count(std::min<std::uint64_t>(kMostInRoom, r.left() / 3u), "a room has too many things")));
+    changes.things.resize(r.count_of(kMostInRoom, 3, "a room has too many things"));
     std::uint32_t last = 0u; // The ids of things are drawn by lot, so two may be equal.
     for (LooseThingState& s : changes.things) {
         r.number(s.id);
@@ -371,7 +207,7 @@ std::vector<std::uint8_t> serialize_population(const Population& p) {
     w.count(p.away.size());
     ChunkCoord3D from{};
     for (const auto& [c, room] : p.away) {
-        write_chunk(w, c, from);
+        w.chunk(c, from);
         from = c;
         w.count(room->bytes.size());
         w.bytes.insert(w.bytes.end(), room->bytes.begin(), room->bytes.end());
@@ -384,7 +220,7 @@ Blake3Hash hash_population(const Population& p) {
     Writer w;
     w.count(p.away.size());
     for (const auto& [c, room] : p.away) {
-        write_chunk(w, c, {});
+        w.chunk(c, {});
         w.bytes.insert(w.bytes.end(), room->digest.begin(), room->digest.end());
     }
     write_heaps(w, p.heaps);
@@ -397,10 +233,11 @@ Result<Population> deserialize_population(std::span<const std::uint8_t> bytes) {
     Reader r(bytes.subspan(kMagic.size()));
     Population p;
     // A room takes six bytes or more.
-    const std::uint64_t rooms = r.count(std::min<std::uint64_t>(kMostRooms, r.left() / 6u), "it has too many rooms");
+    const std::uint64_t rooms = r.count_of(kMostRooms, 6, "it has too many rooms");
     ChunkCoord3D from{};
     for (std::uint64_t i = 0; i < rooms && r.good(); ++i) {
-        const ChunkCoord3D c = read_chunk(r, from);
+        ChunkCoord3D c;
+        r.chunk(c, from);
         if (i > 0u && !(from < c)) r.refuse("its rooms are out of order");
         from = c;
         const std::span<const std::uint8_t> room = r.part(r.count(r.left(), "it ends too early"));
@@ -410,11 +247,11 @@ Result<Population> deserialize_population(std::span<const std::uint8_t> bytes) {
                             std::make_shared<const StoredRoom>(
                                 StoredRoom{std::vector<std::uint8_t>(room.begin(), room.end()), blake3_hash(room)}));
     }
-    p.heaps.resize(
-        static_cast<std::size_t>(r.count(std::min<std::uint64_t>(kMostHeaps, r.left() / 8u), "it has too many heaps")));
+    p.heaps.resize(r.count_of(kMostHeaps, 8, "it has too many heaps"));
     from = {};
     for (RubbleHeap& h : p.heaps) {
-        from = h.chunk = read_chunk(r, from);
+        r.chunk(h.chunk, from);
+        from = h.chunk;
         heap(r, h);
         if (!r.good()) break;
     }

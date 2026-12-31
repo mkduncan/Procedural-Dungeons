@@ -235,7 +235,7 @@ void population_in_saves(const std::filesystem::path& dir) {
                        &S::nav_repath_timer_s, &S::nav_off_tiles_s, &S::nav_follow_s, &S::scent_hold_s})
             CHECK(differs([m](S& s, T&) { s.*m -= 0.1f; }));
         for (auto m : {&S::nav_on_tiles, &S::active, &S::toggled, &S::alerted_sight, &S::alerted_sound,
-                       &S::hit_delivered_this_arc, &S::changed})
+                       &S::hit_delivered_this_arc})
             CHECK(differs([m](S& s, T&) { s.*m = !(s.*m); }));
         CHECK(differs([](S& s, T&) { s.id.hi = ~0ull; }));
         CHECK(differs([](S& s, T&) { s.patrol_idx = 200u; }));
@@ -251,7 +251,7 @@ void population_in_saves(const std::filesystem::path& dir) {
             CHECK(differs([m](S&, T& t) { (t.*m).z -= 9; }));
         for (auto m : {&T::yaw, &T::pitch_tilt, &T::roll_tilt})
             CHECK(differs([m](S&, T& t) { t.*m += 0.3f; }));
-        for (auto m : {&T::lit, &T::active, &T::grounded, &T::sleeping, &T::changed})
+        for (auto m : {&T::lit, &T::active, &T::grounded, &T::sleeping})
             CHECK(differs([m](S&, T& t) { t.*m = !(t.*m); }));
         CHECK(differs([](S&, T& t) { t.id = ~0u; }));
         CHECK(differs([](S&, T& t) { t.orient_q16.w = -1; }));
