@@ -576,7 +576,7 @@ void live_creatures() {
                 st_h.step_living_entities(px, py, pz, ctrl, 0.05f);
                 runtime::WorldInteractiveEntity cur{};
                 if (find_pred(st_h, kLurkerChunk, 1u, cur) && step >= 4) {
-                    peak = std::max(peak, std::hypot(cur.vx, cur.vz));
+                    peak = std::max(peak, std::hypot(float{cur.vx}, float{cur.vz}));
                 }
             }
             lurker_peak[static_cast<std::size_t>(mode)] = peak;
@@ -614,7 +614,7 @@ void live_creatures() {
                 st_b.step_living_entities(px, py, pz, ctrl, 0.05f);
                 runtime::WorldInteractiveEntity cur{};
                 if (find_pred(st_b, kStalkerChunk, 0u, cur) && step >= 4) {
-                    peak = std::max(peak, std::hypot(cur.vx, cur.vz));
+                    peak = std::max(peak, std::hypot(float{cur.vx}, float{cur.vz}));
                 }
             }
             stalker_peak[static_cast<std::size_t>(lit)] = peak;
