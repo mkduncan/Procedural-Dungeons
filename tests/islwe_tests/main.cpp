@@ -29,6 +29,7 @@ int main(int argc, char** argv) try {
     int stress_stop_after_failures = 0;
     std::uint64_t gates_first_seed = 0u, gates_last_seed = 0u;
     std::uint64_t walkers_first_seed = 0u, walkers_last_seed = 0u;
+    std::uint64_t size_first_seed = 0u, size_last_seed = 0u;
     bool walkers_in_time = false;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
@@ -77,6 +78,12 @@ int main(int argc, char** argv) try {
                 std::cerr << "Invalid " << arg << " seeds (expected 1 <= first <= last <= 10000)\n";
                 return 2;
             }
+        } else if (arg == "--population-size" && i + 2 < argc) {
+            size_first_seed = std::strtoull(argv[++i], nullptr, 10);
+            size_last_seed = std::strtoull(argv[++i], nullptr, 10);
+        } else if (arg == "--population-cost") {
+            population_cost();
+            return g_failures == 0 ? 0 : 1;
         } else if (arg == "--walkers-in-time") {
             walkers_in_time = true;
         } else if (arg == "--gate" && i + 1 < argc) {
@@ -97,6 +104,11 @@ int main(int argc, char** argv) try {
 
     if (gates_first_seed != 0u) {
         (void)gates_and_levers(gates_first_seed, gates_last_seed, true);
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (size_first_seed != 0u) {
+        population_size(size_first_seed, size_last_seed);
         return g_failures == 0 ? 0 : 1;
     }
 

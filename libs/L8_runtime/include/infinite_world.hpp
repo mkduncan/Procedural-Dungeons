@@ -1187,6 +1187,7 @@ private:
     [[nodiscard]] std::map<ChunkCoord3D, bool> fully_open_gates_locked() const;
     void step_gates(Vec3Mm player_mm, const FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* events);
     friend struct GateTestAccess;
+    friend struct SizeExperiment;
     [[nodiscard]] bool creature_in_gate_locked(const SolidColliderMm& shut, ChunkCoord3D c) const;
     void hold_gates_over_bodies();
     [[nodiscard]] static StableId id_before_3_5(StableId id) noexcept;
