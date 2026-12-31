@@ -94,8 +94,8 @@ public:
         if (resumed) {
             // The first picture comes before the first step and looks at the rooms around. That brings no creatures.
             const ChunkCoord3D o = st->origin_chunk();
-            for (std::int64_t i = 0; i < 27; ++i)
-                (void)st->ensure_plan(o.x + i % 3 - 1, o.y + i / 3 % 3 - 1, o.z + i / 9 - 1);
+            for (std::int64_t i = 0; i < 125; ++i)
+                (void)st->ensure_plan(o.x + i % 5 - 2, o.y + i / 5 % 5 - 2, o.z + i / 25 - 2);
             return;
         }
         st->sync_chunk_to_world(w, st->origin_chunk());
