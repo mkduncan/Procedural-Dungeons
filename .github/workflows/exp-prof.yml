@@ -1,0 +1,74 @@
+# Experiment for 3.6.0, never merged.
+name: Experiment profile
+'on':
+  push:
+    branches:
+    - experiment/3.6.0-fights4
+permissions:
+  contents: read
+concurrency:
+  group: exp-prof-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pace:
+    name: Profile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        machine:
+        - 1
+    steps:
+    - name: Checkout repository with history
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit to measure
+      run: git checkout -q 21ea9c0934ad90b11d9c66140030236d55f714d9
+    - name: Cache apt archives (play-loop-bench)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-
+
+          '
+    - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \\\n  libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \\\n  python3\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (play-loop-bench)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/play-loop-bench
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (play-loop-bench)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-play-loop-bench-
+
+          '
+    - name: Build, measure and profile
+      run: "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/s\"\nsudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0\nbash scripts/apt_install_resilient.sh linux-tools-common \"linux-tools-$(uname -r)\"\nperf --version\nmkdir \"$RUNNER_TEMP/s/old\"; git archive a7226f1 | tar -x -C \"$RUNNER_TEMP/s/old\"\nsed -i '/if (script == \"fight\") {/{N;s/if (script == \"fight\") {\\(\\n *step_hashes\\)/if (script == \"fight\" \\&\\& std::getenv(\"ISLWE_HASHES\") != nullptr) {\\1/}' \"$RUNNER_TEMP/s/old\"/apps/islwe_game/main.cpp; test 1 = $(grep -c ISLWE_HASHES \"$RUNNER_TEMP/s/old\"/apps/islwe_game/main.cpp)\ncmake -S \"$RUNNER_TEMP/s/old\" -B \"$RUNNER_TEMP/s/old\"/build -G Ninja -DCMAKE_BUILD_TYPE=Determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_CXX_FLAGS=\"-g1 -fno-omit-frame-pointer\" -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON > /dev/null\ncmake --build \"$RUNNER_TEMP/s/old\"/build --target islwe_game > \"$RUNNER_TEMP/build.log\" 2>&1 || (tail -40 \"$RUNNER_TEMP/build.log\"; exit 1)\nmkdir \"$RUNNER_TEMP/s/w191\"; git archive 8a71c693b00f6be063bfcb220c9e1cbae0b426ea | tar -x -C \"$RUNNER_TEMP/s/w191\"\nsed -i '/if (script == \"fight\") {/{N;s/if (script == \"fight\") {\\(\\n *step_hashes\\)/if (script == \"fight\" \\&\\& std::getenv(\"ISLWE_HASHES\") != nullptr) {\\1/}' \"$RUNNER_TEMP/s/w191\"/apps/islwe_game/main.cpp; test 1 = $(grep -c ISLWE_HASHES \"$RUNNER_TEMP/s/w191\"/apps/islwe_game/main.cpp)\ncmake -S \"$RUNNER_TEMP/s/w191\" -B \"$RUNNER_TEMP/s/w191\"/build -G Ninja -DCMAKE_BUILD_TYPE=Determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_CXX_FLAGS=\"-g1 -fno-omit-frame-pointer\" -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON > /dev/null\ncmake --build \"$RUNNER_TEMP/s/w191\"/build --target islwe_game > \"$RUNNER_TEMP/build.log\" 2>&1 || (tail -40 \"$RUNNER_TEMP/build.log\"; exit 1)\nmkdir \"$RUNNER_TEMP/s/new\"; git archive 21ea9c0934ad90b11d9c66140030236d55f714d9 | tar -x -C \"$RUNNER_TEMP/s/new\"\nsed -i '/if (script == \"fight\") {/{N;s/if (script == \"fight\") {\\(\\n *step_hashes\\)/if (script == \"fight\" \\&\\& std::getenv(\"ISLWE_HASHES\") != nullptr) {\\1/}' \"$RUNNER_TEMP/s/new\"/apps/islwe_game/main.cpp; test 1 = $(grep -c ISLWE_HASHES \"$RUNNER_TEMP/s/new\"/apps/islwe_game/main.cpp)\ncmake -S \"$RUNNER_TEMP/s/new\" -B \"$RUNNER_TEMP/s/new\"/build -G Ninja -DCMAKE_BUILD_TYPE=Determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_CXX_FLAGS=\"-g1 -fno-omit-frame-pointer\" -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON > /dev/null\ncmake --build \"$RUNNER_TEMP/s/new\"/build --target islwe_game > \"$RUNNER_TEMP/build.log\" 2>&1 || (tail -40 \"$RUNNER_TEMP/build.log\"; exit 1)\nfor turn in 1 2 3; do for what in \"42\" \"42 --script fight\" \"108 --script fight\"; do for n in old w191 new; do\n  echo \"JSON $n hashes $what $(ISLWE_HASHES=1 \"$RUNNER_TEMP/s/$n/build/apps/islwe_game/islwe_game\" --play-loop-bench --frames 600 --tier low --threads 4 --seed $what 2>/dev/null | tr -d '\n ')\"\n  echo \"JSON $n $what $(\"$RUNNER_TEMP/s/$n/build/apps/islwe_game/islwe_game\" --play-loop-bench --frames 600 --tier low --threads 4 --seed $what 2>/dev/null | tr -d '\n ')\"\ndone; done; done\nfor n in old w191 new; do for what in 42 108; do\n  B=\"$RUNNER_TEMP/s/$n/build/apps/islwe_game/islwe_game\"; O=\"$RUNNER_TEMP/$n$what.data\"\n  perf record -q -F 1999 -e cpu-clock --call-graph fp -o \"$O\" -- \"$B\" --play-loop-bench --frames 600 --tier low --threads 4 --seed $what --script fight > /dev/null 2>&1\n  T=$(perf script -i \"$O\" -F tid 2>/dev/null | head -1 | tr -d ' ')\n  echo \"PROFILE own $n $what\"; perf report -i \"$O\" --stdio --no-children -g none --tid $T --sort symbol --percent-limit 0.4 -n 2>/dev/null | grep -v '^#' | grep . | cut -c1-200 | head -70 || true\n  echo \"PROFILE all $n $what\"; perf report -i \"$O\" --stdio --children -g none --tid $T --sort symbol --percent-limit\
+        \ 0.7 -n 2>/dev/null | grep -v '^#' | grep . | cut -c1-200 | head -130 || true\ndone; done\n"
+    env:
+      DETERMINISM_SEEDS: 42 108 777 2026 99999
+      VULKAN_SDK_VERSION: 1.4.363.1
+      VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+      VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+      MESA_LAVAPIPE_VERSION: 26.3.2
+      MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+      GLSLANG_VERSION: 16.7.0
