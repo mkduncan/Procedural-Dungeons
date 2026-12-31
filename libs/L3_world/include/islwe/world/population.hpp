@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/world/bodies.hpp"
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -67,6 +69,7 @@ struct InhabitantState {
     Vec3Mm scent_goal_mm{};  // to here
     physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 66'000, 16'800, 103'200};
     bool hit_delivered_this_arc{false};
+    bool changed{false}; // Since the plan of its room made it, as far as is known
 
     friend bool operator==(const InhabitantState&, const InhabitantState&) = default;
 };
@@ -87,6 +90,7 @@ struct LooseThingState {
     bool active{true}; // Not broken
     bool grounded{false};
     bool sleeping{false};
+    bool changed{false}; // Since the plan of its room made it, as far as is known
 
     friend bool operator==(const LooseThingState&, const LooseThingState&) = default;
 };
@@ -109,16 +113,28 @@ struct RoomChanges {
     friend bool operator==(const RoomChanges&, const RoomChanges&) = default;
 };
 
-struct Population {
-    std::map<ChunkCoord3D, RoomChanges> changes; // By the room that a creature or a thing comes from
-    std::vector<RubbleHeap> heaps;
-
-    [[nodiscard]] bool empty() const noexcept { return changes.empty() && heaps.empty(); }
-    friend bool operator==(const Population&, const Population&) = default;
+// The same as a save holds it. A room that the player has left stays as it is, so every copy of a world shares it, and
+// neither the hash of the world nor a save has to go through it again.
+struct StoredRoom {
+    std::vector<std::uint8_t> bytes;
+    Blake3Hash digest{};
 };
 
-// The segment "PPL1" of a save (§16.1.3), and what the hash of the world takes from the population
+[[nodiscard]] std::shared_ptr<const StoredRoom> store_room(ChunkCoord3D room, const RoomChanges& changes);
+[[nodiscard]] Result<RoomChanges> read_room(ChunkCoord3D room, std::span<const std::uint8_t> bytes);
+
+struct Population {
+    std::map<ChunkCoord3D, std::shared_ptr<const StoredRoom>> away; // By the room that they come from
+    std::vector<RubbleHeap> heaps;
+
+    [[nodiscard]] bool empty() const noexcept { return away.empty() && heaps.empty(); }
+    friend bool operator==(const Population& a, const Population& b);
+};
+
+// The segment "PPL1" of a save (§16.1.3)
 [[nodiscard]] std::vector<std::uint8_t> serialize_population(const Population& p);
 [[nodiscard]] Result<Population> deserialize_population(std::span<const std::uint8_t> bytes);
+// What the hash of the world takes from it
+[[nodiscard]] Blake3Hash hash_population(const Population& p);
 
 } // namespace islwe::world

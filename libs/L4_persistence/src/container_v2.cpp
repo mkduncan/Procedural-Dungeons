@@ -3534,7 +3534,11 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         s.flags = kRecordFlagSafeToSkip;
         s.codec = CodecIdV2::ZstdFrame;
         const Blake3Hash checkpoint = blake3_hash(segs[1].raw_payload);
-        const std::vector<std::uint8_t> population = world::serialize_population(w.E.population);
+        std::vector<std::uint8_t> population = world::serialize_population(w.E.population);
+        // What could not be read again, or does not fit, must not take the world with it.
+        if (population.size() > limits_.max_record_raw_bytes - checkpoint.size() ||
+            !world::deserialize_population(population))
+            population = world::serialize_population({});
         s.raw_payload.assign(checkpoint.begin(), checkpoint.end());
         s.raw_payload.insert(s.raw_payload.end(), population.begin(), population.end());
         segs.push_back(std::move(s));

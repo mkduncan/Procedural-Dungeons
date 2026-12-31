@@ -711,8 +711,7 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, e.credits);
     }
     if (!E.population.empty()) { // Without one the hash is as it was before 3.6.0
-        const std::vector<std::uint8_t> population = serialize_population(E.population);
-        append_u64_le(buf, population.size());
+        const Blake3Hash population = hash_population(E.population);
         buf.insert(buf.end(), population.begin(), population.end());
     }
 

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,9 +28,23 @@ using world::Population;
 
 constexpr StableId kStalker{0x7001u, 42u}, kExplorer{0x7001u, 43u};
 
+// What is in the rooms, before it is stored
+struct Rooms {
+    std::map<ChunkCoord3D, world::RoomChanges> changes;
+    std::vector<world::RubbleHeap> heaps;
+
+    [[nodiscard]] Population stored() const {
+        Population p;
+        for (const auto& [c, room] : changes)
+            p.away[c] = world::store_room(c, room);
+        p.heaps = heaps;
+        return p;
+    }
+};
+
 // Two creatures in the middle of a fight and a crate on its way down, in rooms on both sides of the origin
-Population a_fight() {
-    Population p;
+Rooms a_fight() {
+    Rooms p;
     const ChunkCoord3D here{-3, 1, 2}, there{2, -1, -4};
     const auto at = [](ChunkCoord3D c, std::int64_t x, std::int64_t y, std::int64_t z) {
         return Vec3Mm{c.x * kChunkExtentMm + x, c.y * kChunkExtentMm + y, c.z * kChunkExtentMm + z};
@@ -53,7 +68,7 @@ Population a_fight() {
                                 at(here, -4'800, 1'010, 39'800)};
     stalker.nav_wp_idx = 1u;
     stalker.nav_on_tiles = true;
-    stalker.nav_stuck = 3u;
+    stalker.nav_stuck = 1u; // One bit from its usual value, which is not to be written
     stalker.nav_goal_mm = at(here, -5'000, 900, 40'000);
     stalker.alerted_sight = true;
     stalker.scent_hold_s = 2.0f;
@@ -112,7 +127,12 @@ std::optional<Population> population_in(std::span<const std::uint8_t> file) {
 } // namespace
 
 void population_in_saves(const std::filesystem::path& dir) {
-    const Population fight = a_fight();
+    const Rooms rooms = a_fight();
+    const Population fight = rooms.stored();
+    const auto is_refused = [](const Rooms& bad, const std::string& why) {
+        const auto read = world::deserialize_population(world::serialize_population(bad.stored()));
+        return !read && read.error().message.find(why) != std::string::npos;
+    };
 
     // A number of the game becomes the same number again, bit for bit
     {
@@ -164,19 +184,78 @@ void population_in_saves(const std::filesystem::path& dir) {
         longer.push_back(0u);
         CHECK(!world::deserialize_population(longer));
 
-        Population bad = fight;
+        for (const auto& [c, room] : rooms.changes) {
+            const auto again = world::read_room(c, read->away.at(c)->bytes);
+            CHECK(again.has_value() && *again == room);
+            CHECK(read->away.at(c)->digest == fight.away.at(c)->digest);
+        }
+
+        Rooms bad = rooms;
         std::swap(bad.changes.begin()->second.inhabitants[0], bad.changes.begin()->second.inhabitants[1]);
-        CHECK(!world::deserialize_population(world::serialize_population(bad)));
-        bad = fight;
+        CHECK(is_refused(bad, "its inhabitants are out of order"));
+        bad = rooms;
+        std::swap(bad.changes.rbegin()->second.things[0], bad.changes.rbegin()->second.things[1]);
+        CHECK(is_refused(bad, "its things are out of order"));
+        bad = rooms;
         bad.changes[{9, 9, 9}] = {};
-        CHECK(!world::deserialize_population(world::serialize_population(bad)));
-        bad = fight;
+        CHECK(is_refused(bad, "a room is empty"));
+        bad = rooms;
         bad.changes.begin()->second.inhabitants[0].pos_mm.x += 1LL << 41;
-        const auto far = world::deserialize_population(world::serialize_population(bad));
-        CHECK(!far && far.error().message.find("a place is too far away") != std::string::npos);
-        bad = fight;
+        CHECK(is_refused(bad, "a place is too far away"));
+        bad = rooms;
         bad.heaps[0].radius_mm = 0;
-        CHECK(!world::deserialize_population(world::serialize_population(bad)));
+        CHECK(is_refused(bad, "a heap has no size"));
+        Rooms twins = rooms;
+        auto& things = twins.changes.rbegin()->second.things;
+        things.push_back(things.back()); // Two things may have drawn the same id
+        const auto both = world::deserialize_population(world::serialize_population(twins.stored()));
+        CHECK(both.has_value() && *both == twins.stored());
+    }
+
+    // Each member that changes makes another hash and comes back from the save.
+    {
+        const ChunkCoord3D c = rooms.changes.begin()->first;
+        const auto differs = [&](auto change) {
+            world::RoomChanges room;
+            room.inhabitants.resize(1);
+            room.things.resize(1);
+            const auto before = world::store_room(c, room);
+            change(room.inhabitants[0], room.things[0]);
+            const auto after = world::store_room(c, room);
+            const auto read = world::read_room(c, after->bytes);
+            return after->digest != before->digest && read.has_value() && *read == room;
+        };
+        using S = world::InhabitantState;
+        using T = world::LooseThingState;
+        for (auto m : {&S::pos_mm, &S::base_mm, &S::last_target_mm, &S::nav_from_mm, &S::nav_goal_mm,
+                       &S::last_seen_feet_mm, &S::scent_goal_mm})
+            CHECK(differs([m](S& s, T&) { (s.*m).y += 7; }));
+        for (auto m : {&S::vx, &S::vy, &S::vz, &S::yaw, &S::hp, &S::windup_s, &S::attack_cooldown_s,
+                       &S::vocal_cooldown_s, &S::walk_cycle_phase, &S::alert_hold_s, &S::idle_pause_s,
+                       &S::nav_repath_timer_s, &S::nav_off_tiles_s, &S::nav_follow_s, &S::scent_hold_s})
+            CHECK(differs([m](S& s, T&) { s.*m -= 0.1f; }));
+        for (auto m : {&S::nav_on_tiles, &S::active, &S::toggled, &S::alerted_sight, &S::alerted_sound,
+                       &S::hit_delivered_this_arc, &S::changed})
+            CHECK(differs([m](S& s, T&) { s.*m = !(s.*m); }));
+        CHECK(differs([](S& s, T&) { s.id.hi = ~0ull; }));
+        CHECK(differs([](S& s, T&) { s.patrol_idx = 200u; }));
+        CHECK(differs([](S& s, T&) { s.nav_stuck = 9u; }));
+        CHECK(differs([](S& s, T&) { s.nav_wp_idx = 300u; }));
+        CHECK(differs([](S& s, T&) { s.nav_waypoints_mm = {{0, 0, 0}, {1, -2, 3}}; }));
+        CHECK(differs([](S& s, T&) { s.combat_swing.phase = physics::CombatPhase::Windup; }));
+        CHECK(differs([](S& s, T&) { s.combat_swing.phase_start.ticks = 5; }));
+        CHECK(differs([](S& s, T&) { ++s.combat_swing.windup_ticks; }));
+        CHECK(differs([](S& s, T&) { ++s.combat_swing.active_ticks; }));
+        CHECK(differs([](S& s, T&) { ++s.combat_swing.recovery_ticks; }));
+        for (auto m : {&T::pos_mm, &T::prev_pos_mm, &T::vel_mm_s, &T::ang_vel_mrad_s})
+            CHECK(differs([m](S&, T& t) { (t.*m).z -= 9; }));
+        for (auto m : {&T::yaw, &T::pitch_tilt, &T::roll_tilt})
+            CHECK(differs([m](S&, T& t) { t.*m += 0.3f; }));
+        for (auto m : {&T::lit, &T::active, &T::grounded, &T::sleeping, &T::changed})
+            CHECK(differs([m](S&, T& t) { t.*m = !(t.*m); }));
+        CHECK(differs([](S&, T& t) { t.id = ~0u; }));
+        CHECK(differs([](S&, T& t) { t.orient_q16.w = -1; }));
+        CHECK(differs([](S&, T& t) { t.tension_mN = 1; }));
     }
 
     // The save
@@ -197,7 +276,12 @@ void population_in_saves(const std::filesystem::path& dir) {
     w.E.population = fight;
     const Blake3Hash fight_hash = w.compute_authoritative_hash();
     CHECK(fight_hash != planned_hash);
-    w.E.population.changes.begin()->second.inhabitants[0].hp -= 0x1p-10f;
+    Rooms weaker = rooms;
+    weaker.changes.begin()->second.inhabitants[0].hp -= 0x1p-10f;
+    w.E.population = weaker.stored();
+    CHECK(w.compute_authoritative_hash() != fight_hash);
+    w.E.population = fight;
+    w.E.population.heaps[0].mass_mg += 1;
     CHECK(w.compute_authoritative_hash() != fight_hash);
     w.E.population = fight;
     CHECK(sc->save_world_snapshot(w, true).has_value());
@@ -209,6 +293,25 @@ void population_in_saves(const std::filesystem::path& dir) {
               loaded->compute_authoritative_hash() == fight_hash);
     }
     CHECK(population_in(planned_file) == Population{});
+    // What could not be read again does not take the world with it.
+    {
+        Rooms far = rooms;
+        far.changes.begin()->second.inhabitants[0].pos_mm.x += 1LL << 41;
+        w.E.population = far.stored();
+        auto other = persistence::SaveContainer::create_new(dir / "population_unreadable.islwe", wid, seed);
+        CHECK(other.has_value() && other->save_world_snapshot(w, true).has_value());
+        const auto loaded = other->load_world_snapshot();
+        CHECK(loaded.has_value() && loaded->Omega.now == w.Omega.now && loaded->E.population.empty());
+        w.E.population = fight;
+        w.E.population.heaps.assign(90'000u, rooms.heaps[0]); // Over a megabyte
+        ParserLimits small{};
+        small.max_record_raw_bytes = 1u << 20;
+        auto full = persistence::SaveContainer::open_existing(dir / "population_unreadable.islwe", small);
+        CHECK(full.has_value() && full->save_world_snapshot(w, true).has_value());
+        const auto still = full->load_world_snapshot();
+        CHECK(still.has_value() && still->Omega.now == w.Omega.now && still->E.population.empty());
+        w.E.population = fight;
+    }
 
     // Each byte of the record turned over, and the file cut at each of its bytes: the save does not open, or the older
     // state is found, or it is the fight as it was. None makes other creatures.
