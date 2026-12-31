@@ -5,6 +5,7 @@
 #include "game_saves.hpp"
 #include "game_settings.hpp"
 #include "infinite_world.hpp"
+#include "play_core.hpp"
 
 #include "islwe/render/renderer.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
@@ -25,19 +26,11 @@ struct CaptionEntry {
     float ttl_s{8.0f};
 };
 
-struct PlayState {
-    float lx{16.384f}, ly{12.32f}, lz{16.384f};
-    float prev_lx{16.384f}, prev_ly{12.32f}, prev_lz{16.384f};
-    float yaw{0.0f}, pitch{-0.05f};
-    runtime::FpsControllerState fps_ctrl{};
+struct PlayState : PlayCore {
     runtime::LocalEnvironmentSample last_env{};
     bool paused{false};
     bool prefer_natural_voice{false}; // Default built-in Q16.16 Klatt; Shift+V / --natural-voice opts into OS SAPI5
     bool expanded_radar{false};
-    bool crouch_latched{false};
-    bool crawl_latched{false};
-    bool sprint_latched{false};
-    bool climb_latched{false};
     bool qa_stance_override{false};
     bool qa_crouch{false};
     bool qa_crawl{false};
@@ -68,8 +61,7 @@ struct PlayState {
     std::string caption{"WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-4 Craft/Shore | V Voice "
                         "| F5/F9 Save/Load | ESC Menu"};
     std::vector<CaptionEntry> caption_queue;
-    ChunkCoord3D prev_acoustics_chunk{999999, 999999, 999999};
-    ChunkWorldSyncQueue chunk_sync_queue{};
+    ChunkCoord3D heard_chunk{999999, 999999, 999999}; // The room whose echo is set up
     std::uint32_t step_cycle{0u};
     std::uint32_t music_section{0u};
     float music_timer_s{0.0f};

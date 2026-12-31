@@ -13,6 +13,7 @@ set(ISLWE_TEST_SOURCES
     walk_tiles.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp
+    ../../apps/islwe_game/play_core.cpp
 )
 if(NOT ISLWE_HEADLESS_ONLY)
     list(APPEND ISLWE_TEST_SOURCES
