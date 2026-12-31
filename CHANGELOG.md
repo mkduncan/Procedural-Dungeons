@@ -10,11 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **What you did to creatures and things stays done.** A creature that you hurt or killed, a crate that you pushed, a lantern that you broke, and a heap of rubble stay as they are when you walk away and come back, and when you save and load. Until now a room made its creatures and things anew each time.
 - **A game goes on where you left it, in the middle of a fight too.** A save now holds what was under way: a blow, a creature that hunts you, a stone in the air, a gate that opens, and the ground that creatures know. A loaded game takes the same steps as one that was never left.
 - **Creatures no longer appear or vanish while you look.** They used to come and go when you crossed from one 33 m part of the world into the next, some of them a few steps away from you. Now they come and go at 57 m or more. One that hunts you follows you out of its own part of the world, and is still where you left it when you come back.
+- **Creatures follow slopes from one level of rooms into the next.** The rooms lie in layers of 32.768 m. Until now a slope that goes through the level between two layers was no way for a creature: it stopped there, or used the coarse search of earlier releases.
 
 ### Changed behaviour
 - **Replays recorded by `3.5.0` and older are refused,** with a message that names their version. *What you must do:* play them with the version that recorded them, or record them again.
 
 ### Changed (specification)
+- **`SPECIFICATION.md` 3.0.20** says how the walkable ground of two layers of rooms is joined where a slope goes through the level between them (§12.3.1).
 - **`SPECIFICATION.md` 3.0.19** says from which distance on a creature or a thing is at work, is only drawn, or is only counted, how many of each there can be, and how their mass is booked (§11.4 item 3).
 - **`SPECIFICATION.md` 3.0.18** says that a loaded game goes on step for step as one that was not left, and what a save holds for it (§16.1.3 item 7, `segment_type = 14`). A save without it opens as before.
 - **`SPECIFICATION.md` 3.0.17** says that the hashes of a replay leave out creatures, things and heaps, because no creature lives in the world that a replay makes. The format is now `ISLWE-REPLAY-V4`.
