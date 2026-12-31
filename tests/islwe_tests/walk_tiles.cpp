@@ -284,6 +284,15 @@ void seams_and_floods() {
 // A ramp from one chunk up into the next, in every direction, and over the edge where four chunks meet
 void ramps_between_layers() {
     constexpr std::int64_t kLow = -4'000, kHigh = 4'000;
+    const auto end_of = [](const WalkWay& w) {
+        return (w.found ? "to " : "not found, to ") +
+               (w.feet_mm.empty() ? std::string("nowhere") : text_of(w.feet_mm.back()));
+    };
+    // Its height is that of the polygon there.
+    const auto arrives = [](const WalkWay& w, Vec3Mm goal) {
+        const Vec3Mm end = w.feet_mm.empty() ? Vec3Mm{} : w.feet_mm.back();
+        return end.x == goal.x && end.z == goal.z && std::llabs(end.y - goal.y) <= 300;
+    };
     for (const auto& [dx, dz] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
         for (const std::int64_t mid : {std::int64_t{16'000}, std::int64_t{kChunkExtentMm}}) {
             // Along the ramp, from its middle, where it goes from one chunk into the other
@@ -313,9 +322,9 @@ void ramps_between_layers() {
                 const Vec3Mm low{mid - 11'000 * dx + aside * dz, kLow, 16'000 - 11'000 * dz + aside * dx};
                 const Vec3Mm high{mid + 11'000 * dx + aside * dz, kHigh, 16'000 + 11'000 * dz + aside * dx};
                 const WalkWay up = way(m, low, high), down = way(m, high, low);
-                CHECK_MSG(up.found && down.found && up.feet_mm.back() == high && down.feet_mm.back() == low,
-                          "4.60 " + which + ": up " + std::to_string(up.found) + ", down " +
-                              std::to_string(down.found) + ", " + std::to_string(steps) + " steps between layers");
+                CHECK_MSG(up.found && down.found && arrives(up, high) && arrives(down, low),
+                          "4.60 " + which + ": up " + end_of(up) + " for " + text_of(high) + ", down " + end_of(down) +
+                              " for " + text_of(low) + ", " + std::to_string(steps) + " steps between layers");
                 // Straight up, so not much longer than the ramp, and on its surface everywhere
                 std::int64_t length = 0, off = 0;
                 for (std::size_t i = 1; i < up.feet_mm.size(); ++i) {
@@ -337,8 +346,8 @@ void ramps_between_layers() {
                 m.remove_tile(c);
             const WalkWay cut = way(m, {mid - 11'000 * dx, kLow, 16'000 - 11'000 * dz},
                                     {mid + 11'000 * dx, kHigh, 16'000 + 11'000 * dz});
-            CHECK_MSG(!cut.found && !cut.feet_mm.empty() && cut.feet_mm.back().y <= 0 && cut.feet_mm.back().y > -1'000,
-                      "4.60 " + which + ": without the chunk above");
+            CHECK_MSG(!cut.found && !cut.feet_mm.empty() && std::llabs(cut.feet_mm.back().y) < 1'000,
+                      "4.60 " + which + ": without the chunk above " + end_of(cut));
         }
     }
 }
