@@ -1,0 +1,94 @@
+# Experiment for 3.6.0, never merged.
+name: Experiment the damaged save
+'on':
+  push:
+    branches:
+    - experiment/3.6.0-slopes
+permissions:
+  contents: read
+env:
+  DETERMINISM_SEEDS: 42 108 777 2026 99999
+  VULKAN_SDK_VERSION: 1.4.363.1
+  VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+  MESA_LAVAPIPE_VERSION: 26.3.2
+  MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+  GLSLANG_VERSION: 16.7.0
+concurrency:
+  group: exp-seed-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  circle:
+    name: Which damaged save reaches the search
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'cp scripts/seed_a.bin "$RUNNER_TEMP/"
+
+        git checkout -q 19587cfabb02fd224bf80da488ee801f66380b4b
+
+        python3 - <<''END''
+
+        p=''tests/fuzz/fuzz_moment.cpp''; s=open(p).read()
+
+        a=''    if (!moment) return 0;''
+
+        assert s.count(a)==1; s=s.replace(a, ''    if (!moment) { std::fprintf(stderr, "[REFUSED] %s", moment.error().message.c_str()); return 0; }'')
+
+        s=s.replace(''#include <cstdlib>'',''#include <cstdlib>''+chr(10)+''#include <cstdio>'')
+
+        open(p,''w'').write(s)
+
+        END
+
+        git diff | grep "^[-+]"
+
+        '
+    - name: Cache apt archives (fuzz)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-fuzz-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-fuzz-
+
+          '
+    - name: Install Clang 18, libc++ 18, lld-18, GCC 14 libstdc++, Ninja, and CMake
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \\\n  g++-14 ninja-build cmake\nclang++-18 --version\nld.lld-18 --version\n"
+    - name: Configure and build fuzz_moment (ASan + UBSan + libFuzzer)
+      run: "LIBSTDCXX=\"$(readlink -f \"$(g++-14 -print-file-name=libstdc++.so.6)\")\"\ntest -f \"$LIBSTDCXX\"\ncmake -B build/fuzz -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Dev \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++ -fuse-ld=/usr/bin/ld.lld-18\" \\\n  -DCMAKE_CXX_STANDARD_LIBRARIES=\"-Wl,--no-as-needed ${LIBSTDCXX} -Wl,--as-needed\" \\\n  -DISLWE_HEADLESS_ONLY=ON \\\n  -DISLWE_SANITIZE=ON \\\n  -DISLWE_BUILD_FUZZERS=ON\ncmake --build build/fuzz --target \"fuzz_moment\"\n"
+    - name: With the repair
+      env:
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      run: 'for f in tests/fuzz/corpus/fuzz_moment/polygon_without_size.bin "$RUNNER_TEMP/seed_a.bin"; do rc=0; ./build/fuzz/tests/fuzz/fuzz_moment -rss_limit_mb=2048 -timeout=60 "$f" > f.log 2>&1 || rc=$?; echo "[SEED] $f rc $rc"; grep -aE "REFUSED|ERROR|SUMMARY|Executed" f.log | cut -c1-300 || true; done
+
+        '
+    - name: Without it
+      env:
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      run: 'python3 - <<''END''
+
+        p=''libs/L4_navigation/src/walk_mesh.cpp''; s=open(p).read()
+
+        a=''                    for (auto i = static_cast<std::int32_t>(top.node); i >= 0;''
+
+        assert s.count(a)==1; s=s.replace(a, a.replace(''i >= 0'',''i >= 0 && false''))
+
+        open(p,''w'').write(s)
+
+        END
+
+        cmake --build build/fuzz --target fuzz_moment > b.log 2>&1 || { tail -20 b.log; exit 1; }
+
+        for f in tests/fuzz/corpus/fuzz_moment/polygon_without_size.bin "$RUNNER_TEMP/seed_a.bin"; do rc=0; ./build/fuzz/tests/fuzz/fuzz_moment -rss_limit_mb=2048 -timeout=60 "$f" > f.log 2>&1 || rc=$?; echo "[SEED] $f rc $rc"; grep -aE "REFUSED|ERROR|SUMMARY|Executed" f.log | cut -c1-300 || true; done
+
+        '
