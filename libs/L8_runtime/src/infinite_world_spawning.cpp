@@ -1174,7 +1174,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
         auto& e = inhabitants[ei];
         if (e.kind == InteractiveKind::SluiceWheel) {
             e.radius_mm = 500;
-            e.half_h_mm = 585;
+            e.half_h_mm = 670;
         } else if (e.kind == InteractiveKind::Minecart) {
             e.radius_mm = 790;
             e.half_h_mm = 610;
