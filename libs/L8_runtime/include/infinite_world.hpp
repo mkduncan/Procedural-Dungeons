@@ -1337,6 +1337,11 @@ private:
                                                                                        std::int64_t cz,
                                                                                        const AabbMm* speleo_domain_mm,
                                                                                        bool require_self_speleothems);
+    // To the rock, with what was dug in `room`. `plans` are those of the room and of its neighbours.
+    [[nodiscard]] double rock_distance_mm(Vec3Mm global_mm, ChunkCoord3D room,
+                                          const std::array<std::shared_ptr<const ChunkPlan>, 27>& plans,
+                                          const geometry::SparseChunkVolume* dug, std::uint16_t* mat_id_out = nullptr,
+                                          bool include_speleothems = true) const noexcept;
 
     struct PrebakedDcalBatch {
         MacroCoord macro_shift{};
