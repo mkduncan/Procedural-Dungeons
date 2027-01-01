@@ -25,6 +25,24 @@
         "19_settlement_256x144.ppm",
         "21_hit_dart_144x96.ppm"
       ]
+    },
+    {
+      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=83bff36a2e491a043a1abfc6f1bde36c69857c1c; run_id=53133459372)",
+      "generated_utc": "2027-01-01T11:54:52Z",
+      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
+      "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+      "references": [
+        "05_delver_mine_256x144.ppm",
+        "07_flooded_grotto_256x144.ppm",
+        "08_deep_cavern_256x144.ppm",
+        "13_mine_cart_npc_256x144.ppm",
+        "14_underwater_siphon_256x144.ppm",
+        "15_echo_stalker_256x144.ppm",
+        "18_mine_hoist_256x144.ppm",
+        "19_settlement_256x144.ppm",
+        "20_hit_bite_144x96.ppm",
+        "21_hit_dart_144x96.ppm"
+      ]
     }
   ],
   "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",

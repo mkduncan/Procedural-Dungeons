@@ -26,8 +26,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Bodies move as smoothly as you do.** People, animals, crates, lanterns, minecarts and thrown flares jumped from place to place 20 times a second. Now every picture shows them where they are at its time.
 - **Fish and salamanders swim with their tails.** Their spines turned about points at the wrong end, so that the tail swung around the head.
 - **The game can run all evening.** It grew by about 38 MB for each minute, whether you walked or stood still, because it kept a receipt for every drop of water, gas, heat and food that ever moved. Now it remembers each of them for one to two seconds of the world. A receipt that comes again is still refused: by its id in that time, and by its tick after it and after loading. While you walked, it also kept in full all rock that had ever changed, most of it under roofs that fell far from you. Such rock is now packed while it is far away, to about a ninth, and comes back to the last bit. On Linux, memory that the game no longer needs goes back to the system every ten seconds.
+- **What you see in a settlement, a mine or a dungeon is what stops you, in new worlds.** In `3.6.0` you walked through most of the walls, stalls, frames and pillars of every settlement but the first of its kind, and were stopped by things that were not there. Now every building, bridge, frame, brazier, cart and capstan is solid where it is drawn and nowhere else, and so is the water wheel with its trip-hammer.
+- **Nothing stands in your way any more where a passage, a stair or a shaft begins.** Buildings that did have moved to free ground beside it, and a bridge moves along its canal.
+- **Mines stand on their own floor.** Frames stand on the floor with both their posts and end under the roof, rails lie on the ground or on a bank of stone where it is uneven or under water, and the cart stands on them. In `3.6.0` much of it hung in the air or was sunk in the rock.
+- **Fish, bats and crickets no longer plan a way through a dripstone,** in new worlds.
 
 ### Regressions and known limitations (compared with 3.6.0)
+- **Some things are missing in new worlds that `3.6.0` drew across a passage, a stair or a shaft, or in the air:** about a quarter of the frames in mines, more than a third of their gutters, a quarter of the pillars and stalls in markets, and one bridge in sixteen.
 - **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.
 
 ### Added (measurement)
