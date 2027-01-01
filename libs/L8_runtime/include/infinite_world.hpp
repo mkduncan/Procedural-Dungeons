@@ -869,6 +869,9 @@ public:
 
     // Evaluates rock SDF at origin-chunk-local coordinates (lx, ly, lz)
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
+    // Where the picture of the player is taken from: from their eyes, but 30 cm away from rock where there is room. The
+    // body keeps 16 cm only, and a sharp edge of rock is drawn up to 15 cm from where it is.
+    [[nodiscard]] std::array<float, 3> view_from(float lx_m, float ly_m, float lz_m);
     [[nodiscard]] std::array<float, 3> eval_local_sdf_grad(float lx_m, float ly_m, float lz_m);
 
     // What the rock distance needs to know around one chunk. Queries that follow each other while nothing changes in
