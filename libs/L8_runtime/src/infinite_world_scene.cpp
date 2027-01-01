@@ -1,6 +1,8 @@
 #include "infinite_world_geom_helpers.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <cstdio>
 #include <utility>
@@ -129,6 +131,12 @@ void InfiniteWorldStreamer::build_render_scene(
         all_lights.push_back({score, lx, ly, lz, rad, r, g, b, inten});
     };
     float water_y_local = -100.0f;
+    const auto probe_now = [] {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    const double probe_0 = probe_now();
+    double probe_1 = probe_0, probe_2 = probe_0, probe_3 = probe_0;
+    std::size_t probe_n = 0, probe_bytes = 0;
 
     const ChunkCoord3D cur_origin = origin_chunk();
     const int max_shell = (max_cached_meshes_ >= 48u) ? 3 : 1;
@@ -329,6 +337,7 @@ void InfiniteWorldStreamer::build_render_scene(
         snap_beacon_path_mm = beacon_path_mm_;
     }
 
+    probe_1 = probe_now();
     // Front-to-back sorting maximizes hardware Early-Z rejection of occluded cavern chunks (A-06).
     auto chunk_dist2_to_cam = [&](const SelectedChunk& sc) noexcept -> float {
         const float cx_m = (static_cast<float>(sc.dx) + 0.5f) * kChunkM - cam_lx;
@@ -394,6 +403,7 @@ void InfiniteWorldStreamer::build_render_scene(
     // loaded, and its neighbours close the way to it.
     std::set<render::RenderChunkMeshKey> new_ones, stand_ins;
     std::uint32_t static_uploads_this_frame = 0u;
+    probe_2 = probe_now();
     const std::uint32_t max_static_uploads = pres_opts ? pres_opts->max_static_gpu_uploads_per_frame : 0u;
     auto bring_to_gpu = [&](SelectedChunk& sc) {
         if (sc.mesh->indices.empty()) return;
@@ -406,7 +416,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const bool is_there = gpu.has_chunk_mesh(key, gen);
         if (is_there || max_static_uploads == 0u || sc.r == 0 || static_uploads_this_frame < max_static_uploads) {
             if (gpu.upload_chunk_mesh(key, gen, sc.mesh->vertices, sc.mesh->indices).ok()) {
-                if (!is_there) ++static_uploads_this_frame;
+                if (!is_there) { ++static_uploads_this_frame; ++probe_n; probe_bytes += sc.mesh->vertices.size() * sizeof(sc.mesh->vertices[0]) + sc.mesh->indices.size() * 4u; }
                 sc.on_gpu = key;
                 new_ones.insert(key);
             }
@@ -495,6 +505,7 @@ void InfiniteWorldStreamer::build_render_scene(
         }
     };
 
+    probe_3 = probe_now();
     // Render near-field 256 mm HeroLOD surface patch for active origin chunk (§7.2 #1)
     if (hero_snap && !hero_snap->indices.empty()) {
         const auto hbase = static_cast<std::uint32_t>(verts_out.size());
@@ -1059,6 +1070,8 @@ void InfiniteWorldStreamer::build_render_scene(
     }
 
     last_scene_template_mask_ = scene_tpl_mask;
+    std::printf("GATHER select %.2f sort %.2f uploads %.2f of %zu with %zu KiB, rest %.2f ms with %zu vertices\n", probe_1 - probe_0,
+                probe_2 - probe_1, probe_3 - probe_2, probe_n, probe_bytes / 1024u, probe_now() - probe_3, verts_out.size());
     stats.total_triangles = static_cast<std::uint32_t>(indices_out.size() / 3u) + static_total_tris;
     stats.shadow_triangles += static_shadow_tris;
     last_lod_stats_ = stats;
