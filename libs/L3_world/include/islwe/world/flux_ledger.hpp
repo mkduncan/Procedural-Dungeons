@@ -86,7 +86,7 @@ public:
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
     // After loading, `receipts` are those of the save, and every receipt from before `now_tick` counts as committed.
-    void restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev, std::int64_t now_tick);
+    void restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev, std::int64_t now_tick);
     void clear() noexcept;
 
 private:

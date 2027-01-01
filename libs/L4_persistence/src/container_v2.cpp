@@ -3841,8 +3841,7 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         const bool only_levels = now == 0 && std::ranges::all_of(*fl_res, [](const tx::FluxReceipt& r) {
                                      return r.quantity == tx::ConservedQuantity::BiomassMg;
                                  });
-        w_res->flux_gate.restore_committed_ledger(std::move(*fl_res), 1u + static_cast<std::uint64_t>(since_last_step),
-                                                  now);
+        w_res->flux_gate.restore_committed_ledger(*fl_res, 1u + static_cast<std::uint64_t>(since_last_step), now);
         if (only_levels) w_res->level_bookings = w_res->flux_gate.revision();
         if (auto upgx = tx::serialize_upgx_batch(w_res->flux_gate.committed_receipts())) {
             w_res->last_upgx_batch = std::move(*upgx);

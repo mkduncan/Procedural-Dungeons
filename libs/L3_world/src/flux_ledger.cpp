@@ -437,7 +437,7 @@ std::vector<FluxReceipt> ConservationGate::committed_receipts_of(std::int64_t ti
     return all;
 }
 
-void ConservationGate::restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev,
+void ConservationGate::restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev,
                                                 std::int64_t now_tick) {
     before_.clear();
     latest_.clear();
