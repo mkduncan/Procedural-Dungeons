@@ -6204,10 +6204,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const std::function<std::int64_t(Vec3Mm)> world_mm = [&](Vec3Mm p) {
                 return st_k.eval_collision_sdf_mm(p);
             };
+            // The tree keeps a reference to it.
+            const std::function<std::int64_t(Vec3Mm)> route_mm = [&](Vec3Mm p) {
+                return st_k.route_distance_mm(p, world_mm(p));
+            };
             using Tree = navigation::SparseVolumeTree;
             std::size_t cells = 0, wrong = 0, questions = 0;
             for (const ChunkCoord3D kc : {ChunkCoord3D{0, 0, 0}, c_pred}) {
-                Tree tree([&](Vec3Mm p) { return st_k.route_distance_mm(p, world_mm(p)); }, 2);
+                Tree tree(route_mm, 2);
                 for (std::int64_t x = 0; x < 64; x += 2) {
                     for (std::int64_t y = 0; y < 64; y += 2) {
                         for (std::int64_t z = 0; z < 64; z += 2) {
