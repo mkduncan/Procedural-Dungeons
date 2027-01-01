@@ -140,6 +140,7 @@ struct Room {
         options.static_chunk_draws_out = &draws;
         // What turns in a room comes into the scene with the mesh of the room.
         bool is_there = false;
+        std::string what_was_there;
         for (int k = 0; k < 8; ++k) {
             Vertices vertices;
             std::vector<std::uint32_t> indices;
@@ -150,13 +151,18 @@ struct Room {
             is_there = std::ranges::any_of(draws, [](const render::StaticChunkDraw& d) {
                 return std::fabs(d.offset_m[0]) + std::fabs(d.offset_m[1]) + std::fabs(d.offset_m[2]) < 1.0f;
             });
+            what_was_there = std::to_string(draws.size()) + " meshes and " + std::to_string(vertices.size()) +
+                             " points in the picture";
+            for (const auto& d : draws)
+                what_was_there += " (" + std::to_string(d.key.cx) + "," + std::to_string(d.key.cy) + "," +
+                                  std::to_string(d.key.cz) + " at " + std::to_string(d.offset_m[0]) + ")";
             moments.push_back(parts_of(vertices, indices, 0u));
             std::erase_if(moments.back(), [](const DrawnPart& p) {
                 return std::max(p.low[0], p.low[2]) > 32.768f || std::min(p.high[0], p.high[2]) < 0.0f ||
                        p.low[1] > 32.768f || p.high[1] < 0.0f;
             });
         }
-        CHECK_MSG(is_there, "4.71 the mesh of a room came into the scene");
+        CHECK_MSG(is_there, "4.71 the mesh of a room came into the scene: " + what_was_there);
         // What is longer than an arm and is not where it was 90 ms ago belongs to a wheel.
         for (const DrawnPart& p : moments[0]) {
             const bool rests =

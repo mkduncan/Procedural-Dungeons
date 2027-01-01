@@ -1469,7 +1469,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         runtime::InfiniteWorldStreamer br_stream(seed, 1u, 32u, 320u);
         float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
         br_stream.teleport_to_chunk(c_settle0.x, c_settle0.y, c_settle0.z, br_x, br_y, br_z, true);
-        br_x = p_settle->hub_lx;
+        br_x = p_settle->hub_lx + p_settle->hold_shift_m[0][0]; // Where the bridge stands
         br_z = p_settle->hub_lz - 4.4f;
         br_y = p_settle->floor_ly + 1.68f;
         runtime::FpsControllerState br_ctrl{};
@@ -6207,7 +6207,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             using Tree = navigation::SparseVolumeTree;
             std::size_t cells = 0, wrong = 0, questions = 0;
             for (const ChunkCoord3D kc : {ChunkCoord3D{0, 0, 0}, c_pred}) {
-                Tree tree(world_mm, 2);
+                Tree tree([&](Vec3Mm p) { return st_k.route_distance_mm(p, world_mm(p)); }, 2);
                 for (std::int64_t x = 0; x < 64; x += 2) {
                     for (std::int64_t y = 0; y < 64; y += 2) {
                         for (std::int64_t z = 0; z < 64; z += 2) {

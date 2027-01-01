@@ -2420,18 +2420,23 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
     if (places_as_drawn || (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon)) {
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
         only_this[13] = plan;
-        build_places(*plan, [&](double lx, double ly, double lz) {
+        const RockMm rock_mm = [&](double lx, double ly, double lz) {
             const auto mm = [](std::int64_t chunk, double m) {
                 return chunk * kChunkExtentMm + std::llround(m * 1000.0);
             };
             return ChunkEvalAccelerator::eval_plans_mm_d(
                 world_key_, macro_shift_, Vec3Mm{mm(cx, lx), mm(cy, ly), mm(cz, lz)}, only_this, nullptr, {}, false);
-        });
+        };
+        build_places(*plan, rock_mm);
         const float hx = plan->hub_lx, hz = plan->hub_lz;
         if (plan->archetype == ChunkArchetype::DelverMine && stands(*plan, kMineRails)) {
-            const float up = plan->mine_lanes[0].floor_ly - plan->floor_ly;
-            lay(kTplDamagedMetal, mine_rail_x(*plan) + 2.3f, up, hz - 3.3f, 0.0f, 1.0f, kPlateHalfM);
-            lay(kTplLampOil, mine_rail_x(*plan) - 2.1f, up, hz + 1.8f, 0.3f, 1.35f);
+            const auto lay_on_rock = [&](std::size_t tpl, float lx, float lz, float yaw, float scale,
+                                         std::array<float, 3> half = {}) {
+                const auto floor = rock_from(rock_mm, lx, plan->floor_ly + 1.5f, lz, -1.0, 3.0);
+                if (floor) lay(tpl, lx, *floor - plan->floor_ly, lz, yaw, scale, half);
+            };
+            lay_on_rock(kTplDamagedMetal, mine_rail_x(*plan) + 2.3f, hz - 3.3f, 0.0f, 1.0f, kPlateHalfM);
+            lay_on_rock(kTplLampOil, mine_rail_x(*plan) - 2.1f, hz + 1.8f, 0.3f, 1.35f);
         } else if (plan->has_settlement && plan->settlement_district_role == 0u) {
             const auto& hall = plan->hold_shift_m[kHoldHall];
             const auto& bastion = plan->hold_shift_m[kHoldBastion];
