@@ -2515,6 +2515,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     // Scan downward in coarse 0.20 m steps requiring a genuine air -> solid (prev_d > 0 && cur_d <= 0)
     // transition, then refine with 0.05 m substeps so low ceilings, overhangs, and stalactites are NEVER
     // mistaken for walkable floors.
+    const bool as_drawn = generator() >= config::WorldGenerator::V370;
     auto find_valid_ground_y = [&](float tx, float tz, std::int64_t min_clear_mm, bool allow_water,
                                    float& out_gy) -> bool {
         const float y_top = std::min(kChunkM - 2.4f, p->floor_ly + 5.2f);
@@ -2549,7 +2550,11 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
                     prev_d = cur_d;
                     continue;
                 }
-                if (has_standing_clearance(tx, cand_gy, tz, min_clear_mm)) {
+                // Nobody is put on a beam or on a roof.
+                const bool on_top =
+                    as_drawn && cand_gy > p->floor_ly + 1.0f &&
+                    eval_world_sdf_global_mm(chunk_local_f_to_mm(dest_c, tx, cand_gy - 0.12f, tz)) > 0.0f;
+                if (!on_top && has_standing_clearance(tx, cand_gy, tz, min_clear_mm)) {
                     out_gy = cand_gy;
                     return true;
                 }
