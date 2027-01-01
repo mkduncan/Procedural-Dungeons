@@ -132,6 +132,28 @@ float InfiniteWorldStreamer::eval_local_sdf(float lx_m, float ly_m, float lz_m) 
     return eval_world_sdf_global_mm(chunk_local_f_to_mm(origin_chunk_, lx_m, ly_m, lz_m));
 }
 
+std::array<float, 3> InfiniteWorldStreamer::view_from(float lx_m, float ly_m, float lz_m) {
+    constexpr float kFromRockM = 0.3f;
+    std::array<float, 3> at{lx_m, ly_m, lz_m};
+    for (int i = 0; i < 2; ++i) {
+        const float room = eval_local_sdf(at[0], at[1], at[2]);
+        if (room >= kFromRockM) break;
+        // Over so wide a stretch the slope goes to 0 between two walls, and the view does not jump from one to the
+        // other.
+        std::array<float, 3> slope{};
+        for (std::size_t axis = 0; axis < 3u; ++axis) {
+            auto there = at, back = at;
+            there[axis] += kFromRockM;
+            back[axis] -= kFromRockM;
+            slope[axis] = (eval_local_sdf(there[0], there[1], there[2]) - eval_local_sdf(back[0], back[1], back[2])) /
+                          (2.0f * kFromRockM);
+        }
+        for (std::size_t axis = 0; axis < 3u; ++axis)
+            at[axis] += slope[axis] * (kFromRockM - std::max(room, 0.0f));
+    }
+    return at;
+}
+
 std::array<float, 3> InfiniteWorldStreamer::eval_local_sdf_grad(float lx_m, float ly_m, float lz_m) {
     constexpr float eps = 0.08f;
     const float gx = eval_local_sdf(lx_m + eps, ly_m, lz_m) - eval_local_sdf(lx_m - eps, ly_m, lz_m);
