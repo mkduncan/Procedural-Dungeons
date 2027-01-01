@@ -46,7 +46,7 @@ inline void apply_pad_vk_button(InputState& input, int vk, bool down) noexcept {
     if (vk <= 0 || vk >= 256) return;
     const auto idx = static_cast<std::size_t>(vk);
     if (down && !input.keys[idx]) {
-        input.keys_pressed[idx] = true;
+        input.press(vk);
     }
     input.keys[idx] = down;
 }
@@ -535,7 +535,7 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const int vk = map_win32_vk(static_cast<std::uint32_t>(wp));
         if (vk > 0 && vk < 256) {
             const auto idx = static_cast<std::size_t>(vk);
-            if (!in.keys[idx]) in.keys_pressed[idx] = true;
+            if (!in.keys[idx]) in.press(vk);
             in.keys[idx] = true;
         }
         return (msg == WM_SYSKEYDOWN && wp == VK_F4) ? DefWindowProcW(hwnd, msg, wp, lp) : 0;
@@ -669,7 +669,7 @@ void wl_kb_key(void* data, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint
     auto& in = st->owner->mutable_input();
     const bool down = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
     if (down && !in.keys[static_cast<std::size_t>(vk)]) {
-        in.keys_pressed[static_cast<std::size_t>(vk)] = true;
+        in.press(vk);
     }
     in.keys[static_cast<std::size_t>(vk)] = down;
 }
@@ -1246,6 +1246,7 @@ void Platform::shutdown() {
 
 void Platform::poll_events() {
     input_.keys_pressed.fill(false);
+    input_.pressed_count = 0;
     input_.lmb_pressed = false;
     input_.rmb_pressed = false;
     input_.mmb_pressed = false;
@@ -1338,7 +1339,7 @@ void Platform::poll_events() {
                 if (vk > 0 && vk < 256) {
                     const bool down = (rt == XCB_KEY_PRESS);
                     if (down && !input_.keys[static_cast<std::size_t>(vk)]) {
-                        input_.keys_pressed[static_cast<std::size_t>(vk)] = true;
+                        input_.press(vk);
                     }
                     input_.keys[static_cast<std::size_t>(vk)] = down;
                 }

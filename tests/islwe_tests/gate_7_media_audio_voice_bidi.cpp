@@ -2718,7 +2718,7 @@ void gate_7_media_audio_klatt_bidi() {
                         };
                         const auto key = [&](game::PauseMenuState& pm, int vk) {
                             platform::InputState in{};
-                            in.keys_pressed[static_cast<std::size_t>(vk)] = true;
+                            in.press(vk);
                             step(pm, in);
                         };
                         // Down `rows` times and select. A stick that is held counts once.
@@ -2773,10 +2773,11 @@ void gate_7_media_audio_klatt_bidi() {
                         choose(pm, 1); // "Back"
                         CHECK(pm.page == 0 && pm.cursor == 0 && !pm.trigger_new_expedition);
                         choose(pm, 0);
-                        for (const int digit : {'2', '0', '2', '9'})
-                            key(pm, digit);
-                        key(pm, 0x08);
-                        key(pm, 0x66); // 6 on the number pad
+                        platform::InputState slow_frame{}; // All keys came within one frame
+                        for (const int typed :
+                             {int{'2'}, int{'0'}, int{'2'}, int{'9'}, 0x08, 0x66}) // 6 on the number pad
+                            slow_frame.press(typed);
+                        step(pm, slow_frame);
                         CHECK(pm.new_seed == 2026u);
                         choose(pm, 0);
                         CHECK(pm.trigger_new_expedition && pm.new_seed == 2026u && !pm.open && !pm.trigger_continue);
@@ -2797,7 +2798,7 @@ void gate_7_media_audio_klatt_bidi() {
                         pm.open = pm.main_menu = true;
                         pm.page = game::PauseMenuState::kNewExpeditionPage;
                         platform::InputState nine{};
-                        nine.keys_pressed['9'] = true;
+                        nine.press('9');
                         for (int i = 0; i < 30; ++i)
                             game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, nine, ms, pm, s_path);
                         CHECK(pm.new_seed == 9'999'999'999'999'999'999u);
