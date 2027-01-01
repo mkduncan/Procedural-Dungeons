@@ -458,12 +458,25 @@ struct ChunkPlan {
     std::vector<WorldLightPoint> lights;
 };
 
+// The changed rock of a chunk, packed without loss
+struct PackedEdits {
+    std::vector<std::uint8_t> bytes;
+    std::size_t raw_size{0};
+};
+
+// The changed rock of a chunk and of the 26 around it, for a worker. What lies packed stays so for all others: the
+// worker unpacks it for itself, and nobody waits for that.
+struct EditsAround {
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> whole{};
+    std::array<std::shared_ptr<const PackedEdits>, 27> packed{};
+};
+
 // What can change about the ground of a chunk and around it, at one moment, to build its walkable tile on any thread
 // (§12.3.1)
 struct WalkGroundSnapshot {
     ChunkCoord3D chunk{};
     MacroCoord macro_shift{};
-    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> edits{};
+    EditsAround edits;
     std::array<float, 27> water_rise_m{}; // From the sluice wheels
 };
 
@@ -1232,22 +1245,12 @@ private:
     void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
     [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
     [[nodiscard]] std::shared_ptr<ChunkMeshEntry> mesh_to_draw_locked(ChunkCoord3D c, int shell) const;
-    struct PackedEdits {
-        std::vector<std::uint8_t> bytes;
-        std::size_t raw_size{0};
-    };
     [[nodiscard]] std::shared_ptr<const geometry::SparseChunkVolume> edits_of_locked(ChunkCoord3D c) const;
     void put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits);
     void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
     [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
-    // The changed rock of a chunk and of the 26 around it, for a worker that builds a mesh. What lies packed stays so
-    // for all others: unpack_around() unpacks it for this worker alone, outside of the lock, and says if there is any.
-    struct EditsAround {
-        std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> whole{};
-        std::array<std::shared_ptr<const PackedEdits>, 27> packed{};
-    };
     [[nodiscard]] EditsAround edits_around_locked(ChunkCoord3D c) const;
-    [[nodiscard]] static bool unpack_around(EditsAround& around);
+    [[nodiscard]] static bool unpack_around(EditsAround& around); // Says if there is any
     void pack_far_edits();
 
     // Where the player is, when the rock there was changed. In cells of a metre the hole in which they stand is not as
