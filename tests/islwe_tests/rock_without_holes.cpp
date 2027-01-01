@@ -496,6 +496,12 @@ struct Looks {
         return open;
     }
 
+    static Places only_the_eyes() {
+        Places one{};
+        one[13] = true;
+        return one;
+    }
+
     void around(Play& p) { around(p, 50, open_places(p)); }
     void around(Play& p, int count, const Places& places) {
         const AroundTheEyes picture(p, kReach);
@@ -535,10 +541,10 @@ struct Looks {
     }
 };
 
-// 5.22f Who stands in a hole that they dug sees its rock all around, and not through it into the next room: when all is
-// there, while they dig on, and on the way from one chunk into the next.
+// 5.22f Who stands in a hole that they dug, or less than a metre beside it, sees its rock all around, and not through
+// it into the next room: when all is there, while they dig on, and on the way from one chunk into the next.
 void who_digs_stands_in_rock() {
-    Looks settled, digging, before, behind;
+    Looks settled, beside, digging, before, behind;
     std::size_t holes = 0, borders = 0;
     double slowest_ms = 0.0;
     for (const std::uint64_t seed : {42ull, 777ull, 2026ull}) {
@@ -567,7 +573,11 @@ void who_digs_stands_in_rock() {
             for (int digs = 0; digs < 4 && p.dig(yaw, 0.1f, c);)
                 ++digs;
             // As deep in what was rock as the player can stand
-            float deep = 0.0f;
+            const auto was = [&](Point x) {
+                return untouched.eval_world_sdf_global_mm(
+                    {std::llround(1000.0f * x[0]), std::llround(1000.0f * x[1]), std::llround(1000.0f * x[2])});
+            };
+            float deep = 0.0f, mouth = 0.0f;
             for (float at = 0.5f; at < 26.0f; at += 0.1f) {
                 const Point x{from[0] + at * way[0], from[1] + at * way[1], from[2] + at * way[2]};
                 if (std::min({x[0], x[1], x[2]}) < 0.5f || std::max({x[0], x[1], x[2]}) > 32.2f) break;
@@ -575,9 +585,8 @@ void who_digs_stands_in_rock() {
                     if (deep > 0.0f) break;
                     continue;
                 }
-                const Vec3Mm mm{std::llround(1000.0f * x[0]), std::llround(1000.0f * x[1]),
-                                std::llround(1000.0f * x[2])};
-                if (untouched.eval_world_sdf_global_mm(mm) < -0.4f) deep = at;
+                if (mouth == 0.0f && was(x) < 0.0f) mouth = at;
+                if (was(x) < -0.4f) deep = at;
             }
             if (deep == 0.0f) continue;
             ++here;
@@ -587,6 +596,26 @@ void who_digs_stands_in_rock() {
                 settle();
                 settled.around(p);
             }
+            // Around its mouth, where the rock is as it was
+            stand(mouth);
+            const Point rim{p.lx, p.ly, p.lz};
+            for (int k = 0, looked = 0; k < 343 && looked < 5; ++k) {
+                const int i = k * 100 % 343;
+                const auto aside = [](int n) { return 0.5f * static_cast<float>(n % 7 - 3); };
+                const Point x{rim[0] + aside(i), rim[1] + aside(i / 7), rim[2] + aside(i / 49)};
+                if (std::min({x[0], x[1], x[2]}) < 0.5f || std::max({x[0], x[1], x[2]}) > 32.2f || was(x) < 0.35f)
+                    continue;
+                const float open = p.st.eval_local_sdf(x[0], x[1], x[2]);
+                if (open < 0.35f || open > 0.8f) continue;
+                ++looked;
+                p.lx = x[0];
+                p.ly = x[1];
+                p.lz = x[2];
+                settle();
+                beside.around(p, 300, Looks::only_the_eyes());
+            }
+            stand(deep);
+            settle();
             const Looks::Places stood_in = Looks::open_places(p); // What they dig now is open later
             if (!p.dig(yaw + 1.0f, 0.1f, c)) continue;
             for (int k = 0; k < 8; ++k) {
@@ -626,16 +655,17 @@ void who_digs_stands_in_rock() {
     };
     std::cout << "[INFO] 5.22f in " << holes << " holes, of " << settled.rays << " looks at the rock from "
               << settled.eyes << " places " << settled.through << " go through it, " << fine_of(settled)
-              << " % meet it where it is; while digging on " << digging.through << " of " << digging.rays
+              << " % meet it where it is; of " << beside.rays << " from " << beside.eyes << " places beside them "
+              << beside.through << " go through it; while digging on " << digging.through << " of " << digging.rays
               << "; before a border " << before.through << " of " << before.rays << ", " << fine_of(before)
               << " %, behind it " << behind.through << " of " << behind.rays << ", " << fine_of(behind)
               << " %; the rock is there after " << slowest_ms << " ms\n";
     CHECK_MSG(holes >= 8u && settled.rays >= 6'000u && settled.through == 0u && digging.rays >= 2'000u &&
-                  digging.through == 0u,
+                  digging.through == 0u && beside.rays >= 2'000u && beside.through == 0u,
               "5.22f in " + std::to_string(holes) + " holes that the player dug, of " + std::to_string(settled.rays) +
-                  " looks at the rock around " + std::to_string(settled.through) +
-                  " go through it, while they dig on " + std::to_string(digging.through) + " of " +
-                  std::to_string(digging.rays));
+                  " looks at the rock around " + std::to_string(settled.through) + " go through it, of " +
+                  std::to_string(beside.rays) + " beside them " + std::to_string(beside.through) +
+                  ", while they dig on " + std::to_string(digging.through) + " of " + std::to_string(digging.rays));
     CHECK_MSG(borders >= 2u && before.rays >= 500u && behind.rays >= 500u && before.through + behind.through == 0u &&
                   fine_of(before) > 70.0 && fine_of(behind) > 70.0,
               "5.22f in " + std::to_string(borders) + " holes through a border " +

@@ -4136,11 +4136,23 @@ bool InfiniteWorldStreamer::compact_overflowing_dcal_chunks(world::World& w) {
 
 std::optional<Vec3Mm> InfiniteWorldStreamer::changed_rock_around_locked(float lx_m, float ly_m, float lz_m) const {
     constexpr std::int64_t kStepMm = 2LL * geometry::kHeroLodCellMm;
-    const auto edits = edits_of_locked(origin_chunk_);
+    constexpr std::int64_t kBesideMm = kBrickExtentMm / 2LL; // So that no brick slips between two corners
     const Vec3Mm eye{std::llround(static_cast<double>(lx_m) * 1000.0), std::llround(static_cast<double>(ly_m) * 1000.0),
                      std::llround(static_cast<double>(lz_m) * 1000.0)};
-    std::int64_t d_mm = 0;
-    if (!edits || !edits->try_sample_override_mm(eye, d_mm)) return std::nullopt;
+    bool changed = false;
+    for (int corner = 0; corner < 8 && !changed; ++corner) {
+        const Vec3Mm at{eye.x + ((corner & 1) != 0 ? kBesideMm : -kBesideMm),
+                        eye.y + ((corner & 2) != 0 ? kBesideMm : -kBesideMm),
+                        eye.z + ((corner & 4) != 0 ? kBesideMm : -kBesideMm)};
+        const ChunkCoord3D in{floor_div(at.x, kChunkExtentMm), floor_div(at.y, kChunkExtentMm),
+                              floor_div(at.z, kChunkExtentMm)};
+        const auto edits = edits_of_locked({origin_chunk_.x + in.x, origin_chunk_.y + in.y, origin_chunk_.z + in.z});
+        std::int64_t d_mm = 0;
+        changed = edits &&
+                  edits->try_sample_override_mm(
+                      {at.x - in.x * kChunkExtentMm, at.y - in.y * kChunkExtentMm, at.z - in.z * kChunkExtentMm}, d_mm);
+    }
+    if (!changed) return std::nullopt;
     const auto step = [](std::int64_t at) { return floor_div(at + kStepMm / 2LL, kStepMm) * kStepMm; };
     return Vec3Mm{step(eye.x), step(eye.y), step(eye.z)};
 }

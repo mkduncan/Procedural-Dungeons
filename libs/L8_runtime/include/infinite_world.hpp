@@ -1253,8 +1253,9 @@ private:
     [[nodiscard]] static bool unpack_around(EditsAround& around); // Says if there is any
     void pack_far_edits();
 
-    // Where the player is, when the rock there was changed. In cells of a metre the hole in which they stand is not as
-    // wide as it is, so that they would look through the rock from inside it. The fine patch lies there instead.
+    // Where the player is, when the rock there or less than a metre beside them was changed. In cells of a metre a hole
+    // is not as wide as it is, so that they would look through the rock from inside it. The fine patch lies there
+    // instead.
     [[nodiscard]] std::optional<Vec3Mm> changed_rock_around_locked(float lx_m, float ly_m, float lz_m) const;
     [[nodiscard]] bool has_fine_patch_locked() const; // The one that belongs to where the player is
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
