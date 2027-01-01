@@ -76,6 +76,7 @@ std::vector<DrawnPart> parts_of(const Vertices& vertices, const std::vector<std:
         }
     }
     std::vector<DrawnPart> parts;
+    parts.reserve(found.size());
     for (auto& [id, part] : found)
         parts.push_back(std::move(part));
     return parts;
@@ -488,7 +489,7 @@ std::array<bool, 6> openings_on_foot(Room& room, const std::array<Opening, 6>& o
     std::vector<std::tuple<int, int, float>> queue;
     const auto enter = [&](int ix, int iz, float y) {
         if (seen.try_emplace({ix, iz, static_cast<int>(std::floor(y / 0.5f))}, true).second)
-            queue.push_back({ix, iz, y});
+            queue.emplace_back(ix, iz, y);
     };
     // From the floor in the middle, and not from the parapet of a bridge or the bed of a canal, where there is one
     for (const float beside_m : {0.3f, 3.0f})
@@ -585,8 +586,9 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             if (std::ranges::all_of(places, [](const auto& p) { return p.has_value(); })) break;
         }
         for (std::size_t kind = 0; kind < places.size(); ++kind) {
-            if (!places[kind]) continue;
-            const ChunkCoord3D c = *places[kind];
+            const auto& place = places[kind];
+            if (!place) continue;
+            const ChunkCoord3D c = *place;
             const std::string who = "[seed=" + std::to_string(s) + " " + kKinds[kind] + " (" + std::to_string(c.x) +
                                     "," + std::to_string(c.y) + "," + std::to_string(c.z) + ")]";
             Room room(st, c);
