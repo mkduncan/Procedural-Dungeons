@@ -69,9 +69,12 @@ void InfiniteWorldStreamer::build_render_scene(
         ChunkCoord3D c{};
         std::shared_ptr<ChunkMeshEntry> mesh;
         std::shared_ptr<const ChunkPlan> plan;
+        std::optional<render::RenderChunkMeshKey> on_gpu = std::nullopt; // What the graphics card draws of it
+        bool waits = false; // For its upload, and nothing of it is there yet
     };
     std::vector<SelectedChunk> near_chunks;
     std::vector<SelectedChunk> far_chunks;
+    std::vector<SelectedChunk> out_of_view;
     std::set<ChunkCoord3D> resident_coords;
 
     struct RenderEntitySnap {
@@ -112,8 +115,10 @@ void InfiniteWorldStreamer::build_render_scene(
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
         for (const auto& [gc, open] : gate_open_states_)
             gate_ways_snap[gc] = gate_way_us_locked(gc);
+        // The fine patch lies on the rock of its chunk, so it is drawn with that state of the rock only.
         if (hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_ && !hero_lod_mesh_->indices.empty()) {
-            hero_snap = hero_lod_mesh_;
+            const auto under = mesh_to_draw_locked(origin_chunk_, 0);
+            if (!under || under->edit_epoch == hero_lod_mesh_->edit_epoch) hero_snap = hero_lod_mesh_;
         }
 
         for (int dz = -max_shell; dz <= max_shell; ++dz) {
@@ -122,28 +127,7 @@ void InfiniteWorldStreamer::build_render_scene(
                     const int r = std::max({std::abs(dx), std::abs(dy), std::abs(dz)});
                     const ChunkCoord3D c{origin_chunk_.x + dx, origin_chunk_.y + dy, origin_chunk_.z + dz};
 
-                    std::shared_ptr<ChunkMeshEntry> chosen;
-                    if (r <= 1) {
-                        if (auto it = meshes_.find(MeshKey{c, 0u}); it != meshes_.end())
-                            chosen = it->second;
-                        else if (auto it1 = meshes_.find(MeshKey{c, 1u}); it1 != meshes_.end())
-                            chosen = it1->second;
-                        else if (auto it2 = meshes_.find(MeshKey{c, 2u}); it2 != meshes_.end())
-                            chosen = it2->second;
-                    } else if (r == 2) {
-                        if (auto it = meshes_.find(MeshKey{c, 1u}); it != meshes_.end())
-                            chosen = it->second;
-                        else if (auto it0 = meshes_.find(MeshKey{c, 0u}); it0 != meshes_.end())
-                            chosen = it0->second;
-                        else if (auto it2 = meshes_.find(MeshKey{c, 2u}); it2 != meshes_.end())
-                            chosen = it2->second;
-                    } else {
-                        if (auto it = meshes_.find(MeshKey{c, 2u}); it != meshes_.end())
-                            chosen = it->second;
-                        else if (auto it1 = meshes_.find(MeshKey{c, 1u}); it1 != meshes_.end())
-                            chosen = it1->second;
-                    }
-
+                    const std::shared_ptr<ChunkMeshEntry> chosen = mesh_to_draw_locked(c, r);
                     if (chosen) {
                         resident_coords.insert(c);
                         if (chosen->lod == 0u)
@@ -167,7 +151,10 @@ void InfiniteWorldStreamer::build_render_scene(
                                 const float d2 = (cx_mid - cam_lx) * (cx_mid - cam_lx) +
                                                  (cy_mid - cam_ly) * (cy_mid - cam_ly) +
                                                  (cz_mid - cam_lz) * (cz_mid - cam_lz);
-                                if (r > 1 || d2 > 42.0f * 42.0f) continue;
+                                if (r > 1 || d2 > 42.0f * 42.0f) {
+                                    if (use_static_gpu) out_of_view.push_back({dx, dy, dz, r, c, chosen, nullptr});
+                                    continue;
+                                }
                             }
                         }
 
@@ -287,9 +274,6 @@ void InfiniteWorldStreamer::build_render_scene(
         if (drain_gpu_clear) {
             pres_opts->static_gpu_renderer->clear_chunk_meshes();
         }
-        for (const auto& ek : drain_gpu_evictions) {
-            pres_opts->static_gpu_renderer->evict_chunk_mesh(ek);
-        }
     }
 
     const FrustumPlanes dyn_frustum = view_proj_cull ? make_frustum_planes(*view_proj_cull) : FrustumPlanes{};
@@ -307,38 +291,79 @@ void InfiniteWorldStreamer::build_render_scene(
         return false;
     };
 
+    // Meshes go to the graphics card a few in each frame, nearest first. Until its turn a chunk is drawn as it is
+    // there: before the last change of its rock, or in another level. One of which nothing is there counts as not
+    // loaded, and its neighbours close the way to it.
+    std::set<render::RenderChunkMeshKey> new_ones, stand_ins;
     std::uint32_t static_uploads_this_frame = 0u;
     const std::uint32_t max_static_uploads = pres_opts ? pres_opts->max_static_gpu_uploads_per_frame : 0u;
+    auto bring_to_gpu = [&](SelectedChunk& sc) {
+        if (sc.mesh->indices.empty()) return;
+        auto& gpu = *pres_opts->static_gpu_renderer;
+        const auto key_of = [&](std::uint8_t lod) {
+            return render::RenderChunkMeshKey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x, sc.c.y, sc.c.z, lod};
+        };
+        const render::RenderChunkMeshKey key = key_of(sc.mesh->lod);
+        const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
+        const bool is_there = gpu.has_chunk_mesh(key, gen);
+        if (is_there || max_static_uploads == 0u || sc.r == 0 || static_uploads_this_frame < max_static_uploads) {
+            if (gpu.upload_chunk_mesh(key, gen, sc.mesh->vertices, sc.mesh->indices).ok()) {
+                if (!is_there) ++static_uploads_this_frame;
+                sc.on_gpu = key;
+                new_ones.insert(key);
+            }
+            return;
+        }
+        for (const std::uint8_t lod : {sc.mesh->lod, std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
+            if (!gpu.has_chunk_mesh(key_of(lod))) continue;
+            sc.on_gpu = key_of(lod);
+            stand_ins.insert(key_of(lod));
+            return;
+        }
+        sc.waits = true;
+        resident_coords.erase(sc.c);
+    };
+    if (use_static_gpu) {
+        for (auto& sc : near_chunks)
+            bring_to_gpu(sc);
+        for (auto& sc : far_chunks)
+            bring_to_gpu(sc);
+        // What the player may turn to goes up in the frames that have nothing else to bring.
+        if (max_static_uploads > 0u) {
+            std::sort(out_of_view.begin(), out_of_view.end(), front_to_back_cmp);
+            for (auto& sc : out_of_view)
+                bring_to_gpu(sc);
+        }
+        // What stands in for a chunk that waits goes when its turn has come.
+        std::vector<render::RenderChunkMeshKey> later;
+        for (const auto& key : drain_gpu_evictions) {
+            if (stand_ins.contains(key)) {
+                later.push_back(key);
+            } else if (!new_ones.contains(key)) {
+                pres_opts->static_gpu_renderer->evict_chunk_mesh(key);
+            }
+        }
+        if (!later.empty()) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            pending_gpu_evictions_.insert(pending_gpu_evictions_.end(), later.begin(), later.end());
+        }
+    }
     auto append_chunk_solid = [&](const SelectedChunk& sc, bool is_near_shadow_caster) {
+        if (sc.waits) return;
         scene_tpl_mask |= sc.mesh->template_mask;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
         const float oy = static_cast<float>(sc.dy) * kChunkM;
         const float oz = static_cast<float>(sc.dz) * kChunkM;
 
-        bool emitted_gpu_static = false;
-        if (use_static_gpu && !sc.mesh->indices.empty()) {
-            const render::RenderChunkMeshKey rkey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x,
-                                                  sc.c.y,       sc.c.z,       sc.mesh->lod};
-            const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
-            const bool already_on_gpu = pres_opts->static_gpu_renderer->has_chunk_mesh(rkey, gen);
-            if (!already_on_gpu && max_static_uploads > 0u && sc.r > 0 &&
-                static_uploads_this_frame >= max_static_uploads) {
-                return;
+        if (sc.on_gpu) {
+            const render::StaticChunkDraw draw{*sc.on_gpu, {ox, oy, oz}};
+            pres_opts->static_chunk_draws_out->push_back(draw);
+            if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {
+                pres_opts->static_shadow_chunk_draws_out->push_back(draw);
+                static_shadow_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
             }
-            if (pres_opts->static_gpu_renderer->upload_chunk_mesh(rkey, gen, sc.mesh->vertices, sc.mesh->indices)
-                    .ok()) {
-                if (!already_on_gpu) ++static_uploads_this_frame;
-                const render::StaticChunkDraw draw{rkey, {ox, oy, oz}};
-                pres_opts->static_chunk_draws_out->push_back(draw);
-                if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {
-                    pres_opts->static_shadow_chunk_draws_out->push_back(draw);
-                    static_shadow_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
-                }
-                static_total_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
-                emitted_gpu_static = true;
-            }
-        }
-        if (!emitted_gpu_static) {
+            static_total_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+        } else {
             const auto vbase = static_cast<std::uint32_t>(verts_out.size());
             for (const auto& v : sc.mesh->vertices) {
                 auto rv = v;
@@ -844,7 +869,7 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // PASS D: Shoreline-Welded Double-Sided Water Surfaces (never cast shadows into lantern cubemap)
     auto append_chunk_water = [&](const SelectedChunk& sc) {
-        if (sc.mesh->water_indices.empty()) return;
+        if (sc.waits || sc.mesh->water_indices.empty()) return;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
         const float oy = static_cast<float>(sc.dy) * kChunkM;
         const float oz = static_cast<float>(sc.dz) * kChunkM;

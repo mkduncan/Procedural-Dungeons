@@ -696,13 +696,24 @@ struct HammerStrikeResult {
 
 struct PlayMoment;
 
+// The world that a streamer makes: its seed, and the generators that it was made with (§7.4, §16.1.3). A seed alone is
+// a new world.
+struct WorldSource {
+    Seed128 seed{};
+    config::WorldGenerator generator{config::kNewestGenerator};
+
+    WorldSource(const Seed128& new_world) : seed(new_world) {}
+    WorldSource(const world::World& w) : seed(w.Omega.master_seed), generator(w.generator()) {}
+    bool operator==(const WorldSource&) const noexcept = default;
+};
+
 // Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
     static constexpr std::size_t kDefaultInteractiveMeshCache = 448u;
     static constexpr std::size_t kDefaultInteractivePlanCache = 1024u;
 
-    explicit InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads = 0u,
+    explicit InfiniteWorldStreamer(const WorldSource& source, std::uint32_t worker_threads = 0u,
                                    std::size_t max_cached_meshes = kDefaultInteractiveMeshCache,
                                    std::size_t max_cached_plans = kDefaultInteractivePlanCache);
     ~InfiniteWorldStreamer();
@@ -974,6 +985,9 @@ public:
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
 
+    // Where the player looks, as a direction of length 1: what lies there is loaded first (§7.4 #1).
+    void look_along(float x, float y, float z) noexcept { look_ = {x, y, z}; }
+
     // Waits for any in-flight async chunk jobs and commits them to the mesh cache
     void flush_streaming();
 
@@ -1071,7 +1085,10 @@ public:
     [[nodiscard]] std::uint32_t last_scene_template_mask() const noexcept { return last_scene_template_mask_; }
     void reset_template_instance_counts() noexcept;
 
-    [[nodiscard]] const Seed128& master_seed() const noexcept { return master_seed_; }
+    [[nodiscard]] const Seed128& master_seed() const noexcept { return source_.seed; }
+    // Everything that is different in new worlds asks here which generators made this one.
+    [[nodiscard]] config::WorldGenerator generator() const noexcept { return source_.generator; }
+    [[nodiscard]] bool makes(const world::World& w) const noexcept { return source_ == WorldSource(w); }
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
     ensure_region_network(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id = 2u);
@@ -1191,6 +1208,12 @@ private:
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
+    void outdate_meshes_locked(ChunkCoord3D c);
+    bool make_room_in_view_locked(const world::streaming::StreamItemKey& wanted);
+    void drop_outdated_meshes_locked();
+    void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
+    [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
+    [[nodiscard]] std::shared_ptr<ChunkMeshEntry> mesh_to_draw_locked(ChunkCoord3D c, int shell) const;
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1240,7 +1263,7 @@ private:
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
-    Seed128 master_seed_{};
+    WorldSource source_;
     WorldKey world_key_{};
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;
@@ -1437,8 +1460,11 @@ private:
     float beacon_path_length_m_{0.0f};
 
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
+    // Meshes of chunks whose rock has changed since: drawn until the new one is there (§7.4 #1)
+    std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> outdated_meshes_;
     std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
     bool pending_gpu_clear_all_{false};
+    std::array<float, 3> look_{}; // Of the thread that plays
     struct InFlightMeshState {
         std::uint64_t latest_epoch{0};
         std::uint32_t active_jobs{0};
