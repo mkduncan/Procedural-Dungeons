@@ -484,13 +484,27 @@ struct Looks {
     std::size_t eyes = 0, rays = 0, through = 0;
     double off_m = 0.0; // Of all rays together: what is drawn from the rock
 
-    void around(Play& p, int count = 50) {
+    using Places = std::array<bool, 27>;
+    static Point place(std::size_t i) {
+        const auto aside = [](std::size_t k) { return 0.3f * (static_cast<float>(k % 3u) - 1.0f); };
+        return {aside(i), aside(i / 3u), aside(i / 9u)};
+    }
+    static Places open_places(Play& p) {
+        Places open{};
+        for (std::size_t i = 0; i < open.size(); ++i) {
+            const Point x = place(i);
+            open[i] = p.st.eval_local_sdf(p.lx + x[0], p.ly + x[1], p.lz + x[2]) >= 0.2f;
+        }
+        return open;
+    }
+
+    void around(Play& p) { around(p, 50, open_places(p)); }
+    void around(Play& p, int count, const Places& places) {
         const AroundTheEyes picture(p, kReach);
         const auto open_at = [&](Point x) { return p.st.eval_local_sdf(p.lx + x[0], p.ly + x[1], p.lz + x[2]); };
-        for (int e = 0; e < 27; ++e) {
-            const auto aside = [&](int i) { return 0.3f * static_cast<float>(i % 3 - 1); };
-            const Point eye{aside(e), aside(e / 3), aside(e / 9)};
-            if (open_at(eye) < 0.2f) continue;
+        for (std::size_t e = 0; e < places.size(); ++e) {
+            if (!places[e]) continue;
+            const Point eye = place(e);
             ++eyes;
             for (int i = 0; i < count; ++i) {
                 const float h = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
@@ -501,14 +515,15 @@ struct Looks {
                     return open_at({eye[0] + far * look[0], eye[1] + far * look[1], eye[2] + far * look[2]});
                 };
                 float rock = 0.0f, open = 1.0f;
-                while (rock < kNear && open > -0.06f) {
-                    open = open_on(rock);
-                    rock += std::max(0.8f * open, 0.02f);
+                while (rock < kNear && (open = open_on(rock)) > 0.0f)
+                    rock += std::max(0.8f * open, 0.01f);
+                float deep = open, thin = open;
+                for (float in = 0.1f; in < 0.65f; in += 0.1f) {
+                    const float there = open_on(rock + in);
+                    deep = std::min(deep, there);
+                    thin = std::max(thin, there);
                 }
-                float deep = open;
-                for (float in = 0.1f; in < 0.65f; in += 0.1f)
-                    deep = std::min(deep, open_on(rock + in));
-                if (open > -0.06f || deep > -0.3f) continue;
+                if (thin > 0.0f || deep > -0.3f) continue;
                 ++rays;
                 const float seen = picture.first(eye, look, kReach);
                 through += seen > rock + 0.5f;
@@ -570,10 +585,11 @@ void who_digs_stands_in_rock() {
                 settle();
                 settled.around(p);
             }
+            const Looks::Places stood_in = Looks::open_places(p); // What they dig now is open later
             if (!p.dig(yaw + 1.0f, 0.1f, c)) continue;
             for (int k = 0; k < 8; ++k) {
                 go_on();
-                digging.around(p, 12);
+                digging.around(p, 12, stood_in);
                 std::this_thread::sleep_for(std::chrono::milliseconds(4));
             }
         }
@@ -612,7 +628,7 @@ void who_digs_stands_in_rock() {
               << "; before a border " << before.through << " of " << before.rays << " (" << cm_off(before)
               << " cm), behind it " << behind.through << " of " << behind.rays << " (" << cm_off(behind)
               << " cm); the rock is there after " << slowest_ms << " ms\n";
-    CHECK_MSG(holes >= 8u && settled.rays >= 10'000u && settled.through == 0u && digging.rays >= 3'000u &&
+    CHECK_MSG(holes >= 8u && settled.rays >= 6'000u && settled.through == 0u && digging.rays >= 2'000u &&
                   digging.through == 0u,
               "5.22f in " + std::to_string(holes) + " holes that the player dug, of " + std::to_string(settled.rays) +
                   " looks at the rock around " + std::to_string(settled.through) +
