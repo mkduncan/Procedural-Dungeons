@@ -428,7 +428,7 @@ void InfiniteWorldStreamer::build_render_scene(
         for (auto& sc : far_chunks)
             bring_to_gpu(sc);
         // What the player may turn to goes up in the frames that have nothing else to bring.
-        if (max_static_uploads > 0u) {
+        if (max_static_uploads > 0u && static_uploads_this_frame == 0u) {
             std::sort(out_of_view.begin(), out_of_view.end(), front_to_back_cmp);
             for (auto& sc : out_of_view)
                 bring_to_gpu(sc);
