@@ -178,6 +178,38 @@ void free_memory_goes_back() {
 #endif
 }
 
+// 5.23d A world ends, or moves its origin, while a worker packs its rock. Both use what the walkers know of that rock,
+// and the sanitizer for threads says whether they do so at the same time.
+void a_world_ends_while_its_rock_is_packed() {
+    constexpr int kWorlds = 6;
+    int packing = 0;
+    for (int i = 0; i < kWorlds; ++i) {
+        InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 2u, 0u, 256u);
+        st.set_walk_tiles(true);
+        runtime::FpsControllerState ctrl{};
+        ctrl.free_fly = true;
+        float lx = 16.384f, ly = 12.0f, lz = 16.384f;
+        st.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+        for (const std::int64_t c : {0, 1, 2, 3}) {
+            SdfEditDelta dig{};
+            dig.kind = SdfEditKind::CarveSphere;
+            dig.local_center_mm = {16'000, 12'000, 16'000};
+            dig.radius_mm = 3'000;
+            st.apply_chunk_edit({c, 0, 0}, dig);
+        }
+        st.teleport_to_chunk(9, 0, 0, lx, ly, lz, true, true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (st.edit_memory().packed_chunks == 0u && std::chrono::steady_clock::now() < until) {
+            st.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, true, true);
+            st.step_living_entities(lx, ly, lz, ctrl, 0.05f);
+        }
+        st.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, true, true);
+        packing += st.edit_memory().chunks > 0u;
+        if (i % 2 == 0) st.shift_macro(1, 0, 0, true);
+    }
+    CHECK_MSG(packing >= kWorlds / 2, "5.23d only " + std::to_string(packing) + " worlds ended while rock was packed");
+}
+
 } // namespace
 
 // 5.23 What the player changed in the rock does not fill the memory of a long game, and stays as it is (§1.3, §7.1).
@@ -185,6 +217,7 @@ void rock_far_away() {
     a_packed_volume_comes_back();
     dug_rock_lies_packed_far_away();
     free_memory_goes_back();
+    a_world_ends_while_its_rock_is_packed();
 }
 
 } // namespace islwe::tests
