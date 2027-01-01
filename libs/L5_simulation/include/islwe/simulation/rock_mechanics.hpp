@@ -23,7 +23,7 @@ namespace islwe::simulation::structure {
                                                  std::int32_t shoring_mm, std::int32_t depth_m) noexcept;
 
 // The roof over a room that joins the world: how wide it spans, and how much of that its timber carries. In new worlds
-// that timber neither rusts away nor burns while somebody is near.
+// that timber does not rust away while somebody is near, and that of a cave does not burn.
 [[nodiscard]] constexpr std::int32_t timber_of_room_mm(bool is_mine) noexcept {
     return is_mine ? 1'200 : 600;
 }

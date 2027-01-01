@@ -16,7 +16,8 @@ namespace islwe::simulation {
 namespace {
 
 // What has held up a room for ages does not go in the minutes that somebody is near. In new worlds only posts rust that
-// came on top of the timber of a room (§9.3). Fire also takes the frames of a mine, of which a cave has none (§9.2).
+// came on top of the timber of a room (§9.3). Fire also takes the frames of mines and settlements (§9.2); a cave has
+// none.
 std::int32_t lasting_timber_mm(const world::World& w, bool in_fire) noexcept {
     return w.generator() >= config::WorldGenerator::V370 ? structure::timber_of_room_mm(!in_fire) : 0;
 }

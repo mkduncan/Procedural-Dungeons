@@ -283,8 +283,8 @@ Fall undermine(std::uint64_t s, ChunkCoord3D c, std::optional<Vec3Mm> under) {
 // seven minutes after somebody came near, or a flare that burns out in each room
 struct Timber {
     std::size_t roofs{0}, weaker{0}, fallen{0}; // Of rooms in natural rock
-    std::size_t mines{0}, mines_weaker{0};
-    std::int32_t with_posts_mm{0}, left_mm{0}; // In a room in which somebody put up two posts
+    std::size_t built{0}, built_weaker{0};      // And of mines and settlements, which have frames
+    std::int32_t with_posts_mm{0}, left_mm{0};  // In a room in which somebody put up two posts
 };
 
 Timber timber_after(std::uint64_t s, config::WorldGenerator generator, bool flares) {
@@ -333,9 +333,9 @@ Timber timber_after(std::uint64_t s, config::WorldGenerator generator, bool flar
         const auto& span = r.w.Rho.spans[i];
         if (before[i].collapsed || before[i].chunk == kPropped) continue;
         const bool weaker = span.shoring_support_mm < before[i].shoring_support_mm;
-        if (before[i].shoring_support_mm >= simulation::structure::timber_of_room_mm(true)) {
-            ++n.mines;
-            n.mines_weaker += weaker ? 1u : 0u;
+        if (before[i].shoring_support_mm > simulation::structure::timber_of_room_mm(false)) {
+            ++n.built;
+            n.built_weaker += weaker ? 1u : 0u;
             if (flares) continue;
         }
         ++n.roofs;
@@ -351,7 +351,8 @@ Timber timber_after(std::uint64_t s, config::WorldGenerator generator, bool flar
 // 4.72 No roof falls and no wall bursts because a room joins the world: a weak roof rests on a pillar, or a part of it
 // fell long ago and left an open dome above its heap. Nothing hangs in the air. A roof that somebody undermines comes
 // down in pieces, is heard, hits whoever stands below, and lies still on the floor (§6.3, §9.3). What always held a
-// room does not rust away while somebody is near; posts that somebody put up do, and the frames of a mine burn (§9.2).
+// room does not rust away while somebody is near; posts that somebody put up do, and the frames of mines and
+// settlements burn (§9.2).
 void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
     Counts now, before;
     const auto add = [](Counts& sum, const Counts& n) {
@@ -422,16 +423,17 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
         const Timber gone = timber_after(first_seed, config::WorldGenerator::V300, flares);
         const auto say = [](const Timber& n) {
             return std::to_string(n.weaker) + " of " + std::to_string(n.roofs) + " rooms and " +
-                   std::to_string(n.mines_weaker) + " of " + std::to_string(n.mines) + " mines have less timber, " +
-                   std::to_string(n.fallen) + " roofs do not stand, and a room with two posts has " +
-                   std::to_string(n.left_mm) + " of " + std::to_string(n.with_posts_mm) + " mm left";
+                   std::to_string(n.built_weaker) + " of " + std::to_string(n.built) +
+                   " with frames have less timber, " + std::to_string(n.fallen) +
+                   " roofs do not stand, and a room with two posts has " + std::to_string(n.left_mm) + " of " +
+                   std::to_string(n.with_posts_mm) + " mm left";
         };
         const std::string what = std::string("4.72 after ") +
                                  (flares ? "a flare in each room " : "three minutes of rust ") + say(stays) +
                                  "; in worlds of 3.6.0 " + say(gone);
         std::cout << "[INFO] " << what << "\n";
-        CHECK_MSG(stays.roofs >= 20u && stays.weaker == 0u && stays.fallen == 0u && stays.mines > 0u &&
-                      stays.mines_weaker == (flares ? stays.mines : 0u) && gone.weaker * 10u >= gone.roofs * 9u,
+        CHECK_MSG(stays.roofs >= 20u && stays.weaker == 0u && stays.fallen == 0u && stays.built > 0u &&
+                      stays.built_weaker == (flares ? stays.built : 0u) && gone.weaker * 10u >= gone.roofs * 9u,
                   what);
         CHECK_MSG(stays.left_mm < stays.with_posts_mm && stays.left_mm >= 1'200 && gone.left_mm < gone.with_posts_mm,
                   what);
