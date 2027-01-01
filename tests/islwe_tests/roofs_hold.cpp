@@ -294,20 +294,21 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
     std::size_t falls = 0u, hits = 0u;
     for (std::uint64_t s = first_seed; s <= std::min(last_seed, first_seed + (whole ? 7u : 1u)); ++s) {
         // A natural room or a mine, with a roof that is neither a great cavern's nor full of shafts
-        std::optional<ChunkCoord3D> room;
+        std::vector<ChunkCoord3D> rooms;
         {
             const Rooms r(s, config::WorldGenerator::V370);
-            for (std::int64_t i = 0; i < 25 && !room; ++i) {
+            for (std::int64_t i = 0; i < 25; ++i) {
                 const ChunkCoord3D c{i % 5 - 2, -1, i / 5 - 2};
                 const auto plan = r.st->ensure_plan(c.x, c.y, c.z);
                 if (plan->archetype != ChunkArchetype::AncientDungeon &&
                     plan->archetype != ChunkArchetype::SubterraneanSettlement && !plan->portal_up && !plan->portal_down)
-                    room = c;
+                    rooms.push_back(c);
             }
         }
-        if (!room) continue;
-        const std::string who = "4.72 seed " + std::to_string(s) + " room " + name_of(*room) + ": ";
-        const Fall f = undermine(s, *room, std::nullopt);
+        if (rooms.empty()) continue;
+        const ChunkCoord3D room = rooms.front();
+        const std::string who = "4.72 seed " + std::to_string(s) + " room " + name_of(room) + ": ";
+        const Fall f = undermine(s, room, std::nullopt);
         CHECK_MSG(f.came_down && f.flew && f.heard && f.lies && f.hanging == 0u && f.same_in_replay &&
                       (f.hits == 0 || f.away_m < 2.5f),
                   who + "came down " + std::to_string(f.came_down) + " flew " + std::to_string(f.flew) + " heard " +
@@ -316,7 +317,7 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
                       std::to_string(f.hits) + " hits " + std::to_string(f.away_m) + " m away" + f.why);
         if (!f.came_down) continue;
         ++falls;
-        const Fall below = undermine(s, *room, f.hole);
+        const Fall below = undermine(s, room, f.hole);
         CHECK_MSG(below.came_down && below.hits == 1 && below.lost_hp >= 8.0f && below.lost_hp <= 24.0f &&
                       below.same_in_replay,
                   who + "below it " + std::to_string(below.hits) + " hits for " + std::to_string(below.lost_hp) +
