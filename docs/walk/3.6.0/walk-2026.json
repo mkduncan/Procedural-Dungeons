@@ -20,7 +20,7 @@
  "gpu": "llvmpipe (LLVM 20.1.2, 256 bits)",
  "lamp_off": {
   "least_lit_share_milli": 1000,
-  "least_mean_milli": 34323,
+  "least_mean_milli": 34319,
   "pictures": 50
  },
  "memory": [
@@ -520,9 +520,9 @@
   "sentences": 5
  },
  "pace": {
-  "first_complete_view_frames": 7,
-  "first_complete_view_ms": 1313,
-  "paced_seconds_milli": 650021,
+  "first_complete_view_frames": 6,
+  "first_complete_view_ms": 1321,
+  "paced_seconds_milli": 654845,
   "paced_steps": 12600
  },
  "paced": {
@@ -563,14 +563,15 @@
    }
   },
   "chunks": {
-   "frames_with_a_missing_chunk": 1759,
-   "missing": 1835,
-   "missing_around_the_player": 240,
-   "missing_in_work": 390,
+   "frames_with_a_missing_chunk": 1798,
+   "longest_gap_frames": 121,
+   "missing": 1885,
+   "missing_around_the_player": 276,
+   "missing_in_work": 443,
    "missing_not_asked_for": 1308,
-   "missing_to_the_east": 414,
+   "missing_to_the_east": 418,
    "missing_to_the_west": 396,
-   "missing_waits_for_upload": 137,
+   "missing_waits_for_upload": 134,
    "vanished": 89
   },
   "deaths": 0,
@@ -581,13 +582,15 @@
   "frames": 37800,
   "looks_around": 630,
   "pictures": {
-   "clear_pixels": 638830,
+   "clear_pixels": 638875,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 81000,
    "lines_of_sight": 73152,
-   "lines_through_rock": 84,
-   "most_clear_pixels": 378644,
+   "lines_through_rock": 85,
+   "most_clear_pixels": 378643,
    "pictures": 127,
    "pixels": 117043200,
-   "with_clear_pixels": 8
+   "with_clear_pixels": 9
   },
   "solid_not_drawn": 108,
   "steps": 12600,
@@ -654,14 +657,15 @@
    }
   },
   "chunks": {
-   "frames_with_a_missing_chunk": 6971,
-   "missing": 6971,
+   "frames_with_a_missing_chunk": 6973,
+   "longest_gap_frames": 165,
+   "missing": 6973,
    "missing_around_the_player": 0,
    "missing_in_work": 0,
-   "missing_not_asked_for": 6118,
+   "missing_not_asked_for": 6122,
    "missing_to_the_east": 1444,
-   "missing_to_the_west": 2718,
-   "missing_waits_for_upload": 853,
+   "missing_to_the_west": 2746,
+   "missing_waits_for_upload": 851,
    "vanished": 0
   },
   "deaths": 0,
@@ -672,10 +676,12 @@
   "frames": 178200,
   "looks_around": 2970,
   "pictures": {
-   "clear_pixels": 1583981,
+   "clear_pixels": 1583977,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 87000,
    "lines_of_sight": 855360,
-   "lines_through_rock": 3742,
-   "most_clear_pixels": 359702,
+   "lines_through_rock": 3748,
+   "most_clear_pixels": 359694,
    "pictures": 1485,
    "pixels": 1368576000,
    "with_clear_pixels": 94

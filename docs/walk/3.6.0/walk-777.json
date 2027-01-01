@@ -20,7 +20,7 @@
  "gpu": "llvmpipe (LLVM 20.1.2, 256 bits)",
  "lamp_off": {
   "least_lit_share_milli": 1000,
-  "least_mean_milli": 22603,
+  "least_mean_milli": 22601,
   "pictures": 50
  },
  "memory": [
@@ -522,8 +522,8 @@
  },
  "pace": {
   "first_complete_view_frames": 2,
-  "first_complete_view_ms": 56,
-  "paced_seconds_milli": 644705,
+  "first_complete_view_ms": 67,
+  "paced_seconds_milli": 648346,
   "paced_steps": 12600
  },
  "paced": {
@@ -564,13 +564,14 @@
    }
   },
   "chunks": {
-   "frames_with_a_missing_chunk": 1299,
-   "missing": 1331,
-   "missing_around_the_player": 162,
-   "missing_in_work": 237,
+   "frames_with_a_missing_chunk": 1329,
+   "longest_gap_frames": 76,
+   "missing": 1361,
+   "missing_around_the_player": 186,
+   "missing_in_work": 267,
    "missing_not_asked_for": 1003,
-   "missing_to_the_east": 759,
-   "missing_to_the_west": 150,
+   "missing_to_the_east": 763,
+   "missing_to_the_west": 149,
    "missing_waits_for_upload": 91,
    "vanished": 65
   },
@@ -583,6 +584,8 @@
   "looks_around": 630,
   "pictures": {
    "clear_pixels": 106,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 63000,
    "lines_of_sight": 73152,
    "lines_through_rock": 18,
    "most_clear_pixels": 58,
@@ -657,13 +660,14 @@
    }
   },
   "chunks": {
-   "frames_with_a_missing_chunk": 5751,
-   "missing": 5751,
+   "frames_with_a_missing_chunk": 5781,
+   "longest_gap_frames": 202,
+   "missing": 5781,
    "missing_around_the_player": 0,
    "missing_in_work": 0,
-   "missing_not_asked_for": 5522,
+   "missing_not_asked_for": 5552,
    "missing_to_the_east": 1576,
-   "missing_to_the_west": 1621,
+   "missing_to_the_west": 1636,
    "missing_waits_for_upload": 229,
    "vanished": 0
   },
@@ -675,10 +679,12 @@
   "frames": 178200,
   "looks_around": 2970,
   "pictures": {
-   "clear_pixels": 3698778,
+   "clear_pixels": 3698787,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 87000,
    "lines_of_sight": 855360,
-   "lines_through_rock": 6081,
-   "most_clear_pixels": 531668,
+   "lines_through_rock": 6106,
+   "most_clear_pixels": 531662,
    "pictures": 1485,
    "pixels": 1368576000,
    "with_clear_pixels": 81

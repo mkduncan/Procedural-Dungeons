@@ -522,8 +522,8 @@
  },
  "pace": {
   "first_complete_view_frames": 2,
-  "first_complete_view_ms": 63,
-  "paced_seconds_milli": 647838,
+  "first_complete_view_ms": 64,
+  "paced_seconds_milli": 647856,
   "paced_steps": 12600
  },
  "paced": {
@@ -564,11 +564,12 @@
    }
   },
   "chunks": {
-   "frames_with_a_missing_chunk": 1934,
-   "missing": 1943,
+   "frames_with_a_missing_chunk": 1922,
+   "longest_gap_frames": 210,
+   "missing": 1931,
    "missing_around_the_player": 123,
-   "missing_in_work": 176,
-   "missing_not_asked_for": 1761,
+   "missing_in_work": 179,
+   "missing_not_asked_for": 1746,
    "missing_to_the_east": 294,
    "missing_to_the_west": 842,
    "missing_waits_for_upload": 6,
@@ -583,8 +584,10 @@
   "looks_around": 630,
   "pictures": {
    "clear_pixels": 255914,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 87000,
    "lines_of_sight": 73152,
-   "lines_through_rock": 40,
+   "lines_through_rock": 43,
    "most_clear_pixels": 255898,
    "pictures": 127,
    "pixels": 117043200,
@@ -656,11 +659,12 @@
    }
   },
   "chunks": {
-   "frames_with_a_missing_chunk": 7453,
-   "missing": 7453,
+   "frames_with_a_missing_chunk": 7438,
+   "longest_gap_frames": 181,
+   "missing": 7438,
    "missing_around_the_player": 0,
    "missing_in_work": 0,
-   "missing_not_asked_for": 7278,
+   "missing_not_asked_for": 7263,
    "missing_to_the_east": 1748,
    "missing_to_the_west": 2830,
    "missing_waits_for_upload": 175,
@@ -675,6 +679,8 @@
   "looks_around": 2969,
   "pictures": {
    "clear_pixels": 26316,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 87000,
    "lines_of_sight": 855360,
    "lines_through_rock": 800,
    "most_clear_pixels": 23635,
