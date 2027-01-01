@@ -505,27 +505,52 @@ inline void append_biolum_mushroom_cluster(std::vector<render::GpuPresentationVe
     }
 }
 
-inline void append_mine_shoring_bent(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
-                                     float cx, float floor_y, float cz, float half_w, float height,
-                                     std::uint8_t lod = 0u) {
+// What is built in settlements and mines goes through the same functions to the eye (DrawnParts) and to the body
+// (SolidParts in infinite_world_places.cpp): what is drawn stops a body, and nothing else does (§10.3, §12.1).
+struct DrawnParts {
+    std::vector<render::GpuPresentationVertex>& verts;
+    std::vector<std::uint32_t>& idx;
+
+    void box(float cx, float cy, float cz, float hx, float hy, float hz, std::uint16_t mat_id, float r, float g,
+             float b, float wet, std::uint8_t lod = 0u) {
+        append_box_mesh(verts, idx, cx, cy, cz, hx, hy, hz, mat_id, r, g, b, wet, lod);
+    }
+    void oriented_box(float cx, float cy, float cz, float ux, float uy, float uz, float vx, float vy, float vz,
+                      float wx, float wy, float wz, float hu, float hv, float hw, std::uint16_t mat_id, float r,
+                      float g, float b, float wet, std::uint8_t lod = 0u) {
+        append_oriented_box_mesh(verts, idx, cx, cy, cz, ux, uy, uz, vx, vy, vz, wx, wy, wz, hu, hv, hw, mat_id, r, g,
+                                 b, wet, lod);
+    }
+    // Lower than a step: a foot passes over it.
+    void underfoot(float cx, float cy, float cz, float hx, float hy, float hz, std::uint16_t mat_id, float r, float g,
+                   float b, float wet, std::uint8_t lod = 0u) {
+        box(cx, cy, cz, hx, hy, hz, mat_id, r, g, b, wet, lod);
+    }
+    void brazier(float x, float floor_y, float z) { append_brazier(verts, idx, x, floor_y, z, true); }
+    void mushrooms(float x, float floor_y, float z) { append_biolum_mushroom_cluster(verts, idx, x, floor_y, z); }
+    void wheel(float, float, float, float) {
+    } // It turns: append_undershot_waterwheel_dynamic() draws it in each picture.
+    void trip_hammer(float, float, float) {} // So does this.
+};
+
+template <class Parts>
+void build_mine_shoring_bent(Parts& out, float cx, float floor_y, float cz, float half_w, float height,
+                             std::uint8_t lod = 0u) {
     const float tr = 0.46f, tg = 0.32f, tb = 0.21f;
-    append_box_mesh(verts, idx, cx - half_w, floor_y + height * 0.5f - 0.15f, cz, 0.18f, height * 0.5f + 0.15f, 0.18f,
-                    2u, tr, tg, tb, 0.25f, lod);
-    append_box_mesh(verts, idx, cx + half_w, floor_y + height * 0.5f - 0.15f, cz, 0.18f, height * 0.5f + 0.15f, 0.18f,
-                    2u, tr, tg, tb, 0.25f, lod);
-    append_box_mesh(verts, idx, cx, floor_y + height, cz, half_w + 0.42f, 0.20f, 0.20f, 2u, tr * 0.94f, tg * 0.94f,
-                    tb * 0.94f, 0.20f, lod);
+    out.box(cx - half_w, floor_y + height * 0.5f - 0.15f, cz, 0.18f, height * 0.5f + 0.15f, 0.18f, 2u, tr, tg, tb,
+            0.25f, lod);
+    out.box(cx + half_w, floor_y + height * 0.5f - 0.15f, cz, 0.18f, height * 0.5f + 0.15f, 0.18f, 2u, tr, tg, tb,
+            0.25f, lod);
+    out.box(cx, floor_y + height, cz, half_w + 0.42f, 0.20f, 0.20f, 2u, tr * 0.94f, tg * 0.94f, tb * 0.94f, 0.20f, lod);
     if (lod == 0) {
-        append_box_mesh(verts, idx, cx - half_w, floor_y + height - 0.20f, cz, 0.22f, 0.10f, 0.22f, 3u, 0.42f, 0.44f,
-                        0.48f, 0.12f);
-        append_box_mesh(verts, idx, cx + half_w, floor_y + height - 0.20f, cz, 0.22f, 0.10f, 0.22f, 3u, 0.42f, 0.44f,
-                        0.48f, 0.12f);
+        out.box(cx - half_w, floor_y + height - 0.20f, cz, 0.22f, 0.10f, 0.22f, 3u, 0.42f, 0.44f, 0.48f, 0.12f);
+        out.box(cx + half_w, floor_y + height - 0.20f, cz, 0.22f, 0.10f, 0.22f, 3u, 0.42f, 0.44f, 0.48f, 0.12f);
         for (int step = 0; step < 3; ++step) {
             const float off = 0.26f + static_cast<float>(step) * 0.24f;
-            append_box_mesh(verts, idx, cx - half_w + off, floor_y + height - 0.85f + off * 0.85f, cz, 0.13f, 0.13f,
-                            0.14f, 2u, tr, tg, tb, 0.22f);
-            append_box_mesh(verts, idx, cx + half_w - off, floor_y + height - 0.85f + off * 0.85f, cz, 0.13f, 0.13f,
-                            0.14f, 2u, tr, tg, tb, 0.22f);
+            out.box(cx - half_w + off, floor_y + height - 0.85f + off * 0.85f, cz, 0.13f, 0.13f, 0.14f, 2u, tr, tg, tb,
+                    0.22f);
+            out.box(cx + half_w - off, floor_y + height - 0.85f + off * 0.85f, cz, 0.13f, 0.13f, 0.14f, 2u, tr, tg, tb,
+                    0.22f);
         }
     }
 }
@@ -1072,10 +1097,10 @@ inline void append_talus_rubble_mound(std::vector<render::GpuPresentationVertex>
 
 // Parabolic Arched Stone Bridge oriented perpendicular to the river channel along (span_dir_x, span_dir_z)
 // (§10.3, 2.12)
-inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVertex>& verts,
-                                           std::vector<std::uint32_t>& idx, float cx, float floor_y, float cz,
-                                           float half_span, float half_width, float arch_rise, std::uint8_t lod,
-                                           float span_dir_x = 0.0f, float span_dir_z = 1.0f) {
+template <class Parts>
+void build_parabolic_arched_bridge(Parts& out, float cx, float floor_y, float cz, float half_span, float half_width,
+                                   float arch_rise, std::uint8_t lod, float span_dir_x = 0.0f,
+                                   float span_dir_z = 1.0f) {
     const float dir_len = det_hypot_f(span_dir_x, span_dir_z);
     const float bx = (dir_len > 1e-4f) ? (span_dir_x / dir_len) : 0.0f;
     const float bz = (dir_len > 1e-4f) ? (span_dir_z / dir_len) : 1.0f;
@@ -1088,9 +1113,8 @@ inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVe
 
     // Stone abutment piers seated firmly into both masonry riverbanks along span direction
     for (float sp : {-half_span + 0.35f, half_span - 0.35f}) {
-        append_oriented_box_mesh(verts, idx, cx + bx * sp, floor_y - 0.45f, cz + bz * sp, ux, 0.0f, uz, 0.0f, 1.0f,
-                                 0.0f, bx, 0.0f, bz, half_width + 0.18f, 0.62f, 0.46f, 1u, 0.60f, 0.56f, 0.49f, 0.38f,
-                                 lod);
+        out.oriented_box(cx + bx * sp, floor_y - 0.45f, cz + bz * sp, ux, 0.0f, uz, 0.0f, 1.0f, 0.0f, bx, 0.0f, bz,
+                         half_width + 0.18f, 0.62f, 0.46f, 1u, 0.60f, 0.56f, 0.49f, 0.38f, lod);
     }
 
     for (int i = 0; i < n_segs; ++i) {
@@ -1114,15 +1138,15 @@ inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVe
         const float wz = bz * ws;
 
         // Parabolic voussoir arch barrel + paved stone roadway slab
-        append_oriented_box_mesh(verts, idx, cx + bx * sm, floor_y + ym - 0.12f, cz + bz * sm, ux, 0.0f, uz, vx, vy, vz,
-                                 wx, wy, wz, half_width, 0.22f, seg_len * 0.52f, 1u, 0.66f, 0.62f, 0.54f, 0.24f, lod);
+        out.oriented_box(cx + bx * sm, floor_y + ym - 0.12f, cz + bz * sm, ux, 0.0f, uz, vx, vy, vz, wx, wy, wz,
+                         half_width, 0.22f, seg_len * 0.52f, 1u, 0.66f, 0.62f, 0.54f, 0.24f, lod);
 
         // Chiseled stone side parapets along bridge roadway
         if (lod <= 1) {
             for (float sx : {-(half_width - 0.15f), (half_width - 0.15f)}) {
-                append_oriented_box_mesh(verts, idx, cx + bx * sm + ux * sx, floor_y + ym + 0.42f,
-                                         cz + bz * sm + uz * sx, ux, 0.0f, uz, vx, vy, vz, wx, wy, wz, 0.15f, 0.34f,
-                                         seg_len * 0.51f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
+                out.oriented_box(cx + bx * sm + ux * sx, floor_y + ym + 0.42f, cz + bz * sm + uz * sx, ux, 0.0f, uz, vx,
+                                 vy, vz, wx, wy, wz, 0.15f, 0.34f, seg_len * 0.51f, 1u, 0.62f, 0.58f, 0.50f, 0.20f,
+                                 lod);
             }
         }
     }
@@ -1132,7 +1156,7 @@ inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVe
 inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentationVertex>& verts,
                                                 std::vector<std::uint32_t>& idx, float wheel_x, float axle_y,
                                                 float wheel_z, float forge_x, float forge_fl_y, float forge_z,
-                                                float time_s) {
+                                                float time_s, bool with_hammer = true) {
     const float radius = 1.65f;
     const float half_w = 0.52f;
     const float theta = time_s * 1.45f;
@@ -1173,6 +1197,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
                                  0.0f, ty, tz, 0.0f, sa, ca, half_w, 0.045f, 0.24f, 2u, 0.40f, 0.28f, 0.17f, wet);
     }
 
+    if (!with_hammer) return;
     // Oscillating water-driven trip-hammer helve & heavy iron striker head over the forge anvil.
     const float strike_wave = std::max(0.0f, det_sin_f(theta * 3.0f));
     const float helve_pitch = -0.18f + 0.34f * strike_wave;
@@ -1188,229 +1213,188 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
 
 // Subterranean Settlement Districts: CommonsHall, HydraulicForge, MushroomTerrace, Cistern + Inverted-U Siphon,
 // WatchBastion & DeepObservatory (§10.3)
-inline void append_settlement_districts(std::vector<render::GpuPresentationVertex>& verts,
-                                        std::vector<std::uint32_t>& idx, float cx_l, float floor_y, float cz_l,
-                                        std::uint8_t lod, bool build_siphon = true, bool build_waterwheel = true) {
+// `which` leaves districts out: bit 0 is the bridge, then each district in the order of this function.
+template <class Parts>
+void build_settlement_districts(Parts& out, float cx_l, float floor_y, float cz_l, std::uint8_t lod, bool build_siphon,
+                                bool build_waterwheel, std::uint32_t which = 0x3Fu) {
     // 1. Central Parabolic Arched Stone Bridge perpendicular across E-W river canal
-    append_parabolic_arched_bridge(verts, idx, cx_l, floor_y, cz_l, 3.55f, 1.70f, 0.56f, lod);
+    if ((which & 0x01u) != 0u) build_parabolic_arched_bridge(out, cx_l, floor_y, cz_l, 3.55f, 1.70f, 0.56f, lod);
 
     // 2. NW District: CommonsHall (dressed ashlar hall plinth, 4 corner columns, pitched stone vault roof & hearth)
-    {
+    if ((which & 0x02u) != 0u) {
         const float hx = cx_l - 6.0f, hz = cz_l - 5.8f;
-        append_box_mesh(verts, idx, hx, floor_y + 0.14f, hz, 2.35f, 0.20f, 2.15f, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
+        out.box(hx, floor_y + 0.14f, hz, 2.35f, 0.20f, 2.15f, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
         for (float sx : {-1.95f, 1.95f}) {
             for (float sz : {-1.75f, 1.75f}) {
-                append_box_mesh(verts, idx, hx + sx, floor_y + 1.55f, hz + sz, 0.26f, 1.35f, 0.26f, 1u, 0.68f, 0.63f,
-                                0.55f, 0.18f, lod);
+                out.box(hx + sx, floor_y + 1.55f, hz + sz, 0.26f, 1.35f, 0.26f, 1u, 0.68f, 0.63f, 0.55f, 0.18f, lod);
             }
         }
         // Dual-pitched stone slab roof
         const float ca = det_cos_f(0.42f), sa = det_sin_f(0.42f);
-        append_oriented_box_mesh(verts, idx, hx - 1.12f, floor_y + 3.28f, hz, ca, sa, 0.0f, -sa, ca, 0.0f, 0.0f, 0.0f,
-                                 1.0f, 1.38f, 0.14f, 2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
-        append_oriented_box_mesh(verts, idx, hx + 1.12f, floor_y + 3.28f, hz, ca, -sa, 0.0f, sa, ca, 0.0f, 0.0f, 0.0f,
-                                 1.0f, 1.38f, 0.14f, 2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
+        out.oriented_box(hx - 1.12f, floor_y + 3.28f, hz, ca, sa, 0.0f, -sa, ca, 0.0f, 0.0f, 0.0f, 1.0f, 1.38f, 0.14f,
+                         2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
+        out.oriented_box(hx + 1.12f, floor_y + 3.28f, hz, ca, -sa, 0.0f, sa, ca, 0.0f, 0.0f, 0.0f, 1.0f, 1.38f, 0.14f,
+                         2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
         if (lod == 0) {
-            append_brazier(verts, idx, hx, floor_y + 0.32f, hz, true);
+            out.brazier(hx, floor_y + 0.32f, hz);
         }
     }
 
     // 3. SE Riverbank: HydraulicForge + Stone Mill-Race Piers + Glowing Coal Forge & Iron Anvil
-    {
+    if ((which & 0x04u) != 0u) {
         const float fx = cx_l + 5.8f, fz = cz_l + 3.8f;
         const float wz = cz_l + 0.90f;
         // Twin mill-race stone bearing piers flanking the Undershot Waterwheel
         if (build_waterwheel) {
             for (float sx : {-0.76f, 0.76f}) {
-                append_box_mesh(verts, idx, fx + sx, floor_y - 0.10f, wz, 0.20f, 1.35f, 0.42f, 1u, 0.58f, 0.54f, 0.48f,
-                                0.52f, lod);
+                out.box(fx + sx, floor_y - 0.10f, wz, 0.20f, 1.35f, 0.42f, 1u, 0.58f, 0.54f, 0.48f, 0.52f, lod);
             }
         }
         // Forge plinth, glowing coal furnace hood & chimney stack, and anvil block
-        append_box_mesh(verts, idx, fx, floor_y + 0.12f, fz, 1.95f, 0.18f, 1.75f, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
-        append_box_mesh(verts, idx, fx + 0.95f, floor_y + 1.05f, fz + 0.85f, 0.68f, 0.85f, 0.62f, 1u, 0.46f, 0.42f,
-                        0.39f, 0.18f, lod);
-        append_box_mesh(verts, idx, fx + 0.95f, floor_y + 2.55f, fz + 0.85f, 0.36f, 0.95f, 0.36f, 1u, 0.42f, 0.39f,
-                        0.36f, 0.18f, lod);
-        append_box_mesh(verts, idx, fx + 0.62f, floor_y + 0.98f, fz + 0.62f, 0.34f, 0.14f, 0.34f, 6u, 2.15f, 0.82f,
-                        0.22f, 0.75f, lod);
+        out.box(fx, floor_y + 0.12f, fz, 1.95f, 0.18f, 1.75f, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
+        out.box(fx + 0.95f, floor_y + 1.05f, fz + 0.85f, 0.68f, 0.85f, 0.62f, 1u, 0.46f, 0.42f, 0.39f, 0.18f, lod);
+        out.box(fx + 0.95f, floor_y + 2.55f, fz + 0.85f, 0.36f, 0.95f, 0.36f, 1u, 0.42f, 0.39f, 0.36f, 0.18f, lod);
+        out.box(fx + 0.62f, floor_y + 0.98f, fz + 0.62f, 0.34f, 0.14f, 0.34f, 6u, 2.15f, 0.82f, 0.22f, 0.75f, lod);
         // Anvil oak stump + forged steel anvil + trip-hammer fulcrum post
-        append_box_mesh(verts, idx, fx, floor_y + 0.52f, fz + 0.32f, 0.28f, 0.34f, 0.28f, 2u, 0.42f, 0.29f, 0.18f,
-                        0.20f, lod);
-        append_box_mesh(verts, idx, fx, floor_y + 0.96f, fz + 0.32f, 0.22f, 0.14f, 0.42f, 3u, 0.52f, 0.54f, 0.58f,
-                        0.12f, lod);
-        append_box_mesh(verts, idx, fx, floor_y + 0.78f, fz - 0.85f, 0.22f, 0.62f, 0.22f, 2u, 0.44f, 0.31f, 0.19f,
-                        0.22f, lod);
+        out.box(fx, floor_y + 0.52f, fz + 0.32f, 0.28f, 0.34f, 0.28f, 2u, 0.42f, 0.29f, 0.18f, 0.20f, lod);
+        out.box(fx, floor_y + 0.96f, fz + 0.32f, 0.22f, 0.14f, 0.42f, 3u, 0.52f, 0.54f, 0.58f, 0.12f, lod);
+        out.box(fx, floor_y + 0.78f, fz - 0.85f, 0.22f, 0.62f, 0.22f, 2u, 0.44f, 0.31f, 0.19f, 0.22f, lod);
     }
 
     // 4. SW District: Stepped Agricultural MushroomTerrace (§10.3)
-    {
+    if ((which & 0x08u) != 0u) {
         const float mx = cx_l - 6.0f, mz = cz_l + 5.8f;
         for (int tier = 0; tier < 3; ++tier) {
             const float ft = static_cast<float>(tier);
             const float ty = floor_y + 0.14f + ft * 0.26f;
             const float tz = mz - 1.15f + ft * 1.15f;
-            append_box_mesh(verts, idx, mx, ty, tz, 2.15f - ft * 0.16f, 0.16f + ft * 0.13f, 0.56f, 1u, 0.56f, 0.53f,
-                            0.46f, 0.42f, lod);
+            out.box(mx, ty, tz, 2.15f - ft * 0.16f, 0.16f + ft * 0.13f, 0.56f, 1u, 0.56f, 0.53f, 0.46f, 0.42f, lod);
             if (lod == 0) {
                 const float top_y = ty + (0.16f + ft * 0.13f);
-                append_biolum_mushroom_cluster(verts, idx, mx - 0.95f + ft * 0.25f, top_y, tz);
-                append_biolum_mushroom_cluster(verts, idx, mx + 0.90f - ft * 0.20f, top_y, tz);
+                out.mushrooms(mx - 0.95f + ft * 0.25f, top_y, tz);
+                out.mushrooms(mx + 0.90f - ft * 0.20f, top_y, tz);
             }
         }
     }
 
     // 5. NE District: Masonry Cistern + Riveted Cast-Iron Inverted-U Pressurized Siphon Pipe (§10.3, §10.3)
-    {
+    if ((which & 0x10u) != 0u) {
         const float kx = cx_l + 5.8f, kz = cz_l - 5.6f;
         // 4 dressed-stone cistern curb walls + dark impounded water prism
-        append_box_mesh(verts, idx, kx, floor_y + 0.45f, kz - 1.45f, 1.65f, 0.52f, 0.20f, 1u, 0.58f, 0.55f, 0.49f,
-                        0.48f, lod);
-        append_box_mesh(verts, idx, kx, floor_y + 0.45f, kz + 1.45f, 1.65f, 0.52f, 0.20f, 1u, 0.58f, 0.55f, 0.49f,
-                        0.48f, lod);
-        append_box_mesh(verts, idx, kx - 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f,
-                        0.48f, lod);
-        append_box_mesh(verts, idx, kx + 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f,
-                        0.48f, lod);
-        append_box_mesh(verts, idx, kx, floor_y + 0.34f, kz, 1.26f, 0.36f, 1.26f, 7u, 0.14f, 0.40f, 0.48f, 0.92f, lod);
+        out.box(kx, floor_y + 0.45f, kz - 1.45f, 1.65f, 0.52f, 0.20f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        out.box(kx, floor_y + 0.45f, kz + 1.45f, 1.65f, 0.52f, 0.20f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        out.box(kx - 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        out.box(kx + 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        out.box(kx, floor_y + 0.34f, kz, 1.26f, 0.36f, 1.26f, 7u, 0.14f, 0.40f, 0.48f, 0.92f, lod);
 
         // Inverted-U Pressurized Siphon Pipe arching high (3.35 m clearance) — built strictly matching plan (AP3-C3)
         if (build_siphon) {
             const float z_intake = cz_l - 1.55f;
             const float z_out = kz + 0.95f;
-            append_box_mesh(verts, idx, kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f,
-                            0.45f, lod);
-            append_box_mesh(verts, idx, kx, floor_y + 1.90f, z_out, 0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f,
-                            lod);
-            append_box_mesh(verts, idx, kx, floor_y + 3.32f, 0.5f * (z_intake + z_out), 0.18f, 0.18f,
-                            0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
+            out.box(kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f, lod);
+            out.box(kx, floor_y + 1.90f, z_out, 0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f, lod);
+            out.box(kx, floor_y + 3.32f, 0.5f * (z_intake + z_out), 0.18f, 0.18f,
+                    0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
         }
     }
 
     // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§10.3)
-    if (lod <= 1) {
+    if (lod <= 1 && (which & 0x20u) != 0u) {
         const float bx = cx_l + 6.3f, bz = cz_l + 7.2f;
-        append_box_mesh(verts, idx, bx, floor_y + 0.72f, bz, 1.35f, 0.78f, 1.35f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
+        out.box(bx, floor_y + 0.72f, bz, 1.35f, 0.78f, 1.35f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
         for (float sx : {-1.12f, 1.12f}) {
             for (float sz : {-1.12f, 1.12f}) {
-                append_box_mesh(verts, idx, bx + sx, floor_y + 1.72f, bz + sz, 0.24f, 0.26f, 0.24f, 1u, 0.66f, 0.61f,
-                                0.53f, 0.18f, lod);
+                out.box(bx + sx, floor_y + 1.72f, bz + sz, 0.24f, 0.26f, 0.24f, 1u, 0.66f, 0.61f, 0.53f, 0.18f, lod);
             }
         }
         // DeepObservatory gyroscopic transit pedestal beside the bastion
-        append_box_mesh(verts, idx, bx - 2.15f, floor_y + 0.52f, bz, 0.42f, 0.56f, 0.42f, 1u, 0.66f, 0.62f, 0.55f,
-                        0.16f, lod);
-        append_box_mesh(verts, idx, bx - 2.15f, floor_y + 1.16f, bz, 0.24f, 0.10f, 0.24f, 3u, 0.78f, 0.64f, 0.30f,
-                        0.12f, lod);
+        out.box(bx - 2.15f, floor_y + 0.52f, bz, 0.42f, 0.56f, 0.42f, 1u, 0.66f, 0.62f, 0.55f, 0.16f, lod);
+        out.box(bx - 2.15f, floor_y + 1.16f, bz, 0.24f, 0.10f, 0.24f, 3u, 0.78f, 0.64f, 0.30f, 0.12f, lod);
     }
 }
 
 // Grounded 3D Terraced CityDistrictPlot Realization (ALG-SETTLEMENT-GROWTH-v3, §10.3).
-inline void append_city_district_structure(std::vector<render::GpuPresentationVertex>& verts,
-                                           std::vector<std::uint32_t>& idx,
-                                           generation::constructed::CityDistrictKind kind, float cx, float py,
-                                           float base_floor_y, float cz, float hx, float hz, bool build_siphon,
-                                           std::uint8_t lod) {
+template <class Parts>
+void build_city_district_structure(Parts& out, generation::constructed::CityDistrictKind kind, float cx, float py,
+                                   float base_floor_y, float cz, float hx, float hz, bool build_siphon,
+                                   std::uint8_t lod) {
     const float ux = std::clamp(hx * 0.72f, 1.1f, 2.4f);
     const float uz = std::clamp(hz * 0.72f, 1.1f, 2.4f);
     // Retain elevated terrace with solid cut-stone plinth down to local cavern floor so districts never float.
     if (py > base_floor_y + 0.05f) {
         const float plinth_h = (py - base_floor_y) + 0.18f;
-        append_box_mesh(verts, idx, cx, base_floor_y - 0.18f + plinth_h * 0.5f, cz, ux * 1.14f, plinth_h * 0.5f,
-                        uz * 1.14f, 1u, 0.42f, 0.40f, 0.37f, 0.25f, lod);
+        out.box(cx, base_floor_y - 0.18f + plinth_h * 0.5f, cz, ux * 1.14f, plinth_h * 0.5f, uz * 1.14f, 1u, 0.42f,
+                0.40f, 0.37f, 0.25f, lod);
     }
     using CK = generation::constructed::CityDistrictKind;
     switch (kind) {
     case CK::ResidentialTerraces:
         // Stepped two-tier ashlar dwelling with parapet & warm ember lintel
-        append_box_mesh(verts, idx, cx, py + 0.22f, cz, ux, 0.22f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.18f, lod);
-        append_box_mesh(verts, idx, cx - ux * 0.15f, py + 1.05f, cz, ux * 0.72f, 0.78f, uz * 0.72f, 1u, 0.62f, 0.58f,
-                        0.50f, 0.16f, lod);
-        append_box_mesh(verts, idx, cx + ux * 0.22f, py + 1.48f, cz + uz * 0.12f, ux * 0.48f, 0.92f, uz * 0.50f, 1u,
-                        0.64f, 0.59f, 0.51f, 0.14f, lod);
-        append_box_mesh(verts, idx, cx, py + 2.45f, cz, ux * 0.80f, 0.12f, uz * 0.78f, 1u, 0.44f, 0.40f, 0.36f, 0.22f,
-                        lod);
+        out.box(cx, py + 0.22f, cz, ux, 0.22f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.18f, lod);
+        out.box(cx - ux * 0.15f, py + 1.05f, cz, ux * 0.72f, 0.78f, uz * 0.72f, 1u, 0.62f, 0.58f, 0.50f, 0.16f, lod);
+        out.box(cx + ux * 0.22f, py + 1.48f, cz + uz * 0.12f, ux * 0.48f, 0.92f, uz * 0.50f, 1u, 0.64f, 0.59f, 0.51f,
+                0.14f, lod);
+        out.box(cx, py + 2.45f, cz, ux * 0.80f, 0.12f, uz * 0.78f, 1u, 0.44f, 0.40f, 0.36f, 0.22f, lod);
         if (lod == 0) {
-            append_box_mesh(verts, idx, cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.35f, 0.90f, 0.38f,
-                            0.0f, lod);
+            out.box(cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.35f, 0.90f, 0.38f, 0.0f, lod);
         }
         break;
     case CK::MarketQuay:
         // Stone quay apron, twin timber/cloth canopy stalls, cargo crates & quay lantern
-        append_box_mesh(verts, idx, cx, py + 0.12f, cz, ux * 1.04f, 0.14f, uz * 1.04f, 1u, 0.52f, 0.49f, 0.45f, 0.28f,
-                        lod);
+        out.box(cx, py + 0.12f, cz, ux * 1.04f, 0.14f, uz * 1.04f, 1u, 0.52f, 0.49f, 0.45f, 0.28f, lod);
         for (float sx : {-ux * 0.46f, ux * 0.46f}) {
-            append_box_mesh(verts, idx, cx + sx, py + 0.95f, cz - uz * 0.36f, 0.11f, 0.85f, 0.11f, 2u, 0.44f, 0.31f,
-                            0.19f, 0.20f, lod);
-            append_box_mesh(verts, idx, cx + sx, py + 0.95f, cz + uz * 0.36f, 0.11f, 0.85f, 0.11f, 2u, 0.44f, 0.31f,
-                            0.19f, 0.20f, lod);
-            append_box_mesh(verts, idx, cx + sx, py + 1.82f, cz, ux * 0.38f, 0.09f, uz * 0.54f, 3u, 0.74f, 0.48f, 0.24f,
-                            0.15f, lod);
+            out.box(cx + sx, py + 0.95f, cz - uz * 0.36f, 0.11f, 0.85f, 0.11f, 2u, 0.44f, 0.31f, 0.19f, 0.20f, lod);
+            out.box(cx + sx, py + 0.95f, cz + uz * 0.36f, 0.11f, 0.85f, 0.11f, 2u, 0.44f, 0.31f, 0.19f, 0.20f, lod);
+            out.box(cx + sx, py + 1.82f, cz, ux * 0.38f, 0.09f, uz * 0.54f, 3u, 0.74f, 0.48f, 0.24f, 0.15f, lod);
         }
-        append_box_mesh(verts, idx, cx, py + 0.44f, cz + uz * 0.25f, 0.34f, 0.22f, 0.28f, 2u, 0.48f, 0.34f, 0.21f,
-                        0.20f, lod);
-        if (lod == 0) append_brazier(verts, idx, cx, py + 0.26f, cz - uz * 0.20f, true);
+        out.box(cx, py + 0.44f, cz + uz * 0.25f, 0.34f, 0.22f, 0.28f, 2u, 0.48f, 0.34f, 0.21f, 0.20f, lod);
+        if (lod == 0) out.brazier(cx, py + 0.26f, cz - uz * 0.20f);
         break;
     case CK::CommonsHall:
-        append_box_mesh(verts, idx, cx, py + 0.14f, cz, ux, 0.18f, uz, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
+        out.box(cx, py + 0.14f, cz, ux, 0.18f, uz, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
         for (float sx : {-ux * 0.78f, ux * 0.78f}) {
             for (float sz : {-uz * 0.78f, uz * 0.78f}) {
-                append_box_mesh(verts, idx, cx + sx, py + 1.45f, cz + sz, 0.24f, 1.30f, 0.24f, 1u, 0.66f, 0.62f, 0.54f,
-                                0.18f, lod);
+                out.box(cx + sx, py + 1.45f, cz + sz, 0.24f, 1.30f, 0.24f, 1u, 0.66f, 0.62f, 0.54f, 0.18f, lod);
             }
         }
-        append_box_mesh(verts, idx, cx, py + 2.85f, cz, ux * 1.05f, 0.16f, uz * 1.05f, 1u, 0.54f, 0.50f, 0.45f, 0.24f,
-                        lod);
-        if (lod == 0) append_brazier(verts, idx, cx, py + 0.32f, cz, true);
+        out.box(cx, py + 2.85f, cz, ux * 1.05f, 0.16f, uz * 1.05f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
+        if (lod == 0) out.brazier(cx, py + 0.32f, cz);
         break;
     case CK::HydraulicForge:
-        append_box_mesh(verts, idx, cx, py + 0.12f, cz, ux, 0.16f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
-        append_box_mesh(verts, idx, cx + ux * 0.42f, py + 1.15f, cz, 0.60f, 1.05f, 0.55f, 1u, 0.46f, 0.42f, 0.38f,
-                        0.18f, lod);
-        append_box_mesh(verts, idx, cx + ux * 0.22f, py + 0.92f, cz, 0.32f, 0.14f, 0.32f, 6u, 2.10f, 0.80f, 0.22f,
-                        0.75f, lod);
-        append_box_mesh(verts, idx, cx - ux * 0.25f, py + 0.65f, cz, 0.24f, 0.26f, 0.38f, 3u, 0.52f, 0.54f, 0.58f,
-                        0.12f, lod);
+        out.box(cx, py + 0.12f, cz, ux, 0.16f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
+        out.box(cx + ux * 0.42f, py + 1.15f, cz, 0.60f, 1.05f, 0.55f, 1u, 0.46f, 0.42f, 0.38f, 0.18f, lod);
+        out.box(cx + ux * 0.22f, py + 0.92f, cz, 0.32f, 0.14f, 0.32f, 6u, 2.10f, 0.80f, 0.22f, 0.75f, lod);
+        out.box(cx - ux * 0.25f, py + 0.65f, cz, 0.24f, 0.26f, 0.38f, 3u, 0.52f, 0.54f, 0.58f, 0.12f, lod);
         break;
     case CK::MushroomFarms:
         for (int tier = 0; tier < 3; ++tier) {
             const float ft = static_cast<float>(tier);
-            append_box_mesh(verts, idx, cx, py + 0.14f + ft * 0.24f, cz - uz * 0.5f + ft * (uz * 0.5f),
-                            ux * (1.0f - ft * 0.1f), 0.16f + ft * 0.10f, uz * 0.28f, 1u, 0.56f, 0.53f, 0.46f, 0.42f,
-                            lod);
-            if (lod == 0)
-                append_biolum_mushroom_cluster(verts, idx, cx, py + 0.30f + ft * 0.34f,
-                                               cz - uz * 0.5f + ft * (uz * 0.5f));
+            out.box(cx, py + 0.14f + ft * 0.24f, cz - uz * 0.5f + ft * (uz * 0.5f), ux * (1.0f - ft * 0.1f),
+                    0.16f + ft * 0.10f, uz * 0.28f, 1u, 0.56f, 0.53f, 0.46f, 0.42f, lod);
+            if (lod == 0) out.mushrooms(cx, py + 0.30f + ft * 0.34f, cz - uz * 0.5f + ft * (uz * 0.5f));
         }
         break;
     case CK::CisternWaterworks:
-        append_box_mesh(verts, idx, cx, py + 0.42f, cz - uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f, 0.48f,
-                        lod);
-        append_box_mesh(verts, idx, cx, py + 0.42f, cz + uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f, 0.48f,
-                        lod);
-        append_box_mesh(verts, idx, cx, py + 0.30f, cz, ux * 0.80f, 0.32f, uz * 0.68f, 7u, 0.14f, 0.40f, 0.48f, 0.92f,
-                        lod);
+        out.box(cx, py + 0.42f, cz - uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        out.box(cx, py + 0.42f, cz + uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        out.box(cx, py + 0.30f, cz, ux * 0.80f, 0.32f, uz * 0.68f, 7u, 0.14f, 0.40f, 0.48f, 0.92f, lod);
         if (build_siphon) {
-            append_box_mesh(verts, idx, cx, py + 2.65f, cz, 0.16f, 0.16f, uz * 0.90f, 3u, 0.48f, 0.50f, 0.54f, 0.32f,
-                            lod);
+            out.box(cx, py + 2.65f, cz, 0.16f, 0.16f, uz * 0.90f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
         }
         break;
     case CK::WatchBastion:
-        append_box_mesh(verts, idx, cx, py + 0.72f, cz, ux * 0.82f, 0.76f, uz * 0.82f, 1u, 0.62f, 0.58f, 0.50f, 0.20f,
-                        lod);
+        out.box(cx, py + 0.72f, cz, ux * 0.82f, 0.76f, uz * 0.82f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
         for (float sx : {-ux * 0.66f, ux * 0.66f}) {
             for (float sz : {-uz * 0.66f, uz * 0.66f}) {
-                append_box_mesh(verts, idx, cx + sx, py + 1.70f, cz + sz, 0.22f, 0.26f, 0.22f, 1u, 0.66f, 0.61f, 0.53f,
-                                0.18f, lod);
+                out.box(cx + sx, py + 1.70f, cz + sz, 0.22f, 0.26f, 0.22f, 1u, 0.66f, 0.61f, 0.53f, 0.18f, lod);
             }
         }
         break;
     case CK::LiftHeadframe:
         for (float sx : {-ux * 0.55f, ux * 0.55f}) {
-            append_box_mesh(verts, idx, cx + sx, py + 1.85f, cz, 0.18f, 1.90f, 0.18f, 2u, 0.46f, 0.32f, 0.21f, 0.25f,
-                            lod);
+            out.box(cx + sx, py + 1.85f, cz, 0.18f, 1.90f, 0.18f, 2u, 0.46f, 0.32f, 0.21f, 0.25f, lod);
         }
-        append_box_mesh(verts, idx, cx, py + 3.65f, cz, ux * 0.75f, 0.18f, 0.22f, 3u, 0.48f, 0.50f, 0.54f, 0.18f, lod);
+        out.box(cx, py + 3.65f, cz, ux * 0.75f, 0.18f, 0.22f, 3u, 0.48f, 0.50f, 0.54f, 0.18f, lod);
         break;
     }
 }

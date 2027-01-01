@@ -1,4 +1,5 @@
 #include "infinite_world_geom_helpers.hpp"
+#include "infinite_world_places.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -434,12 +435,17 @@ void InfiniteWorldStreamer::build_render_scene(
         // Hanging XPBD Expedition Cloth Banners skinned via 4-bone screened-Poisson weights in real cave draft
         // (AP6-D30)
         const auto& tpl_banner = subject_templates_[kTplXpbdBanner];
+        const bool as_drawn = generator() >= config::WorldGenerator::V370;
+        const bool banner_hangs = !as_drawn || plan->archetype != ChunkArchetype::SubterraneanSettlement ||
+                                  (plan->settlement_district_role == 0u && stands(*plan, kHoldHall));
         if ((plan->archetype == ChunkArchetype::AncientDungeon ||
              plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
-            sc.r <= 1 && !tpl_banner.verts.empty()) {
+            sc.r <= 1 && !tpl_banner.verts.empty() && banner_hangs) {
             const float bx_l =
-                ch_ox + plan->hub_lx - ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
-            const float bz_l = ch_oz + plan->hub_lz - 3.65f;
+                ch_ox + plan->hub_lx +
+                ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? -6.0f + plan->hold_shift_m[kHoldHall][0]
+                                                                             : -4.4f);
+            const float bz_l = ch_oz + plan->hub_lz - 3.65f + plan->hold_shift_m[kHoldHall][1];
             const float by_l = ch_oy + plan->floor_ly + 2.85f;
             if (should_emit(bx_l, by_l + 1.0f, bz_l, 3.0f, true)) {
                 const float draft = 0.06f + det_hypot_f(plan->wind_vx, plan->wind_vz) * 0.14f;
@@ -458,13 +464,16 @@ void InfiniteWorldStreamer::build_render_scene(
         // (§10.3).
         if (plan->archetype == ChunkArchetype::SubterraneanSettlement &&
             (plan->settlement_district_role == 0u || plan->settlement_district_role == 2u) && plan->has_settlement &&
-            plan->city_plan_v3.hydraulics.has_undershot_waterwheel && sc.r <= 1) {
+            plan->city_plan_v3.hydraulics.has_undershot_waterwheel && (!as_drawn || has_wheel(*plan)) && sc.r <= 1) {
             const float hc_x = ch_ox + plan->hub_lx;
             const float hc_z = ch_oz + plan->hub_lz;
             const float fl_y = ch_oy + plan->floor_ly;
             if (should_emit(hc_x + 5.8f, fl_y + 1.0f, hc_z + 2.2f, 4.5f, true)) {
-                append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + 5.8f, fl_y + 0.58f, hc_z + 0.90f,
-                                                    hc_x + 5.8f, fl_y, hc_z + 3.80f, time_s);
+                // The hammer strikes the anvil of the first settlement's forge, where that is beside the wheel.
+                const bool hammer = !as_drawn || wheel_drives_hammer(*plan);
+                append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + kWheelX, fl_y + kWheelAxleM,
+                                                    hc_z + kWheelZ, hc_x + kWheelX, fl_y,
+                                                    hc_z + (hammer ? kForgeZ : kWheelZ), time_s, hammer);
             }
         }
     }
@@ -626,6 +635,17 @@ void InfiniteWorldStreamer::build_render_scene(
             append_transformed_template(verts_out, indices_out, tpl_mc.verts, tpl_mc.indices, lx, ly, lz, kPiF * 0.5f,
                                         0.0f, 1.35f);
             record_template_instance(kTplMinecart, &scene_tpl_mask);
+            if (generator() >= config::WorldGenerator::V370) { // Laden with ore up to a hand below its rim
+                append_box_mesh(verts_out, indices_out, lx, ly + 1.0f, lz, 0.45f, 0.08f, 0.72f, 1u, 0.34f, 0.31f, 0.29f,
+                                0.3f);
+                const auto& tpl_ore = subject_templates_[kTplOreLump];
+                for (int k = 0; k < 8; ++k)
+                    append_transformed_template(verts_out, indices_out, tpl_ore.verts, tpl_ore.indices,
+                                                lx + ((k % 2 == 0) ? -0.21f : 0.21f), ly + 0.98f,
+                                                lz - 0.51f + 0.34f * static_cast<float>(k / 2),
+                                                1.7f * static_cast<float>(k), 0.0f, 1.15f);
+                record_template_instance(kTplOreLump, &scene_tpl_mask);
+            }
         } else if (e.kind == InteractiveKind::SluiceWheel) {
             if (!should_emit(lx, ly + 0.5f, lz, 3.0f, true)) continue;
             const auto& tpl_sw = subject_templates_[kTplSluiceWheel];
@@ -923,6 +943,25 @@ void InfiniteWorldStreamer::build_render_scene(
         record_template_instance(kTplSurveyHammer, &scene_tpl_mask);
     }
 
+    // Grit that trickles from a roof for a while after a piece of it has come down
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& cloud : fall_dust_) {
+            const auto roof = mm_to_chunk_local_f(cloud.roof_mm, cur_origin);
+            const float high = static_cast<float>(cloud.roof_mm.y - cloud.floor_mm) * 0.001f;
+            for (int k = 0; k < 40; ++k) {
+                const float late = 0.11f * static_cast<float>(k), fall_s = cloud.age_s - late;
+                const float down = 0.2f + 4.9f * fall_s * fall_s;
+                if (fall_s < 0.0f || down > high) continue;
+                const float angle = 2.4f * static_cast<float>(k), out = 0.18f * std::sqrt(static_cast<float>(k));
+                const float size = 0.012f + 0.006f * static_cast<float>(k % 4);
+                append_box_mesh(verts_out, indices_out, roof[0] + std::cos(angle) * out, roof[1] - down,
+                                roof[2] + std::sin(angle) * out, size, size * 2.0f, size, 1u, 0.46f, 0.43f, 0.40f,
+                                0.1f);
+            }
+        }
+    }
+
     last_scene_template_mask_ = scene_tpl_mask;
     stats.total_triangles = static_cast<std::uint32_t>(indices_out.size() / 3u) + static_total_tris;
     stats.shadow_triangles += static_shadow_tris;
@@ -934,8 +973,16 @@ void InfiniteWorldStreamer::build_render_scene(
     const std::size_t n_lights = std::min(max_lights, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const bool dust_enabled = !pres_opts || pres_opts->volumetric_dust_enabled;
-    const float dust =
-        dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
+    float dust = dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
+    if (dust_enabled) { // The air near a fall is thick with it, and clears again.
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& cloud : fall_dust_) {
+            const auto at = mm_to_chunk_local_f(cloud.roof_mm, cur_origin);
+            const float far = det_hypot_f(at[0] - cam_lx, at[2] - cam_lz);
+            dust = std::max(dust, 0.32f + 0.60f * std::clamp(1.0f - far / 16.0f, 0.0f, 1.0f) *
+                                              std::clamp(1.0f - cloud.age_s / kFallDustSeconds, 0.0f, 1.0f));
+        }
+    }
     // Do not double-count dynamic_silt_turbidity when caller already passes silt_turbidity (AP5-B8, AP7-B8)
     const float eff_silt =
         (silt_turbidity > 0.0f) ? silt_turbidity : (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);

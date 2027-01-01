@@ -1,3 +1,4 @@
+#include "air_words.hpp"
 #include "game_cli_modes.hpp"
 #include "game_hud.hpp"
 #include "game_saves.hpp"
@@ -1348,10 +1349,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     }
     if (in.keys_pressed[bind.key_voice]) {
         if (in.keys[bind.key_sprint]) st.prefer_natural_voice = !st.prefer_natural_voice;
-        const char* msg =
-            st.prefer_natural_voice
-                ? "Safety lamp is steady, and the cavern air is clear and breathable."
-                : "Klatt formant synthesizer active. Safety lamp is steady, and the cavern air is breathable.";
+        const std::string msg = game::air_around_in_words(streamer, st.last_env.air, st.lx, st.ly, st.lz);
         auto tts = audio::synthesize_speech_48k(wk, msg, 120, static_cast<std::uint32_t>(st.frame_num),
                                                 st.prefer_natural_voice);
         mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.94f,
@@ -1433,11 +1431,12 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         st.push_caption("[GAS] CHOKEDAMP! O2 below 12.5% in floor sump — Davy Safety Lamp extinguished!");
     }
     if (ev.firedamp_deflagration) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 1.0f, 0.0f, 6500.0f);
-        const std::string side =
-            game::new_hit_side(st.fps_ctrl, runtime::HitKind::Blast, game::player_mm(streamer, st), st.yaw);
-        st.push_caption("[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!" +
-                        (side.empty() ? side : " Caught by the blast, " + side + "!"));
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 1.0f,
+                                   120.0f, ev.firedamp_mm, 6500.0f);
+        const Vec3Mm at = game::player_mm(streamer, st);
+        const bool caught = !game::new_hit_side(st.fps_ctrl, runtime::HitKind::Blast, at, st.yaw).empty();
+        st.push_caption(std::string("[GAS] FIREDAMP EXPLODES! ") + (caught ? "Caught by the blast, " : "Heard ") +
+                        game::side_of(ev.firedamp_mm, at, st.yaw) + "!");
     }
     const ChunkCoord3D cur_c = streamer.origin_chunk();
     if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end()) {
@@ -1530,6 +1529,20 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     if (ev.stepped_mycelium) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_mycelium, 0.55f, 0.0f, lp_cut);
         st.push_caption("[ROCK-STRESS] Stepped on conductive rhizomorph web — seismic pulse sent 20 m!");
+    }
+    if (ev.roof_fell) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.95f,
+                                   96.0f, ev.roof_fell_mm, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.92f, 90.0f, ev.roof_fell_mm, lp_cut);
+        st.push_caption("[COLLAPSE!] A part of the roof crashes down, heard " +
+                        game::side_of(ev.roof_fell_mm, game::player_mm(streamer, st), st.yaw) + "!");
+    }
+    if (ev.hit_by_rock) {
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.90f, 0.0f, lp_cut);
+        const std::string side =
+            game::new_hit_side(st.fps_ctrl, runtime::HitKind::FallingRock, game::player_mm(streamer, st), st.yaw);
+        st.push_caption("[COLLAPSE!] Falling rock hit you" + (side.empty() ? side : ", " + side) + "!");
     }
     if (ev.talus_baked_this_frame) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.72f, 0.0f, lp_cut);
@@ -1660,14 +1673,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
                 }
                 st.geology_timer_s = (env.safety_factor < 1.35f ? 3.5f : 8.5f) + st.next_nhpp_u01() * 9.0f;
             }
-            simulation::SafetyLampReading cur_lamp{};
-            if (auto git = w.Hcal.gas_grids.find(cur_c); git != w.Hcal.gas_grids.end()) {
-                cur_lamp =
-                    simulation::sample_spatial_gas_lamp(git->second, st.lx, streamer.last_breathing_gas_zone(), st.lz);
-            } else if (!w.Hcal.chambers.empty()) {
-                cur_lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
-            }
-            if (cur_lamp.audible_hiss && st.fps_ctrl.lantern_lit) {
+            if (env.air.audible_hiss && st.fps_ctrl.lantern_lit) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.flare_hiss, 0.42f, 0.0f,
                                 std::min(lp_cut, 6200.0f));
                 st.push_caption("[DAVY LAMP] Gauze blue flame hiss - FIREDAMP >= 5.0% CH4!");
@@ -1794,13 +1800,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     const float r_lz = st.prev_lz + (st.lz - st.prev_lz) * a;
 
     render::HudCanvas hud(width, height, &atlas);
-    simulation::SafetyLampReading lamp{};
-    if (auto git = w.Hcal.gas_grids.find(streamer.origin_chunk()); git != w.Hcal.gas_grids.end()) {
-        lamp = simulation::sample_spatial_gas_lamp(git->second, r_lx, streamer.last_breathing_gas_zone(), r_lz);
-    } else if (!w.Hcal.chambers.empty()) {
-        lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
-    }
-    game::build_play_hud(hud, width, height, w, streamer, cur_plan, env, lamp, st, in, look_dx, look_dy, look_dz);
+    game::build_play_hud(hud, width, height, w, streamer, cur_plan, env, env.air, st, in, look_dx, look_dy, look_dz);
 
     const float horiz_spd = std::sqrt(st.fps_ctrl.vx * st.fps_ctrl.vx + st.fps_ctrl.vz * st.fps_ctrl.vz);
     const float bob_y = (st.fps_ctrl.grounded && !st.fps_ctrl.free_fly)
@@ -1826,7 +1826,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
     sopts.drawn_bodies_out = drawn_bodies;
 
-    const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
+    const float ch4_halo = env.ch4_halo;
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
     streamer.build_render_scene(time_s, r_lx, cam_y, r_lz, ch4_halo, st.piezo_flash, total_silt,
                                 static_cast<float>(st.shade_mode), frame.world_vertices, frame.world_indices,

@@ -1469,7 +1469,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         runtime::InfiniteWorldStreamer br_stream(seed, 1u, 32u, 320u);
         float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
         br_stream.teleport_to_chunk(c_settle0.x, c_settle0.y, c_settle0.z, br_x, br_y, br_z, true);
-        br_x = p_settle->hub_lx;
+        br_x = p_settle->hub_lx + p_settle->hold_shift_m[0][0]; // Where the bridge stands
         br_z = p_settle->hub_lz - 4.4f;
         br_y = p_settle->floor_ly + 1.68f;
         runtime::FpsControllerState br_ctrl{};
@@ -3100,13 +3100,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "2.4: surge_drag_mN argument was overwritten/dead in step_fps_controller (z1=" +
                               std::to_string(z1) + " z0=" + std::to_string(z0) + ")");
 
-                // 2.12 append_parabolic_arched_bridge MUST orient span along (span_dir_x, span_dir_z)
+                // 2.12 build_parabolic_arched_bridge MUST orient span along (span_dir_x, span_dir_z)
                 std::vector<render::GpuPresentationVertex> bv_z, bv_x;
                 std::vector<std::uint32_t> bi_z, bi_x;
-                runtime::detail::append_parabolic_arched_bridge(bv_z, bi_z, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f,
-                                                                0u, 0.0f, 1.0f);
-                runtime::detail::append_parabolic_arched_bridge(bv_x, bi_x, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f,
-                                                                0u, 1.0f, 0.0f);
+                runtime::detail::DrawnParts parts_z{bv_z, bi_z}, parts_x{bv_x, bi_x};
+                runtime::detail::build_parabolic_arched_bridge(parts_z, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f, 0u,
+                                                               0.0f, 1.0f);
+                runtime::detail::build_parabolic_arched_bridge(parts_x, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f, 0u,
+                                                               1.0f, 0.0f);
                 auto extent_xz = [](const std::vector<render::GpuPresentationVertex>& vs) {
                     float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
                     for (const auto& v : vs) {
@@ -6206,7 +6207,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             using Tree = navigation::SparseVolumeTree;
             std::size_t cells = 0, wrong = 0, questions = 0;
             for (const ChunkCoord3D kc : {ChunkCoord3D{0, 0, 0}, c_pred}) {
-                Tree tree(world_mm, 2);
+                Tree tree([&](Vec3Mm p) { return st_k.route_distance_mm(p, world_mm(p)); }, 2);
                 for (std::int64_t x = 0; x < 64; x += 2) {
                     for (std::int64_t y = 0; y < 64; y += 2) {
                         for (std::int64_t z = 0; z < 64; z += 2) {

@@ -428,14 +428,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                 break;
             }
         }
-        if (auto git = attached_world_->Hcal.gas_grids.find(phys_chunk);
-            git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
-            const auto lr = simulation::sample_spatial_gas_lamp(git->second, fx_pre, 1u, fz_pre);
-            ch_o2_permille = lr.o2_permille;
-        } else if (active_ch_idx != SIZE_MAX) {
-            const auto lr = simulation::evaluate_safety_lamp(attached_world_->Hcal.chambers[active_ch_idx], 1u);
-            ch_o2_permille = lr.o2_permille;
-        }
+        if (const auto air = simulation::air_at(*attached_world_, phys_chunk, fx_pre, 1u, fz_pre))
+            ch_o2_permille = air->o2_permille;
     }
     const bool head_in_air_bell = cp->has_water &&
                                   eval_local_sdf(fx_pre, fy_pre + ctrl.eye_height_m + 0.18f, fz_pre) > 0.22f &&
