@@ -5,6 +5,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace islwe::geometry {
 
@@ -470,6 +471,113 @@ std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedur
     }
     }
     return procedural_d_mm;
+}
+
+namespace {
+
+// What the distance of a voxel would be if distances grew evenly along all three axes
+std::uint16_t from_its_neighbours(const std::array<std::int16_t, kVoxelsPerBrick>& d, std::size_t i) noexcept {
+    const auto at = [&](std::size_t back_x, std::size_t back_y, std::size_t back_z) -> std::uint32_t {
+        if ((i & 15u) < back_x || ((i >> 4u) & 15u) < back_y || (i >> 8u) < back_z) return 0u;
+        return static_cast<std::uint16_t>(d[i - back_x - back_y * 16u - back_z * 256u]);
+    };
+    return static_cast<std::uint16_t>(at(1u, 0u, 0u) + at(0u, 1u, 0u) + at(0u, 0u, 1u) - at(1u, 1u, 0u) -
+                                      at(1u, 0u, 1u) - at(0u, 1u, 1u) + at(1u, 1u, 1u));
+}
+
+} // namespace
+
+std::vector<std::uint8_t> SparseChunkVolume::pack() const {
+    std::vector<std::uint8_t> out;
+    out.reserve(64u + 2u * kBricksPerChunk + edit_log_.size() * 74u + materialized_count_ * 4u * kVoxelsPerBrick);
+    for (const BrickTag tag : tags_)
+        out.push_back(static_cast<std::uint8_t>(tag));
+    out.insert(out.end(), edit_touched_.begin(), edit_touched_.end());
+    append_u32_le(out, compaction_count_);
+    append_u64_le(out, compacted_edit_count_);
+    append_u64_le(out, edit_log_.size());
+    for (const SdfEditDelta& e : edit_log_) {
+        out.push_back(static_cast<std::uint8_t>(e.kind));
+        for (const Vec3Mm& v : {e.local_center_mm, e.half_extents_mm}) {
+            append_i64_le(out, v.x);
+            append_i64_le(out, v.y);
+            append_i64_le(out, v.z);
+        }
+        append_i64_le(out, e.radius_mm);
+        append_u16_le(out, e.mat_id);
+        append_u32_le(out, e.flags);
+        append_i64_le(out, e.tick);
+    }
+    // Low bytes and high bytes apart: most of the high ones are 0.
+    std::array<std::uint16_t, kVoxelsPerBrick> words{};
+    const auto append_words = [&] {
+        for (const std::uint16_t w : words)
+            out.push_back(static_cast<std::uint8_t>(w & 0xFFu));
+        for (const std::uint16_t w : words)
+            out.push_back(static_cast<std::uint8_t>(w >> 8u));
+    };
+    for (const auto& brick : bricks_) {
+        if (!brick) continue;
+        for (std::size_t i = 0; i < kVoxelsPerBrick; ++i) {
+            const std::uint32_t is = static_cast<std::uint16_t>(brick->dist_mm[i]);
+            const std::uint32_t off = (is - from_its_neighbours(brick->dist_mm, i)) & 0xFFFFu;
+            words[i] = static_cast<std::uint16_t>((off << 1u) ^ (off >= 0x8000u ? 0xFFFFu : 0u));
+        }
+        append_words();
+        words = brick->mat_id;
+        append_words();
+    }
+    return out;
+}
+
+std::shared_ptr<SparseChunkVolume> SparseChunkVolume::unpack(std::span<const std::uint8_t> packed) {
+    auto vol = std::make_shared<SparseChunkVolume>();
+    const std::uint8_t* at = packed.data();
+    const auto u16 = [&] { return decode_u16_le(std::exchange(at, at + 2)); };
+    const auto u32 = [&] { return decode_u32_le(std::exchange(at, at + 4)); };
+    const auto u64 = [&] { return decode_u64_le(std::exchange(at, at + 8)); };
+    const auto i64 = [&] { return decode_i64_le(std::exchange(at, at + 8)); };
+    for (BrickTag& tag : vol->tags_)
+        tag = static_cast<BrickTag>(*at++);
+    for (std::uint8_t& touched : vol->edit_touched_)
+        touched = *at++;
+    vol->compaction_count_ = u32();
+    vol->compacted_edit_count_ = static_cast<std::size_t>(u64());
+    vol->edit_log_.resize(static_cast<std::size_t>(u64()));
+    for (SdfEditDelta& e : vol->edit_log_) {
+        e.kind = static_cast<SdfEditKind>(*at++);
+        for (Vec3Mm* v : {&e.local_center_mm, &e.half_extents_mm}) {
+            v->x = i64();
+            v->y = i64();
+            v->z = i64();
+        }
+        e.radius_mm = static_cast<std::int32_t>(i64());
+        e.mat_id = u16();
+        e.flags = u32();
+        e.tick = i64();
+    }
+    std::array<std::uint16_t, kVoxelsPerBrick> words{};
+    const auto take_words = [&] {
+        for (std::size_t i = 0; i < kVoxelsPerBrick; ++i)
+            words[i] = static_cast<std::uint16_t>(at[i] | (at[kVoxelsPerBrick + i] << 8));
+        at += 2u * kVoxelsPerBrick;
+    };
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        if (vol->tags_[bi] != BrickTag::Materialized) continue;
+        auto brick = std::make_unique<VoxelBrick>();
+        take_words();
+        for (std::size_t i = 0; i < kVoxelsPerBrick; ++i) {
+            const std::uint32_t word = words[i];
+            const std::uint32_t off = (word >> 1u) ^ ((word & 1u) != 0u ? 0xFFFFu : 0u);
+            brick->dist_mm[i] =
+                static_cast<std::int16_t>(static_cast<std::uint16_t>(off + from_its_neighbours(brick->dist_mm, i)));
+        }
+        take_words();
+        brick->mat_id = words;
+        vol->bricks_[bi] = std::move(brick);
+        ++vol->materialized_count_;
+    }
+    return vol;
 }
 
 std::vector<std::uint8_t> SparseChunkVolume::serialize_compacted_bricks(ChunkCoord3D chunk) const {

@@ -36,6 +36,43 @@ inline std::array<std::uint32_t, 4> lattice_hash(PhiloxKey pk, std::int64_t ix, 
     return detail::noise_lattice_hash(pk, ix, iy, iz);
 }
 
+// What `lot` makes of the numbers at the eight corners of a cell. Places that are asked one after the other lie in few
+// cells, so each thread remembers those it asked last.
+template <class T, class Lot>
+const std::array<T, 8>& corners_of_cell(PhiloxKey pk, std::int64_t ix, std::int64_t iy, std::int64_t iz,
+                                        const Lot& lot) noexcept {
+    struct Cell {
+        std::int64_t x{}, y{}, z{};
+        PhiloxKey pk{};
+        bool known{false};
+        std::array<T, 8> corners{};
+    };
+    thread_local std::array<Cell, 256u> cells{};
+    const std::uint64_t mixed = static_cast<std::uint64_t>(ix) * 0x9E3779B97F4A7C15ull ^
+                                static_cast<std::uint64_t>(iy) * 0xC2B2AE3D27D4EB4Full ^
+                                static_cast<std::uint64_t>(iz) * 0x165667B19E3779F9ull ^
+                                static_cast<std::uint64_t>(pk[0]) * 0xD6E8FEB86659FD93ull;
+    Cell& cell = cells[static_cast<std::size_t>(mixed >> 56u)];
+    if (!cell.known || cell.x != ix || cell.y != iy || cell.z != iz || cell.pk != pk) {
+        for (std::size_t i = 0; i < 8u; ++i)
+            cell.corners[i] = lot(lattice_hash(pk, ix + static_cast<std::int64_t>(i & 1u),
+                                               iy + static_cast<std::int64_t>((i >> 1u) & 1u),
+                                               iz + static_cast<std::int64_t>(i >> 2u))[0]);
+        cell.x = ix;
+        cell.y = iy;
+        cell.z = iz;
+        cell.pk = pk;
+        cell.known = true;
+    }
+    return cell.corners;
+}
+
+const std::array<detail::Grad12Vec, 8>& gradients_of_cell(PhiloxKey pk, std::int64_t ix, std::int64_t iy,
+                                                          std::int64_t iz) noexcept {
+    return corners_of_cell<detail::Grad12Vec>(pk, ix, iy, iz,
+                                              [](std::uint32_t h) { return detail::kGrad12Vec[h % 12u]; });
+}
+
 template <class GridT>
 bool setup_cached_grid(GridT& g, const WorldKey& wk, std::uint32_t salt_in, std::int64_t wave_mm,
                        const AabbMm& domain_mm, PhiloxKey (*key_fn)(const WorldKey&, std::uint32_t),
@@ -101,20 +138,29 @@ GradNoise3Sample grad_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm
     const std::int64_t uy = frac_q16(pos_mm.y, wavelength_mm, iy);
     const std::int64_t uz = frac_q16(pos_mm.z, wavelength_mm, iz);
 
-    const PhiloxKey pk = noise_key_from_world(key, salt);
+    return detail::eval_grad_noise3_vecs(gradients_of_cell(noise_key_from_world(key, salt), ix, iy, iz).data(), ux, uy,
+                                         uz);
+}
 
-    std::array<std::array<std::int64_t, 3>, 8> g{};
-    for (int dz = 0; dz < 2; ++dz) {
-        for (int dy = 0; dy < 2; ++dy) {
-            for (int dx = 0; dx < 2; ++dx) {
-                const auto uidx = static_cast<std::size_t>((dz << 2) | (dy << 1) | dx);
-                const auto h = lattice_hash(pk, ix + dx, iy + dy, iz + dz);
-                g[uidx] = detail::kGrad12[h[0] % 12u];
-            }
-        }
+std::array<std::int64_t, 3> grad_noise3_values_q16(const WorldKey& key, const std::array<std::uint32_t, 3>& salts,
+                                                   Vec3Mm pos_mm, std::int64_t wavelength_mm) noexcept {
+    std::array<std::int64_t, 3> values{};
+    if (wavelength_mm <= 0) return values;
+    std::int64_t ix = 0, iy = 0, iz = 0;
+    GradNoise3AxisMemo at;
+    at.ux = frac_q16(pos_mm.x, wavelength_mm, ix);
+    at.uy = frac_q16(pos_mm.y, wavelength_mm, iy);
+    at.uz = frac_q16(pos_mm.z, wavelength_mm, iz);
+    at.sx = detail::fade_q16(at.ux);
+    at.sy = detail::fade_q16(at.uy);
+    at.sz = detail::fade_q16(at.uz);
+    for (std::size_t i = 0; i < salts.size(); ++i) {
+        const auto& g = gradients_of_cell(noise_key_from_world(key, salts[i]), ix, iy, iz);
+        std::ranges::copy(g, at.g);
+        at.has_yz = false;
+        values[i] = detail::eval_grad_noise3_val_only_memo(at).val;
     }
-
-    return detail::eval_grad_noise3_corners(g, ux, uy, uz);
+    return values;
 }
 
 std::int64_t value_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,
@@ -126,21 +172,12 @@ std::int64_t value_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm po
     const std::int64_t sz = detail::fade_q16(frac_q16(pos_mm.z, wavelength_mm, iz));
     const PhiloxKey pk = noise_key_from_world(key, salt);
 
-    auto corner_val = [&](std::int64_t x, std::int64_t y, std::int64_t z) -> std::int64_t {
-        const auto h = lattice_hash(pk, x, y, z);
-        // Map uint32 -> [-65536, +65536]
-        const std::int64_t v = static_cast<std::int64_t>(h[0] >> 15) - kOneQ16;
-        return std::clamp<std::int64_t>(v, -kOneQ16, kOneQ16);
-    };
-
-    const std::int64_t c000 = corner_val(ix, iy, iz);
-    const std::int64_t c100 = corner_val(ix + 1, iy, iz);
-    const std::int64_t c010 = corner_val(ix, iy + 1, iz);
-    const std::int64_t c110 = corner_val(ix + 1, iy + 1, iz);
-    const std::int64_t c001 = corner_val(ix, iy, iz + 1);
-    const std::int64_t c101 = corner_val(ix + 1, iy, iz + 1);
-    const std::int64_t c011 = corner_val(ix, iy + 1, iz + 1);
-    const std::int64_t c111 = corner_val(ix + 1, iy + 1, iz + 1);
+    const auto& [c000, c100, c010, c110, c001, c101, c011, c111] =
+        corners_of_cell<std::int64_t>(pk, ix, iy, iz, [](std::uint32_t h) -> std::int64_t {
+            // Map uint32 -> [-65536, +65536]
+            const std::int64_t v = static_cast<std::int64_t>(h >> 15) - kOneQ16;
+            return std::clamp<std::int64_t>(v, -kOneQ16, kOneQ16);
+        });
 
     const std::int64_t x00 = detail::lerp_q16_fast(c000, c100, sx);
     const std::int64_t x10 = detail::lerp_q16_fast(c010, c110, sx);

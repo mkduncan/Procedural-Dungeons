@@ -387,9 +387,10 @@ private:
             step(0.0f, 0.0f, false);
         const auto& mesh = st_.walk_mesh();
         for (const ChunkCoord3D c : mesh.chunks()) {
-            if (st_.walk_ground_of(c).edits[13] == nullptr) continue;
+            const auto ground = st_.walk_ground_of(c);
+            if (!ground.edits.whole[13] && !ground.edits.packed[13]) continue;
             ++n_.rebuilt;
-            if (st_.build_walk_tile(st_.walk_ground_of(c))->hash() == mesh.tile(c)->hash())
+            if (st_.build_walk_tile(ground)->hash() == mesh.tile(c)->hash())
                 ++n_.same;
             else
                 n_.wrong += "\n  seed " + std::to_string(seed_) + ": the tile of " + text_of(corner_of(c)) +
@@ -457,13 +458,27 @@ void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
     CHECK_MSG(n.rebuilt > 0u && n.same == n.rebuilt, "4.52 changed tiles: " + summary + n.wrong);
 }
 
-// The tile of a chunk is the same on every target.
+// The tile of a chunk is the same on every target, and the ground around a pillar is not cut off.
 void walk_tile_of_the_world() {
     InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 1u, 0u, 256u);
     const auto tile = st.build_walk_tile(st.walk_ground_of({0, 0, 0}));
     const std::string hash = hex_encode(tile->hash());
     CHECK_MSG(hash == "cbc766d2dd19b9dfa40e7b501153fe5cfee1474fce11d389dc56b406845f954d",
               "4.58 the tile with " + std::to_string(tile->polygons.size()) + " polygons is " + hash);
+
+    // A pillar stands near a low place of two cells. Recast took the edge of that place for the outline of the ground,
+    // and no way led away from the places beside the pillar.
+    WalkMesh mesh;
+    mesh.set_tile(st.build_walk_tile(st.walk_ground_of({1, -1, 1})));
+    constexpr Vec3Mm kFar{39'552, -22'144, 47'232};
+    for (const Vec3Mm beside : {Vec3Mm{56'448, -22'272, 43'904}, Vec3Mm{56'192, -22'272, 44'416}})
+        for (const bool there : {true, false}) {
+            WalkQuery q;
+            q.start_mm = there ? kFar : beside;
+            q.goal_mm = there ? beside : kFar;
+            CHECK_MSG(mesh.find_way(q).found, "4.54 a pillar near a low place: no way from " + text_of(q.start_mm) +
+                                                  " to " + text_of(q.goal_mm));
+        }
 }
 
 // At the pace of the game no step waits for a tile.

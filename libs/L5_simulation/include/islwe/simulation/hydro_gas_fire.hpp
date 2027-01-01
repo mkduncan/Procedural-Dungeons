@@ -6,6 +6,7 @@
 #include "islwe/world/channels.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace islwe::simulation {
@@ -173,6 +174,11 @@ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t inte
 // Shielded Davy/Geordie Miner's Safety Lamp diegetic gas diagnostics (§9.1)
 [[nodiscard]] SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
                                                      std::uint8_t gas_zone) noexcept;
+
+// The air at a place, for everything that burns, breathes or measures there: that of the cell where the room has a
+// grid, otherwise that of the layer. Nothing when the room has not joined the world (§9.1, §9.2).
+[[nodiscard]] std::optional<SafetyLampReading> air_at(const world::World& w, ChunkCoord3D chunk, float local_x_m,
+                                                      std::uint8_t gas_zone, float local_z_m) noexcept;
 
 // Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§9.1, §9.2.1, 120 kHz ticks)
 FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,

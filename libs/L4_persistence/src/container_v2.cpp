@@ -3572,14 +3572,14 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
     }
 
     // 3c. FluxLedgerArchive when latest UPGX batch is present (§4.2, §16.1.3 #3, record_type = 8 / segment_type = 11)
-    if (!w.last_upgx_batch.empty() && header_.container_version == kContainerVersionV3) {
+    if (auto upgx = w.upgx_batch_for_save(); !upgx.empty() && header_.container_version == kContainerVersionV3) {
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::FluxLedgerArchive;
         s.scope_id = w.Omega.world_id;
         s.logical_sequence = lseq;
         s.state_class = world::StateClass::Irreversible;
         s.codec = CodecIdV2::ZstdFrame;
-        s.raw_payload = w.last_upgx_batch;
+        s.raw_payload = std::move(upgx);
         segs.push_back(std::move(s));
     }
 
@@ -3883,10 +3883,17 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
             w_res->E.population = std::move(*population);
         }
     }
+    w_res->flux_gate.restore_committed_ledger({}, 0u, w_res->Omega.now.ticks);
     if (has_flux_seg) {
         auto fl_res = read_flux_ledger_batch(wid);
         if (!fl_res) return std::unexpected(fl_res.error());
-        w_res->flux_gate.restore_committed_ledger(std::move(*fl_res), 1u);
+        // Animals that changed their level alone move biomass between two steps, and are no events in the world.
+        const std::int64_t now = w_res->Omega.now.ticks;
+        const bool only_levels = now == 0 && std::ranges::all_of(*fl_res, [](const tx::FluxReceipt& r) {
+                                     return r.quantity == tx::ConservedQuantity::BiomassMg;
+                                 });
+        w_res->flux_gate.restore_committed_ledger(*fl_res, 1u, now);
+        if (only_levels) w_res->level_bookings = w_res->flux_gate.revision();
         if (auto upgx = tx::serialize_upgx_batch(w_res->flux_gate.committed_receipts())) {
             w_res->last_upgx_batch = std::move(*upgx);
         }

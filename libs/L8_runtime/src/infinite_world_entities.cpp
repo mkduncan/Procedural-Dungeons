@@ -165,6 +165,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::map<ChunkCoord3D, bool> gate_states_snap;
     std::vector<std::pair<ChunkCoord3D, std::int64_t>> gates_moving_snap;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_snap;
+    std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_snap;
     std::vector<world::RubbleHeap> talus_snap;
     std::vector<TimberShoringPost> shoring_snap;
     std::vector<LivePhysicsProp> phys_props_snap;
@@ -196,6 +197,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         gate_states_snap = fully_open_gates_locked();
         gates_moving_snap.assign(gates_moving_.begin(), gates_moving_.end());
         sparse_edits_snap = sparse_edits_;
+        packed_edits_snap = packed_edits_;
         talus_snap = population().heaps;
         shoring_snap = shoring_posts_;
         phys_props_snap = population().things;
@@ -243,6 +245,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         entry.accel = get_or_build_terrain_accel(cc, macro_snap);
         if (auto sit = sparse_edits_snap.find(cc); sit != sparse_edits_snap.end()) {
             entry.sparse_edit = sit->second;
+        } else if (auto pit = packed_edits_snap.find(cc); pit != packed_edits_snap.end()) {
+            entry.sparse_edit = unpack_edits(*pit->second);
         } else {
             entry.sparse_edit.reset();
         }
@@ -498,27 +502,24 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const bool any_lifted_gate = !open_gate_chunks.empty() || !gates_moving_snap.empty();
         std::int64_t lim = active_lim_mm();
         if (!terr.accel->prop_groups.empty()) {
-            std::uint64_t prop_mask = 0ull;
-            if (lim <= 555LL && terr.accel->lookup_cell_prop_mask(g_mm, prop_mask)) {
-                if (prop_mask != 0ull) {
-                    for (std::uint64_t m = prop_mask; m != 0ull; m &= (m - 1ull)) {
-                        const auto& fp = terr.accel->flat_props[static_cast<std::size_t>(std::countr_zero(m))];
-                        std::optional<SolidColliderMm> lifted;
-                        if (fp.col.is_gate && any_lifted_gate) {
-                            lifted = raised_gate(fp.col, gate_way_us(fp.plan_coord));
-                            if (!lifted) continue;
-                        }
-                        const Vec3Mm rel_mm{g_mm.x - fp.origin_mm.x, g_mm.y - fp.origin_mm.y, g_mm.z - fp.origin_mm.z};
-                        if (!fp.expanded_bounds_mm.contains(rel_mm)) continue;
-                        if (std::llabs(rel_mm.x - fp.col.local_mm.x) - fp.hx_mm >= lim) continue;
-                        if (std::llabs(rel_mm.y - fp.col.local_mm.y) - fp.hy_mm >= lim) continue;
-                        if (std::llabs(rel_mm.z - fp.col.local_mm.z) - fp.hz_mm >= lim) continue;
-                        const double dc_mm = eval_collider_mm_d(lifted ? *lifted : fp.col, rel_mm);
-                        if (dc_mm < d_mm) {
-                            d_mm = dc_mm;
-                            if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
-                            lim = active_lim_mm();
-                        }
+            if (const auto props = (lim <= 555LL) ? terr.accel->props_near(g_mm) : std::nullopt) {
+                for (const std::uint32_t i : *props) {
+                    const auto& fp = terr.accel->flat_props[i];
+                    std::optional<SolidColliderMm> lifted;
+                    if (fp.col.is_gate && any_lifted_gate) {
+                        lifted = raised_gate(fp.col, gate_way_us(fp.plan_coord));
+                        if (!lifted) continue;
+                    }
+                    const Vec3Mm rel_mm{g_mm.x - fp.origin_mm.x, g_mm.y - fp.origin_mm.y, g_mm.z - fp.origin_mm.z};
+                    if (!fp.expanded_bounds_mm.contains(rel_mm)) continue;
+                    if (std::llabs(rel_mm.x - fp.col.local_mm.x) - fp.hx_mm >= lim) continue;
+                    if (std::llabs(rel_mm.y - fp.col.local_mm.y) - fp.hy_mm >= lim) continue;
+                    if (std::llabs(rel_mm.z - fp.col.local_mm.z) - fp.hz_mm >= lim) continue;
+                    const double dc_mm = eval_collider_mm_d(lifted ? *lifted : fp.col, rel_mm);
+                    if (dc_mm < d_mm) {
+                        d_mm = dc_mm;
+                        if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+                        lim = active_lim_mm();
                     }
                 }
             } else {
@@ -590,7 +591,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double qh = std::sqrt(dx * dx + dz * dz) - r_mm;
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
-            const double de_mm = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
+            const bool is_drawn_thing =
+                generator() >= config::WorldGenerator::V370 &&
+                (se.kind == InteractiveKind::Minecart || se.kind == InteractiveKind::SluiceWheel);
+            const double de_mm = is_drawn_thing ? drawn_thing_mm_d(se.kind, Vec3Mm{dx_mm, dy_mm, dz_mm})
+                                                : std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
             if (de_mm < d_mm) {
                 d_mm = de_mm;
                 if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
@@ -1223,10 +1228,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 // The cell that holds the start must lie in the water, not only the start itself
                 const Vec3Mm from{e.pos_mm.x, swims ? std::min(e.pos_mm.y, water_mm - kRouteDepthMm) : e.pos_mm.y,
                                   e.pos_mm.z};
+                const std::vector<AabbMm> dripstones = dripstones_around(e.home_chunk);
                 auto route = navigation::NavigationRuntime::find_local_path_3d(
-                    from, goal, caps, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); }, water_mm,
-                    kMaxRouteCells, [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr, kSdfSteepness,
-                    [&](Vec3Mm p) { return fast_collision_sdf_mm_thresh(p, 0.11, e.id); });
+                    from, goal, caps,
+                    [&](Vec3Mm p) { return route_distance_mm(dripstones, p, fast_collision_sdf_mm(p, e.id)); },
+                    water_mm, kMaxRouteCells, [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr,
+                    kSdfSteepness, [&](Vec3Mm p) { return fast_collision_sdf_mm_thresh(p, 0.11, e.id); });
                 if (route.found) {
                     e.nav_waypoints_mm = std::move(route.waypoints_mm);
                     e.nav_repath_timer_s = 9.0f;
@@ -2096,11 +2103,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         simulation::RecordedCommand lcmd{};
         lcmd.command_type = "player_lamp";
         lcmd.chunk = cur_origin;
-        lcmd.arg0 = static_cast<std::int64_t>(auth_char_body_.breathing_gas_zone);
+        lcmd.arg0 = gas_zone_at(*ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z), cam_ly, ctrl.crawling);
         lcmd.arg1 = static_cast<std::int64_t>(std::max(0.0f, ctrl.lamp_oil) * 10.0f);
         lcmd.arg2 = ctrl.safety_lamp_intact ? 1LL : 0LL;
         lcmd.arg3 = (ctrl.lantern_lit && !ctrl.diving && ctrl.lamp_oil > 0.0f) ? 1LL : 0LL;
+        const bool open_flame = lcmd.arg3 != 0LL && !ctrl.safety_lamp_intact; // Without its gauze (§9.2.1)
         dispatch_world_command(*attached_world_, std::move(lcmd));
+        if (open_flame) (void)set_off_firedamp(chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz));
 
         // Once a second the player leaves its smell in the air of the room; water takes it
         if (senses_step_ % 20u == 0u && !ctrl.diving && !ctrl.is_dead && !ctrl.free_fly) {
@@ -2115,94 +2124,18 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§9.2)
     for (auto& pr : projs_copy) {
         pr.life_s -= dt;
-        if (pr.settled || pr.life_s <= 0.0f) continue;
+        if (pr.life_s <= 0.0f) continue;
+        constexpr float kSpentS = 0.25f; // What is left of a flare that an explosion has blown out
+        if (pr.is_flare && !pr.in_water && pr.life_s > kSpentS && set_off_firedamp(pr.pos_mm)) {
+            pr.life_s = kSpentS;
+            pr.settled = true;
+        }
+        if (pr.settled) continue;
 
         const std::int64_t pcx = floor_div(pr.pos_mm.x, kChunkExtentMm);
         const std::int64_t pcy = floor_div(pr.pos_mm.y, kChunkExtentMm);
         const std::int64_t pcz = floor_div(pr.pos_mm.z, kChunkExtentMm);
         const auto pplan = ensure_plan(pcx, pcy, pcz);
-        const auto pr_hp = mm_to_chunk_local_f(pr.pos_mm, pplan->coord);
-
-        bool explosive_pocket = false;
-        if (pr.is_flare && !pr.in_water) {
-            const std::uint8_t flare_zone = (pr_hp[1] > pplan->floor_ly + 3.5f) ? 2u : 1u;
-            if (attached_world_ != nullptr) {
-                bool checked_world = false;
-                for (const auto& ch : attached_world_->Hcal.chambers) {
-                    if (ch.chunk == pplan->coord) {
-                        const auto lr = simulation::evaluate_safety_lamp(ch, flare_zone);
-                        explosive_pocket =
-                            lr.explosive_envelope && attached_world_->Omega.rules.gameplay.enable_firedamp_deflagration;
-                        checked_world = true;
-                        break;
-                    }
-                }
-                if (!checked_world) {
-                    explosive_pocket = pplan->gas_hazard && flare_zone == 2u &&
-                                       attached_world_->Omega.rules.gameplay.enable_firedamp_deflagration;
-                }
-            } else {
-                explosive_pocket = (pplan->gas_hazard && flare_zone == 2u);
-            }
-        }
-        if (explosive_pocket) {
-            pr.life_s = 0.25f;
-            pr.settled = true;
-            if (out_events) out_events->firedamp_deflagration = true;
-            // Drive authoritative stoichiometric CH4 + 2 O2 -> CO2 + 2 H2O deflagration in World::Hcal/Rho (AP4-A2,
-            // AP4-D1)
-            if (attached_world_ != nullptr) {
-                simulation::RecordedCommand icmd{};
-                icmd.command_type = "ignite_fire";
-                icmd.chunk = pplan->coord;
-                icmd.arg0 = 2LL;
-                icmd.arg1 = 250LL;
-                icmd.arg2 = 1'650'000LL;
-                icmd.arg3 = 1LL;
-                dispatch_world_command(*attached_world_, std::move(icmd));
-            }
-            const float bdx = static_cast<float>(player_mm.x - pr.pos_mm.x) * 0.001f;
-            const float bdy = static_cast<float>(player_body_mm.y - pr.pos_mm.y) * 0.001f;
-            const float bdz = static_cast<float>(player_mm.z - pr.pos_mm.z) * 0.001f;
-            const float hbd = det_hypot_f(bdx, bdz);
-            const float bd = std::max(det_hypot_f(hbd, bdy), 0.5f);
-            if (!ctrl.free_fly && !ctrl.is_dead && bd < 10.0f &&
-                simulation::clear_line(
-                    pr.pos_mm, player_body_mm, [&](Vec3Mm p) { return fast_collision_sdf_mm(p); },
-                    last_perception_.work)) {
-                apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration",
-                                    HitSource{HitKind::Blast, pr.pos_mm});
-                if (!ctrl.is_dead && hbd > 1e-3f) {
-                    constexpr double kMaxBlastPushMmS = 6'000.0; // §12.1
-                    const double push_mm_s = std::min(kMaxBlastPushMmS, 12'000.0 / static_cast<double>(bd));
-                    const std::int64_t push_x =
-                        std::llround((static_cast<double>(bdx) / static_cast<double>(hbd)) * push_mm_s);
-                    const std::int64_t push_z =
-                        std::llround((static_cast<double>(bdz) / static_cast<double>(hbd)) * push_mm_s);
-                    physics::PhysicsWorld::push_character(auth_char_body_, push_x, push_z);
-                    ctrl.vx += static_cast<float>(push_x) * 0.001f;
-                    ctrl.vz += static_cast<float>(push_z) * 0.001f;
-                }
-                ctrl.camera_roll_rad = 0.16f;
-            }
-            {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                for (auto& pp : population().things) {
-                    if (!pp.active || pp.home_chunk != pplan->coord) continue;
-                    const float px = static_cast<float>(pp.body.pos_mm.x - pr.pos_mm.x) * 0.001f;
-                    const float pz = static_cast<float>(pp.body.pos_mm.z - pr.pos_mm.z) * 0.001f;
-                    const float pd = std::max(det_hypot_f(px, pz), 0.4f);
-                    if (pd < 11.0f) {
-                        const float imp_mm_s = (8500.0f / pd);
-                        pp.body.vel_mm_s.x += static_cast<std::int64_t>((px / pd) * imp_mm_s);
-                        pp.body.vel_mm_s.y += 2600LL;
-                        pp.body.vel_mm_s.z += static_cast<std::int64_t>((pz / pd) * imp_mm_s);
-                        pp.body.sleeping = false;
-                    }
-                }
-            }
-            continue;
-        }
 
         const std::int64_t wy_mm = effective_chunk_water_mm(*pplan);
         if (pplan->has_water && pr.pos_mm.y < wy_mm) {
@@ -2241,6 +2174,20 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
         }
     }
+
+    // Once a second the open fires of the room meet what has reached them, and those of the rooms around whose air is
+    // known cell by cell. Where it is known only as a whole, a fire asks that itself.
+    if (attached_world_ != nullptr && senses_step_ % 20u == 0u) {
+        for (std::int64_t i = 0; i < 27; ++i) {
+            const ChunkCoord3D c{cur_origin.x + i % 3 - 1, cur_origin.y + i / 9 - 1, cur_origin.z + i / 3 % 3 - 1};
+            if (!(c == cur_origin) && !attached_world_->Hcal.gas_grids.contains(c)) continue;
+            const auto room = ensure_plan(c.x, c.y, c.z);
+            for (const auto& light : room->lights)
+                if (light.flame && set_off_firedamp(chunk_local_f_to_mm(c, light.lx, light.ly, light.lz))) break;
+        }
+    }
+
+    feel_blasts(player_body_mm, ctrl, out_events);
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2415,6 +2362,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         }
+        if (generator() >= config::WorldGenerator::V370) fall_on_player(player_mm, ctrl, dt, out_events);
         for (const auto& bb : baked_batches) {
             commit_baked_talus_to_world(bb.chunk, bb.collapse_id, bb.talus_edit, bb.talus_world_mm, bb.cluster_id,
                                         true);
@@ -2440,6 +2388,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             sp.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(sp.vz * dt) * 1000.0));
             ++si;
         }
+        follow_bodies_locked(dt);
     }
 }
 

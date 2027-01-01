@@ -3,11 +3,14 @@
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace islwe::world::streaming {
@@ -61,9 +64,17 @@ struct PrefetchQuery {
     bool include_megachamber_lod1{true};
 };
 
+// Where the player is and looks: what lies there is loaded first (§7.4 #1).
+struct StreamView {
+    ChunkCoord3D chunk{};
+    std::array<float, 3> in_chunk{0.5f, 0.5f, 0.5f}; // Place in that chunk, 0 to 1
+    std::array<float, 3> look{};                     // Length 1, or 0 when it is not known: then all is in view
+};
+
 struct StreamSlot {
     StreamState state{StreamState::Unrequested};
     std::uint64_t last_touch_frame{0};
+    std::uint64_t last_in_view_frame{0};
     bool pinned{false};
     std::size_t bytes_used{0};
 };
@@ -81,13 +92,17 @@ public:
     [[nodiscard]] std::size_t max_meshes() const noexcept { return max_meshes_; }
     [[nodiscard]] std::size_t max_plans() const noexcept { return max_plans_; }
 
-    void begin_frame(std::uint64_t frame_index) noexcept { frame_ = frame_index; }
+    void begin_frame(std::uint64_t frame_index); // Forgets what was let go of in the steps before
+    void set_view(const StreamView& view);
+    [[nodiscard]] bool in_view(ChunkCoord3D c) const noexcept;
     void request(const StreamItemKey& key, bool pin = false);
     void set_pinned(const StreamItemKey& key, bool pin);
+    void touch(const StreamItemKey& key); // It is in use in this step.
     void invalidate(const StreamItemKey& key);
     void clear();
 
-    // Transitions Queued -> Loading (returns keys ready for worker thread execution)
+    // Transitions Queued -> Loading (returns keys ready for worker thread execution): plans, then LOD0, then what is
+    // far; in each of them what is in view first, and then the nearest
     [[nodiscard]] std::vector<StreamItemKey> pop_queued(std::size_t max_batch);
 
     // Worker marks item Loading -> ReadyToCommit
@@ -111,17 +126,36 @@ public:
     // Evicts non-pinned LRU items beyond budget, returning evicted keys
     std::vector<StreamItemKey> evict_to_budget();
 
+    // The mesh of LOD2, or of LOD1 for one of LOD1, that can go for one in view: out of view for the longest time, and
+    // for 30 steps at least
+    [[nodiscard]] std::optional<StreamItemKey> out_of_view_for(StreamableKind kind) const;
+
+    [[nodiscard]] bool requested_now(const StreamItemKey& key) const noexcept;
     [[nodiscard]] StreamState state_of(const StreamItemKey& key) const noexcept;
     [[nodiscard]] std::size_t resident_count(StreamableKind kind) const noexcept;
     [[nodiscard]] std::size_t total_evictions() const noexcept { return total_evictions_; }
+    [[nodiscard]] std::size_t known() const noexcept { return slots_.size(); }
 
 private:
+    struct Turn {
+        int turn;
+        float distance2;
+        std::pair<const StreamItemKey, StreamSlot>* item;
+    };
+
+    [[nodiscard]] float distance2(ChunkCoord3D c) const noexcept;
+    void put_queued_in_order();
+
+    StreamView view_{};
     std::size_t max_meshes_{kMaxCachedChunkMeshes};
     std::size_t max_plans_{kMaxCachedChunkPlans};
     std::uint64_t frame_{0};
     std::size_t total_evictions_{0};
     std::map<StreamItemKey, StreamSlot> slots_;
     std::vector<StreamItemKey> ready_to_commit_keys_;
+    std::vector<Turn> turns_; // What was queued when it was last put in order, and the next of it
+    std::size_t next_turn_{0};
+    bool in_order_{false};
 };
 
 } // namespace islwe::world::streaming

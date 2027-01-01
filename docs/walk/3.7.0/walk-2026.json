@@ -1,0 +1,1692 @@
+{
+ "echo": {
+  "between": {
+   "least_milli": 2778,
+   "looks": 600,
+   "most_milli": 4800
+  },
+  "hall": {
+   "least_milli": 2778,
+   "looks": 5518,
+   "most_milli": 4800
+  },
+  "narrow": {
+   "least_milli": 2778,
+   "looks": 1082,
+   "most_milli": 4800
+  }
+ },
+ "fault": 0,
+ "gpu": "llvmpipe (LLVM 20.1.2, 256 bits)",
+ "lamp_off": {
+  "least_lit_share_milli": 1000,
+  "least_mean_milli": 29696,
+  "pictures": 50
+ },
+ "memory": [
+  {
+   "mib": 170,
+   "step": 0
+  },
+  {
+   "mib": 317,
+   "step": 200
+  },
+  {
+   "mib": 333,
+   "step": 400
+  },
+  {
+   "mib": 359,
+   "step": 600
+  },
+  {
+   "mib": 368,
+   "step": 800
+  },
+  {
+   "mib": 394,
+   "step": 1000
+  },
+  {
+   "mib": 362,
+   "step": 1200
+  },
+  {
+   "mib": 387,
+   "step": 1400
+  },
+  {
+   "mib": 385,
+   "step": 1600
+  },
+  {
+   "mib": 395,
+   "step": 1800
+  },
+  {
+   "mib": 378,
+   "step": 2000
+  },
+  {
+   "mib": 419,
+   "step": 2200
+  },
+  {
+   "mib": 399,
+   "step": 2400
+  },
+  {
+   "mib": 428,
+   "step": 2600
+  },
+  {
+   "mib": 423,
+   "step": 2800
+  },
+  {
+   "mib": 426,
+   "step": 3000
+  },
+  {
+   "mib": 403,
+   "step": 3200
+  },
+  {
+   "mib": 393,
+   "step": 3400
+  },
+  {
+   "mib": 394,
+   "step": 3600
+  },
+  {
+   "mib": 436,
+   "step": 3800
+  },
+  {
+   "mib": 430,
+   "step": 4000
+  },
+  {
+   "mib": 428,
+   "step": 4200
+  },
+  {
+   "mib": 409,
+   "step": 4400
+  },
+  {
+   "mib": 416,
+   "step": 4600
+  },
+  {
+   "mib": 393,
+   "step": 4800
+  },
+  {
+   "mib": 415,
+   "step": 5000
+  },
+  {
+   "mib": 401,
+   "step": 5200
+  },
+  {
+   "mib": 399,
+   "step": 5400
+  },
+  {
+   "mib": 393,
+   "step": 5600
+  },
+  {
+   "mib": 431,
+   "step": 5800
+  },
+  {
+   "mib": 393,
+   "step": 6000
+  },
+  {
+   "mib": 390,
+   "step": 6200
+  },
+  {
+   "mib": 382,
+   "step": 6400
+  },
+  {
+   "mib": 383,
+   "step": 6600
+  },
+  {
+   "mib": 431,
+   "step": 6800
+  },
+  {
+   "mib": 398,
+   "step": 7000
+  },
+  {
+   "mib": 411,
+   "step": 7200
+  },
+  {
+   "mib": 440,
+   "step": 7400
+  },
+  {
+   "mib": 384,
+   "step": 7600
+  },
+  {
+   "mib": 393,
+   "step": 7800
+  },
+  {
+   "mib": 408,
+   "step": 8000
+  },
+  {
+   "mib": 413,
+   "step": 8200
+  },
+  {
+   "mib": 434,
+   "step": 8400
+  },
+  {
+   "mib": 416,
+   "step": 8600
+  },
+  {
+   "mib": 418,
+   "step": 8800
+  },
+  {
+   "mib": 412,
+   "step": 9000
+  },
+  {
+   "mib": 474,
+   "step": 9200
+  },
+  {
+   "mib": 415,
+   "step": 9400
+  },
+  {
+   "mib": 417,
+   "step": 9600
+  },
+  {
+   "mib": 426,
+   "step": 9800
+  },
+  {
+   "mib": 434,
+   "step": 10000
+  },
+  {
+   "mib": 434,
+   "step": 10200
+  },
+  {
+   "mib": 439,
+   "step": 10400
+  },
+  {
+   "mib": 462,
+   "step": 10600
+  },
+  {
+   "mib": 419,
+   "step": 10800
+  },
+  {
+   "mib": 440,
+   "step": 11000
+  },
+  {
+   "mib": 444,
+   "step": 11200
+  },
+  {
+   "mib": 419,
+   "step": 11400
+  },
+  {
+   "mib": 436,
+   "step": 11600
+  },
+  {
+   "mib": 440,
+   "step": 11800
+  },
+  {
+   "mib": 424,
+   "step": 12000
+  },
+  {
+   "mib": 437,
+   "step": 12200
+  },
+  {
+   "mib": 433,
+   "step": 12400
+  },
+  {
+   "mib": 446,
+   "step": 12600
+  },
+  {
+   "mib": 426,
+   "step": 12800
+  },
+  {
+   "mib": 416,
+   "step": 13000
+  },
+  {
+   "mib": 402,
+   "step": 13200
+  },
+  {
+   "mib": 451,
+   "step": 13400
+  },
+  {
+   "mib": 451,
+   "step": 13600
+  },
+  {
+   "mib": 415,
+   "step": 13800
+  },
+  {
+   "mib": 420,
+   "step": 14000
+  },
+  {
+   "mib": 422,
+   "step": 14200
+  },
+  {
+   "mib": 414,
+   "step": 14400
+  },
+  {
+   "mib": 411,
+   "step": 14600
+  },
+  {
+   "mib": 405,
+   "step": 14800
+  },
+  {
+   "mib": 416,
+   "step": 15000
+  },
+  {
+   "mib": 428,
+   "step": 15200
+  },
+  {
+   "mib": 408,
+   "step": 15400
+  },
+  {
+   "mib": 430,
+   "step": 15600
+  },
+  {
+   "mib": 427,
+   "step": 15800
+  },
+  {
+   "mib": 436,
+   "step": 16000
+  },
+  {
+   "mib": 441,
+   "step": 16200
+  },
+  {
+   "mib": 435,
+   "step": 16400
+  },
+  {
+   "mib": 431,
+   "step": 16600
+  },
+  {
+   "mib": 412,
+   "step": 16800
+  },
+  {
+   "mib": 431,
+   "step": 17000
+  },
+  {
+   "mib": 437,
+   "step": 17200
+  },
+  {
+   "mib": 430,
+   "step": 17400
+  },
+  {
+   "mib": 425,
+   "step": 17600
+  },
+  {
+   "mib": 415,
+   "step": 17800
+  },
+  {
+   "mib": 429,
+   "step": 18000
+  },
+  {
+   "mib": 399,
+   "step": 18200
+  },
+  {
+   "mib": 398,
+   "step": 18400
+  },
+  {
+   "mib": 398,
+   "step": 18600
+  },
+  {
+   "mib": 410,
+   "step": 18800
+  },
+  {
+   "mib": 412,
+   "step": 19000
+  },
+  {
+   "mib": 406,
+   "step": 19200
+  },
+  {
+   "mib": 454,
+   "step": 19400
+  },
+  {
+   "mib": 416,
+   "step": 19600
+  },
+  {
+   "mib": 398,
+   "step": 19800
+  },
+  {
+   "mib": 411,
+   "step": 20000
+  },
+  {
+   "mib": 402,
+   "step": 20200
+  },
+  {
+   "mib": 404,
+   "step": 20400
+  },
+  {
+   "mib": 460,
+   "step": 20600
+  },
+  {
+   "mib": 427,
+   "step": 20800
+  },
+  {
+   "mib": 433,
+   "step": 21000
+  },
+  {
+   "mib": 425,
+   "step": 21200
+  },
+  {
+   "mib": 424,
+   "step": 21400
+  },
+  {
+   "mib": 419,
+   "step": 21600
+  },
+  {
+   "mib": 416,
+   "step": 21800
+  },
+  {
+   "mib": 463,
+   "step": 22000
+  },
+  {
+   "mib": 423,
+   "step": 22200
+  },
+  {
+   "mib": 418,
+   "step": 22400
+  },
+  {
+   "mib": 426,
+   "step": 22600
+  },
+  {
+   "mib": 418,
+   "step": 22800
+  },
+  {
+   "mib": 440,
+   "step": 23000
+  },
+  {
+   "mib": 430,
+   "step": 23200
+  },
+  {
+   "mib": 448,
+   "step": 23400
+  },
+  {
+   "mib": 436,
+   "step": 23600
+  },
+  {
+   "mib": 414,
+   "step": 23800
+  },
+  {
+   "mib": 409,
+   "step": 24000
+  },
+  {
+   "mib": 435,
+   "step": 24200
+  },
+  {
+   "mib": 424,
+   "step": 24400
+  },
+  {
+   "mib": 434,
+   "step": 24600
+  },
+  {
+   "mib": 436,
+   "step": 24800
+  },
+  {
+   "mib": 436,
+   "step": 25000
+  },
+  {
+   "mib": 418,
+   "step": 25200
+  },
+  {
+   "mib": 436,
+   "step": 25400
+  },
+  {
+   "mib": 437,
+   "step": 25600
+  },
+  {
+   "mib": 434,
+   "step": 25800
+  },
+  {
+   "mib": 414,
+   "step": 26000
+  },
+  {
+   "mib": 424,
+   "step": 26200
+  },
+  {
+   "mib": 447,
+   "step": 26400
+  },
+  {
+   "mib": 399,
+   "step": 26600
+  },
+  {
+   "mib": 443,
+   "step": 26800
+  },
+  {
+   "mib": 422,
+   "step": 27000
+  },
+  {
+   "mib": 402,
+   "step": 27200
+  },
+  {
+   "mib": 423,
+   "step": 27400
+  },
+  {
+   "mib": 402,
+   "step": 27600
+  },
+  {
+   "mib": 424,
+   "step": 27800
+  },
+  {
+   "mib": 405,
+   "step": 28000
+  },
+  {
+   "mib": 394,
+   "step": 28200
+  },
+  {
+   "mib": 404,
+   "step": 28400
+  },
+  {
+   "mib": 442,
+   "step": 28600
+  },
+  {
+   "mib": 429,
+   "step": 28800
+  },
+  {
+   "mib": 412,
+   "step": 29000
+  },
+  {
+   "mib": 411,
+   "step": 29200
+  },
+  {
+   "mib": 440,
+   "step": 29400
+  },
+  {
+   "mib": 423,
+   "step": 29600
+  },
+  {
+   "mib": 441,
+   "step": 29800
+  },
+  {
+   "mib": 434,
+   "step": 30000
+  },
+  {
+   "mib": 443,
+   "step": 30200
+  },
+  {
+   "mib": 418,
+   "step": 30400
+  },
+  {
+   "mib": 425,
+   "step": 30600
+  },
+  {
+   "mib": 417,
+   "step": 30800
+  },
+  {
+   "mib": 472,
+   "step": 31000
+  },
+  {
+   "mib": 426,
+   "step": 31200
+  },
+  {
+   "mib": 454,
+   "step": 31400
+  },
+  {
+   "mib": 462,
+   "step": 31600
+  },
+  {
+   "mib": 471,
+   "step": 31800
+  },
+  {
+   "mib": 505,
+   "step": 32000
+  },
+  {
+   "mib": 438,
+   "step": 32200
+  },
+  {
+   "mib": 476,
+   "step": 32400
+  },
+  {
+   "mib": 466,
+   "step": 32600
+  },
+  {
+   "mib": 451,
+   "step": 32800
+  },
+  {
+   "mib": 458,
+   "step": 33000
+  },
+  {
+   "mib": 451,
+   "step": 33200
+  },
+  {
+   "mib": 477,
+   "step": 33400
+  },
+  {
+   "mib": 451,
+   "step": 33600
+  },
+  {
+   "mib": 443,
+   "step": 33800
+  },
+  {
+   "mib": 443,
+   "step": 34000
+  },
+  {
+   "mib": 479,
+   "step": 34200
+  },
+  {
+   "mib": 440,
+   "step": 34400
+  },
+  {
+   "mib": 498,
+   "step": 34600
+  },
+  {
+   "mib": 437,
+   "step": 34800
+  },
+  {
+   "mib": 454,
+   "step": 35000
+  },
+  {
+   "mib": 485,
+   "step": 35200
+  },
+  {
+   "mib": 477,
+   "step": 35400
+  },
+  {
+   "mib": 446,
+   "step": 35600
+  },
+  {
+   "mib": 423,
+   "step": 35800
+  },
+  {
+   "mib": 445,
+   "step": 36000
+  },
+  {
+   "mib": 426,
+   "step": 36200
+  },
+  {
+   "mib": 473,
+   "step": 36400
+  },
+  {
+   "mib": 447,
+   "step": 36600
+  },
+  {
+   "mib": 436,
+   "step": 36800
+  },
+  {
+   "mib": 452,
+   "step": 37000
+  },
+  {
+   "mib": 459,
+   "step": 37200
+  },
+  {
+   "mib": 463,
+   "step": 37400
+  },
+  {
+   "mib": 458,
+   "step": 37600
+  },
+  {
+   "mib": 448,
+   "step": 37800
+  },
+  {
+   "mib": 453,
+   "step": 38000
+  },
+  {
+   "mib": 443,
+   "step": 38200
+  },
+  {
+   "mib": 443,
+   "step": 38400
+  },
+  {
+   "mib": 442,
+   "step": 38600
+  },
+  {
+   "mib": 465,
+   "step": 38800
+  },
+  {
+   "mib": 460,
+   "step": 39000
+  },
+  {
+   "mib": 455,
+   "step": 39200
+  },
+  {
+   "mib": 441,
+   "step": 39400
+  },
+  {
+   "mib": 454,
+   "step": 39600
+  },
+  {
+   "mib": 453,
+   "step": 39800
+  },
+  {
+   "mib": 448,
+   "step": 40000
+  },
+  {
+   "mib": 455,
+   "step": 40200
+  },
+  {
+   "mib": 499,
+   "step": 40400
+  },
+  {
+   "mib": 458,
+   "step": 40600
+  },
+  {
+   "mib": 483,
+   "step": 40800
+  },
+  {
+   "mib": 461,
+   "step": 41000
+  },
+  {
+   "mib": 441,
+   "step": 41200
+  },
+  {
+   "mib": 434,
+   "step": 41400
+  },
+  {
+   "mib": 459,
+   "step": 41600
+  },
+  {
+   "mib": 460,
+   "step": 41800
+  },
+  {
+   "mib": 455,
+   "step": 42000
+  },
+  {
+   "mib": 455,
+   "step": 42200
+  },
+  {
+   "mib": 436,
+   "step": 42400
+  },
+  {
+   "mib": 439,
+   "step": 42600
+  },
+  {
+   "mib": 412,
+   "step": 42800
+  },
+  {
+   "mib": 425,
+   "step": 43000
+  },
+  {
+   "mib": 441,
+   "step": 43200
+  },
+  {
+   "mib": 446,
+   "step": 43400
+  },
+  {
+   "mib": 435,
+   "step": 43600
+  },
+  {
+   "mib": 442,
+   "step": 43800
+  },
+  {
+   "mib": 469,
+   "step": 44000
+  },
+  {
+   "mib": 440,
+   "step": 44200
+  },
+  {
+   "mib": 439,
+   "step": 44400
+  },
+  {
+   "mib": 446,
+   "step": 44600
+  },
+  {
+   "mib": 498,
+   "step": 44800
+  },
+  {
+   "mib": 469,
+   "step": 45000
+  },
+  {
+   "mib": 427,
+   "step": 45200
+  },
+  {
+   "mib": 466,
+   "step": 45400
+  },
+  {
+   "mib": 433,
+   "step": 45600
+  },
+  {
+   "mib": 459,
+   "step": 45800
+  },
+  {
+   "mib": 423,
+   "step": 46000
+  },
+  {
+   "mib": 464,
+   "step": 46200
+  },
+  {
+   "mib": 419,
+   "step": 46400
+  },
+  {
+   "mib": 447,
+   "step": 46600
+  },
+  {
+   "mib": 438,
+   "step": 46800
+  },
+  {
+   "mib": 469,
+   "step": 47000
+  },
+  {
+   "mib": 460,
+   "step": 47200
+  },
+  {
+   "mib": 466,
+   "step": 47400
+  },
+  {
+   "mib": 429,
+   "step": 47600
+  },
+  {
+   "mib": 455,
+   "step": 47800
+  },
+  {
+   "mib": 473,
+   "step": 48000
+  },
+  {
+   "mib": 454,
+   "step": 48200
+  },
+  {
+   "mib": 443,
+   "step": 48400
+  },
+  {
+   "mib": 457,
+   "step": 48600
+  },
+  {
+   "mib": 441,
+   "step": 48800
+  },
+  {
+   "mib": 436,
+   "step": 49000
+  },
+  {
+   "mib": 427,
+   "step": 49200
+  },
+  {
+   "mib": 444,
+   "step": 49400
+  },
+  {
+   "mib": 475,
+   "step": 49600
+  },
+  {
+   "mib": 423,
+   "step": 49800
+  },
+  {
+   "mib": 468,
+   "step": 50000
+  },
+  {
+   "mib": 427,
+   "step": 50200
+  },
+  {
+   "mib": 458,
+   "step": 50400
+  },
+  {
+   "mib": 478,
+   "step": 50600
+  },
+  {
+   "mib": 452,
+   "step": 50800
+  },
+  {
+   "mib": 472,
+   "step": 51000
+  },
+  {
+   "mib": 432,
+   "step": 51200
+  },
+  {
+   "mib": 438,
+   "step": 51400
+  },
+  {
+   "mib": 459,
+   "step": 51600
+  },
+  {
+   "mib": 469,
+   "step": 51800
+  },
+  {
+   "mib": 480,
+   "step": 52000
+  },
+  {
+   "mib": 471,
+   "step": 52200
+  },
+  {
+   "mib": 452,
+   "step": 52400
+  },
+  {
+   "mib": 464,
+   "step": 52600
+  },
+  {
+   "mib": 483,
+   "step": 52800
+  },
+  {
+   "mib": 462,
+   "step": 53000
+  },
+  {
+   "mib": 467,
+   "step": 53200
+  },
+  {
+   "mib": 442,
+   "step": 53400
+  },
+  {
+   "mib": 452,
+   "step": 53600
+  },
+  {
+   "mib": 476,
+   "step": 53800
+  },
+  {
+   "mib": 457,
+   "step": 54000
+  },
+  {
+   "mib": 445,
+   "step": 54200
+  },
+  {
+   "mib": 460,
+   "step": 54400
+  },
+  {
+   "mib": 440,
+   "step": 54600
+  },
+  {
+   "mib": 434,
+   "step": 54800
+  },
+  {
+   "mib": 499,
+   "step": 55000
+  },
+  {
+   "mib": 470,
+   "step": 55200
+  },
+  {
+   "mib": 490,
+   "step": 55400
+  },
+  {
+   "mib": 434,
+   "step": 55600
+  },
+  {
+   "mib": 474,
+   "step": 55800
+  },
+  {
+   "mib": 499,
+   "step": 56000
+  },
+  {
+   "mib": 469,
+   "step": 56200
+  },
+  {
+   "mib": 445,
+   "step": 56400
+  },
+  {
+   "mib": 434,
+   "step": 56600
+  },
+  {
+   "mib": 441,
+   "step": 56800
+  },
+  {
+   "mib": 484,
+   "step": 57000
+  },
+  {
+   "mib": 431,
+   "step": 57200
+  },
+  {
+   "mib": 448,
+   "step": 57400
+  },
+  {
+   "mib": 438,
+   "step": 57600
+  },
+  {
+   "mib": 447,
+   "step": 57800
+  },
+  {
+   "mib": 422,
+   "step": 58000
+  },
+  {
+   "mib": 447,
+   "step": 58200
+  },
+  {
+   "mib": 426,
+   "step": 58400
+  },
+  {
+   "mib": 422,
+   "step": 58600
+  },
+  {
+   "mib": 470,
+   "step": 58800
+  },
+  {
+   "mib": 467,
+   "step": 59000
+  },
+  {
+   "mib": 433,
+   "step": 59200
+  },
+  {
+   "mib": 457,
+   "step": 59400
+  },
+  {
+   "mib": 455,
+   "step": 59600
+  },
+  {
+   "mib": 421,
+   "step": 59800
+  },
+  {
+   "mib": 449,
+   "step": 60000
+  },
+  {
+   "mib": 428,
+   "step": 60200
+  },
+  {
+   "mib": 438,
+   "step": 60400
+  },
+  {
+   "mib": 475,
+   "step": 60600
+  },
+  {
+   "mib": 463,
+   "step": 60800
+  },
+  {
+   "mib": 425,
+   "step": 61000
+  },
+  {
+   "mib": 440,
+   "step": 61200
+  },
+  {
+   "mib": 469,
+   "step": 61400
+  },
+  {
+   "mib": 482,
+   "step": 61600
+  },
+  {
+   "mib": 478,
+   "step": 61800
+  },
+  {
+   "mib": 427,
+   "step": 62000
+  },
+  {
+   "mib": 472,
+   "step": 62200
+  },
+  {
+   "mib": 438,
+   "step": 62400
+  },
+  {
+   "mib": 463,
+   "step": 62600
+  },
+  {
+   "mib": 498,
+   "step": 62800
+  },
+  {
+   "mib": 439,
+   "step": 63000
+  },
+  {
+   "mib": 437,
+   "step": 63200
+  },
+  {
+   "mib": 440,
+   "step": 63400
+  },
+  {
+   "mib": 433,
+   "step": 63600
+  },
+  {
+   "mib": 475,
+   "step": 63800
+  },
+  {
+   "mib": 477,
+   "step": 64000
+  },
+  {
+   "mib": 469,
+   "step": 64200
+  },
+  {
+   "mib": 455,
+   "step": 64400
+  },
+  {
+   "mib": 431,
+   "step": 64600
+  },
+  {
+   "mib": 420,
+   "step": 64800
+  },
+  {
+   "mib": 450,
+   "step": 65000
+  },
+  {
+   "mib": 436,
+   "step": 65200
+  },
+  {
+   "mib": 445,
+   "step": 65400
+  },
+  {
+   "mib": 442,
+   "step": 65600
+  },
+  {
+   "mib": 498,
+   "step": 65800
+  },
+  {
+   "mib": 475,
+   "step": 66000
+  },
+  {
+   "mib": 463,
+   "step": 66200
+  },
+  {
+   "mib": 433,
+   "step": 66400
+  },
+  {
+   "mib": 463,
+   "step": 66600
+  },
+  {
+   "mib": 433,
+   "step": 66800
+  },
+  {
+   "mib": 441,
+   "step": 67000
+  },
+  {
+   "mib": 452,
+   "step": 67200
+  },
+  {
+   "mib": 456,
+   "step": 67400
+  },
+  {
+   "mib": 455,
+   "step": 67600
+  },
+  {
+   "mib": 490,
+   "step": 67800
+  },
+  {
+   "mib": 512,
+   "step": 68000
+  },
+  {
+   "mib": 512,
+   "step": 68200
+  },
+  {
+   "mib": 511,
+   "step": 68400
+  },
+  {
+   "mib": 453,
+   "step": 68600
+  },
+  {
+   "mib": 428,
+   "step": 68800
+  },
+  {
+   "mib": 446,
+   "step": 69000
+  },
+  {
+   "mib": 463,
+   "step": 69200
+  },
+  {
+   "mib": 436,
+   "step": 69400
+  },
+  {
+   "mib": 431,
+   "step": 69600
+  },
+  {
+   "mib": 433,
+   "step": 69800
+  },
+  {
+   "mib": 451,
+   "step": 70000
+  },
+  {
+   "mib": 431,
+   "step": 70200
+  },
+  {
+   "mib": 428,
+   "step": 70400
+  },
+  {
+   "mib": 449,
+   "step": 70600
+  },
+  {
+   "mib": 430,
+   "step": 70800
+  },
+  {
+   "mib": 479,
+   "step": 71000
+  },
+  {
+   "mib": 453,
+   "step": 71200
+  },
+  {
+   "mib": 423,
+   "step": 71400
+  },
+  {
+   "mib": 419,
+   "step": 71600
+  },
+  {
+   "mib": 463,
+   "step": 71800
+  }
+ ],
+ "met": {
+  "chunks": {
+   "AncientDungeon": 27,
+   "CrystalRift": 29,
+   "DelverMine": 35,
+   "FloodedGrotto": 2,
+   "LavaTubeGallery": 1,
+   "NaturalCavern": 62,
+   "SeleniteGeode": 10,
+   "SubterraneanSettlement": 31
+  },
+  "most_of_one_name_in_sight": 2,
+  "names": 5,
+  "persons": 91,
+  "sentences": 12
+ },
+ "pace": {
+  "first_complete_view_frames": 3,
+  "first_complete_view_ms": 1054,
+  "paced_seconds_milli": 646153,
+  "paced_steps": 12600
+ },
+ "paced": {
+  "bodies": {
+   "frames": 574093,
+   "frames_with_a_jump": 834,
+   "front_differs_over_10_degrees": 6684,
+   "steps": 201415,
+   "steps_off_by_up_to": {
+    "010": 194731,
+    "030": 6678,
+    "060": 4,
+    "090": 2,
+    "120": 0,
+    "150": 0,
+    "180": 0
+   },
+   "steps_to": {
+    "e": 26667,
+    "n": 19171,
+    "ne": 16013,
+    "nw": 35514,
+    "s": 18496,
+    "se": 40318,
+    "sw": 14832,
+    "w": 30404
+   },
+   "unknown_shape": 0,
+   "wrong_to": {
+    "e": 1749,
+    "n": 175,
+    "ne": 477,
+    "nw": 776,
+    "s": 298,
+    "se": 774,
+    "sw": 518,
+    "w": 1917
+   }
+  },
+  "chunks": {
+   "frames_with_a_missing_chunk": 1756,
+   "longest_gap_frames": 265,
+   "missing": 1756,
+   "missing_around_the_player": 0,
+   "missing_in_work": 53,
+   "missing_not_asked_for": 1695,
+   "missing_to_the_east": 1243,
+   "missing_to_the_west": 304,
+   "missing_waits_for_upload": 8,
+   "vanished": 0
+  },
+  "deaths": 0,
+  "drawn_not_solid": {
+   "built or grown": 25,
+   "rock": 7
+  },
+  "frames": 37800,
+  "looks_around": 630,
+  "pictures": {
+   "clear_pixels": 0,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 95000,
+   "lines_of_sight": 73152,
+   "lines_through_rock": 66,
+   "most_clear_pixels": 0,
+   "pictures": 127,
+   "pixels": 117043200,
+   "with_clear_pixels": 0
+  },
+  "solid_not_drawn": 33,
+  "steps": 12600,
+  "stopped_by_nothing_drawn": 0,
+  "walked_through": {
+   "built or grown": 2,
+   "loose thing": 19,
+   "plant": 1,
+   "rock": 2
+  }
+ },
+ "rock": {
+  "chunks_looked_at_for_parts": 165,
+  "drawn_parts_in_the_air": 0,
+  "fell_later_by_themselves": 3,
+  "fell_near_a_dig": 7,
+  "fell_when_they_joined": 0,
+  "heaps": 147,
+  "heaps_in_the_air": 0,
+  "pieces_in_the_air": 28,
+  "small_pieces_in_the_air": 28,
+  "spans": 1115,
+  "things_in_the_air": {
+   "crate": 1,
+   "thing to take": 48
+  }
+ },
+ "seed": "26207e5101000000ea07000000000000",
+ "settled": {
+  "bodies": {
+   "frames": 2715145,
+   "frames_with_a_jump": 2839,
+   "front_differs_over_10_degrees": 27974,
+   "steps": 926433,
+   "steps_off_by_up_to": {
+    "010": 898459,
+    "030": 27954,
+    "060": 7,
+    "090": 11,
+    "120": 1,
+    "150": 0,
+    "180": 1
+   },
+   "steps_to": {
+    "e": 133757,
+    "n": 93211,
+    "ne": 95133,
+    "nw": 140701,
+    "s": 100607,
+    "se": 134270,
+    "sw": 91565,
+    "w": 137189
+   },
+   "unknown_shape": 0,
+   "wrong_to": {
+    "e": 7130,
+    "n": 1244,
+    "ne": 2497,
+    "nw": 3038,
+    "s": 1407,
+    "se": 2698,
+    "sw": 2371,
+    "w": 7589
+   }
+  },
+  "chunks": {
+   "frames_with_a_missing_chunk": 8800,
+   "longest_gap_frames": 165,
+   "missing": 8801,
+   "missing_around_the_player": 0,
+   "missing_in_work": 0,
+   "missing_not_asked_for": 8688,
+   "missing_to_the_east": 1807,
+   "missing_to_the_west": 3545,
+   "missing_waits_for_upload": 113,
+   "vanished": 1
+  },
+  "deaths": 1,
+  "drawn_not_solid": {
+   "built or grown": 155,
+   "rock": 30
+  },
+  "frames": 178200,
+  "looks_around": 2969,
+  "pictures": {
+   "clear_pixels": 2464,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 95000,
+   "lines_of_sight": 855360,
+   "lines_through_rock": 656,
+   "most_clear_pixels": 159,
+   "pictures": 1485,
+   "pixels": 1368576000,
+   "with_clear_pixels": 60
+  },
+  "solid_not_drawn": 170,
+  "steps": 59400,
+  "stopped_by_nothing_drawn": 3,
+  "walked_through": {
+   "built or grown": 14,
+   "lever": 1,
+   "plant": 9
+  }
+ },
+ "tier": "low",
+ "version": "3.6.0",
+ "way": {
+  "before_the_first_hall_mm": 972,
+  "chunks": 197,
+  "did_not_get_out": 0,
+  "digs": 140,
+  "farthest_from_start_mm": 1169434,
+  "goals": 330,
+  "goals_given_up": 4,
+  "hung_at_the_rock": 27,
+  "length_mm": 11341193,
+  "longest_without_a_hall_mm": 69752,
+  "places": 1382,
+  "states": {
+   "12000": "f871ad6911dc3829 dd335091 eea2e269 8af4b60c (187221, 45089, -39274)",
+   "18000": "f5d63c7e035ab6e8 056ea1a5 a57f7b45 0306fc35 (339839, 13096, -189693)",
+   "24000": "a9486bb5d558238e 0d19df17 69cea318 4395403f (385684, -20472, -314078)",
+   "30000": "0a0eb8cd1cb0efb3 822d64d5 fd84eff8 f878af82 (474657, 12943, -192352)",
+   "36000": "b4cac0d764cc6616 856dd3cd 113a719a 30ead99f (483269, 33862, -204626)",
+   "42000": "3ebb821d8e7553ab ec9e5dfd 05c1a5ad 58306c7f (491341, 45447, -182604)",
+   "48000": "6799142926d198dc 968b29b2 bf7e2c33 361a65ec (389218, 44931, -440407)",
+   "54000": "532b9a99d336a97f 64768ebc 359a3de1 842916dd (435731, 110924, -405440)",
+   "6000": "d21999d3f15beeee 3b67bc9b 7f9c3744 e7689f67 (127151, 13367, 20083)",
+   "60000": "94e46fa69ea9e077 fbf69859 9d17a6ee a7abb30c (357674, 175872, -673580)",
+   "66000": "283e9858065758ed 40740e76 a23119de 3f1dd203 (341755, 199903, -864188)",
+   "72000": "891e32f802af5519 14f3fd69 8799a95a 6617f540 (173859, 175985, -1082955)"
+  },
+  "steps": 72000,
+  "steps_without_oil": 0,
+  "things_used": 54
+ }
+}

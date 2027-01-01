@@ -79,6 +79,9 @@ void invalidate_collapse_epoch(world::World& w, ChunkCoord3D cc, bool bump_epoch
     psi.last_drumminess_ratio = 0.42f;
 }
 
+// Below this a tremor loosens a roof further.
+constexpr std::int64_t kMarginalSfQ16 = 70'779LL; // 1.08 * 65536
+
 } // namespace
 
 std::int64_t dome_volume_mm3(std::int32_t radius_mm) noexcept {
@@ -437,6 +440,40 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
     return static_cast<std::int64_t>(sf_q.lo);
 }
 
+world::StructuralSpan span_of_room(const generation::geology::GeologySample& geo, std::int32_t span_mm,
+                                   std::int32_t shoring_mm, std::int32_t depth_m) noexcept {
+    const auto& ru = generation::geology::rock_unit_by_id(geo.rock_id);
+    world::StructuralSpan sp{};
+    sp.rock_unit_id = geo.rock_id;
+    sp.gsi = geo.effective_gsi;
+    sp.sigma_ci_mpa = ru.sigma_ci_mpa;
+    sp.density_kg_m3 = ru.density_kg_m3;
+    sp.span_mm = span_mm;
+    sp.arch_thickness_mm = std::clamp<std::int32_t>(
+        std::min<std::int32_t>(2'400 + (geo.stratum_thickness_mm - 24'000) / 20, geo.stratum_thickness_mm), 600, 3'200);
+    sp.shoring_support_mm = shoring_mm;
+    sp.depth_m = depth_m;
+    sp.principal_stress_s1_q16 = geo.province.stress.sigma_1_q16;
+    sp.principal_stress_s2_q16 = geo.province.stress.sigma_2_q16;
+    sp.principal_stress_s3_q16 = geo.province.stress.sigma_3_q16;
+    sp.principal_stress_azimuth_q16 = geo.province.stress.azimuth_q16;
+    sp.span_azimuth_q16 =
+        static_cast<std::int32_t>((static_cast<std::int64_t>(geo.province.fabric_axis) * math::kPiQ16) / 3LL);
+    sp.safety_factor_q16 = compute_hoek_brown_sf_q16(sp);
+    return sp;
+}
+
+std::int32_t support_needed_mm(const world::StructuralSpan& span) noexcept {
+    constexpr std::int64_t kStandsWellSfQ16 = 81'920LL; // 1.25, from where no precursor is heard
+    if (compute_hoek_brown_sf_q16(span) >= kMarginalSfQ16) return 0;
+    world::StructuralSpan held = span;
+    held.column_support_mm = 0;
+    const std::int32_t most = std::max(0, span.span_mm - 500 - std::max(0, span.shoring_support_mm));
+    while (held.column_support_mm < most && compute_hoek_brown_sf_q16(held) < kStandsWellSfQ16)
+        held.column_support_mm = std::min(most, held.column_support_mm + 100);
+    return held.column_support_mm;
+}
+
 bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept {
     // Deep-crustal hoop-stress rockbursts (Z_depth > 2,500 m in brittle Granite=1, Basalt=7, Peridotite=12) (§5.1,
     // §9.3)
@@ -469,6 +506,7 @@ void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int3
         sp.span_mm = std::min<std::int32_t>(32'000, sp.span_mm + r);
         sp.arch_thickness_mm = std::max<std::int32_t>(350, sp.arch_thickness_mm - (r / 5));
         sp.safety_factor_q16 = compute_hoek_brown_sf_q16(sp);
+        if (w.generator() >= config::WorldGenerator::V370) sp.rockburst_triggered = false;
     }
 }
 
@@ -485,6 +523,10 @@ void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const wor
 
         w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
                              sp.center_mm, "Hoek-Brown roof collapse (SF < 1.00)");
+        if (w.Rho.rooms_take_falls) {
+            w.Rho.falls.push_back(world::RoofFall{idx, false});
+            continue;
+        }
 
         // Watertight Manifold Voronoi fracture -> Jolt fall -> volume-conserved Dcal talus bake (§9.3.2)
         const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
@@ -573,7 +615,6 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             psi.last_drumminess_ratio = 0.35f;
 
             // Re-evaluate all spans in or adjacent to the fault chunk with marginal SF < 1.08 (70779 Q16.16)
-            constexpr std::int64_t kMarginalSfQ16 = 70'779LL; // 1.08 * 65536
             for (auto& sp : w.Rho.spans) {
                 if (sp.collapsed) continue;
                 const std::int64_t cdx = std::llabs(sp.chunk.x - fs.chunk.x);
@@ -691,6 +732,17 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (ev.rockburst) {
             sp.rockburst_triggered = true;
             ++rep.rockbursts;
+            if (w.Rho.rooms_take_falls) {
+                w.Rho.falls.push_back(world::RoofFall{i, true});
+                w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
+                                     sp.center_mm, "Deep-crustal hoop-stress rockburst spall");
+                auto& burst = w.Psi.chunks[sp.chunk];
+                burst.chunk = sp.chunk;
+                burst.rockburst_this_tick = true;
+                burst.last_echo_delay_s = 0.04f;
+                burst.last_drumminess_ratio = 0.28f;
+                return;
+            }
             // Deep-crustal brittle wall rockburst spall via Manifold Voronoi -> Jolt -> conserved Dcal talus (§9.3.2)
             const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
             const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);

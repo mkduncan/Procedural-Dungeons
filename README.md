@@ -5,11 +5,11 @@ Procedural Dungeons is a first-person game in an underground world that goes on 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
-![Version: 3.6.0](https://img.shields.io/badge/Version-3.6.0-2ea44f.svg)
+![Version: 3.7.0](https://img.shields.io/badge/Version-3.7.0-2ea44f.svg)
 
 ## What the Game Is Today
 
-Version `3.6.0` can be played, but its world is still simple:
+Version `3.7.0` can be played, but its world is still simple:
 
 - **One room to a chunk.** The world is a grid of chunks of 32.768 m. Each holds one chamber, 18 to 28 m across and always at the same height in its chunk, with a few side rooms and short tubes. Openings in its walls, floor and roof, drawn by lot, lead to the next ones. There are no long winding caves and no wide views.
 - **Nine kinds of room:** natural cavern, flooded grotto, crystal rift, selenite geode, lava tube, vent chamber, dungeon, mine and settlement. The rock decides in part which one it is, and a lot decides the rest. A dungeon or a mine ends with its chunk. A settlement is one chunk, and some have an annex in the next.
@@ -22,7 +22,7 @@ What works well is what you do there: dig anywhere and find it as you left it, b
 
 [`SPECIFICATION.md`](SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version 3.0.21) describes the game that this is to become: caves that wind for kilometres as water and rock would make them, caverns seen from end to end, dungeons, mines and cities across many chunks, real darkness and real light, and peoples and animals that live without you. The project targets this specification and does **not** claim to conform to it. Of its 121 units 4 are verified, 111 are open, 3 need hardware and people to judge, and 3 are put off. [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) lists them one by one and says what is missing.
 
-![First-person view of a settlement: a stone bridge, a wooden wheel, water, and the head-up display with the radar](docs/images/08_gameplay_hud_settlement.png)
+![First-person view of a settlement: a forge under a roof, stalls of stone, glowing fungi, water, and the head-up display with the radar](docs/images/08_gameplay_hud_settlement.png)
 
 ---
 
@@ -38,7 +38,7 @@ The game begins with a menu: **Continue**, if there is a save, and **New Expedit
 ### What You Can Do
 
 - **Dig and build.** `R` takes rock away anywhere, and it stays away, also in the save. A roof that you undermine comes down in pieces and leaves a heap of rubble. A timber post (`4`) holds it up.
-- **Read the air.** In coal, methane gathers under the roof and carbon dioxide on the floor. The methane puts a pale halo round the flame of your safety lamp. Crawl in such a room, and the flame goes out for want of oxygen.
+- **Read the air.** In coal, methane gathers under the roof and carbon dioxide on the floor. The methane puts a pale halo round the flame of your safety lamp. Crawl in such a room, and the flame goes out for want of oxygen. `V` says it in words. A flare that you throw up into the methane blows it up.
 - **Listen to the rock.** A tap of the hammer (`H`) tells a hollow wall from a solid one. Dungeons hide a vault behind such a wall.
 - **Hide or fight.** Creatures see you by the light that falls on you, hear your steps and follow your smell. They find their way over bridges, stairs, slopes and rubble, and go round by another way when you close a gate. A bite throws you, and marks at the edge of the picture show where a blow came from.
 - **Work the machines.** Levers, key rings and wheels open the gates of dungeons, and sluices raise and lower water. Mine carts roll, and hoists ride down their shafts and up again.
@@ -77,17 +77,17 @@ These are the gaps that you notice first. The complete list is in [`docs/CONFORM
 
 ## Pictures
 
-All nine are 1280×720 and were taken by [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) from version 2.3.2 (December 2026). The worlds have changed since, so these places look different today.
+All nine are 1280×720 and were taken by [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) from a world of version 3.7.0 (January 2027).
 
-| A dungeon with a warden | A mine with rails and a post |
+| A dungeon with a warden | A mine with a rock-lurker |
 | :---: | :---: |
-| ![A dungeon hall with a guard in a red coat, the lamp, the hammer and the radar](docs/images/01_gameplay_hud_dungeon.png) | ![A mine with rails, a post, glowing fungi and veins of ore](docs/images/09_gameplay_hud_delver_mine.png) |
+| ![A dungeon hall with a guard in a red coat, a lever, the lamp, the hammer and the radar](docs/images/01_gameplay_hud_dungeon.png) | ![A mine with a red rock-lurker, glowing fungi and veins of ore](docs/images/09_gameplay_hud_delver_mine.png) |
 | **A settlement** | **A waystone and the arrows that lead back to it** |
 | ![A settlement with a stone bridge and a wheel](docs/images/07_subterranean_settlement.png) | ![A glowing waystone and a row of arrows](docs/images/02_breadcrumb_return_beacon.png) |
 | **The cage of a hoist over its shaft** | **Crystals** |
 | ![A hoist cage in a mine](docs/images/03_delver_mine_hoist.png) | ![Glowing crystals in a cavern](docs/images/04_crystal_rift_cavern.png) |
 | **The workbench** | **The editor** |
-| ![The workbench with its tabs and a map of 7 by 7 chunks](docs/images/05_qa_showcase_workbench.png) | ![The editor with the plan of a dungeon](docs/images/06_causal_world_editor.png) |
+| ![The workbench with its tabs and a map of 7 by 7 chunks](docs/images/05_qa_showcase_workbench.png) | ![The editor, which says why the rock of a cavern is as it is](docs/images/06_causal_world_editor.png) |
 
 ---
 
@@ -127,7 +127,7 @@ Without a graphics card, `--gate 8 --skip-gpu` ends with code 77, which CTest co
 
 ## Programs
 
-All eight say their version, `3.6.0`, with `--version`, explain themselves with `--help`, and take a seed of 64 bits (`42`) or 128 bits (`0x…`).
+All eight say their version, `3.7.0`, with `--version`, explain themselves with `--help`, and take a seed of 64 bits (`42`) or 128 bits (`0x…`).
 
 | Program | What it is for |
 | :--- | :--- |
@@ -147,7 +147,7 @@ All eight say their version, `3.6.0`, with `--version`, explain themselves with 
 - **The same world everywhere.** Everything that decides what happens runs on whole numbers and on floating-point arithmetic with fixed rules. 70 hashes over 5 seeds ([`golden_hashes.json`](tests/islwe_tests/golden_hashes.json)) are the same on Windows (MSVC), Linux (GCC and Clang) and ARM64. One thread and many give the same world too.
 - **Its own code, and five libraries.** The core (`L0_core`, `L1_math`, `L1_config`, `L3_world`, `L4_generation`, `L5_simulation`, `L6_audio`) uses no third-party code. Around it stand five pinned libraries, each used from one file only and checked by hash when a build is configured ([`third_party.lock.toml`](third_party/third_party.lock.toml), [notices](third_party/THIRD_PARTY_NOTICES.md)): `zstd 1.5.7` packs saves, `manifold 4.0.0` breaks rock into pieces, `joltphysics 5.7.0` lets them fall, `recastdetour 1.6.0` maps the ground that creatures walk on, and `meshoptimizer 1.3` builds meshes in steps of detail, which the game does not draw yet.
 - **Rock as a field.** One function says for each point whether it is rock. Walls, floors and what you dig come from it, and so do the surface that you see and the ground that you stand on. Distances are whole millimetres.
-- **Saves that survive a crash.** A save is added to its file and counts only when its last part is written. If the program or the computer stops before that, the file opens with the state before. Saves of 2.3 are converted into a new file when they are opened; those of 2.2.0 are refused. A save also keeps the creatures, things and heaps that differ from the plan of their room, and the moment of play.
+- **Saves that survive a crash.** A save is added to its file and counts only when its last part is written. If the program or the computer stops before that, the file opens with the state before. It opens the worlds of 2.3.1 to 3.6.0: a world from an earlier version keeps its rock, its places and its openings as 3.6.0 showed them. Saves of 2.3 are converted into a new file for that; those of 2.2.0 are refused. A world begun in 3.7.0 does not open in 3.6.0. A save also keeps the creatures, things and heaps that differ from the plan of their room, and the moment of play.
 - **Replays.** `--record-replay` writes the commands to the simulated world with checksums, and `--replay-file` runs them again and compares the results ([`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md)). This repeats the simulation, not a played game: the player and the creatures are not in it. The checksum (BLAKE3) has no key, so it finds damage and not forgery.
 - **Out of scope:** playing together over a network, and scripts in packages.
 
@@ -157,16 +157,16 @@ All eight say their version, `3.6.0`, with `--version`, explain themselves with 
 
 | Gate | What it tests | Checks | Assertions |
 | :--- | :--- | :---: | :---: |
-| `gate_1_crypto_math_config` | Hashes, random numbers, whole-number mathematics, text and settings against known values, and the C interface | `380` | `1,124` |
+| `gate_1_crypto_math_config` | Hashes, random numbers, whole-number mathematics, text and settings against known values, and the C interface | `382` | `1,126` |
 | `gate_2_spatial_and_predicates` | Places in millimetres, exact geometry, and the directions of the camera | `84` | `722` |
-| `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `651` | `124,595` |
-| `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,218` | `117,756` |
-| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `412` | `921` |
-| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `710` | `1,984` |
+| `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `653` | `124,638` |
+| `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,256` | `117,700` |
+| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `459` | `1,337` |
+| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `713` | `1,993` |
 | `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `656` | `1,941` |
 | `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `188` | `423` |
-| **Gates 1 to 7** | Without a graphics card | **`4,111`** | **`249,043`** |
-| **All** | | **`4,299`** | **`249,466`** |
+| **Gates 1 to 7** | Without a graphics card | **`4,203`** | **`249,457`** |
+| **All** | | **`4,391`** | **`249,880`** |
 
 CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A full run has 15 jobs. Besides the gates they run ten fuzz targets, the address, leak, undefined-behaviour and thread sanitizers, static analysis and coverage, compare the hashes of all four builds, go through every gate of 200 worlds from both sides, and start and play the packaged game in a window. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists the runs.
 
@@ -179,22 +179,22 @@ CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A ful
 <!-- BENCH_TABLE_START -->
 Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).
 
-- **CI Source (commit `e74d44c`):** [GitHub Actions run `52816912644`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/52816912644) on commit `e74d44c`, version `3.5.0` (2026-12-30); median of `3` runs per runner. This is the last full run before the release; the timings of a release are in its notes.
+- **CI Source (commit `29ee77d`):** [GitHub Actions run `53073441268`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53073441268) on commit `29ee77d`, version `3.6.0` (2027-01-01); median of `3` runs per runner. This is the last full run before the release; the timings of a release are in its notes.
 
-| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (`e74d44c` CI) | Linux GCC 14 (`e74d44c` CI) | Linux Clang 18 (`e74d44c` CI) | Linux ARM64 (`e74d44c` CI) |
+| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (`29ee77d` CI) | Linux GCC 14 (`29ee77d` CI) | Linux Clang 18 (`29ee77d` CI) | Linux ARM64 (`29ee77d` CI) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 20 Hz sim tick 1T / NT (`islwe_bench`) | `<= 4.00 ms` | Yes (all 4) | `102 µs` / `99 µs` | `84 µs` / `87 µs` | `71 µs` / `74 µs` | `84 µs` / `88 µs` |
-| Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids) | `<= 4.00 ms` | Yes (all 4) | `327 µs` | `285 µs` | `238 µs` | `232 µs` |
-| Cold chunk `(0,0,0)` LOD0 Surface Nets | `<= 85.00 ms` (`NDEBUG`) | Yes (all 4, `NDEBUG`) | `54.29 ms` (`11,585` verts) | `50.73 ms` (`11,585` verts) | `40.60 ms` (`11,585` verts) | `47.97 ms` (`11,585` verts) |
-| 48 kHz Early Reflections + 8-line FDN block (`islwe_bench`) | `<= 600 µs` | Yes (all 4) | `14 µs` | `12 µs` | `8 µs` | `14 µs` |
-| Full-world working-set RAM (`--verify-budgets`) | `<= 640 MiB` | Yes (all 4) | `88.92 MiB` (`93,237,248 B`) | `293.11 MiB` (`307,347,456 B`) | `305.86 MiB` (`320,720,896 B`) | `296.16 MiB` (`310,546,432 B`) |
+| 20 Hz sim tick 1T / NT (`islwe_bench`) | `<= 4.00 ms` | Yes (all 4) | `125 µs` / `120 µs` | `76 µs` / `81 µs` | `69 µs` / `71 µs` | `85 µs` / `87 µs` |
+| Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids) | `<= 4.00 ms` | Yes (all 4) | `441 µs` | `279 µs` | `234 µs` | `238 µs` |
+| Cold chunk `(0,0,0)` LOD0 Surface Nets | `<= 85.00 ms` (`NDEBUG`) | Yes (all 4, `NDEBUG`) | `62.83 ms` (`11,585` verts) | `44.07 ms` (`11,585` verts) | `38.70 ms` (`11,585` verts) | `47.74 ms` (`11,585` verts) |
+| 48 kHz Early Reflections + 8-line FDN block (`islwe_bench`) | `<= 600 µs` | Yes (all 4) | `16 µs` | `11 µs` | `7 µs` | `13 µs` |
+| Full-world working-set RAM (`--verify-budgets`) | `<= 640 MiB` | Yes (all 4) | `90.67 MiB` (`95,076,352 B`) | `292.81 MiB` (`307,036,160 B`) | `292.93 MiB` (`307,163,136 B`) | `292.14 MiB` (`306,327,552 B`) |
 | Streamer estimated VRAM (`estimated_vram_bytes`, estimate) | `<= 512 MiB` | Yes (all 4) | `32.25 MiB` (`33,813,408 B`) | `31.42 MiB` (`32,942,192 B`) | `31.42 MiB` (`32,942,192 B`) | `31.42 MiB` (`32,941,808 B`) |
-| Vulkan device-local VRAM (`VK_EXT_memory_budget`) | `<= 512 MiB` | No *(telemetry)* | — *(no GPU)* | `1098.83 MiB` (`1,152,204,800 B`) *(host RAM, Lavapipe)* | `1102.74 MiB` (`1,156,304,896 B`) *(host RAM, Lavapipe)* | `1047.59 MiB` (`1,098,481,664 B`) *(host RAM, Lavapipe)* |
+| Vulkan device-local VRAM (`VK_EXT_memory_budget`) | `<= 512 MiB` | No *(telemetry)* | — *(no GPU)* | `1157.30 MiB` (`1,213,513,728 B`) *(host RAM, Lavapipe)* | `1136.29 MiB` (`1,191,485,440 B`) *(host RAM, Lavapipe)* | `1051.86 MiB` (`1,102,954,496 B`) *(host RAM, Lavapipe)* |
 | Main-thread synchronous mesh stalls (`--verify-budgets`) | `0` | Yes (all 4) | `0` | `0` | `0` | `0` |
-| Offscreen `1280×720` static-scene CPU frame time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `243.49 ms` / `244.57 ms` / `248.24 ms` *(Lavapipe SW)* | `225.26 ms` / `235.41 ms` / `240.35 ms` *(Lavapipe SW)* | `546.77 ms` / `548.13 ms` / `548.17 ms` *(Lavapipe SW)* |
-| Offscreen `1280×720` static-scene GPU timestamp time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `243.19 ms` / `244.27 ms` / `247.94 ms` *(Lavapipe SW)* | `224.77 ms` / `234.95 ms` / `239.95 ms` *(Lavapipe SW)* | `546.40 ms` / `547.73 ms` / `547.74 ms` *(Lavapipe SW)* |
+| Offscreen `1280×720` static-scene CPU frame time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `225.55 ms` / `225.87 ms` / `226.29 ms` *(Lavapipe SW)* | `214.94 ms` / `216.17 ms` / `217.84 ms` *(Lavapipe SW)* | `546.61 ms` / `546.88 ms` / `546.93 ms` *(Lavapipe SW)* |
+| Offscreen `1280×720` static-scene GPU timestamp time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `225.09 ms` / `225.43 ms` / `225.88 ms` *(Lavapipe SW)* | `214.47 ms` / `215.71 ms` / `217.33 ms` *(Lavapipe SW)* | `546.26 ms` / `546.51 ms` / `546.60 ms` *(Lavapipe SW)* |
 
-> **Caveat on CI Software Rasterizer & Budget Enforcement:** The four CI columns (`windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`) are **commit `e74d44c`** GitHub Actions runs on standard free runners, where all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`). Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`. Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately). The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**.
+> **Caveat on CI Software Rasterizer & Budget Enforcement:** The four CI columns (`windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`) are **commit `29ee77d`** GitHub Actions runs on standard free runners, where all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`). Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`. Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately). The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**.
 <!-- BENCH_TABLE_END -->
 
 ---

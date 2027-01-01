@@ -100,6 +100,9 @@
   7. **§14.3, §16.6:** Height-correlated Smith term and probes that know the direction of light, as the text of the base document asked for.
   8. **§15.6.1, §16.1.3, §16.1.5, §16.5:** Buttons for pause, radar and sprint; water and locks have one owner; a world keeps the generators that made it, and a program leaves a save alone whose generators it does not know; a replay of a played game has its creatures; light may be built before Phase 10.
   9. **§4.2:** A gate forgets receipts after one second of the world, and refuses an old one by its `tick`.
+  10. **§10.3 item 3:** What is drawn of a place is what stops a body.
+  11. **§9.3 item 3:** A new room bears its own roof, and a roof that gives way comes down from where it is.
+  12. **§9.2:** Lamp, voice and flame ask one sampler, and firedamp burns as the pocket that the flame met.
 
 - **`3.0.20` (Work Item 4 of `3.6.0` — Part 12 Layers of Rooms Amendment under Decisions 1 & 2):**
   1. **§12.3 `ALG-NAV-WALK-RECAST-v3`:** Tiles of chunks above each other had no passage, so a slope through the level between two layers of rooms had none either, and scene `S02` asks for one. Now stated which tile a floor belongs to, how a step between two of them joins their polygons, and what becomes of ground too small for `Recast`.
@@ -1188,6 +1191,8 @@ Authoritative water volume lives strictly in tiers `F0`–`F2` and is conserved 
 - **Shielded Davy/Geordie Miner's Safety Lamp (`item.miners_safety_lamp`):** Its wire-gauze arrestor prevents external `CH4` ignition while providing diegetic gas readouts:
   - **$1000\,X_{\text{CH4}} \in [10, 49]$ (`1.0%–4.9%`):** A **pale cyan-blue methane aureole halo** rises above the wick proportional to `CH4` concentration; at `>= 5.0%` (while `O2 >= 12.5%`, including above UEL `15.0%`, while `explosive_envelope` remains `CH4 in [50, 150] && O2 >= 120`) the gauze fills with blue flame (`gauze_blue_flame = true`, `methane_halo_q16 = 65536`) and hisses audible warning (`audible_hiss = true`, `SafetyLampFlameState::GauzeBlueFlameHiss`).
   - **$1000\,X_{\text{O2}} < 165$ (`< 16.5%`):** Flame dims and reddens, **extinguishing cleanly at `< 12.5% O2`** before player hypoxia (`< 10.0% O2`).
+- **One Sampler:** Whatever burns, breathes or measures somewhere asks one place what the air is there: that of its cell in the grid of §9.1, or of its layer where a room has no grid. A flame that moves and is not behind gauze asks wherever it is, a spark where it is struck, and a fire that stands once a second. A flame that meets firedamp burns the pocket that it met, which is all cells of its layer that touch one another and can burn, and the blast goes out from the flame.
+- **Words for the Air:** The player can have said in words what is in the air at their head: what it is, how much of it, and what it does. Firedamp that gathers under the roof above them is named too, because whoever stands below it breathes good air.
 
 ### 9.2.1 Stoichiometric Fire & Firedamp Deflagration Parameters (`120 kHz` Ticks)
 
@@ -1206,6 +1211,7 @@ Stepped in `step_fire_and_deflagration` over interval `dt_ticks` (nominal `6,000
 2. **Watertight `Manifold` Voronoi Fracture $\to$ `Jolt` Debris $\to$ Conserved `Dcal` SDF Talus:**
    - When $\text{SF} < 1.00$, excavate the failed roof slab upward ($+Y$) into a stable parabolic Voussoir breakout arch via `Dcal` `SdfEditDelta` ($D > 0$ void carve).
    - In `R4`, clip the detached rock solid against stress-aligned 3D Voronoi half-spaces using **`Manifold`** (`MANIFOLD_PAR=OFF`) to guarantee **100% watertight, non-overlapping fracture shards** ($\le 24$ convex/compound **Jolt** rigid bodies whose exact volumes sum to the detached rock mass), simulate dynamic fall and impacts in Jolt (crossing `PhysicsSemanticCommit` for entity/prop damage), and once kinetic energy settles below sleep threshold, bake the settled shards into a permanent volume-conserved `Dcal` SDF rubble talus bed ($D < 0$ solid deposit) + dust plume while invalidating `Recast` nav tiles, `Hcal`, `Psi`, and GI caches at a single epoch barrier!
+3. **A New Room Bears Its Own Roof:** A room that joins the world has stood for ages, so none of its roofs and walls gives way in its first step. Where its span is too wide for its rock, it has what nature would have left there: a smaller span, a pillar that grows out of the floor and out of the roof, or an old fall, which is a heap under an open dome. What holds the roof up counts as `S` in item 1, and what has always held it does not rust away while somebody is near; posts that are put up later do, and the frames of mines and settlements burn (§9.2). Nothing hangs in the air: a heap that the history of a place left lies on the floor. A roof or a wall that gives way in play breaks out of the rock that is there, above or beside ground on which its pieces can come to lie, whether it was dug, struck or shaken loose; where no player is near, the hole and the heap are there at once.
 
 ### 9.3.1 Hoek-Brown, Voussoir Arch, Seismic Strain & Rockburst Parameters
 
@@ -1372,6 +1378,7 @@ A place `MUST` have a reason that the world gives: an ore body, a river, a road,
    - Generates **Vertical Hoist Shafts** with operable counterweight `HoistLift` cages, graded haulage galleries with **Iron Minecart Rails** (`MinecartEntity` momentum + mechanical brakes), **Gravity Drainage Soughs**, **Wooden Ventilation Brattices** sweeping `CH4` away from coal faces, and **Oak Timber Shoring**. Unpumpable aquifer breaches, firedamp explosions, or vein exhaustion transition workings to `abandoned = true` with authentic industrial archaeology.
 2. **Hydraulic Engineering & Multi-Chunk Terraced Cities (`ALG-SETTLEMENT-GROWTH-v3`):**
    - Settlements grow across historical epochs along $G_{\text{walk}}$ and underground rivers inside District/Region envelopes (`ResidentialTerraces`, `CommonsHall`, `HydraulicForge`, `MushroomFarms`, `CisternWaterworks`, `MarketQuay`, `WatchBastion`, `LiftHeadframe`), linked by **Parabolic Arched Stone Bridges**, **Operable Capstan Sluice Gates**, **Pressurized Siphon Aqueducts**, and **Undershot Cavern Waterwheels** driving forge trip-hammers, ore stamp mills, and ventilation bellows.
+3. **Drawn Is Solid:** Whatever stands in a dungeon, a mine or a settlement has one shape for the eye and for the body. What is drawn of it stops a body, and nothing stops a body where nothing is drawn; only what a foot passes over, as rails and gutters do, needs no body. Nothing is built on a shaft, on a stair or in the mouth of a passage, and what stands on the floor stands on the floor that was cut.
 
 ---
 

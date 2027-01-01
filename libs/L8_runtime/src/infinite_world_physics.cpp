@@ -428,14 +428,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                 break;
             }
         }
-        if (auto git = attached_world_->Hcal.gas_grids.find(phys_chunk);
-            git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
-            const auto lr = simulation::sample_spatial_gas_lamp(git->second, fx_pre, 1u, fz_pre);
-            ch_o2_permille = lr.o2_permille;
-        } else if (active_ch_idx != SIZE_MAX) {
-            const auto lr = simulation::evaluate_safety_lamp(attached_world_->Hcal.chambers[active_ch_idx], 1u);
-            ch_o2_permille = lr.o2_permille;
-        }
+        if (const auto air = simulation::air_at(*attached_world_, phys_chunk, fx_pre, 1u, fz_pre))
+            ch_o2_permille = air->o2_permille;
     }
     const bool head_in_air_bell = cp->has_water &&
                                   eval_local_sdf(fx_pre, fy_pre + ctrl.eye_height_m + 0.18f, fz_pre) > 0.22f &&
@@ -535,6 +529,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     std::uint16_t last_floor_mat = ctrl.footstep_mat_id;
     CollisionSurroundings around;
     around.may_use_prepared = true;
+    around.for_one_movement = true;
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
         const std::int64_t d_mm = eval_collision_sdf_mm(p_mm, around, &m, nullptr, {});
@@ -602,7 +597,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
 
     // Drowning hypoxia when pulmonary O2 reaches 0 during SubmergedDive
     if (ctrl.diving && auth_char_body_.pulmonary_o2_ticks <= 0) {
-        apply_player_damage(ctrl, 18.0f * dt, "Submerged siphon drowning");
+        apply_player_damage(ctrl, 18.0f * dt, "Drowning");
     }
 
     // Couple silt-out plume into authoritative Hcal chamber & M surface channel via RecordedCommand (AP5-A1, 2.20)

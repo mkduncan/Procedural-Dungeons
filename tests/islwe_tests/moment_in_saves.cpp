@@ -107,7 +107,7 @@ PlayMoment one_of_each() {
     m.rooms = {{kHere, 0u}, {ChunkCoord3D{}, 1u}, {kThere, 21u}};
     m.thrown.push_back({at(kHere, 14'000, 2'000, 29'000), 4.5f, 1.25f, -3.0f, 21.95f, false, true, false});
     m.next_thing_id = 400;
-    m.falls.push_back({{7u, 8u}, 12, 388, {4u, 4u, 3u}});
+    m.falls.push_back({{7u, 8u}, 12, 388, {4u, 4u, 3u}, true});
     m.gates_moving[kHere] = 350'000;
     m.gate_locks[kThere] = 5;
     m.excavations[kHere] = 12;

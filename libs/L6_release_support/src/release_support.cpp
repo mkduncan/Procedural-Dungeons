@@ -11,6 +11,9 @@
 #elif defined(__linux__)
 #include <unistd.h>
 #endif
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace islwe::release_support {
 
@@ -71,6 +74,12 @@ std::uint64_t process_working_set_bytes() noexcept {
     return 0ull;
 }
 
+void give_free_memory_back() noexcept {
+#if defined(__GLIBC__)
+    (void)malloc_trim(0);
+#endif
+}
+
 Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& out_dir,
                                                    const SupportBundleSpec& spec) {
     std::error_code ec;
@@ -78,7 +87,7 @@ Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& 
 
     JsonValue root = JsonValue::object();
     root["spec_id"] = "ISLWE-MONO-SPEC-3.0";
-    root["spec_version"] = "3.0.6";
+    root["spec_version"] = "3.0.21";
     root["engine_version"] = kEngineVersion;
     root["maturity_stage"] = maturity_stage_name(spec.maturity_stage);
     root["app_name"] = spec.app_name;

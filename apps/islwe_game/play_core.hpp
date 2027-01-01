@@ -37,7 +37,9 @@ public:
         sync_tasks_.clear();
     }
 
-    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick = 0u);
+    // `rooms`: those of the world. Without them only what lay around the player is looked at.
+    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick = 0u,
+                          const world::RealizationChannel* rooms = nullptr);
 
     [[nodiscard]] std::vector<ChunkTierTask> pop_tier_batch(std::size_t max_count);
 
@@ -159,6 +161,15 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
 
 [[nodiscard]] persistence::PlayerStateSnapshot
 build_player_state_snapshot(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayCore& st);
+
+// What an automatic save and the save on leaving hold, as copies that nobody else changes. A roof that has just given
+// way comes down first, so that its rock is in the copy of the world too.
+struct MomentToSave {
+    persistence::PlayerStateSnapshot player;
+    world::World world;
+};
+[[nodiscard]] MomentToSave moment_to_save(const world::World& w, runtime::InfiniteWorldStreamer& streamer,
+                                          const PlayCore& st);
 // Whether the save held the moment of play, so that the next step is the one that would have come
 bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
                                    runtime::InfiniteWorldStreamer& streamer, PlayCore& st,

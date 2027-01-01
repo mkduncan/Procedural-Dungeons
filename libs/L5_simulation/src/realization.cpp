@@ -96,9 +96,15 @@ bool book_realization(world::World& w, std::span<const RealizationMove> moves) {
             std::array<std::uint8_t, 32> scope{};
             encode_stable_id_le(scope.data(), herd);
             encode_u64_le(scope.data() + 16, w.flux_gate.revision());
-            encode_u64_le(scope.data() + 24, receipts.size());
-            const StableId id = derive_stable_id(w.Omega.world_key, "ISLWE/REALIZE/PROMOTE", scope,
-                                                 static_cast<std::uint64_t>(w.Omega.now.ticks));
+            // A loaded world counts its revisions anew, and can come to one that has booked this herd before the save.
+            StableId id;
+            std::uint64_t index = receipts.size();
+            do {
+                encode_u64_le(scope.data() + 24, index);
+                id = derive_stable_id(w.Omega.world_key, "ISLWE/REALIZE/PROMOTE", scope,
+                                      static_cast<std::uint64_t>(w.Omega.now.ticks));
+                index += std::uint64_t{1} << 32u;
+            } while (w.flux_gate.knows(id));
             receipts.push_back(
                 {id, herd, from, to, w.Omega.now.ticks, kMass, m.species, std::llabs(animals) * adult_mg});
         };

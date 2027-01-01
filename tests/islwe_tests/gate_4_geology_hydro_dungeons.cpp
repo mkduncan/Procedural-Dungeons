@@ -1812,7 +1812,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             sp.sigma_ci_mpa = 22;
             sp.span_mm = 11'000;
             sp.arch_thickness_mm = 800;
-            sp.shoring_support_mm = 600;
+            sp.shoring_support_mm = 1'800; // More than the timber that a room has of its own (4.72)
             sp.depth_m = 240;
             sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
 
@@ -2931,6 +2931,21 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(bcr.mode == physics::LocomotionMode::Crawl && bcr.height_mm == 680 && bcr.eye_offset_mm == 520 &&
                           bcr.breathing_gas_zone == 0u && std::llabs(bcr.pos.x_mm - 950LL) <= 60LL,
                       "Crawl constants/speed mismatch: x=" + std::to_string(bcr.pos.x_mm));
+            // Under a plate of 70 mm one does not get up through it: to 1,800 mm, and to 1,200 mm with and without the
+            // key
+            const auto gets_up_to = [&](std::int64_t plate_mm, bool key) {
+                const auto under_plate = [=](Vec3Mm p) -> std::int64_t {
+                    return std::min<std::int64_t>(p.y, std::llabs(p.y - plate_mm) - 35LL);
+                };
+                physics::CharacterBody b = bcr;
+                physics::MoveInput in_plate{};
+                in_plate.want_crouch = key;
+                physics::PhysicsWorld::move_character(b, in_plate, ep, under_plate, 50);
+                return b.height_mm;
+            };
+            CHECK_MSG(gets_up_to(1'315LL, false) == 1200 && gets_up_to(825LL, false) == 680 &&
+                          gets_up_to(825LL, true) == 680 && gets_up_to(2'100LL, false) == 1800,
+                      "Somebody got up through a plate");
 
             // 5. Climb (1,400 mm/s), rough-rock slope boundaries (64/65/92/93 deg) & Mohs (2.9/3.0), stamina regen
             auto void_sdf = [](Vec3Mm) -> std::int64_t { return 10'000LL; };
@@ -3313,7 +3328,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     sp.arch_thickness_mm = 1200;
                     sp.gsi = 65;
                     sp.sigma_ci_mpa = 80;
-                    sp.shoring_support_mm = 1200;
+                    sp.shoring_support_mm = 3200;   // More than the timber that a room has of its own (4.72)
                     sp.iron_corrosion_u16 = 50'000; // >= 49152 triggers corroded bolt decay
                     w.Rho.spans.push_back(sp);
                 };
@@ -3340,7 +3355,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                               std::to_string(w_small.M.chunks[c_test].yellowboy_ochre_u16) +
                               " vs 1x1000ms=" + std::to_string(w_large.M.chunks[c_test].yellowboy_ochre_u16));
                 CHECK_MSG(w_small.Rho.spans[0].shoring_support_mm == w_large.Rho.spans[0].shoring_support_mm &&
-                              w_small.Rho.spans[0].shoring_support_mm == 1160,
+                              w_small.Rho.spans[0].shoring_support_mm == 3160,
                           "2.19 corroded bolt shoring decay not dt-invariant: 20x50ms=" +
                               std::to_string(w_small.Rho.spans[0].shoring_support_mm) +
                               " vs 1x1000ms=" + std::to_string(w_large.Rho.spans[0].shoring_support_mm));
@@ -7462,11 +7477,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 mesh_diff_out = !surface_meshes_equal(m0, m1);
             };
 
-            world::World gw = world::World::create(gseed, config::RuleStack{});
+            // In a world from before 3.7.0: since then the heaps lie on the floor, and no masonry hangs there (4.72).
+            config::RuleStack old_rules{};
+            old_rules.identity.generator_epoch = static_cast<std::uint32_t>(config::WorldGenerator::V300);
+            world::World gw = world::World::create(gseed, old_rules);
             simulation::run_world_genesis(gw, 120u);
 
-            runtime::InfiniteWorldStreamer streamer_raw(gseed, 0u);
-            runtime::InfiniteWorldStreamer streamer_terrain(gseed, 0u);
+            runtime::InfiniteWorldStreamer streamer_raw(gw, 0u);
+            runtime::InfiniteWorldStreamer streamer_terrain(gw, 0u);
             world::World gw_terrain = gw;
 
             // 1. Live sync_chunk_to_world grammar_plan -> terrain SDF & mesh delta on fixed settlement & mine chunks
@@ -7496,7 +7514,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // 2. Genesis i==0u SettlementGrowth -> terrain SDF & mesh delta on fixed hold chunk (0,0,0)
             // (isolate against a world with only SettlementGrowth edits on (0,0,0) applied via normal Dcal sync)
             {
-                runtime::InfiniteWorldStreamer streamer_gen(gseed, 0u);
+                runtime::InfiniteWorldStreamer streamer_gen(gw, 0u);
                 world::World gw_no_gen_masonry = gw;
                 if (auto it = gw_no_gen_masonry.Dcal.sdf_edits.find(kFixedGrammarSettlement0);
                     it != gw_no_gen_masonry.Dcal.sdf_edits.end()) {
@@ -7504,7 +7522,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                         return e.kind == geometry::SdfEditKind::PlaceMasonry;
                     });
                 }
-                runtime::InfiniteWorldStreamer streamer_gen_base(gseed, 0u);
+                runtime::InfiniteWorldStreamer streamer_gen_base(gw, 0u);
                 streamer_gen_base.sync_world_edits_from_dcal(gw_no_gen_masonry, false);
                 streamer_gen.sync_world_edits_from_dcal(gw, false);
                 std::size_t sd = 0u, cd = 0u, v0 = 0u, v1 = 0u;
@@ -7533,7 +7551,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK(saw_grammar_anchor && saw_solver_lock && gw.Dcal.shoring_posts.empty());
 
-            runtime::InfiniteWorldStreamer streamer(gseed, 0u);
+            runtime::InfiniteWorldStreamer streamer(gw, 0u);
             const auto cp0 = streamer.ensure_plan(kFixedGrammarSettlement0.x, kFixedGrammarSettlement0.y,
                                                   kFixedGrammarSettlement0.z);
             CHECK(cp0 && cp0->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&

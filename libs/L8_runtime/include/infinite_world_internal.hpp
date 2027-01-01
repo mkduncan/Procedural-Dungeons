@@ -15,9 +15,31 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numeric>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace islwe::runtime::detail {
+
+// How each of the 12 rocks looks where it is fresh (§5.2): colour and wetness, by rock_id
+[[nodiscard]] inline const std::array<float, 4>& rock_palette(std::uint32_t rock_id) noexcept {
+    static constexpr std::array<std::array<float, 4>, 12> kRockPalettes = {{
+        {0.56f, 0.54f, 0.56f, 0.16f}, // 1: rock.granite (speckled pale grey)
+        {0.62f, 0.58f, 0.50f, 0.34f}, // 2: rock.limestone (warm buff karst)
+        {0.34f, 0.36f, 0.40f, 0.30f}, // 3: rock.shale (dark blue-slate)
+        {0.68f, 0.54f, 0.38f, 0.24f}, // 4: rock.sandstone (warm iron ochre)
+        {0.32f, 0.30f, 0.26f, 0.36f}, // 5: rock.organic_mudstone (charcoal umber)
+        {0.44f, 0.52f, 0.40f, 0.28f}, // 6: rock.hydrothermal_skarn (olive-bronze magnetite)
+        {0.26f, 0.25f, 0.29f, 0.16f}, // 7: rock.basalt (dark vesicular basalt)
+        {0.64f, 0.60f, 0.55f, 0.30f}, // 8: rock.dolostone (creamy tan)
+        {0.74f, 0.72f, 0.78f, 0.54f}, // 9: rock.evaporite_gypsum (pearly alabaster)
+        {0.18f, 0.18f, 0.20f, 0.14f}, // 10: rock.anthracite_coal (glossy black coal)
+        {0.66f, 0.64f, 0.68f, 0.26f}, // 11: rock.marble_schist (banded pale metamorphic)
+        {0.28f, 0.38f, 0.30f, 0.38f}, // 12: rock.peridotite_serpentinite (serpentine green)
+    }};
+    return kRockPalettes[rock_id >= 1u && rock_id <= 12u ? rock_id - 1u : 1u];
+}
 
 inline constexpr float kChunkM = 32.768f;
 inline constexpr float kPiF = 3.14159265358979323846f;
@@ -26,6 +48,12 @@ inline constexpr float kPiF = 3.14159265358979323846f;
 inline constexpr std::uint64_t kNewTileSteps = 60;
 inline constexpr std::uint64_t kChangedTileSteps = 12;
 inline thread_local bool g_in_async_job_dispatch{false};
+
+struct ScopedAsyncJobFlag {
+    bool prev;
+    ScopedAsyncJobFlag() noexcept : prev(g_in_async_job_dispatch) { g_in_async_job_dispatch = true; }
+    ~ScopedAsyncJobFlag() noexcept { g_in_async_job_dispatch = prev; }
+};
 
 // The rooms around the player as one net for ALG-PERCEPTION-HEARING-v3, and the points of each room in it
 using SoundNet = ::islwe::runtime::SoundNet;
@@ -153,6 +181,12 @@ inline bool aabb3f_contains_d(const Aabb3f& b, double x, double y, double z) noe
            z >= static_cast<double>(b.min_z) && z <= static_cast<double>(b.max_z);
 }
 
+// The layer of a room's air at this height: 0 the sump, 1 the middle, 2 under the roof (§9.1)
+[[nodiscard]] inline std::uint8_t gas_zone_at(const ChunkPlan& plan, float ly, bool lying = false) noexcept {
+    const float above_floor = ly - plan.floor_ly;
+    return (above_floor < 0.85f || lying) ? 0u : ((above_floor > 3.8f) ? 2u : 1u);
+}
+
 inline Vec3Mm chunk_local_f_to_mm(ChunkCoord3D c, float lx, float ly, float lz) noexcept {
     return Vec3Mm{c.x * kChunkExtentMm + math::fast_llround_i64(static_cast<double>(lx) * 1000.0),
                   c.y * kChunkExtentMm + math::fast_llround_i64(static_cast<double>(ly) * 1000.0),
@@ -278,6 +312,28 @@ inline double eval_collider_mm_d(const SolidColliderMm& c, Vec3Mm rel_mm) noexce
         return math::fast_sqrt_d(dx * dx + dy * dy + dz * dz) - hx;
     }
     return eval_box_d(dx, dy, dz, 0.0, 0.0, 0.0, hx, hy, hz);
+}
+
+// So far a point is from a body along one axis. eval_collider_mm_d() is never less.
+inline std::int64_t beside_collider_mm(const SolidColliderMm& c, Vec3Mm rel_mm) noexcept {
+    const std::int64_t hx = c.half_extents_mm.x;
+    const std::int64_t hy = (c.shape == ColliderShape::Sphere) ? hx : c.half_extents_mm.y;
+    const std::int64_t hz = (c.shape == ColliderShape::Box) ? c.half_extents_mm.z : hx;
+    return std::max({std::llabs(rel_mm.x - c.local_mm.x) - hx, std::llabs(rel_mm.y - c.local_mm.y) - hy,
+                     std::llabs(rel_mm.z - c.local_mm.z) - hz});
+}
+
+// The body of a laden cart or of a sluice capstan, as they are drawn in worlds of 3.7.0 and later. `rel_mm` is from
+// where it stands.
+inline double drawn_thing_mm_d(InteractiveKind kind, Vec3Mm rel_mm) noexcept {
+    const auto part = [&](ColliderShape shape, std::int64_t up_mm, Vec3Mm half_mm) {
+        return eval_collider_mm_d(SolidColliderMm{shape, Vec3Mm{0LL, up_mm, 0LL}, half_mm}, rel_mm);
+    };
+    if (kind == InteractiveKind::Minecart) return part(ColliderShape::Box, 610LL, Vec3Mm{530LL, 610LL, 790LL});
+    // The pedestal and the hand wheel. A body is asked at its middle and at its crown whether it stands free, and 440
+    // mm are what neither can miss when its feet are a little lower than the pedestal.
+    return std::min(part(ColliderShape::CylinderY, 500LL, Vec3Mm{200LL, 500LL, 200LL}),
+                    part(ColliderShape::CylinderY, 1'120LL, Vec3Mm{500LL, 220LL, 500LL}));
 }
 
 constexpr std::int64_t kGateWayUs = 1'500'000; // From shut to fully open
@@ -633,7 +689,7 @@ struct ChunkEvalAccelerator {
         MegaCavernVaultSpec spec{};
         std::uint16_t mat_id{0};
     };
-    struct PrecompPropGroup {
+    struct PrecompPropGroup { // A few bodies of a plan, which follow each other in it and so stand together
         ChunkCoord3D plan_coord{};
         Vec3Mm origin_mm{};
         AabbMm expanded_bounds_mm{};
@@ -686,8 +742,8 @@ struct ChunkEvalAccelerator {
     std::vector<std::shared_ptr<const ChunkPlan>> held_plans;
     std::vector<PrecompPropGroup> prop_groups;
     std::vector<FlatPropCollider> flat_props;
-    std::vector<std::uint64_t> cell_prop_mask_;
-    bool use_prop_masks_{false};
+    std::vector<std::uint32_t> cell_props_;       // For each cell, which of flat_props are within 600 mm of it
+    std::vector<std::uint32_t> cell_props_begin_; // Where those of a cell begin; empty without cells
     // eval_mm_d and eval_plans_mm_d give the same bits in the whole domain. Not so where a solid model reaches into it:
     // only the plans count the depth in the rock outside the box of each part of the model.
     bool same_as_plans{true};
@@ -1739,8 +1795,8 @@ struct ChunkEvalAccelerator {
         held_plans.clear();
         prop_groups.clear();
         flat_props.clear();
-        cell_prop_mask_.clear();
-        use_prop_masks_ = false;
+        cell_props_.clear();
+        cell_props_begin_.clear();
         use_grid_masks_ = false;
         same_as_plans = true;
         chambers.reserve(8);
@@ -1766,35 +1822,28 @@ struct ChunkEvalAccelerator {
                 continue;
             }
             held_plans.push_back(nb);
-            if (!nb->prop_colliders.empty()) {
-                PrecompPropGroup pg{};
-                pg.plan_coord = nb->coord;
-                pg.origin_mm = orig_mm;
-                pg.expanded_bounds_mm = nb->expanded_bounds_mm;
-                pg.colliders.reserve(nb->prop_colliders.size());
-                Vec3Mm tmin{std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::max(),
-                            std::numeric_limits<std::int64_t>::max()};
-                Vec3Mm tmax{std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::min(),
-                            std::numeric_limits<std::int64_t>::min()};
-                for (const auto& col : nb->prop_colliders) {
-                    if (col.climbable) continue;
-                    if (col.is_gate) pg.has_gate = true;
-                    const std::int64_t hx = col.half_extents_mm.x;
-                    const std::int64_t hy = (col.shape == ColliderShape::Sphere) ? hx : col.half_extents_mm.y;
-                    const std::int64_t hz = (col.shape == ColliderShape::Box) ? col.half_extents_mm.z : hx;
-                    tmin.x = std::min(tmin.x, col.local_mm.x - hx);
-                    tmin.y = std::min(tmin.y, col.local_mm.y - hy);
-                    tmin.z = std::min(tmin.z, col.local_mm.z - hz);
-                    tmax.x = std::max(tmax.x, col.local_mm.x + hx);
-                    tmax.y = std::max(tmax.y, col.local_mm.y + hy);
-                    tmax.z = std::max(tmax.z, col.local_mm.z + hz);
-                    pg.colliders.push_back(col);
-                    flat_props.push_back(FlatPropCollider{nb->coord, orig_mm, nb->expanded_bounds_mm, col, hx, hy, hz});
+            constexpr std::size_t kPropsInGroup = 12u;
+            bool new_group = true;
+            for (const auto& col : nb->prop_colliders) {
+                if (col.climbable) continue;
+                const std::int64_t hx = col.half_extents_mm.x;
+                const std::int64_t hy = (col.shape == ColliderShape::Sphere) ? hx : col.half_extents_mm.y;
+                const std::int64_t hz = (col.shape == ColliderShape::Box) ? col.half_extents_mm.z : hx;
+                const AabbMm b{Vec3Mm{col.local_mm.x - hx, col.local_mm.y - hy, col.local_mm.z - hz},
+                               Vec3Mm{col.local_mm.x + hx, col.local_mm.y + hy, col.local_mm.z + hz}};
+                if (new_group || prop_groups.back().colliders.size() >= kPropsInGroup) {
+                    prop_groups.push_back(PrecompPropGroup{nb->coord, orig_mm, nb->expanded_bounds_mm, b, false, {}});
+                    new_group = false;
                 }
-                if (!pg.colliders.empty()) {
-                    pg.tight_bounds_mm = AabbMm{tmin, tmax};
-                    prop_groups.push_back(std::move(pg));
-                }
+                auto& pg = prop_groups.back();
+                pg.has_gate |= col.is_gate;
+                auto& tight = pg.tight_bounds_mm;
+                tight.min = {std::min(tight.min.x, b.min.x), std::min(tight.min.y, b.min.y),
+                             std::min(tight.min.z, b.min.z)};
+                tight.max = {std::max(tight.max.x, b.max.x), std::max(tight.max.y, b.max.y),
+                             std::max(tight.max.z, b.max.z)};
+                pg.colliders.push_back(col);
+                flat_props.push_back(FlatPropCollider{nb->coord, orig_mm, nb->expanded_bounds_mm, col, hx, hy, hz});
             }
             if (first_m) {
                 single_mat_id = nb->primary_mat_id;
@@ -1977,35 +2026,36 @@ struct ChunkEvalAccelerator {
                               speleothems[static_cast<std::size_t>(i)].mat_id);
                 cell_pruned_.fill(0u);
                 use_grid_masks_ = true;
-                if (flat_props.size() <= 64u) {
-                    constexpr std::int64_t kPropMaskPadMm = 600LL;
-                    cell_prop_mask_.assign(4096u, 0ull);
-                    for (std::size_t i = 0; i < flat_props.size(); ++i) {
-                        const auto& fp = flat_props[i];
-                        const Vec3Mm gc{fp.origin_mm.x + fp.col.local_mm.x, fp.origin_mm.y + fp.col.local_mm.y,
-                                        fp.origin_mm.z + fp.col.local_mm.z};
-                        const AabbMm pb{Vec3Mm{gc.x - fp.hx_mm - kPropMaskPadMm, gc.y - fp.hy_mm - kPropMaskPadMm,
-                                               gc.z - fp.hz_mm - kPropMaskPadMm},
-                                        Vec3Mm{gc.x + fp.hx_mm + kPropMaskPadMm, gc.y + fp.hy_mm + kPropMaskPadMm,
-                                               gc.z + fp.hz_mm + kPropMaskPadMm}};
-                        if (!pb.intersects(grid_domain_mm_)) continue;
-                        const int x0 = grid_cell_16(std::min(pb.min.x - grid_domain_mm_.min.x, ext_x), sx, ix);
-                        const int y0 = grid_cell_16(std::min(pb.min.y - grid_domain_mm_.min.y, ext_y), sy, iy);
-                        const int z0 = grid_cell_16(std::min(pb.min.z - grid_domain_mm_.min.z, ext_z), sz, iz);
-                        const int x1 = grid_cell_16(std::min(pb.max.x - grid_domain_mm_.min.x, ext_x), sx, ix);
-                        const int y1 = grid_cell_16(std::min(pb.max.y - grid_domain_mm_.min.y, ext_y), sy, iy);
-                        const int z1 = grid_cell_16(std::min(pb.max.z - grid_domain_mm_.min.z, ext_z), sz, iz);
-                        const std::uint64_t bit = std::uint64_t{1} << static_cast<unsigned>(i);
-                        for (int gz = z0; gz <= z1; ++gz) {
-                            for (int gy = y0; gy <= y1; ++gy) {
-                                for (int gx = x0; gx <= x1; ++gx) {
-                                    cell_prop_mask_[static_cast<std::size_t>((gz * 16 + gy) * 16 + gx)] |= bit;
-                                }
+                constexpr std::int64_t kPropReachMm = 600LL;
+                const auto each_cell_near = [&](const FlatPropCollider& fp, auto&& with_cell) {
+                    const Vec3Mm gc{fp.origin_mm.x + fp.col.local_mm.x, fp.origin_mm.y + fp.col.local_mm.y,
+                                    fp.origin_mm.z + fp.col.local_mm.z};
+                    const AabbMm pb = AabbMm{Vec3Mm{gc.x - fp.hx_mm, gc.y - fp.hy_mm, gc.z - fp.hz_mm},
+                                             Vec3Mm{gc.x + fp.hx_mm, gc.y + fp.hy_mm, gc.z + fp.hz_mm}}
+                                          .expand(kPropReachMm);
+                    if (!pb.intersects(grid_domain_mm_)) return;
+                    const int x0 = grid_cell_16(std::min(pb.min.x - grid_domain_mm_.min.x, ext_x), sx, ix);
+                    const int y0 = grid_cell_16(std::min(pb.min.y - grid_domain_mm_.min.y, ext_y), sy, iy);
+                    const int z0 = grid_cell_16(std::min(pb.min.z - grid_domain_mm_.min.z, ext_z), sz, iz);
+                    const int x1 = grid_cell_16(std::min(pb.max.x - grid_domain_mm_.min.x, ext_x), sx, ix);
+                    const int y1 = grid_cell_16(std::min(pb.max.y - grid_domain_mm_.min.y, ext_y), sy, iy);
+                    const int z1 = grid_cell_16(std::min(pb.max.z - grid_domain_mm_.min.z, ext_z), sz, iz);
+                    for (int gz = z0; gz <= z1; ++gz) {
+                        for (int gy = y0; gy <= y1; ++gy) {
+                            for (int gx = x0; gx <= x1; ++gx) {
+                                with_cell(static_cast<std::size_t>((gz * 16 + gy) * 16 + gx));
                             }
                         }
                     }
-                    use_prop_masks_ = true;
-                }
+                };
+                cell_props_begin_.assign(4097u, 0u);
+                for (const auto& fp : flat_props)
+                    each_cell_near(fp, [&](std::size_t cell) { ++cell_props_begin_[cell + 1u]; });
+                std::partial_sum(cell_props_begin_.begin(), cell_props_begin_.end(), cell_props_begin_.begin());
+                cell_props_.resize(cell_props_begin_.back());
+                std::vector<std::uint32_t> next(cell_props_begin_.begin(), cell_props_begin_.end() - 1);
+                for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(flat_props.size()); ++i)
+                    each_cell_near(flat_props[i], [&](std::size_t cell) { cell_props_[next[cell]++] = i; });
             }
         }
     }
@@ -3377,14 +3427,15 @@ struct ChunkEvalAccelerator {
         return eval_mm_d_thresh(p_mm, 0.0, memo, is_exact_out);
     }
 
-    // Returns the 16x16x16 prop collider bitmask for p_mm (valid for queries needing only colliders within 600 mm).
-    [[nodiscard]] bool lookup_cell_prop_mask(Vec3Mm p_mm, std::uint64_t& out_mask) const noexcept {
-        if (!use_prop_masks_ || !grid_domain_mm_.contains(p_mm)) return false;
+    // Which of flat_props can be within 600 mm of p_mm; nothing where there are no cells
+    [[nodiscard]] std::optional<std::span<const std::uint32_t>> props_near(Vec3Mm p_mm) const noexcept {
+        if (cell_props_begin_.empty() || !grid_domain_mm_.contains(p_mm)) return std::nullopt;
         const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
         const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
         const int bz = grid_cell_16(p_mm.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
-        out_mask = cell_prop_mask_[static_cast<std::size_t>((bz * 16 + by) * 16 + bx)];
-        return true;
+        const auto cell = static_cast<std::size_t>((bz * 16 + by) * 16 + bx);
+        return std::span(cell_props_)
+            .subspan(cell_props_begin_[cell], cell_props_begin_[cell + 1u] - cell_props_begin_[cell]);
     }
 
     [[nodiscard]] float eval_mm_scoped(Vec3Mm p_mm, const CellMasks& cm,

@@ -4,9 +4,11 @@
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <span>
 #include <tuple>
@@ -62,8 +64,13 @@ struct FluxReceipt {
 [[nodiscard]] Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uint8_t> bytes,
                                                                       std::size_t max_raw_bytes = (64u << 20));
 
+// So long a gate knows a receipt by its id (§4.2): one second of the world. A receipt is committed in the step that
+// makes it, or between that step and the next.
+inline constexpr std::int64_t kReceiptKnownTicks = 120'000;
+
 // Atomic 128-bit zero-sum transaction verifier (§4.2).
 // Rejects any invalid, negative, overflowing, duplicate, nonzero-flag, or stale batch cleanly without mutating state.
+// A receipt that comes again is refused by its id while the gate knows it, and after that by its tick.
 class ConservationGate {
 public:
     [[nodiscard]] Result<void> set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
@@ -72,11 +79,24 @@ public:
     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
                                        std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
-    [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return ledger_; }
+    // Those that it still keeps whole, for a save and for whoever asks what moved. Each step of the world lets go of
+    // those from before the last one.
+    [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return kept_; }
+    [[nodiscard]] std::vector<FluxReceipt> committed_receipts_of(std::int64_t tick) const;
+    void keep_receipts_from(std::int64_t tick);
+    [[nodiscard]] bool knows(StableId transaction_id) const noexcept {
+        return latest_.ids.contains(transaction_id) || before_.ids.contains(transaction_id);
+    }
+    // How many it knows by their ids: those of the last one to two kReceiptKnownTicks
+    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.ids.count + latest_.ids.count; }
+    [[nodiscard]] std::size_t room_for_ids() const noexcept {
+        return (before_.ids.slots.size() + latest_.ids.slots.size()) / 2u;
+    }
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
-    void restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev);
+    // After loading, `receipts` are those of the save, and every receipt from before `now_tick` counts as committed.
+    void restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev, std::int64_t now_tick);
     void clear() noexcept;
 
 private:
@@ -138,15 +158,25 @@ private:
             slots[idx] = id;
             ++count;
         }
-        void clear() noexcept {
-            slots.clear();
+        // Empty, for about as many as `next`. It lets go of slots when that many need less than half of them, after a
+        // second in which the world booked more than usual.
+        void clear_for(std::size_t next) {
+            if (slots.size() > 4'096u && slots.size() > next * 4u) slots = {};
+            std::fill(slots.begin(), slots.end(), StableId{});
             count = 0u;
+            reserve_for(next);
         }
+    };
+    struct Known {
+        FlatTxIdSet ids;
+        std::int64_t from_tick{std::numeric_limits<std::int64_t>::min()}; // Every receipt from here on is known
+
+        void add(StableId id);
     };
 
     std::map<BalanceKey, std::int64_t> balances_;
-    FlatTxIdSet committed_tx_ids_;
-    std::vector<FluxReceipt> ledger_;
+    Known before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
+    std::vector<FluxReceipt> kept_;
     std::uint64_t revision_{0};
 };
 

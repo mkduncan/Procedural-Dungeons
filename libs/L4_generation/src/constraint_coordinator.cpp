@@ -295,6 +295,9 @@ bool apply_motif_transform(MotifInstance& inst, const MotifDefinition& def, Moti
         if (bit == MotifTransformBit::Collapsed || bit == MotifTransformBit::PartiallyBuried) {
             append_edit(geometry::SdfEditKind::DepositTalus, 2u, Vec3Mm{1'800LL, 900LL, 1'800LL});
         } else if (bit == MotifTransformBit::Fortified || bit == MotifTransformBit::Reoccupied) {
+            // The place of a motif is a point high in the air of its room. The room lays a heap down onto its floor,
+            // but masonry stayed there in mid-air.
+            if (world->generator() >= config::WorldGenerator::V370) return true;
             append_edit(geometry::SdfEditKind::PlaceMasonry, 5u, Vec3Mm{1'400LL, 1'800LL, 1'400LL});
         } else if (bit == MotifTransformBit::ExcavatedThrough) {
             append_edit(geometry::SdfEditKind::CarveBox, 0u, Vec3Mm{1'500LL, 1'600LL, 1'500LL});

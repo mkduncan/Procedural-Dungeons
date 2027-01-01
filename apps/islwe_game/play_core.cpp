@@ -1,5 +1,6 @@
 #include "play_core.hpp"
 
+#include "game_saves.hpp"
 #include "play_moment.hpp"
 
 #include "islwe/platform/platform.hpp"
@@ -14,7 +15,8 @@
 
 namespace islwe::game {
 
-void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick) {
+void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick,
+                                           const world::RealizationChannel* rooms) {
     auto cheb = [](ChunkCoord3D a, ChunkCoord3D b) noexcept -> std::int64_t {
         return std::max({std::llabs(a.x - b.x), std::llabs(a.y - b.y), std::llabs(a.z - b.z)});
     };
@@ -39,6 +41,18 @@ void ChunkWorldSyncQueue::enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur
                 }
             }
         }
+    }
+    // Rooms two floors above or below lie in neither of the two boxes. They come down from R4, whose gas is simulated
+    // cell by cell, and go to sleep when they are farther away, also those that an older save left awake.
+    const auto at_most = [&](ChunkCoord3D c, world::RealizationTier tier) {
+        if (cheb(c, cur_c) > 2) return world::RealizationTier::R0;
+        return std::llabs(c.y - cur_c.y) > 1 ? std::min(tier, world::RealizationTier::R3) : tier;
+    };
+    for (auto& t : tier_tasks_)
+        t.tier = at_most(t.chunk, t.tier);
+    if (rooms != nullptr) {
+        for (const auto& [c, room] : rooms->regions)
+            if (const auto tier = at_most(c, room.tier); tier != room.tier) upsert_tier(c, tier);
     }
     for (std::int64_t dz = -2; dz <= 2; ++dz) {
         for (std::int64_t dy = -1; dy <= 1; ++dy) {
@@ -207,6 +221,11 @@ build_player_state_snapshot(const world::World& w, runtime::InfiniteWorldStreame
     m->joined_around = st.prev_acoustics_chunk;
     ps.write_moment = [m] { return runtime::serialize_moment(*m); };
     return ps;
+}
+
+MomentToSave moment_to_save(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayCore& st) {
+    persistence::PlayerStateSnapshot player = build_player_state_snapshot(w, streamer, st);
+    return {std::move(player), clone_world_for_async_save(w)};
 }
 
 bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
@@ -422,7 +441,7 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
         const std::uint64_t t1 = platform::Platform::monotonic_time_us();
         timing_out->cur_sync_us += (t1 >= cs_t0) ? (t1 - cs_t0) : 0u;
     }
-    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c, sim_step_index);
+    st.chunk_sync_queue.enqueue_crossing(prev_c, cur_c, sim_step_index, &w.Rcal);
     drain_play_chunk_sync_queue(w, streamer, st, drain_all, sim_step_index, timing_out);
 }
 

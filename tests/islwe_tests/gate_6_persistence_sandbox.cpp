@@ -2464,7 +2464,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
                                     CHECK(reload_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000}) == exp_a);
                                     CHECK(reload_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000}) == exp_b);
                                     const auto mesh_post = reload_st.extract_chunk_raw_surface(comp_c, 0u);
-                                    CHECK(mesh_post.vertices.size() == exp_v && mesh_post.indices.size() == exp_i);
+                                    CHECK_MSG(mesh_post.vertices.size() == exp_v && mesh_post.indices.size() == exp_i,
+                                              std::to_string(mesh_post.vertices.size()) + " points and " +
+                                                  std::to_string(mesh_post.indices.size()) + " indices");
                                 }
                             }
                         }
