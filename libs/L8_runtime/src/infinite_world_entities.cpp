@@ -165,6 +165,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::map<ChunkCoord3D, bool> gate_states_snap;
     std::vector<std::pair<ChunkCoord3D, std::int64_t>> gates_moving_snap;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_snap;
+    std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_snap;
     std::vector<world::RubbleHeap> talus_snap;
     std::vector<TimberShoringPost> shoring_snap;
     std::vector<LivePhysicsProp> phys_props_snap;
@@ -196,6 +197,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         gate_states_snap = fully_open_gates_locked();
         gates_moving_snap.assign(gates_moving_.begin(), gates_moving_.end());
         sparse_edits_snap = sparse_edits_;
+        packed_edits_snap = packed_edits_;
         talus_snap = population().heaps;
         shoring_snap = shoring_posts_;
         phys_props_snap = population().things;
@@ -243,6 +245,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         entry.accel = get_or_build_terrain_accel(cc, macro_snap);
         if (auto sit = sparse_edits_snap.find(cc); sit != sparse_edits_snap.end()) {
             entry.sparse_edit = sit->second;
+        } else if (auto pit = packed_edits_snap.find(cc); pit != packed_edits_snap.end()) {
+            entry.sparse_edit = unpack_edits(*pit->second);
         } else {
             entry.sparse_edit.reset();
         }
@@ -2440,6 +2444,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             sp.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(sp.vz * dt) * 1000.0));
             ++si;
         }
+        follow_bodies_locked(dt);
     }
 }
 

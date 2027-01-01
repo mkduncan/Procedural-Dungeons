@@ -136,6 +136,9 @@ public:
 
     [[nodiscard]] const std::vector<SdfEditDelta>& edit_log() const noexcept { return edit_log_; }
     [[nodiscard]] std::shared_ptr<SparseChunkVolume> clone() const;
+    // All of it in a form that compresses well (one byte or two for a voxel, most of them near 0), and back again
+    [[nodiscard]] std::vector<std::uint8_t> pack() const;
+    [[nodiscard]] static std::shared_ptr<SparseChunkVolume> unpack(std::span<const std::uint8_t> packed);
     [[nodiscard]] std::vector<std::uint8_t> serialize_compacted_bricks(ChunkCoord3D chunk) const;
     [[nodiscard]] static Result<std::pair<ChunkCoord3D, std::shared_ptr<SparseChunkVolume>>>
     deserialize_compacted_bricks(std::span<const std::uint8_t> bytes);
