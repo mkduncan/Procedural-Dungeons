@@ -758,7 +758,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `FUZZ-22` | 2027-01-01 | `19587cf` | `fuzz.yml` manual, 900 s for each target | Clang 18 | PASS, ten targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53057888422 | - |
 | `FUZZ-23` | 2027-01-01 | `33d8ea0` | `fuzz.yml` manual, 900 s for each target | Clang 18 | PASS, ten targets, with the damaged save that reaches the search for a way in the corpus | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53061407638 | - |
 | `CI-194p` | 2027-01-01 | `33d8ea0` | `ci.yml` PR #194, draft | Win + Linux | FAIL: the package test of expeditions saw the player 1.438 m from where they stopped, 0.45 s after loading. A bite throws the player that far, and a loaded fight goes on | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53061373514 | The check looks at the place of the load now. |
-| `PROBE-360m22` | 2027-01-01 | `33d8ea0` | `exp-bite.yml` (never merged) | Linux | 112 games saved after a walk or a bite, and loaded: all 92 living players are within 0.25 m of where they stopped. 20 were dead when they saved and come back to life elsewhere, as in a game that is not left | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53064664681 | - |
+| `PROBE-360m22` | 2027-01-01 | `33d8ea0` | `exp-bite.yml` (never merged) | Linux | 112 games saved after a walk or a bite, and loaded: all 92 living players are within 0.25 m of where they stopped. 20 were dead when they saved and come back to life elsewhere, as in a game that is not left. In `v3.5.0` all 56 are where they were | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53064664681 | - |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
