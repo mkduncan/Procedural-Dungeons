@@ -5,11 +5,11 @@ Procedural Dungeons is a first-person game in an underground world that goes on 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
-![Version: 3.6.0](https://img.shields.io/badge/Version-3.6.0-2ea44f.svg)
+![Version: 3.7.0](https://img.shields.io/badge/Version-3.7.0-2ea44f.svg)
 
 ## What the Game Is Today
 
-Version `3.6.0` can be played, but its world is still simple:
+Version `3.7.0` can be played, but its world is still simple:
 
 - **One room to a chunk.** The world is a grid of chunks of 32.768 m. Each holds one chamber, 18 to 28 m across and always at the same height in its chunk, with a few side rooms and short tubes. Openings in its walls, floor and roof, drawn by lot, lead to the next ones. There are no long winding caves and no wide views.
 - **Nine kinds of room:** natural cavern, flooded grotto, crystal rift, selenite geode, lava tube, vent chamber, dungeon, mine and settlement. The rock decides in part which one it is, and a lot decides the rest. A dungeon or a mine ends with its chunk. A settlement is one chunk, and some have an annex in the next.
@@ -127,7 +127,7 @@ Without a graphics card, `--gate 8 --skip-gpu` ends with code 77, which CTest co
 
 ## Programs
 
-All eight say their version, `3.6.0`, with `--version`, explain themselves with `--help`, and take a seed of 64 bits (`42`) or 128 bits (`0x…`).
+All eight say their version, `3.7.0`, with `--version`, explain themselves with `--help`, and take a seed of 64 bits (`42`) or 128 bits (`0x…`).
 
 | Program | What it is for |
 | :--- | :--- |

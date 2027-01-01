@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.7.0] - 2027-01-01
+
+*(What you meet in the caves is right now. People and animals look where they go, the rock stays where you dig, roofs hold until something brings them down, and in new worlds what you see in a settlement, a mine or a dungeon is what stops you. The game begins with a menu, each expedition is a world of its own, and the game no longer fills the memory while you play. **The world itself is as simple as before:** one room to each part of the world of 32.768 m, always at the same height in it. `4.0.0` is to change that. A save of `3.6.0` opens in `3.7.0`, and its world keeps its rock and its places. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.21`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `4/121` parent units and `210/477` requirement lines `verified`, by a stricter meaning of the word than in `v3.6.0` (see "Changed (records)"). The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Added
 - **Each expedition is a world of its own.** The game now begins with a main menu (continue, new expedition, expeditions, settings, controls, leave), and makes the world after your choice. A new expedition takes a random seed, which the menu shows; you can type another. The pause menu shows the seed of the world you are in, so that you can write it down. Until now every new expedition began in the same world, unless `--seed` named another.
 - **A gamepad reaches the menus:** the left stick moves, and the south button selects.
@@ -26,8 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **People and animals look where they go.** Everyone was drawn in a mirror: who went north or south looked ahead, who went east or west walked backwards. Now the front of everybody who walks, swims or flies differs from the way by less than 10 degrees, and boxes turn with the body that they belong to.
 - **Bodies move as smoothly as you do.** People, animals, crates, lanterns, minecarts and thrown flares jumped from place to place 20 times a second. Now every picture shows them where they are at its time.
 - **Fish and salamanders swim with their tails.** Their spines turned about points at the wrong end, so that the tail swung around the head.
-- **The game can run all evening.** It grew by about 38 MB for each minute, whether you walked or stood still, because it kept a receipt for every drop of water, gas, heat and food that ever moved. Now it remembers each of them for one to two seconds of the world. A receipt that comes again is still refused: by its id in that time, and by its tick after it and after loading. While you walked, it also kept in full all rock that had ever changed, most of it under roofs that fell far from you. Such rock is now packed while it is far away, to about a ninth, and comes back to the last bit. On Linux, memory that the game no longer needs goes back to the system every ten seconds.
-- **The game stays as quick when you have walked far.** Each step went several times through a list of all rock that had ever been near you, so that the game got slower with every room. In a walk of 40 minutes through the world `777` the last minutes took more than twice as long to compute as the first ones. The list now holds what is near.
+- **The game can run all evening.** It grew by about 38 MB for each minute in which you stood still, and by 170 to 320 MB for each minute of a walk, because it kept a receipt for every drop of water, gas, heat and food that ever moved, and all rock that had ever changed. Now it remembers each of them for one to two seconds of the world. A receipt that comes again is still refused: by its id in that time, and by its tick after it and after loading. Rock that changed, most of it under roofs that fell far from you, is now packed while it is far away, to about a ninth, and comes back to the last bit. On Linux, memory that the game no longer needs goes back to the system every ten seconds.
+- **A long walk slows the game down less.** Each step went several times through a list of all rock that had ever been near you, so that the game got slower with every room. The list now holds what is near. After 40 minutes in the world `777`, five minutes of play took 4.4 minutes to compute on a CI machine without a pause between the steps; now they take 2.8. (At the start they took 1.9, and take 1.4.)
+- **The game starts, loads, saves and runs faster, and needs less memory.** At its own pace, half of the steps of a walk take 2.7, 3.9 and 4.2 ms on three CI machines, after 3.6, 5.5 and 5.9 ms in `3.6.0`, and those of two fights 5 to 12 % less than there. Without a graphics card a new game shows its first picture after 1.78 s and a loaded one after 1.39 s, where it was 1.84 s and 1.71 s. After 80 seconds of walking it needs 332 MB, where it was 560. A save then has 121 KB and not 270, because no roofs fall on the way; it is written in 7 ms and read in 4, after 15 and 11 ms (medians).
 - **Rooms that you leave through the floor or the roof go to sleep.** They went on being simulated in full, with the air of each of their cells, for as long as the game ran, and each of them took its part of every step. A room that an older save left awake goes to sleep too.
 - **What you see in a settlement, a mine or a dungeon is what stops you, in new worlds.** In `3.6.0` you walked through most of the walls, stalls, frames and pillars of every settlement but the first of its kind, and were stopped by things that were not there. Now every building, bridge, frame, brazier, cart and capstan is solid where it is drawn and nowhere else, and so is the water wheel with its trip-hammer.
 - **Nothing stands in your way any more where a passage, a stair or a shaft begins.** Buildings that did have moved to free ground beside it, and a bridge moves along its canal.
@@ -38,9 +43,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Heaps lie on the floor, in new worlds.** In `3.6.0` more than a third of them hung in the air of their room.
 - **A roof that you undermine comes down as one that you strike with the hammer does, in new worlds:** in pieces that you hear and see fall, with grit and dust, and it hurts you when you stand below. In `3.6.0` a ball of rock appeared in the air instead.
 
+### What a player meets, measured
+The game played itself for an hour in each of the worlds `42`, `777` and `2026`, and 200 worlds were counted around their start. Where there are three figures, they are those of the three worlds. How it is measured stands in [`docs/walk/`](https://github.com/mkduncan/Procedural-Dungeons/tree/v3.7.0/docs/walk).
+
+| What a player meets | 3.6.0 | 3.7.0 |
+|---|---|---|
+| Parts of the world that are solid rock | 0 of 48600 (0.00 %) | 0 of 48600 (0.00 %) |
+| Longest way without a chamber 12 m wide | 61 m (56 to 118) in all worlds of the census; 53 to 184 m on the walk | 61 m (56 to 118) in all worlds of the census; 70 to 138 m on the walk |
+| Heights of floors | 65 % (62 to 68) of all floor lies within 0.75 m of one height in its part, 10.8 m (10.8 to 11.0) over its lower edge | 65 % (61 to 68) of all floor lies within 0.75 m of one height in its part, 10.8 m (10.8 to 11.0) over its lower edge |
+| Farthest rock in the picture | 87 m | 87 to 95 m |
+| Light with the lamp off | the darkest picture has 23 to 64 of 255 on average, and 100.0 % of it is not black | the darkest picture has 20 to 30 of 255 on average, and 99.9 % of it is not black |
+| Nearest great cavern | 2751 m (1302 to 7338), 2020 m (1384 to 6363) up or down | 2751 m (1302 to 7338), 2020 m (1384 to 6363) up or down |
+| Largest dungeon, mine and settlement in one part of the world | dungeon 29 x 19 m, 33 m high; mine 13 x 10 m, 16 m high; settlement 16 x 16 m, 4 m high | dungeon 29 x 19 m, 33 m high; mine 14 x 12 m, 33 m high; settlement 24 x 24 m, 33 m high |
+| Persons, their names and their sentences | 62 to 83 met on the walk, with 5 names and 5 sentences; in all worlds of the census together 5 and 5 | 45 to 91 met on the walk, with 5 names and 12 to 14 sentences; in all worlds of the census together 5 and 19 |
+| Echo, in narrow passages and in halls | 2.16 to 4.80 s | 2.16 to 4.80 s |
+| Bodies that do not look where they go | 93.6 to 94.3 % of their steps | 2.6 to 3.5 % of their steps |
+| Bodies that jump between two frames | 32.6 % of their frames | 0.1 % of their frames |
+| Frames with a part of the world missing in view, in the first 630 s | 3.5 to 5.1 % | 4.1 to 4.6 % |
+| Frames without the part around the player, in the first 630 s | 123; 186; 276 | 0; 0; 0 |
+| Pictures with a hole in the world, of one pixel or more | 51; 86; 103 of 1612; the largest hole takes 27.77 %; 57.69 %; 41.09 % of its picture | 27; 68; 60 of 1612; the largest hole takes 0.01 %; 0.05 %; 0.02 % of its picture |
+| Roofs that fall as soon as they are there | 37 of 1034; 74 of 698; 98 of 724 | 0 of 560; 0 of 1129; 0 of 1115 |
+| Heaps of rock that hang in the air | 37 of 178; 74 of 170; 94 of 197 | 0 of 84; 0 of 208; 0 of 147 |
+| Things in the air | 69; 48; 50 | 22; 70; 49 |
+| Places where one walks through something drawn | 90; 72; 144 | 18; 24; 48 |
+| Places where nothing drawn stops one | 14; 6; 4 | 4; 1; 3 |
+| Memory | 3366 to 5565 MiB after 20 minutes, 158.7 to 307.5 MiB more each minute | 440 to 470 MiB after 60 minutes, -0.1 to 1.3 MiB more each minute |
+| Open space that was laid out over more than one part of the world | none but the great caverns *(from the code)* | none but the great caverns *(from the code)* |
+| Lights that cast a shadow | the lamp, and not on Low *(from the code)* | the lamp, and not on Low *(from the code)* |
+| Rivers that one can follow | none *(from the code)* | none *(from the code)* |
+| Bodies with a skeleton | none *(from the code)* | none *(from the code)* |
+
+What the table does not say by itself:
+- **Bodies that do not look where they go** are nearly all fish and salamanders. They bend while they swim, and the walk takes the front of a body from its shape on the screen. By the turn with which they are drawn, 10 of 62,807 steps were more than 10 degrees off: crickets in a jump, and a person who was thrown.
+- **In world `42` the player spent 20 of the 60 minutes in one settlement,** and so met fewer places and persons there. It had climbed in from below, and it does not look for ways that need climbing. From there one part of the world, 88 m away, was missing for all that time: 12.7 % of the pictures of that hour after its first ten minutes, where the other two have 4.6 and 4.9 %.
+- **Roofs:** three in each hour fell later without a dig near them, because their rock was weak and water made it weaker.
+- **Mines:** the census finds 17 for 21 in each world. `3.6.0` put six solid posts into every mine, also where none were to be seen. Now only what one sees is solid, and a frame that would bar a passage is left out.
+- **Things in the air** are as many as before for each part of the world that the player entered.
+
+The same eight places in `3.7.0`. Those of `3.6.0` are in [`docs/walk/3.6.0`](https://github.com/mkduncan/Procedural-Dungeons/tree/v3.7.0/docs/walk/3.6.0).
+
+![The start of world 42](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/1-start-42.jpg)
+
+![The start of world 777](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/2-start-777.jpg)
+
+![The start of world 2026](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/3-start-2026.jpg)
+
+![A dungeon](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/4-dungeon.jpg)
+
+![A mine](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/5-mine.jpg)
+
+![A cavern](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/6-cavern.jpg)
+
+![The same cavern without the lamp](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/7-cavern-lamp-off.jpg)
+
+![A great cavern](https://raw.githubusercontent.com/mkduncan/Procedural-Dungeons/v3.7.0/docs/walk/3.7.0/8-great-cavern.jpg)
+
 ### Regressions and known limitations (compared with 3.6.0)
 - **Some things are missing in new worlds that `3.6.0` drew across a passage, a stair or a shaft, or in the air:** about a quarter of the frames in mines, more than a third of their gutters, a quarter of the pillars and stalls in markets, and one bridge in sixteen.
-- **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.
+- **A world that was begun in this version does not open in `3.6.0` or older.** It skips such a save, says that it is corrupt, and begins a new expedition beside it. The file stays as it is, and this version goes on with it. Worlds that were begun in `3.6.0` open in both, also in turns.
+- **The game gets slower with every room that you have been in,** because each of them stays a part of the world that every step goes through. After 40 minutes of walking in the world `777` a step takes twice as long as at the start (1.4 and 2.8 minutes for five minutes of play, as above).
+- **Memory still grows a little while you walk.** In an hour of walking on Linux the game grew by 12, 23 and 47 MB between the fifth and the 35th minute, in the worlds `42`, `777` and `2026`, and it needed 460 to 490 MB at the end. In `3.6.0` such a walk took 170 to 320 MB in each minute.
+- **You can hang at the edge of a ledge or in a narrow cleft,** and neither stand nor fall, as in `3.6.0`. Jump or dig, and you are free. In three hours of walking it happened at 8 places, for 9 seconds at most; in `3.6.0` at 3.
+- **From some places you do not get out on foot,** as in `3.6.0`. In the three hours the player was stuck for good at one place, in the world `777`, as with `3.6.0`, and went back to the last breadcrumb. In the world `42` it spent 20 minutes in a settlement that it had climbed into from below, because it does not look for ways that need climbing. *What you can do:* climb, dig your way out, or go on from an older save.
+- **A part of the far rock is missing at times on Low.** In 4 to 5 % of the pictures of a walk a part of the world in view was not drawn, and in 13 % where the player stayed in one place from which one sees such a part; in `3.6.0` it was 3 to 5 %. It is mostly 64 to 96 m away, behind the haze: Low keeps fewer parts in memory than one can see from some places.
+- **Where two kinds of rock meet, the wall has a step, and your head can get into it,** as in `3.6.0`. The picture then shows nothing for a moment, or you look through the rock. In the three hours of the walk the largest hole took 0.05 % of a picture, but in twenty minutes more in the world `777` one took 17 % for less than half a second. In `3.6.0` the largest in the same twenty minutes took 37 %.
+- **Some small things still lie in the air,** such as plants, flasks and a crate, in 22 to 70 places in an hour of walking, as in `3.6.0`. And in a great cavern floors, houses, water and things hang in the air, as the eighth picture shows, because rooms are planned without knowing of it.
+- **You can still walk through crystals, columns of basalt, beams of selenite and the block that darts come from,** as in `3.6.0`. What is drawn in settlements, mines and dungeons is tested to be solid in 96 worlds, and not in all 200 of CI.
+- **The slowest steps of a fight can take longer.** In one of two fights the slowest 1 % take 11, 16 and 23 ms on three CI machines, after 9, 15 and 18 ms in `3.6.0`; in the other they take 9, 14 and 23 ms after 13, 23 and 27 ms. A step has 50 ms; the longest of all took 30, where it was 57 in `3.6.0`.
+- **The fight in the world `42` takes longer to compute:** 1.07 and 1.16 times as long in two runs of the benchmark, which leaves no time between two steps, as with the code before this release's changes to rocks, rooms and bodies. In the worlds `108`, `777` and `2026` it is 0.98 to 1.08.
+- **A post that you put up in a new world keeps 600 mm of its strength** whatever burns or rusts there, in every kind of room, and 1,200 mm in acid water. The iron in the frames of mines and settlements no longer rusts away by itself. That is what keeps roofs up.
+- **A creature more than 49 m away stands still** until you come nearer, and after a start, a death or a jump to another place, creatures above and below you come within about six seconds, as in `3.6.0`.
+- **A creature that died is no longer drawn,** and a crate can be pushed but not opened, as in `3.6.0`.
+- **Not on the map, as in `3.6.0`:** ways that need climbing, a ladder, a rope or a hoist. Creatures do not crawl either, and one may stand up to 333 mm inside a place that is too low for it.
 
 ### Added (measurement)
 - **Each release is measured by what a player meets in it.** With `--walk` the game plays itself, with the keys and the mouse of a player, through passages that it has not seen, and counts what a player would notice: parts of the world that are not drawn, people who do not look where they go, roofs that fall by themselves, rock and things in the air, walls that one walks through or that stop one unseen, how far one sees, how long a sound lasts, how dark it is without the lamp, and how the memory grows. `islwe_worldtool census` counts what a part of each of 200 worlds is like: solid rock, floors, slopes, water, chambers, built places, people and what they say.
