@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Your old worlds stay as they are.** A save now says which generators made its world, and the game goes on with those. What later versions change in the rock, the floors and the places of new worlds does not reach into a world that you have begun: it keeps its rock, its openings and its places as `3.6.0` showed them, with everything that you dug.
 - **A save from a later version is named as such.** If a world needs generators that this version does not have, the game says that another version made it, and leaves the file as it is. Until now such a save was called corrupt.
 
+### Fixed
+- **The rock no longer blinks out where you dig.** The part of the cave that you dug into, or that a fall had changed, vanished until its new rock was ready: in a five minute walk for up to 82 pictures in a row. It now stays as it was until the new rock is there. The same holds for rock that you come nearer to, and that waits for its finer form.
+- **There is no gap between near and far rock.** Rock at 50 m ended half a metre short of the nearer rock on three of its six sides, and one could look through it into nothing.
+- **What you look at is there first.** The world loaded in the order of the map, so that rock behind you could come before the rock in front of you. Now what is in view comes first, and of that the nearest.
+- **Where you dig into masonry or flowstone, you see the rock behind it,** and no longer more masonry.
+
 ### Regressions and known limitations (compared with 3.6.0)
 - **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.
 
