@@ -1273,6 +1273,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         const std::uint64_t dt_us = steady_monotonic_us() - t_start_us;
         last_lod0_mesh_ms_.store(static_cast<float>(dt_us) * 0.001f, std::memory_order_relaxed);
     }
+    out.vertices.shrink_to_fit(); // It grew by doubling, and stays as it is for as long as the player is near.
+    out.indices.shrink_to_fit();
     return out;
 }
 
@@ -1331,7 +1333,7 @@ InfiniteWorldStreamer::EditMemory InfiniteWorldStreamer::edit_memory() const {
 // Packs the changed rock of a chunk that is far away, or unpacks that of one to which the player comes. Workers do it
 // for one chunk at a time. Whoever needs one that is packed unpacks it at once, so that nothing depends on when.
 void InfiniteWorldStreamer::pack_far_edits() {
-    constexpr std::int64_t kPackedFrom = 7, kUnpackedFrom = 5;
+    constexpr std::int64_t kPackedFrom = 5, kUnpackedFrom = 4;
     ChunkCoord3D c{};
     std::shared_ptr<const geometry::SparseChunkVolume> edits;
     std::shared_ptr<const PackedEdits> packed;
