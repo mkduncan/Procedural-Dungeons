@@ -2498,7 +2498,7 @@ std::optional<std::filesystem::path> qa_screenshot_path(const std::string& raw_p
 // running.
 void give_large_blocks_back() {
 #if defined(__GLIBC__)
-    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+    if (!std::getenv("PROBE_NO_MALLOPT")) (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
 #endif
 }
 
