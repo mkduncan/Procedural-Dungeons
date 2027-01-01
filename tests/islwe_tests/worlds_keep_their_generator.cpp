@@ -130,13 +130,19 @@ struct OldSave {
     const char* dug;
 };
 
-// Worlds in which somebody dug, saved by the packages of these releases. The hashes are those of 3.6.0.
+// Worlds in which somebody dug, saved by the packages of these releases. The hashes are those of 3.6.0; for 3.0.0,
+// whose saves did not open from 3.2.1 to 3.6.0, those of 3.6.0 with the reader of this version.
 constexpr std::array<OldSave, 5> kOldSaves = {{
-    {"v233_dug.islwe", "", ""},
-    {"v300_dug.islwe", "", ""},
-    {"v330_dug.islwe", "", ""},
-    {"v350_dug.islwe", "", ""},
-    {"v360_dug.islwe", "", ""},
+    {"v233_dug.islwe", "d0f455cced07ef99b139621d628715c4cd0014d966ee13d43d99fbd44de5e124",
+     "8b6d2dec1dd8443e0e34bc173a7d22bdff6991eeca7f69654c06d0e22c4ed2a3"},
+    {"v300_dug.islwe", "e6640ad4e2df95a306e00ba779d9c859b7a9928de4736493580bf4087c1da284",
+     "cd8ffbbc4dc0c19c0436c7ad44988efc74a97843f623fddba0ad2c68e897bd0a"},
+    {"v330_dug.islwe", "97644f8df57d45db4497b60130488b5389041519ef95e1d2970e1c6da9eda62e",
+     "4d23fcd77fe1c4eccd1dd170677a6edee042ddcc9a6f7abfc3f5cd8e0dd15174"},
+    {"v350_dug.islwe", "f69310c3b430c75f59a60013a2e714cc20a83322bfb9c57faa8fc7cfaf27fd83",
+     "b66ae39d59b507e48e719cb1899fd5afa08d127de8f1d6c91b0fa6c9821f87bb"},
+    {"v360_dug.islwe", "cca7b20f035b30f6b6f9ea845dc0afe484868ac41a63367db9e891f8e2bc3f4a",
+     "e4cecce190771e3ff414a800db03f4c53353de167acc888af6c83fcaa9da38c5"},
 }};
 
 // 6.AP A world that was begun with an earlier version has the rock, the places and the openings that it had in 3.6.0,
@@ -161,6 +167,7 @@ void old_worlds_keep_their_rock(const std::filesystem::path& dir) {
 
         const auto points = dug_points(*w);
         std::vector<float> before;
+        before.reserve(points.size());
         for (const Vec3Mm& p : points)
             before.push_back(st.eval_world_sdf_global_mm(p));
         st.sync_world_edits_from_dcal(*w, true);
