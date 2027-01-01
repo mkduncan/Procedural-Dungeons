@@ -206,6 +206,16 @@ struct StalactiteDripAudioSpec {
                                                                     float u01_jitter,
                                                                     std::int32_t fallback_drip_tips = 0) noexcept;
 
+// A body in a picture: its vertices are `verts_out[first .. last)` of `build_render_scene`.
+struct DrawnBody {
+    StableId id{};
+    InteractiveKind kind{InteractiveKind::NpcExplorer};
+    std::uint8_t subtype{0};
+    std::uint32_t twin{0};
+    Vec3Mm pos_mm{}; // Where it is in the world at this step
+    std::uint32_t first{0}, last{0};
+};
+
 struct ScenePresentationOptions {
     std::uint32_t max_point_lights{16};
     bool volumetric_dust_enabled{true};
@@ -215,7 +225,26 @@ struct ScenePresentationOptions {
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
+    std::vector<DrawnBody>* drawn_bodies_out{nullptr}; // For measurements
     float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
+};
+
+// The meshes of a chunk, by level: bit 0 = the nearest
+struct MeshPresence {
+    std::uint8_t resident{0};
+    std::uint8_t in_work{0}; // A worker builds it, or it waits for its turn
+};
+
+// The rock of a chunk as the game evaluates it, without edits and without what is built of planks and bars: a cell is
+// 1.024 m by 1.024 m, and 0.512 m high, and its value belongs to its middle.
+struct RockCells {
+    static constexpr int kAcross = 32, kUp = 64;
+    std::vector<float> open_m; // Negative in rock
+    std::optional<float> water_ly_m;
+
+    [[nodiscard]] float at(int x, int y, int z) const {
+        return open_m[static_cast<std::size_t>((y * kAcross + z) * kAcross + x)];
+    }
 };
 
 // Where a picture shows a body, and which way it looks there, as a yaw. No part of the world.
@@ -1031,6 +1060,16 @@ public:
     }
     [[nodiscard]] LodRenderStats last_lod_stats() const noexcept { return last_lod_stats_; }
     [[nodiscard]] std::size_t cached_mesh_count() const;
+    // For measurements: what there is to draw of a chunk, and a body at rest at the origin that looks to -Z
+    [[nodiscard]] MeshPresence mesh_presence(ChunkCoord3D c) const;
+    [[nodiscard]] std::shared_ptr<const ChunkMeshEntry> resident_mesh(ChunkCoord3D c, std::uint8_t lod) const;
+    // Draws this instead of what there is to draw of its chunk: for a fault that is put in on purpose
+    void put_mesh(std::shared_ptr<ChunkMeshEntry> mesh);
+    [[nodiscard]] std::vector<render::GpuPresentationVertex> body_at_rest(InteractiveKind kind, std::uint8_t subtype);
+    [[nodiscard]] std::vector<world::RubbleHeap> snapshot_rubble_heaps() const;
+    [[nodiscard]] RockCells rock_cells(ChunkCoord3D c);
+    // Who and what a chunk begins with. Only for a streamer in which nobody plays: it goes there for it.
+    [[nodiscard]] std::vector<WorldInteractiveEntity> planned_inhabitants(ChunkCoord3D c);
     [[nodiscard]] std::size_t cached_plan_count() const;
     [[nodiscard]] std::size_t active_entity_count() const;
     [[nodiscard]] std::size_t talus_mound_count() const {

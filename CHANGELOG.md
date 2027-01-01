@@ -7,8 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Each expedition is a world of its own.** The game now begins with a main menu (continue, new expedition, expeditions, settings, controls, leave), and makes the world after your choice. A new expedition takes a random seed, which the menu shows; you can type another. The pause menu shows the seed of the world you are in, so that you can write it down. Until now every new expedition began in the same world, unless `--seed` named another.
+- **A gamepad reaches the menus:** the left stick moves, and the south button selects.
 - **Your old worlds stay as they are.** A save now says which generators made its world, and the game goes on with those. What later versions change in the rock, the floors and the places of new worlds does not reach into a world that you have begun: it keeps its rock, its openings and its places as `3.6.0` showed them, with everything that you dug.
 - **A save from a later version is named as such.** If a world needs generators that this version does not have, the game says that another version made it, and leaves the file as it is. Until now such a save was called corrupt.
+
+### Changed behaviour
+- **A start without options waits in the main menu,** also when there is no save. `--seed`, `--world`, `--continue`, `--frames`, `--screenshot` and `--record-replay` play at once, as before.
 
 ### Fixed
 - **Worlds that you saved with `3.0.0`, `3.1.0` or `3.2.0` open again.** Since `3.2.1` every version called such a save damaged as soon as you had walked through a few rooms, because it expected more about each roof than those versions had written. The file was never touched. Roofs of such a world bear what they bore before.
@@ -24,6 +29,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Regressions and known limitations (compared with 3.6.0)
 - **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.
+
+### Added (measurement)
+- **Each release is measured by what a player meets in it.** With `--walk` the game plays itself, with the keys and the mouse of a player, through passages that it has not seen, and counts what a player would notice: parts of the world that are not drawn, people who do not look where they go, roofs that fall by themselves, rock and things in the air, walls that one walks through or that stop one unseen, how far one sees, how long a sound lasts, how dark it is without the lamp, and how the memory grows. `islwe_worldtool census` counts what a part of each of 200 worlds is like: solid rock, floors, slopes, water, chambers, built places, people and what they say.
+- **`docs/walk/` keeps the figures of each release,** and eight pictures from the same places. The workflow "Walk and census" makes them, for an hour of play in the worlds `42`, `777` and `2026`. A pull request that changes the measurement has to show that two walks in one world give the same figures, and that seven faults which are put in on purpose are counted.
+- **`--lamp-off`** begins the game with the lamp off.
 
 ### Changed (specification)
 - **`SPECIFICATION.md` 3.0.21 takes back what the revisions since `3.0.2` had softened,** and says again what its base document `3.0.2` asks for. Where a revision had put what the game does in place of a requirement, the requirement stands again; where it had made a rule clearer or stricter, the rule stays. It also says from where a creature decides, that a passage is at least 680 mm wide, how long a gate remembers a receipt (§4.2), and that a world keeps the generators that made it (§16.1.3 item 8).

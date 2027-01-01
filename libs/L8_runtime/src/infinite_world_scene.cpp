@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace islwe::runtime {
 
@@ -160,6 +161,7 @@ void InfiniteWorldStreamer::build_render_scene(
         float walk_cycle_phase{0.0f};
         float windup_s{0.0f};
         std::int64_t rail_max_mm{0};
+        std::uint32_t twin{0};
     };
     std::vector<RenderEntitySnap> visible_entities;
     std::vector<ThrownProjectile> active_projs;
@@ -284,7 +286,7 @@ void InfiniteWorldStreamer::build_render_scene(
                     body_in_picture_locked(e.id, between).value_or(BodyInPicture{e.pos_mm, e.yaw, e.walk_cycle_phase});
                 if (between >= 1.0f) at.at_mm = e.pos_mm; // Somebody may have moved it since the step
                 visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, at.at_mm, at.front,
-                                                            at.walk_phase, e.windup_s, e.rail_max_mm});
+                                                            at.walk_phase, e.windup_s, e.rail_max_mm, e.twin});
             }
         }
         active_projs = projectiles_;
@@ -677,7 +679,11 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // Render Live 3D NPCs, Troglomorphic Fauna, Minecarts, Sluice Wheels & Collectible Artifacts (cast real shadows)
     stats.active_entities = static_cast<std::uint32_t>(visible_entities.size() + active_projs.size());
+    std::vector<DrawnBody>* const bodies_out = pres_opts ? pres_opts->drawn_bodies_out : nullptr;
+    if (bodies_out) bodies_out->clear();
     for (const auto& e : visible_entities) {
+        const auto first_vertex = static_cast<std::uint32_t>(verts_out.size());
+        if (bodies_out) bodies_out->push_back({e.id, e.kind, e.subtype, e.twin, e.pos_mm, first_vertex, first_vertex});
         const auto el = mm_to_chunk_local_f(e.pos_mm, cur_origin);
         const float lx = el[0], ly = el[1], lz = el[2];
 
@@ -815,6 +821,13 @@ void InfiniteWorldStreamer::build_render_scene(
                 append_pressure_trap_plate(verts_out, indices_out, lx, ly, lz, e.toggled);
             }
         }
+    }
+
+    if (bodies_out) { // Each ends where the next one begins. One without vertices is not in the picture.
+        std::uint32_t end = static_cast<std::uint32_t>(verts_out.size());
+        for (auto b = bodies_out->rbegin(); b != bodies_out->rend(); ++b)
+            b->last = std::exchange(end, b->first);
+        std::erase_if(*bodies_out, [](const DrawnBody& b) { return b.first == b.last; });
     }
 
     // Record exact shadow-caster index boundary BEFORE appending far LOD1/LOD2, water, flares & 1st-person viewmodel.

@@ -229,16 +229,14 @@ Result<std::filesystem::path> create_expedition_dir(const std::filesystem::path&
                                  "failed to create a folder for the expedition: " + ec.message()});
 }
 
-bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noexcept {
+bool should_open_main_menu(const MainMenuInput& in) noexcept {
     return !in.offscreen && !in.no_gpu && !in.has_world_arg && !in.has_new_arg && !in.has_continue_arg &&
-           !in.has_seed_arg && !in.has_frames_arg && !in.has_screenshot_arg && !in.has_record_replay_arg &&
-           in.has_save_candidate;
+           !in.has_seed_arg && !in.has_frames_arg && !in.has_screenshot_arg && !in.has_record_replay_arg;
 }
 
 bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept {
     return !in.offscreen && !in.recording_replay && in.operating_profile != OperatingProfile::ULab &&
-           in.autosave_interval_s > 0.0 && !in.has_frames_arg && !in.has_screenshot_arg &&
-           !in.startup_continue_prompt_active && in.frames_rendered > 0u;
+           in.autosave_interval_s > 0.0 && !in.has_frames_arg && !in.has_screenshot_arg && in.frames_rendered > 0u;
 }
 
 std::string quit_save_message(const QuitSaveOutcome& outcome) {

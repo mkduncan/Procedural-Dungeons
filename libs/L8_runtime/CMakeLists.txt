@@ -8,6 +8,7 @@ add_library(islwe_runtime STATIC
     src/infinite_world_interactions.cpp
     src/infinite_world_meshing.cpp
     src/infinite_world_scene.cpp
+    src/infinite_world_measure.cpp
     src/infinite_world_sound.cpp
     src/infinite_world_walk.cpp
     src/infinite_world_moment.cpp

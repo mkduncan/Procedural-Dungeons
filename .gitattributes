@@ -2,6 +2,7 @@
 *.ppm binary
 *.bmp binary
 *.png binary
+*.jpg binary
 *.wav binary
 
 # Script line endings

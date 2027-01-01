@@ -1,0 +1,733 @@
+{
+ "echo": {
+  "between": {
+   "least_milli": 4800,
+   "looks": 788,
+   "most_milli": 4800
+  },
+  "hall": {
+   "least_milli": 4800,
+   "looks": 5294,
+   "most_milli": 4800
+  },
+  "narrow": {
+   "least_milli": 4800,
+   "looks": 1118,
+   "most_milli": 4800
+  }
+ },
+ "fault": 0,
+ "gpu": "llvmpipe (LLVM 20.1.2, 256 bits)",
+ "lamp_off": {
+  "least_lit_share_milli": 1000,
+  "least_mean_milli": 64023,
+  "pictures": 50
+ },
+ "memory": [
+  {
+   "mib": 162,
+   "step": 0
+  },
+  {
+   "mib": 359,
+   "step": 200
+  },
+  {
+   "mib": 396,
+   "step": 400
+  },
+  {
+   "mib": 430,
+   "step": 600
+  },
+  {
+   "mib": 457,
+   "step": 800
+  },
+  {
+   "mib": 498,
+   "step": 1000
+  },
+  {
+   "mib": 508,
+   "step": 1200
+  },
+  {
+   "mib": 531,
+   "step": 1400
+  },
+  {
+   "mib": 571,
+   "step": 1600
+  },
+  {
+   "mib": 582,
+   "step": 1800
+  },
+  {
+   "mib": 594,
+   "step": 2000
+  },
+  {
+   "mib": 605,
+   "step": 2200
+  },
+  {
+   "mib": 621,
+   "step": 2400
+  },
+  {
+   "mib": 666,
+   "step": 2600
+  },
+  {
+   "mib": 681,
+   "step": 2800
+  },
+  {
+   "mib": 695,
+   "step": 3000
+  },
+  {
+   "mib": 707,
+   "step": 3200
+  },
+  {
+   "mib": 724,
+   "step": 3400
+  },
+  {
+   "mib": 741,
+   "step": 3600
+  },
+  {
+   "mib": 756,
+   "step": 3800
+  },
+  {
+   "mib": 836,
+   "step": 4000
+  },
+  {
+   "mib": 851,
+   "step": 4200
+  },
+  {
+   "mib": 870,
+   "step": 4400
+  },
+  {
+   "mib": 885,
+   "step": 4600
+  },
+  {
+   "mib": 904,
+   "step": 4800
+  },
+  {
+   "mib": 920,
+   "step": 5000
+  },
+  {
+   "mib": 937,
+   "step": 5200
+  },
+  {
+   "mib": 955,
+   "step": 5400
+  },
+  {
+   "mib": 972,
+   "step": 5600
+  },
+  {
+   "mib": 987,
+   "step": 5800
+  },
+  {
+   "mib": 1004,
+   "step": 6000
+  },
+  {
+   "mib": 1025,
+   "step": 6200
+  },
+  {
+   "mib": 1168,
+   "step": 6400
+  },
+  {
+   "mib": 1185,
+   "step": 6600
+  },
+  {
+   "mib": 1202,
+   "step": 6800
+  },
+  {
+   "mib": 1219,
+   "step": 7000
+  },
+  {
+   "mib": 1237,
+   "step": 7200
+  },
+  {
+   "mib": 1259,
+   "step": 7400
+  },
+  {
+   "mib": 1280,
+   "step": 7600
+  },
+  {
+   "mib": 1296,
+   "step": 7800
+  },
+  {
+   "mib": 1313,
+   "step": 8000
+  },
+  {
+   "mib": 1327,
+   "step": 8200
+  },
+  {
+   "mib": 1348,
+   "step": 8400
+  },
+  {
+   "mib": 1369,
+   "step": 8600
+  },
+  {
+   "mib": 1392,
+   "step": 8800
+  },
+  {
+   "mib": 1414,
+   "step": 9000
+  },
+  {
+   "mib": 1447,
+   "step": 9200
+  },
+  {
+   "mib": 1470,
+   "step": 9400
+  },
+  {
+   "mib": 1500,
+   "step": 9600
+  },
+  {
+   "mib": 1530,
+   "step": 9800
+  },
+  {
+   "mib": 1813,
+   "step": 10000
+  },
+  {
+   "mib": 1840,
+   "step": 10200
+  },
+  {
+   "mib": 1865,
+   "step": 10400
+  },
+  {
+   "mib": 1891,
+   "step": 10600
+  },
+  {
+   "mib": 1916,
+   "step": 10800
+  },
+  {
+   "mib": 1944,
+   "step": 11000
+  },
+  {
+   "mib": 1971,
+   "step": 11200
+  },
+  {
+   "mib": 2001,
+   "step": 11400
+  },
+  {
+   "mib": 2030,
+   "step": 11600
+  },
+  {
+   "mib": 2057,
+   "step": 11800
+  },
+  {
+   "mib": 2084,
+   "step": 12000
+  },
+  {
+   "mib": 2112,
+   "step": 12200
+  },
+  {
+   "mib": 2141,
+   "step": 12400
+  },
+  {
+   "mib": 2174,
+   "step": 12600
+  },
+  {
+   "mib": 2204,
+   "step": 12800
+  },
+  {
+   "mib": 2233,
+   "step": 13000
+  },
+  {
+   "mib": 2263,
+   "step": 13200
+  },
+  {
+   "mib": 2292,
+   "step": 13400
+  },
+  {
+   "mib": 2324,
+   "step": 13600
+  },
+  {
+   "mib": 2353,
+   "step": 13800
+  },
+  {
+   "mib": 2382,
+   "step": 14000
+  },
+  {
+   "mib": 2411,
+   "step": 14200
+  },
+  {
+   "mib": 2438,
+   "step": 14400
+  },
+  {
+   "mib": 2469,
+   "step": 14600
+  },
+  {
+   "mib": 2501,
+   "step": 14800
+  },
+  {
+   "mib": 2532,
+   "step": 15000
+  },
+  {
+   "mib": 3075,
+   "step": 15200
+  },
+  {
+   "mib": 3104,
+   "step": 15400
+  },
+  {
+   "mib": 3136,
+   "step": 15600
+  },
+  {
+   "mib": 3164,
+   "step": 15800
+  },
+  {
+   "mib": 3205,
+   "step": 16000
+  },
+  {
+   "mib": 3231,
+   "step": 16200
+  },
+  {
+   "mib": 3259,
+   "step": 16400
+  },
+  {
+   "mib": 3288,
+   "step": 16600
+  },
+  {
+   "mib": 3314,
+   "step": 16800
+  },
+  {
+   "mib": 3342,
+   "step": 17000
+  },
+  {
+   "mib": 3373,
+   "step": 17200
+  },
+  {
+   "mib": 3400,
+   "step": 17400
+  },
+  {
+   "mib": 3430,
+   "step": 17600
+  },
+  {
+   "mib": 3459,
+   "step": 17800
+  },
+  {
+   "mib": 3487,
+   "step": 18000
+  },
+  {
+   "mib": 3514,
+   "step": 18200
+  },
+  {
+   "mib": 3543,
+   "step": 18400
+  },
+  {
+   "mib": 3571,
+   "step": 18600
+  },
+  {
+   "mib": 3603,
+   "step": 18800
+  },
+  {
+   "mib": 3633,
+   "step": 19000
+  },
+  {
+   "mib": 3664,
+   "step": 19200
+  },
+  {
+   "mib": 3695,
+   "step": 19400
+  },
+  {
+   "mib": 3727,
+   "step": 19600
+  },
+  {
+   "mib": 3760,
+   "step": 19800
+  },
+  {
+   "mib": 3792,
+   "step": 20000
+  },
+  {
+   "mib": 3827,
+   "step": 20200
+  },
+  {
+   "mib": 3865,
+   "step": 20400
+  },
+  {
+   "mib": 3902,
+   "step": 20600
+  },
+  {
+   "mib": 3936,
+   "step": 20800
+  },
+  {
+   "mib": 3974,
+   "step": 21000
+  },
+  {
+   "mib": 4015,
+   "step": 21200
+  },
+  {
+   "mib": 4054,
+   "step": 21400
+  },
+  {
+   "mib": 4097,
+   "step": 21600
+  },
+  {
+   "mib": 4138,
+   "step": 21800
+  },
+  {
+   "mib": 4183,
+   "step": 22000
+  },
+  {
+   "mib": 4224,
+   "step": 22200
+  },
+  {
+   "mib": 4266,
+   "step": 22400
+  },
+  {
+   "mib": 4305,
+   "step": 22600
+  },
+  {
+   "mib": 4344,
+   "step": 22800
+  },
+  {
+   "mib": 4383,
+   "step": 23000
+  },
+  {
+   "mib": 4423,
+   "step": 23200
+  },
+  {
+   "mib": 4462,
+   "step": 23400
+  },
+  {
+   "mib": 4501,
+   "step": 23600
+  },
+  {
+   "mib": 5565,
+   "step": 23800
+  }
+ ],
+ "met": {
+  "chunks": {
+   "AncientDungeon": 30,
+   "CrystalRift": 1,
+   "DelverMine": 35,
+   "LavaTubeGallery": 24,
+   "NaturalCavern": 47,
+   "SeleniteGeode": 6,
+   "SubterraneanSettlement": 34
+  },
+  "most_of_one_name_in_sight": 2,
+  "names": 5,
+  "persons": 80,
+  "sentences": 5
+ },
+ "pace": {
+  "first_complete_view_frames": 2,
+  "first_complete_view_ms": 64,
+  "paced_seconds_milli": 647856,
+  "paced_steps": 12600
+ },
+ "paced": {
+  "bodies": {
+   "frames": 555139,
+   "frames_with_a_jump": 181094,
+   "front_differs_over_10_degrees": 183979,
+   "steps": 195933,
+   "steps_off_by_up_to": {
+    "010": 11954,
+    "030": 20617,
+    "060": 28822,
+    "090": 33666,
+    "120": 31147,
+    "150": 32408,
+    "180": 37319
+   },
+   "steps_to": {
+    "e": 21522,
+    "n": 20100,
+    "ne": 15717,
+    "nw": 38744,
+    "s": 17218,
+    "se": 44720,
+    "sw": 14642,
+    "w": 23270
+   },
+   "unknown_shape": 0,
+   "wrong_to": {
+    "e": 20847,
+    "n": 14754,
+    "ne": 15386,
+    "nw": 37922,
+    "s": 14158,
+    "se": 43618,
+    "sw": 14231,
+    "w": 23063
+   }
+  },
+  "chunks": {
+   "frames_with_a_missing_chunk": 1922,
+   "longest_gap_frames": 210,
+   "missing": 1931,
+   "missing_around_the_player": 123,
+   "missing_in_work": 179,
+   "missing_not_asked_for": 1746,
+   "missing_to_the_east": 294,
+   "missing_to_the_west": 842,
+   "missing_waits_for_upload": 6,
+   "vanished": 35
+  },
+  "deaths": 0,
+  "drawn_not_solid": {
+   "built or grown": 63,
+   "rock": 4
+  },
+  "frames": 37800,
+  "looks_around": 630,
+  "pictures": {
+   "clear_pixels": 255914,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 87000,
+   "lines_of_sight": 73152,
+   "lines_through_rock": 43,
+   "most_clear_pixels": 255898,
+   "pictures": 127,
+   "pixels": 117043200,
+   "with_clear_pixels": 4
+  },
+  "solid_not_drawn": 21,
+  "steps": 12600,
+  "stopped_by_nothing_drawn": 2,
+  "walked_through": {
+   "built or grown": 2,
+   "loose thing": 1,
+   "rock": 1
+  }
+ },
+ "rock": {
+  "chunks_looked_at_for_parts": 153,
+  "drawn_parts_in_the_air": 0,
+  "fell_later_by_themselves": 1,
+  "fell_near_a_dig": 7,
+  "fell_when_they_joined": 37,
+  "heaps": 178,
+  "heaps_in_the_air": 37,
+  "pieces_in_the_air": 12,
+  "small_pieces_in_the_air": 12,
+  "spans": 1034,
+  "things_in_the_air": {
+   "minecart": 9,
+   "plant": 1,
+   "sluice wheel": 1,
+   "thing to take": 58
+  }
+ },
+ "seed": "26207e51010000002a00000000000000",
+ "settled": {
+  "bodies": {
+   "frames": 2524896,
+   "frames_with_a_jump": 823596,
+   "front_differs_over_10_degrees": 836605,
+   "steps": 891440,
+   "steps_off_by_up_to": {
+    "010": 54835,
+    "030": 96896,
+    "060": 137106,
+    "090": 139266,
+    "120": 134985,
+    "150": 147433,
+    "180": 180919
+   },
+   "steps_to": {
+    "e": 93270,
+    "n": 83426,
+    "ne": 73129,
+    "nw": 183544,
+    "s": 80611,
+    "se": 203407,
+    "sw": 70411,
+    "w": 103642
+   },
+   "unknown_shape": 0,
+   "wrong_to": {
+    "e": 91680,
+    "n": 59781,
+    "ne": 71544,
+    "nw": 174183,
+    "s": 67021,
+    "se": 200825,
+    "sw": 68585,
+    "w": 102986
+   }
+  },
+  "chunks": {
+   "frames_with_a_missing_chunk": 7438,
+   "longest_gap_frames": 181,
+   "missing": 7438,
+   "missing_around_the_player": 0,
+   "missing_in_work": 0,
+   "missing_not_asked_for": 7263,
+   "missing_to_the_east": 1748,
+   "missing_to_the_west": 2830,
+   "missing_waits_for_upload": 175,
+   "vanished": 1
+  },
+  "deaths": 1,
+  "drawn_not_solid": {
+   "built or grown": 512,
+   "rock": 32
+  },
+  "frames": 178200,
+  "looks_around": 2969,
+  "pictures": {
+   "clear_pixels": 26316,
+   "farthest_drawn_mm": 95164,
+   "farthest_seen_mm": 87000,
+   "lines_of_sight": 855360,
+   "lines_through_rock": 800,
+   "most_clear_pixels": 23635,
+   "pictures": 1485,
+   "pixels": 1368576000,
+   "with_clear_pixels": 47
+  },
+  "solid_not_drawn": 272,
+  "steps": 59400,
+  "stopped_by_nothing_drawn": 12,
+  "walked_through": {
+   "built or grown": 67,
+   "loose thing": 6,
+   "plant": 11,
+   "trap": 2
+  }
+ },
+ "tier": "low",
+ "version": "3.6.0",
+ "way": {
+  "before_the_first_hall_mm": 972,
+  "chunks": 177,
+  "did_not_get_out": 0,
+  "digs": 28,
+  "farthest_from_start_mm": 1237183,
+  "goals": 274,
+  "goals_given_up": 2,
+  "hung_at_the_rock": 3,
+  "length_mm": 10760591,
+  "longest_without_a_hall_mm": 88515,
+  "places": 1316,
+  "states": {
+   "12000": "2e6212f803787cdf 58412394 8426e24d 4fc6d161 (-107115, 143078, 9053)",
+   "18000": "1656c992a9bb3a37 d5f03eff fd9f0663 4efc9b3a (-401984, 110623, -14054)",
+   "24000": "8fb56f79ce93f688 fd5e7cd7 862323e1 b37edc59 (-545727, 79339, -71212)",
+   "30000": "ecb5f05252a5da9f f3c6af15 b3c9624f b21ab307 (-618503, 44809, 116560)",
+   "36000": "da06a4618d2bafd0 4766623a b837eb2d 59665893 (-603181, 45075, 139808)",
+   "42000": "31df0da354d42f65 08eb1f1c c62269a5 9d7b79f7 (-547574, 64733, 71144)",
+   "48000": "247971c2450437fe db9f4020 d068519d d6af25ec (-768591, 110107, -13401)",
+   "54000": "fa7536499d3a39f8 a825c02b dbe4378e ea1be2eb (-936243, 143023, 92082)",
+   "6000": "8e2418b02aade31c 560a7265 328b4baf 7062768e (-53674, 79146, -983)",
+   "60000": "818985652dd991f2 4e1977f9 e2587bae 9c1ca993 (-999012, 143331, 76409)",
+   "66000": "0bf962c11a1a6e17 5e66f519 7692d99d 3ddae0df (-1117985, 110403, 214659)",
+   "72000": "557b0191d5ec470b ca8136c0 fb00274d 27b562b7 (-1139770, 78635, 273908)"
+  },
+  "steps": 72000,
+  "steps_without_oil": 0,
+  "things_used": 53
+ }
+}
