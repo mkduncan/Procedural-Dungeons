@@ -199,6 +199,7 @@ void InfiniteWorldStreamer::forget_walk_tiles() {
     walk_mesh_.clear();
     walk_residents_.clear();
     walk_wanted_.clear();
+    std::lock_guard<std::mutex> lk(cache_mtx_); // The worker that packs rock uses it too.
     walk_edits_seen_.clear();
 }
 
