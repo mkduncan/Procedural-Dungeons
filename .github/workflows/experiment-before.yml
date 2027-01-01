@@ -1,0 +1,57 @@
+# An experiment: why far parts are missing. Deleted when it has answered.
+name: "Experiment: why parts are missing"
+on:
+  push:
+    branches: ["experiment/3.7.0-before*"]
+permissions:
+  contents: read
+  actions: read
+env:
+  GLSLANG_VERSION: "16.7.0"
+  LOOK_AT: "58ee120e09638d6a8c98843fefcefc5a2aaa2e17"
+jobs:
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {seed: 2026, name: before, set: 'EXP_NONE=1', args: '--walk 1200 --walk-paced 30'}
+          - {seed: 777, name: before, set: 'EXP_NONE=1', args: '--walk 1200 --walk-paced 30'}
+    steps:
+      - name: Checkout the commit to look at
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.LOOK_AT }}
+      - name: Install Lavapipe
+        timeout-minutes: 10
+        run: bash scripts/apt_install_resilient.sh mesa-vulkan-drivers libvulkan1 libasound2-dev libxcb1 libwayland-client0 libwayland-cursor0
+      - name: Fetch the game
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 53115904591 -R "$GITHUB_REPOSITORY" -n game -D game
+      - name: Walk
+        env:
+          SEED: ${{ matrix.seed }}
+          ARGS: ${{ matrix.args }}
+          SET: ${{ matrix.set }}
+        run: |
+          set -euo pipefail
+          chmod +x game/islwe_game
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          mkdir -p out; export "$SET"
+          time ./game/islwe_game --play --seed "$SEED" --quality low --walk-out out $ARGS > out/log.txt
+          grep "^GAP" out/log.txt > out/gaps.txt || true; grep -E "^(HANG|LOOSE)" out/log.txt | cut -c1-420 > out/places.txt || true; wc -l out/gaps.txt out/places.txt; head -60 out/places.txt
+          python3 game/walk_report.py table out/walk.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 game/walk_report.py notes out/walk.json > out/notes.txt
+          head -150 out/notes.txt
+          python3 game/walk_report.py png out
+      - name: Keep the report and the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walk-${{ matrix.seed }}-${{ matrix.name }}
+          path: out/
+          retention-days: 7
