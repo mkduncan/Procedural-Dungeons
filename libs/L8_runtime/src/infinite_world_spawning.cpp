@@ -1022,6 +1022,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
                       ((plan.hub_lx >= plan.down_shaft_lx) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
         }
         const bool as_drawn = generator() >= config::WorldGenerator::V370;
+        if (as_drawn) rail_lx = mine_rail_x(plan);
         if (as_drawn ? stands(plan, kMineRails) : (!plan.has_mine_plan || plan.mine_plan_v3.base.has_minecart_rails)) {
             WorldInteractiveEntity cart{};
             cart.id = StableId{0xC100ull, id_base + 50u};
