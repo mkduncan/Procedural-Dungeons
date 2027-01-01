@@ -1,0 +1,130 @@
+# Experiment for 3.7.0, never merged: saves of five releases in which somebody dug, and what 3.6.0 makes of their rock.
+name: Experiment old saves 2
+on:
+  push:
+    branches: ["experiment/3.7.0-old-saves-2"]
+permissions:
+  contents: read
+concurrency:
+  group: exp-old-saves-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  MESA_LAVAPIPE_VERSION: "26.3.2"
+  MESA_LAVAPIPE_SHA256: "2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b"
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  dig:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { version: v3.0.0, name: v300b, seed: 778 }
+          - { version: v3.1.0, name: v310, seed: 11 }
+          - { version: v3.2.0, name: v320, seed: 12 }
+          - { version: v3.2.1, name: v321, seed: 13 }
+          - { version: v3.2.2, name: v322, seed: 14 }
+          - { version: v3.3.3, name: v333, seed: 15 }
+          - { version: v3.4.3, name: v343, seed: 16 }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache apt archives (package-linux)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-package-linux-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-package-linux-
+
+      - name: Install GCC 14, Wayland, Weston, XCB, ALSA, Xvfb, and Vulkan 1.3 Lavapipe
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \
+            weston libxcb1-dev libasound2-dev xvfb xauth python3
+          g++-14 --version
+          cmake --version
+          ninja --version
+
+      - name: Dig and save
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/out"
+          gh release download ${{ matrix.version }} -R "$GITHUB_REPOSITORY" -p "*-linux-x64.tar.gz" -D "$RUNNER_TEMP"
+          tar -C "$RUNNER_TEMP/p" -xzf "$RUNNER_TEMP"/Procedural-Dungeons-*-linux-x64.tar.gz
+          P=$(ls -d "$RUNNER_TEMP"/p/*)
+          xvfb-run -a -s "-screen 0 1280x720x24" env LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
+            python3 scripts/dig_in_release.py "$P" ${{ matrix.seed }} "$RUNNER_TEMP/out/${{ matrix.name }}.islwe"
+          ls -l "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/out/*.islwe
+  hash:
+    needs: dig
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: saves
+          merge-multiple: true
+      - name: Cache apt archives (package-linux)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-package-linux-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-package-linux-
+
+      - name: Install GCC 14, Wayland, Weston, XCB, ALSA, Xvfb, and Vulkan 1.3 Lavapipe
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \
+            weston libxcb1-dev libasound2-dev xvfb xauth python3
+          g++-14 --version
+          cmake --version
+          ninja --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: What 3.6.0 says to each
+        run: |
+          cp saves-before/*.islwe saves/; ls -l saves
+          c=006622a; O="$RUNNER_TEMP/src-$c"; mkdir -p "$O"; git archive $c | tar -x -C "$O"
+          cmake -S "$O" -B "$O/build/release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build "$O/build/release" --target islwe_headless
+          I=""; for d in "$O"/libs/*/include "$O"/libs/*/types_include; do [ -d "$d" ] && I="$I -I$d"; done
+          for d in "$O"/third_party/vendor/*/include; do I="$I -isystem $d"; done
+          L=$(find "$O/build/release" -name "*.a")
+          g++-14 -std=c++23 -O2 -DISLWE_VERSION_STRING='"x"' -DISLWE_VERSION_MAJOR=3 -DISLWE_VERSION_MINOR=0 -DISLWE_VERSION_PATCH=0 $I scripts/open_all_main.cpp -Wl,--start-group $L -Wl,--end-group -lpthread -ldl -o "$RUNNER_TEMP/open_all"
+          "$RUNNER_TEMP/open_all" saves
