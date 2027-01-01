@@ -15,6 +15,7 @@ set(ISLWE_TEST_SOURCES
     levels_by_distance.cpp
     receipts_come_once.cpp
     rock_far_away.cpp
+    rooms_left_behind.cpp
     walk_tiles.cpp
     worlds_keep_their_generator.cpp
     walkers.cpp
