@@ -81,7 +81,7 @@ public:
     void keep_pace();
     // What the player does in this step
     void steer(platform::InputState& in, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
-               const PlayState& st);
+               PlayState& st);
     // After the step, before it is drawn
     // `echo_s`: how long the sound that the player hears takes to die away
     void after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st, float echo_s);
@@ -148,6 +148,7 @@ private:
     [[nodiscard]] static Cell cell_of(Vec3Mm p) noexcept;
 
     // The player
+    [[nodiscard]] bool goes_through_a_trap(const std::vector<Vec3Mm>& way) const;
     void plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet, float lamp_oil);
     [[nodiscard]] static constexpr bool gives_oil(runtime::InteractiveKind kind) noexcept {
         return kind == runtime::InteractiveKind::CollectibleOil || kind == runtime::InteractiveKind::HarvestableFlora;
@@ -215,10 +216,13 @@ private:
     std::int64_t use_left_{0}, uses_{0}, hangs_{0}, hung_{0};
     std::int64_t steps_without_light_{0};
     Vec3Mm dig_at_{};
+    Vec3Mm confined_at_{};
+    std::int64_t confined_{0};  // For how many times ten seconds it has been there
+    std::vector<Vec3Mm> traps_; // Where it did not get out
     std::size_t edits_before_{0};
     int stance_{0}, stance_hold_{0};
     bool wants_forward_{false}, was_dead_{false};
-    Vec3Mm stuck_from_{}, last_eye_{}, first_eye_{};
+    Vec3Mm stuck_from_{}, last_eye_{}, first_eye_{}, second_ago_{};
     double length_m_{0.0}, farthest_m_{0.0};
 
     // What it met

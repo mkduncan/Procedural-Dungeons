@@ -57,6 +57,8 @@ def rows(walk: dict) -> list[tuple[str, str]]:
                 f"{way['goals_given_up']} of {way['goals'] + way['goals_given_up']} goals given up"))
     if "hung_at_the_rock" in way:
         out.append(("places where the player hangs at the rock and does not fall", str(way["hung_at_the_rock"])))
+        if "did_not_get_out" in way:
+            out.append(("places that the player did not get out of", str(way["did_not_get_out"])))
         out.append(("without oil for the lamp", share(way["steps_without_oil"], way["steps"]) + " of the way"))
     if "met" in walk:
         met = walk["met"]

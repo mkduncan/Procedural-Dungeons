@@ -92,6 +92,23 @@ bool ScriptedWalk::use_what_is_near(const std::vector<runtime::WorldInteractiveE
     return found;
 }
 
+// By a place that it did not get out of before
+bool ScriptedWalk::goes_through_a_trap(const std::vector<Vec3Mm>& way) const {
+    for (const Vec3Mm& trap : traps_) {
+        if (flat_m(way.front(), trap) < 3.0) continue;
+        for (std::size_t i = 1; i < way.size(); ++i) {
+            const Vec3Mm a = way[i - 1u], b = way[i];
+            const auto steps = static_cast<std::int64_t>(flat_m(a, b)) + 1;
+            for (std::int64_t k = 0; k <= steps; ++k) {
+                const Vec3Mm p{a.x + (b.x - a.x) * k / steps, a.y + (b.y - a.y) * k / steps,
+                               a.z + (b.z - a.z) * k / steps};
+                if (flat_m(p, trap) < 2.0 && std::abs(p.y - trap.y) < 2'000) return true;
+            }
+        }
+    }
+    return false;
+}
+
 // To the nearest place where it has not been, sooner to one in a chunk that it does not know and farther from the start
 void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet, float lamp_oil) {
     way_.clear();
@@ -153,7 +170,7 @@ void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm fee
         q.goal_mm = c.feet;
         auto way = mesh.find_way(q);
         const bool at_lever = c.lever && !way.feet_mm.empty() && flat_m(way.feet_mm.back(), c.feet) < 2.0;
-        if ((!way.found && !at_lever) || way.feet_mm.size() < 2u) {
+        if ((!way.found && !at_lever) || way.feet_mm.size() < 2u || goes_through_a_trap(way.feet_mm)) {
             if (c.lever) {
                 levers_tried_.insert(*c.lever);
             } else {
@@ -197,7 +214,7 @@ int ScriptedWalk::stance_at(const navigation::WalkMesh& mesh, Vec3Mm feet) {
 }
 
 void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
-                         const PlayState& st) {
+                         PlayState& st) {
     const auto& bind = w.Omega.rules.presentation.bindings;
     in.keys.fill(false);
     in.keys_pressed.fill(false);
@@ -209,12 +226,34 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
 
     const Vec3Mm eye = player_mm(streamer, st);
     const Vec3Mm feet = feet_of(eye, st);
-    if (step_ == 0) first_eye_ = last_eye_ = stuck_from_ = eye;
+    if (step_ == 0) first_eye_ = last_eye_ = stuck_from_ = second_ago_ = eye;
     if (st.fps_ctrl.is_dead) {
         if (step_ % 40 == 0) press(bind.key_jump);
         way_.clear();
         goal_.reset();
         return;
+    }
+    // It may move and still not get on, as between two crystals. After half a minute it gives up its goal, then it
+    // jumps and digs, and after a minute and a half it goes back to its checkpoint, as a player does who gives up.
+    if (step_ % 200 == 0) {
+        const bool there = flat_m(eye, confined_at_) < 1.5 && std::abs(eye.y - confined_at_.y) < 1'500;
+        confined_ = there ? confined_ + 1 : 0;
+        if (!there) confined_at_ = eye;
+        if (confined_ == 3 && goal_) {
+            given_up_.insert(cell_of(*goal_));
+            ++goals_given_up_;
+            way_.clear();
+        } else if (confined_ == 9) {
+            note("does not get out", eye, "a minute and a half within two steps, with jumps and digs");
+            traps_.push_back(feet);
+            confined_ = 0;
+            way_.clear();
+            goal_.reset();
+            dig_left_ = use_left_ = look_left_ = 0;
+            st.fps_ctrl.is_dead = was_dead_ = true;
+            press(bind.key_jump);
+            return;
+        }
     }
     // For a few seconds in every two minutes it goes without light.
     const bool dark = !paced() && step_ % 2'400 >= 1'200 && step_ % 2'400 < 1'300;
@@ -275,7 +314,7 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         ++hung_;
         note("hangs at the rock", eye, "falls, and does not get lower, for three seconds");
     }
-    if (hangs_ >= 60) {
+    if (hangs_ >= 60 || confined_ >= 4) {
         way_.clear();
         turn(in, st, sens, static_cast<float>(step_ / 40 % 8) * 0.785f, 0.0f, kTurn);
         in.keys[bind.key_forward] = true;

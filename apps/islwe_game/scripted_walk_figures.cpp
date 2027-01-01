@@ -277,9 +277,11 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
     ++f.steps;
     const Vec3Mm eye = player_mm(streamer, st);
     const double moved = flat_m(eye, last_eye_);
-    if (moved < 1.0) {
-        length_m_ += moved;
-        since_hall_m_ += moved;
+    if (moved < 1.0) length_m_ += moved;
+    if (step_ % 20 == 0) { // By the second, so that steps to and fro are no way
+        const double gone = flat_m(eye, second_ago_);
+        if (gone < 8.0 && confined_ == 0) since_hall_m_ += gone;
+        second_ago_ = eye;
     }
     farthest_m_ = std::max(farthest_m_, flat_m(eye, first_eye_));
     last_eye_ = eye;
@@ -1307,6 +1309,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     way["digs"] = digs_;
     way["things_used"] = uses_;
     way["hung_at_the_rock"] = hung_;
+    way["did_not_get_out"] = static_cast<std::int64_t>(traps_.size());
     way["steps_without_oil"] = steps_without_light_;
     way["before_the_first_hall_mm"] = rounded(before_first_hall_m_);
     way["longest_without_a_hall_mm"] = rounded(std::max(longest_without_hall_m_, since_hall_m_));
