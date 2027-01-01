@@ -52,8 +52,7 @@ std::vector<render::GpuPresentationVertex> InfiniteWorldStreamer::body_at_rest(I
     if (kind == InteractiveKind::NpcExplorer) {
         const auto& lamp = subject_templates_[kTplSafetyLamp];
         const auto& hammer = subject_templates_[kTplSurveyHammer];
-        append_npc_explorer(verts, indices, 0.0f, subtype, lamp.verts, lamp.indices,
-                            hammer.verts, hammer.indices);
+        append_npc_explorer(verts, indices, 0.0f, subtype, lamp.verts, lamp.indices, hammer.verts, hammer.indices);
     } else if (kind == InteractiveKind::HostilePredator) {
         if (subtype == 0u) {
             append_echo_stalker(verts, indices, 0.0f, 0.0f);
