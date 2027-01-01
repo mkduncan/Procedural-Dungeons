@@ -506,6 +506,7 @@ struct ChunkPlan {
 
 // How wide the roof over the middle of a room spans (§9.3)
 [[nodiscard]] std::int32_t room_span_mm(const ChunkPlan& plan) noexcept;
+
 // The changed rock of a chunk, packed without loss
 struct PackedEdits {
     std::vector<std::uint8_t> bytes;
