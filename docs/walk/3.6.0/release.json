@@ -6,7 +6,7 @@
   "Bodies with a skeleton": "none"
  },
  "pictures": {
-  "8-great-cavern": "1,785 m below the start: floors, houses and water hang in the air"
+  "8-great-cavern": "1.8 km above the start: floors, houses and water hang in the air"
  },
  "runs": "the release with this measurement added, on the free runners of GitHub with software Vulkan, on Low. It fills 5.5 GiB of memory in 20 minutes, so an hour of it does not fit into such a computer. The hours (run [`53115904591`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53115904591)) therefore have the repair of the memory that comes with `3.7.0`, which changes nothing else that a player meets. The memory is that of walks of 20 minutes without the repair (run [`53089195952`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53089195952)). Census: run [`53103586293`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53103586293). Pictures: run [`53101109023`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53101109023)."
 }

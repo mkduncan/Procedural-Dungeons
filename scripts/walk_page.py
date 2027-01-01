@@ -91,14 +91,14 @@ class Release:
             ("Frames without the part around the player, in the first 630 s", each(lambda w: w["paced"]["chunks"]["missing_around_the_player"])),
             ("Pictures with a hole in the world, of one pixel or more",
              f"{each(lambda w: both(w, 'pictures', 'with_clear_pixels'))} of {walks[0]['paced']['pictures']['pictures'] + walks[0]['settled']['pictures']['pictures']}; "
-             "the largest hole takes " + each(lambda w: f"{100 * max(w[p]['pictures']['most_clear_pixels'] for p in ('paced', 'settled')) / (1280 * 720):.0f} %") + " of its picture"),
+             "the largest hole takes " + each(lambda w: f"{100 * max(w[p]['pictures']['most_clear_pixels'] for p in ('paced', 'settled')) / (1280 * 720):.2f} %") + " of its picture"),
             ("Roofs that fall as soon as they are there", each(lambda w: f"{w['rock']['fell_when_they_joined']} of {w['rock']['spans']}")),
             ("Heaps of rock that hang in the air", each(lambda w: f"{w['rock']['heaps_in_the_air']} of {w['rock']['heaps']}")),
             ("Things in the air", each(lambda w: sum(w["rock"]["things_in_the_air"].values()))),
             ("Places where one walks through something drawn", each(lambda w: sum(w["paced"]["walked_through"].values()) + sum(w["settled"]["walked_through"].values()))),
             ("Places where nothing drawn stops one", each(lambda w: both(w, "stopped_by_nothing_drawn"))),
             ("Memory", f"{spread([e['mib'] for e in ends], ' MiB')} after {spread([e['step'] / 1200 for e in ends])} minutes, "
-             f"{spread([report.memory_growth(w, 6000, e['step']) for w, e in zip(walks, ends)])} MiB more each minute"),
+             f"{spread([report.memory_growth(w, 6000, e['step']) for w, e in zip(walks, ends)], digits=1)} MiB more each minute"),
         ]
         return out + [(k, f"{v} *(from the code)*") for k, v in self.by_hand.get("from_the_code", {}).items()]
 
