@@ -8,7 +8,7 @@
 - The game begins with a menu, before it makes a world: **Continue** (the expedition played last, if there is a save), **New Expedition**, **Expeditions** (the ten played last), **Settings**, **Controls & Key Rebinding** and **Leave**. With a save, `Enter` is enough to go on; if the newest save is damaged, the game takes the one before it and says so.
 - **New Expedition** shows a seed of twelve digits from the random numbers of the system. **Begin** makes the world. Type digits for a seed of your own (`Backspace` takes the last one away), or take **Another Random Seed**. The same seed makes the same world. In play, the pause menu shows it, and `--seed` takes it on the command line.
 - Arrow keys and `Enter`, the mouse, or the left stick and the south button (`A`) of a gamepad. `Esc` goes back, and on the first page to **Leave**.
-- A start with `--seed`, `--world`, `--continue`, `--frames`, `--screenshot` or `--record-replay` plays at once, without the menu.
+- A start with `--seed`, `--world`, `--continue`, `--frames`, `--screenshot`, `--record-replay` or `--walk` plays at once, without the menu.
 - Every expedition keeps its own saves, and a new one never overwrites an older one. To remove an expedition, delete its folder (`expedition_0001`, …) from the saves folder: `%LOCALAPPDATA%\ProceduralDungeons\saves` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/saves` on Linux.
 
 ### Pause, Settings & In-Game Key Rebinding
