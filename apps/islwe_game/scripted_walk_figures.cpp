@@ -12,7 +12,11 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <atomic>
 #include <string>
+#if defined(__linux__)
+#include <malloc.h>
+#endif
 
 // What `--walk` counts, and its report.
 namespace islwe::game {
@@ -340,6 +344,34 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
     }
     if (!paced() && step_ % 20 == 10) count_loose_parts(streamer);
     if (step_ % 200 == 0) memory_.emplace_back(step_, release_support::process_working_set_bytes());
+    if (step_ % 1'200 == 0) {
+        std::size_t tris = 0, held = 0;
+        for (const auto& [at, g] : grids_) {
+            if (g.triangles) tris += g.triangles->probe_bytes();
+            if (g.mesh && streamer.resident_mesh(at, 0u) != g.mesh) held += g.mesh->vertices.capacity() * sizeof(render::GpuPresentationVertex) + g.mesh->indices.capacity() * 4u;
+        }
+        std::printf("MEM min %lld rss %llu walk grids %zu of %zu bytes, old meshes held %zu, visited %zu, bodies %zu, notes %zu ",
+            static_cast<long long>(step_ / 1200), static_cast<unsigned long long>(release_support::process_working_set_bytes()), grids_.size(), tris, held,
+            visited_.size() + given_up_.size(), known_bodies_.size(), notes_.size());
+        std::size_t vols = 0, bricks = 0;
+        for (const auto& [at, v] : w.V.chunks) {
+            if (!v) continue;
+            ++vols;
+            bricks += v->materialized_brick_count();
+        }
+        std::printf("world volumes %zu bricks %zu receipts %zu ", vols, bricks, w.flux_gate.probe_bytes());
+        streamer.probe_bytes();
+#if defined(__linux__)
+        const auto mi = mallinfo2();
+        std::printf("malloc arena %zu used %zu free %zu mmapped %zu in %zu top %zu", mi.arena, mi.uordblks, mi.fordblks, mi.hblkhd, mi.hblks, mi.keepcost);
+        if (const char* trim = std::getenv("PROBE_TRIM"); trim != nullptr && *trim != 0) {
+            malloc_trim(0);
+            std::printf(" rss after trim %llu", static_cast<unsigned long long>(release_support::process_working_set_bytes()));
+        }
+#endif
+        std::printf("\n");
+        std::fflush(stdout);
+    }
 }
 
 void ScriptedWalk::end_step(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
@@ -1408,3 +1440,43 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
 }
 
 } // namespace islwe::game
+
+extern std::atomic<unsigned long long> probe_unpacked, probe_unpacked_mesh;
+namespace islwe::runtime {
+void InfiniteWorldStreamer::probe_bytes() const {
+    std::size_t mesh = 0, mesh_used = 0, old = 0, n = 0, lod1 = 0;
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    const auto bytes = [](const ChunkMeshEntry& e) {
+        return (e.vertices.capacity() + e.water_vertices.capacity()) * sizeof(render::GpuPresentationVertex) + (e.indices.capacity() + e.water_indices.capacity()) * 4u;
+    };
+    for (const auto& [k, e] : meshes_) {
+        if (!e) continue;
+        mesh += bytes(*e);
+        mesh_used += (e->vertices.size() + e->water_vertices.size()) * sizeof(render::GpuPresentationVertex) + (e->indices.size() + e->water_indices.size()) * 4u;
+        ++n;
+        lod1 += e->lod == 1;
+    }
+    for (const auto& [k, e] : outdated_meshes_) if (e) old += bytes(*e);
+    std::printf("meshes %zu (%zu far) bytes %zu used %zu outdated %zu bytes %zu ", n, lod1, mesh, mesh_used, outdated_meshes_.size(), old);
+    std::set<const void*> seen;
+    std::size_t vols = 0, bricks = 0, log = 0;
+    const auto count = [&](const std::shared_ptr<const geometry::SparseChunkVolume>& v) {
+        if (!v || !seen.insert(v.get()).second) return;
+        ++vols;
+        bricks += v->materialized_brick_count();
+        log += v->edit_log().capacity() * sizeof(geometry::SdfEditDelta);
+    };
+    for (const auto& [k, v] : sparse_edits_) count(v);
+    const std::size_t a = vols, ab = bricks;
+    for (const auto& [k, v] : certified_volumes_) count(v);
+    const std::size_t b = vols, bb = bricks;
+    for (const auto& [k, v] : walk_edits_seen_) count(v);
+    std::size_t packed = 0;
+    for (const auto& [k, v] : packed_edits_) if (v) packed += v->bytes.capacity();
+    std::printf("edits %zu bricks %zu, certified +%zu bricks %zu, seen +%zu bricks %zu, log %zu, sizeof volume %zu brick %zu, packed %zu bytes %zu ",
+        a, ab, b - a, bb - ab, vols - b, bricks - bb, log, sizeof(geometry::SparseChunkVolume), sizeof(geometry::VoxelBrick), packed_edits_.size(), packed);
+    std::printf("unpacked at once %llu for meshes %llu ", probe_unpacked.load(), probe_unpacked_mesh.load());
+    std::printf("plans %zu accels %zu walk %zu dcal %zu explored %zu herds %zu regions %zu %zu districts %zu followed %zu talus %zu ",
+        plans_.size(), terrain_accel_cache_.size(), walk_residents_.size(), prebaked_dcal_.size(), explored_nodes_.size(), herds_.size(), region_net_cache_.size(), region_profile_cache_.size(), district_net_cache_.size(), followed_.size(), static_cast<std::size_t>(baked_talus_count_));
+}
+} // namespace islwe::runtime
