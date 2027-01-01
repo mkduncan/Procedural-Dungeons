@@ -8,6 +8,7 @@
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/render/render_types.hpp"
+#include "islwe/render/renderer.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/stream_director.hpp"
 
@@ -74,6 +75,8 @@ struct Play {
     std::set<ChunkCoord3D> everywhere;           // All chunks in the last picture
     std::size_t frames = 0, missing = 0, coarse = 0;
     std::uint32_t most_uploads = 0, uploads_per_frame;
+    bool starts = false; // All that is in view goes to the card at once
+    const std::array<float, 16>* view = nullptr;
 
     explicit Play(std::uint64_t seed, std::size_t meshes = kFewMeshes, std::uint32_t uploads = kUploadsPerFrame)
         : w(world::World::create(seed128_from_u64(0ull, seed),
@@ -92,11 +95,12 @@ struct Play {
         render::SceneLightsUbo lights{};
         runtime::ScenePresentationOptions options{};
         options.max_static_gpu_uploads_per_frame = uploads_per_frame;
+        options.all_in_view_at_once = starts;
         options.static_gpu_renderer = &card;
         options.static_chunk_draws_out = &draws;
         card.uploads = 0u;
-        st.build_render_scene(2.5f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, verts, indices, lights, nullptr, nullptr,
-                              nullptr, 0.0f, 0.0f, &options);
+        st.build_render_scene(2.5f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, verts, indices, lights, nullptr, view, nullptr,
+                              0.0f, 0.0f, &options);
         most_uploads = std::max(most_uploads, card.uploads);
         ++frames;
 
@@ -725,6 +729,51 @@ void who_digs_stands_in_rock() {
                   " % meet the rock where it is, of those behind it " + std::to_string(fine_of(behind)) + " %");
 }
 
+// 5.22g What is in view goes to the graphics card first, at the start all of it in one picture. What only throws its
+// shadow into the view, or lies behind the player, waits for it, and then follows two in a picture.
+void in_view_goes_up_first() {
+    Play p(42u);
+    for (int i = 0; i < 4; ++i) {
+        p.frame();
+        p.st.flush_streaming();
+    }
+    p.uploads_per_frame = 0u;
+    p.frame();
+    const auto all = p.card.has;
+    const auto view = render::make_cubemap_face_vp(0, p.lx, p.ly, p.lz, 0.1f, 256.0f); // To the east
+    p.view = &view;
+    p.uploads_per_frame = kUploadsPerFrame;
+    const ChunkCoord3D o = p.st.origin_chunk();
+    const auto count = [&](const auto& chunks, bool ahead) {
+        return std::count_if(chunks.begin(), chunks.end(), [&](const auto& state) {
+            const auto& k = state.first;
+            const std::int64_t x = k.cx - o.x;
+            return ahead ? x >= 1 && std::max(std::llabs(k.cy - o.y), std::llabs(k.cz - o.z)) <= x : x <= -1;
+        });
+    };
+    const auto ahead = count(all, true), behind = count(all, false);
+    for (const bool starts : {true, false}) {
+        p.card = {};
+        p.starts = starts;
+        p.frame();
+        const auto first_ahead = count(p.card.has, true), first_behind = count(p.card.has, false);
+        int pictures = 1;
+        for (; pictures < 100 && count(p.card.has, false) < behind; ++pictures) {
+            p.frame();
+            if (p.card.uploads > kUploadsPerFrame + 1u) break;
+        }
+        std::cout << "[INFO] 5.22g " << (starts ? "at the start " : "later ") << first_ahead << " of " << ahead
+                  << " chunks ahead and " << first_behind << " of " << behind
+                  << " behind go up in the first picture, all after " << pictures << "\n";
+        CHECK_MSG(ahead >= 5 && behind >= 5 && first_ahead == (starts ? ahead : first_ahead) && first_behind == 0 &&
+                      count(p.card.has, true) == ahead && count(p.card.has, false) == behind,
+                  "5.22g " + std::string(starts ? "at the start " : "later ") + std::to_string(first_ahead) + " of " +
+                      std::to_string(ahead) + " chunks ahead and " + std::to_string(first_behind) + " of " +
+                      std::to_string(behind) + " behind go up in the first picture, and after " +
+                      std::to_string(pictures) + " not all are there");
+    }
+}
+
 } // namespace
 
 // 5.22 The player sees no holes in the rock: not where they dig, not where levels of detail meet, and not while the
@@ -734,6 +783,7 @@ void rock_without_holes() {
     chunks_stay_when_they_come_near();
     levels_meet_without_a_gap();
     near_and_in_view_first();
+    in_view_goes_up_first();
     dug_rock_shows_what_is_inside();
     who_digs_stands_in_rock();
 }

@@ -1791,6 +1791,19 @@ private:
     std::uint64_t upload_count_{0};
 };
 
+constexpr std::uint64_t kPicturesOfStart = 30; // Half a second in which the player waits for the world
+
+// The meshes that may go to the graphics card in one picture, 0 = all that are ready
+struct Uploads {
+    std::uint32_t in_each_picture{0u};
+    bool all_in_view{false};
+};
+
+// Two in a picture of a game, so that none takes long, but at the start all that the player would see
+Uploads uploads_of_picture(std::uint64_t picture) noexcept {
+    return {2u, picture < kPicturesOfStart};
+}
+
 void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const world::World& w,
                                runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                                const runtime::LocalEnvironmentSample& env, PlayState& st,
@@ -1798,8 +1811,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                float interp_alpha, float look_dx, float look_dy, float look_dz,
                                const std::filesystem::path& capture_screenshot_bmp_path,
                                render::StaticGpuMeshSink* gpu_sink, render::RenderFrameDesc& frame,
-                               std::uint32_t max_static_gpu_uploads_per_frame = 0u,
-                               std::vector<runtime::DrawnBody>* drawn_bodies = nullptr) {
+                               Uploads uploads = {}, std::vector<runtime::DrawnBody>* drawn_bodies = nullptr) {
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
@@ -1827,7 +1839,8 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.max_point_lights = pres.max_point_lights;
     sopts.volumetric_dust_enabled = pres.volumetric_dust_enabled;
     sopts.flicker_cap_frac = flicker_cap;
-    sopts.max_static_gpu_uploads_per_frame = max_static_gpu_uploads_per_frame;
+    sopts.max_static_gpu_uploads_per_frame = uploads.in_each_picture;
+    sopts.all_in_view_at_once = uploads.all_in_view;
     sopts.static_gpu_renderer = gpu_sink;
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
@@ -1862,12 +1875,6 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
 }
 
-// How many meshes may go to the graphics card in a picture of a game. In the first half second all that are ready do,
-// because the player waits for the world, and later two, so that no picture takes long.
-std::uint32_t uploads_of_picture(std::uint64_t picture) noexcept {
-    return picture < 30u ? 0u : 2u;
-}
-
 // `frame` is one for all pictures of a game, so that its vectors keep their room, which is megabytes.
 Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
                          runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
@@ -1878,7 +1885,7 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
     const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
     prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
                               interp_alpha, look_dx, look_dy, look_dz, capture_screenshot_bmp_path, &vk, frame,
-                              ropts.offscreen ? 0u : uploads_of_picture(st.frame_num));
+                              ropts.offscreen ? Uploads{} : uploads_of_picture(st.frame_num));
     vk.upload_glyph_atlas(atlas);
     if (prep_us_out) {
         const std::uint64_t prep_t1 = platform::Platform::monotonic_time_us();
@@ -2483,6 +2490,16 @@ std::optional<std::filesystem::path> qa_screenshot_path(const std::string& raw_p
         return std::nullopt;
     }
     return candidate;
+}
+
+// From now on meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc
+// comes to keep them between small things that stay, and the game grows by 50 MiB more. Not from the start on, because
+// fetching each block from the system makes the first view come later. glibc moves this limit itself while threads are
+// running.
+void give_large_blocks_back() {
+#if defined(__GLIBC__)
+    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
 }
 
 int run_play(const tools::CliArgs& args) {
@@ -3651,6 +3668,7 @@ int run_play(const tools::CliArgs& args) {
         } else if (st.frame_num == 0u) {
             startup_log.log_phase("first_frame", "skipped", "mode=no-gpu");
         }
+        if (st.frame_num == kPicturesOfStart) give_large_blocks_back();
         const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
         const std::uint64_t frame_us =
             std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
@@ -3796,11 +3814,6 @@ int run_play(const tools::CliArgs& args) {
 } // namespace
 
 int main(int argc, char** argv) {
-#if defined(__GLIBC__)
-    // Meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc comes to
-    // keep them between small things that stay, and the game grows by 100 MiB more.
-    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
-#endif
     bool allow_fatal_dialog = true;
     try {
         const auto args = islwe::tools::CliArgs::parse(argc, argv);

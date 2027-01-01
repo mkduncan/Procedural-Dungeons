@@ -145,7 +145,8 @@ void InfiniteWorldStreamer::build_render_scene(
         std::shared_ptr<ChunkMeshEntry> mesh;
         std::shared_ptr<const ChunkPlan> plan;
         std::optional<render::RenderChunkMeshKey> on_gpu = std::nullopt; // What the graphics card draws of it
-        bool waits = false; // For its upload, and nothing of it is there yet
+        bool waits = false;  // For its upload, and nothing of it is there yet
+        bool in_view = true; // Else only its shadow may fall into the view
     };
     std::vector<SelectedChunk> near_chunks;
     std::vector<SelectedChunk> far_chunks;
@@ -223,6 +224,7 @@ void InfiniteWorldStreamer::build_render_scene(
                             ++stats.lod2_chunks;
 
                         // View-frustum cull chunks outside r == 0 when view_proj_cull is provided.
+                        bool in_view = true;
                         if (view_proj_cull && r >= 1) {
                             const float bx0 = static_cast<float>(dx) * kChunkM - 3.0f;
                             const float by0 = static_cast<float>(dy) * kChunkM - 3.0f;
@@ -231,6 +233,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                 bx0, by0, bz0, bx0 + kChunkM + 6.0f, by0 + kChunkM + 6.0f, bz0 + kChunkM + 6.0f};
                             if (!frustum_intersects_aabb(*view_proj_cull, cbox)) {
                                 ++stats.culled_chunks;
+                                in_view = false;
                                 // Keep r == 1 shadow casters only if within lantern shadow radius (28m)
                                 const float cx_mid = bx0 + 19.4f, cy_mid = by0 + 19.4f, cz_mid = bz0 + 19.4f;
                                 const float d2 = (cx_mid - cam_lx) * (cx_mid - cam_lx) +
@@ -249,7 +252,14 @@ void InfiniteWorldStreamer::build_render_scene(
                                 p_ptr = pit->second.plan;
                         }
                         if (r <= 1)
-                            near_chunks.push_back({dx, dy, dz, r, c, chosen, p_ptr});
+                            near_chunks.push_back({.dx = dx,
+                                                   .dy = dy,
+                                                   .dz = dz,
+                                                   .r = r,
+                                                   .c = c,
+                                                   .mesh = chosen,
+                                                   .plan = p_ptr,
+                                                   .in_view = in_view});
                         else
                             far_chunks.push_back({dx, dy, dz, r, c, chosen, nullptr});
                     }
@@ -390,12 +400,14 @@ void InfiniteWorldStreamer::build_render_scene(
         return false;
     };
 
-    // Meshes go to the graphics card a few in each frame, nearest first. Until its turn a chunk is drawn as it is
-    // there: before the last change of its rock, or in another level. One of which nothing is there counts as not
-    // loaded, and its neighbours close the way to it.
+    // Meshes go to the graphics card a few in each frame, those in view first, and of them the nearest. At the start
+    // all in view go at once, because the player waits for them. Until its turn a chunk is drawn as it is there: before
+    // the last change of its rock, or in another level. One of which nothing is there counts as not loaded, and its
+    // neighbours close the way to it.
     std::set<render::RenderChunkMeshKey> new_ones, stand_ins;
     std::uint32_t static_uploads_this_frame = 0u;
     const std::uint32_t max_static_uploads = pres_opts ? pres_opts->max_static_gpu_uploads_per_frame : 0u;
+    const bool all_in_view = pres_opts && pres_opts->all_in_view_at_once;
     auto bring_to_gpu = [&](SelectedChunk& sc) {
         if (sc.mesh->indices.empty()) return;
         auto& gpu = *pres_opts->static_gpu_renderer;
@@ -405,7 +417,8 @@ void InfiniteWorldStreamer::build_render_scene(
         const render::RenderChunkMeshKey key = key_of(sc.mesh->lod);
         const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
         const bool is_there = gpu.has_chunk_mesh(key, gen);
-        if (is_there || max_static_uploads == 0u || sc.r == 0 || static_uploads_this_frame < max_static_uploads) {
+        if (is_there || max_static_uploads == 0u || sc.r == 0 || (all_in_view && sc.in_view) ||
+            static_uploads_this_frame < max_static_uploads) {
             if (gpu.upload_chunk_mesh(key, gen, sc.mesh->vertices, sc.mesh->indices).ok()) {
                 if (!is_there) ++static_uploads_this_frame;
                 sc.on_gpu = key;
@@ -424,9 +437,11 @@ void InfiniteWorldStreamer::build_render_scene(
     };
     if (use_static_gpu) {
         for (auto& sc : near_chunks)
-            bring_to_gpu(sc);
+            if (sc.in_view) bring_to_gpu(sc);
         for (auto& sc : far_chunks)
             bring_to_gpu(sc);
+        for (auto& sc : near_chunks)
+            if (!sc.in_view) bring_to_gpu(sc);
         // What the player may turn to goes up in the frames that have nothing else to bring.
         if (max_static_uploads > 0u && static_uploads_this_frame == 0u) {
             std::sort(out_of_view.begin(), out_of_view.end(), front_to_back_cmp);
