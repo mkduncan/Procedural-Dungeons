@@ -5,6 +5,7 @@
 #include "islwe/core/spatial.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
+#include "islwe/release_support/release_support.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define ISLWE_TEST_UNDER_SANITIZER 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define ISLWE_TEST_UNDER_SANITIZER 1
+#endif
 
 namespace islwe::tests {
 
@@ -141,12 +151,38 @@ void dug_rock_lies_packed_far_away() {
                   ", the same from afar " + std::to_string(same_from_afar));
 }
 
+// 5.23c What is let go of between small things that stay goes back to the system.
+void free_memory_goes_back() {
+#if defined(__GLIBC__) && !defined(ISLWE_TEST_UNDER_SANITIZER)
+    constexpr std::size_t kBlocks = 2'000u, kBlockBytes = 48u * 1024u;
+    std::vector<std::vector<std::uint8_t>> go, stay;
+    for (std::size_t i = 0; i < kBlocks; ++i) {
+        go.emplace_back(kBlockBytes, std::uint8_t{1});
+        stay.emplace_back(64u, std::uint8_t{1});
+    }
+    go.clear();
+    const std::uint64_t kept = release_support::process_working_set_bytes();
+    const auto from = std::chrono::steady_clock::now();
+    release_support::give_free_memory_back();
+    const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - from;
+    const std::uint64_t after = release_support::process_working_set_bytes();
+    std::cout << "[INFO] 5.23c of " << kBlocks * kBlockBytes / 1024u << " KiB that were let go of "
+              << (kept - std::min(kept, after)) / 1024u << " go back in " << took.count()
+              << " ms
+                 ";
+        CHECK_MSG(stay.size() == kBlocks && after + kBlocks * kBlockBytes * 3u / 4u < kept,
+                  "5.23c the process holds " + std::to_string(kept / 1024u) + " KiB, and " +
+                      std::to_string(after / 1024u) + " after free memory went back");
+#endif
+}
+
 } // namespace
 
 // 5.23 What the player changed in the rock does not fill the memory of a long game, and stays as it is (§1.3, §7.1).
 void rock_far_away() {
     a_packed_volume_comes_back();
     dug_rock_lies_packed_far_away();
+    free_memory_goes_back();
 }
 
 } // namespace islwe::tests
