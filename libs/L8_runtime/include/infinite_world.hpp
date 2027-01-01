@@ -956,6 +956,9 @@ public:
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
 
+    // Where the player looks, as a direction of length 1: what lies there is loaded first (§7.4 #1).
+    void look_along(float x, float y, float z) noexcept { look_ = {x, y, z}; }
+
     // Waits for any in-flight async chunk jobs and commits them to the mesh cache
     void flush_streaming();
 
@@ -1166,6 +1169,12 @@ private:
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
+    void outdate_meshes_locked(ChunkCoord3D c);
+    bool make_room_in_view_locked(const world::streaming::StreamItemKey& wanted);
+    void drop_outdated_meshes_locked();
+    void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
+    [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
+    [[nodiscard]] std::shared_ptr<ChunkMeshEntry> mesh_to_draw_locked(ChunkCoord3D c, int shell) const;
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1412,8 +1421,11 @@ private:
     float beacon_path_length_m_{0.0f};
 
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
+    // Meshes of chunks whose rock has changed since: drawn until the new one is there (§7.4 #1)
+    std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> outdated_meshes_;
     std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
     bool pending_gpu_clear_all_{false};
+    std::array<float, 3> look_{}; // Of the thread that plays
     struct InFlightMeshState {
         std::uint64_t latest_epoch{0};
         std::uint32_t active_jobs{0};

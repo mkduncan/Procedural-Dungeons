@@ -294,10 +294,8 @@ StalactiteDripAudioSpec compute_stalactite_drip_audio(const world::World& w, Chu
 
 std::int32_t InfiniteWorldStreamer::chunk_stalactite_drip_tips(ChunkCoord3D c) const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    if (const auto it = meshes_.find(MeshKey{c, 0u}); it != meshes_.end() && it->second != nullptr) {
-        return it->second->stalactite_drip_tips;
-    }
-    return 0;
+    const auto mesh = mesh_to_draw_locked(c, 0);
+    return mesh && mesh->lod == 0u ? mesh->stalactite_drip_tips : 0;
 }
 
 WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const {
@@ -1329,26 +1327,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
     }
 
     // Derive rock appearance (albedo, wetness, material) causally from ALL 12 RockUnits & CaveProcess (§5.2, AP2-B14)
-    static constexpr std::array<std::array<float, 4>, 12> kRockPalettes = {{
-        {0.56f, 0.54f, 0.56f, 0.16f}, // 1: rock.granite (speckled pale grey)
-        {0.62f, 0.58f, 0.50f, 0.34f}, // 2: rock.limestone (warm buff karst)
-        {0.34f, 0.36f, 0.40f, 0.30f}, // 3: rock.shale (dark blue-slate)
-        {0.68f, 0.54f, 0.38f, 0.24f}, // 4: rock.sandstone (warm iron ochre)
-        {0.32f, 0.30f, 0.26f, 0.36f}, // 5: rock.organic_mudstone (charcoal umber)
-        {0.44f, 0.52f, 0.40f, 0.28f}, // 6: rock.hydrothermal_skarn (olive-bronze magnetite)
-        {0.26f, 0.25f, 0.29f, 0.16f}, // 7: rock.basalt (dark vesicular basalt)
-        {0.64f, 0.60f, 0.55f, 0.30f}, // 8: rock.dolostone (creamy tan)
-        {0.74f, 0.72f, 0.78f, 0.54f}, // 9: rock.evaporite_gypsum (pearly alabaster)
-        {0.18f, 0.18f, 0.20f, 0.14f}, // 10: rock.anthracite_coal (glossy black coal)
-        {0.66f, 0.64f, 0.68f, 0.26f}, // 11: rock.marble_schist (banded pale metamorphic)
-        {0.28f, 0.38f, 0.30f, 0.38f}, // 12: rock.peridotite_serpentinite (serpentine green)
-    }};
-    const std::size_t r_idx =
-        (plan->geo.rock_id >= 1u && plan->geo.rock_id <= 12u) ? static_cast<std::size_t>(plan->geo.rock_id - 1u) : 1u;
-    plan->rock_r = kRockPalettes[r_idx][0];
-    plan->rock_g = kRockPalettes[r_idx][1];
-    plan->rock_b = kRockPalettes[r_idx][2];
-    plan->rock_wet = kRockPalettes[r_idx][3];
+    const auto& rock = detail::rock_palette(plan->geo.rock_id);
+    plan->rock_r = rock[0];
+    plan->rock_g = rock[1];
+    plan->rock_b = rock[2];
+    plan->rock_wet = rock[3];
     plan->primary_mat_id = 0u;
 
     if (plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit ||

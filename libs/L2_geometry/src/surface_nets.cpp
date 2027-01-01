@@ -1423,7 +1423,7 @@ SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
     const std::int64_t delta_mm =
         (lod == 0u) ? kContourCellMm : ((lod == 1u) ? (kContourCellMm * 2LL) : (kContourCellMm * 4LL));
     return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, field_ctx, mat_fn, mat_ctx,
-                                lod >= 2u, scope_fn, cert_fn, stats_out, eval_block_fn, bisect_edge_fn);
+                                lod >= 1u, scope_fn, cert_fn, stats_out, eval_block_fn, bisect_edge_fn);
 }
 
 SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,
@@ -1432,7 +1432,7 @@ SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
     const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
     const std::int64_t delta_mm =
         (lod == 0u) ? kContourCellMm : ((lod == 1u) ? (kContourCellMm * 2LL) : (kContourCellMm * 4LL));
-    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 2u, stats_out);
+    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 1u, stats_out);
 }
 
 } // namespace islwe::geometry

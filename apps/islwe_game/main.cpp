@@ -1810,6 +1810,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
+    streamer.look_along(look_dx, look_dy, look_dz);
 
     const auto& pres = w.Omega.rules.presentation;
     const float flicker_cap = std::clamp(static_cast<float>(pres.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);

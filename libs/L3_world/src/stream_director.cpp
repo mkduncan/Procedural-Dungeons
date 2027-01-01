@@ -43,23 +43,95 @@ void StreamDirector::clear() {
 
 void StreamDirector::mark_resident(const StreamItemKey& key, std::size_t bytes_used, bool pin) {
     auto& slot = slots_[key];
+    if (slot.state != StreamState::Resident) slot.last_in_view_frame = frame_;
     slot.state = StreamState::Resident;
     slot.last_touch_frame = frame_;
     slot.bytes_used = bytes_used;
     if (pin) slot.pinned = true;
 }
 
+void StreamDirector::set_view(const StreamView& view) {
+    view_ = view;
+    for (auto& [k, slot] : slots_)
+        if (slot.state == StreamState::Resident && in_view(k.chunk)) slot.last_in_view_frame = frame_;
+}
+
+namespace {
+
+// From the eye to the middle of a chunk, in chunks
+std::array<float, 3> way_to(const StreamView& view, ChunkCoord3D c) noexcept {
+    return {static_cast<float>(c.x - view.chunk.x) + 0.5f - view.in_chunk[0],
+            static_cast<float>(c.y - view.chunk.y) + 0.5f - view.in_chunk[1],
+            static_cast<float>(c.z - view.chunk.z) + 0.5f - view.in_chunk[2]};
+}
+
+} // namespace
+
+float StreamDirector::distance2(ChunkCoord3D c) const noexcept {
+    const auto d = way_to(view_, c);
+    return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+}
+
+// A cone of 51 degrees to each side, wide enough for the widest field of view, and a chunk is a ball around its
+// corners.
+bool StreamDirector::in_view(ChunkCoord3D c) const noexcept {
+    const auto& look = view_.look;
+    if (look[0] == 0.0f && look[1] == 0.0f && look[2] == 0.0f) return true;
+    const auto d = way_to(view_, c);
+    const float along = d[0] * look[0] + d[1] * look[1] + d[2] * look[2];
+    const float beside2 = std::max(0.0f, distance2(c) - along * along);
+    return along > -0.87f && std::sqrt(beside2) <= 1.25f * along + 1.4f;
+}
+
 std::vector<StreamItemKey> StreamDirector::pop_queued(std::size_t max_batch) {
+    struct Turn {
+        int turn;
+        float distance2;
+        const StreamItemKey* key;
+        StreamSlot* slot;
+    };
+    const auto turn_of = [this](const StreamItemKey& k) {
+        const int first = k.kind == StreamableKind::ChunkPlan ? 0 : (k.kind == StreamableKind::ChunkMeshLod0 ? 1 : 2);
+        return 2 * first + (in_view(k.chunk) ? 0 : 1);
+    };
+    std::vector<Turn> queued;
+    for (auto& [k, slot] : slots_)
+        if (slot.state == StreamState::Queued) queued.push_back({turn_of(k), distance2(k.chunk), &k, &slot});
+    std::sort(queued.begin(), queued.end(), [](const Turn& a, const Turn& b) {
+        if (a.turn != b.turn) return a.turn < b.turn;
+        if (a.distance2 != b.distance2) return a.distance2 < b.distance2;
+        return *a.key < *b.key;
+    });
+    queued.resize(std::min(queued.size(), max_batch));
     std::vector<StreamItemKey> out;
-    out.reserve(max_batch);
-    for (auto& [k, slot] : slots_) {
-        if (out.size() >= max_batch) break;
-        if (slot.state == StreamState::Queued) {
-            slot.state = StreamState::Loading;
-            out.push_back(k);
-        }
+    out.reserve(queued.size());
+    for (const Turn& turn : queued) {
+        turn.slot->state = StreamState::Loading;
+        out.push_back(*turn.key);
     }
     return out;
+}
+
+std::optional<StreamItemKey> StreamDirector::out_of_view_for(StreamableKind kind) const {
+    constexpr std::uint64_t kUnseenSteps = 30u;
+    std::optional<StreamItemKey> found;
+    std::uint64_t seen = 0u;
+    for (const StreamableKind far : {StreamableKind::ChunkMeshLod2, StreamableKind::ChunkMeshLod1}) {
+        if (found || (far == StreamableKind::ChunkMeshLod1 && kind != far)) break;
+        for (const auto& [k, slot] : slots_) {
+            if (k.kind != far || slot.state != StreamState::Resident || slot.pinned) continue;
+            if (slot.last_in_view_frame + kUnseenSteps > frame_ || in_view(k.chunk)) continue;
+            if (found && slot.last_in_view_frame >= seen) continue;
+            found = k;
+            seen = slot.last_in_view_frame;
+        }
+    }
+    return found;
+}
+
+bool StreamDirector::requested_now(const StreamItemKey& key) const noexcept {
+    const auto it = slots_.find(key);
+    return it != slots_.end() && it->second.last_touch_frame == frame_;
 }
 
 void StreamDirector::mark_ready_to_commit(const StreamItemKey& key, std::size_t bytes_used) {
@@ -77,6 +149,7 @@ std::size_t StreamDirector::commit_barrier() {
         auto it = slots_.find(k);
         if (it != slots_.end() && it->second.state == StreamState::ReadyToCommit) {
             it->second.state = StreamState::Resident;
+            it->second.last_in_view_frame = frame_;
             if (it->second.last_touch_frame == 0u) it->second.last_touch_frame = frame_;
             ++committed;
         }
@@ -258,6 +331,8 @@ std::vector<StreamItemKey> StreamDirector::evict_to_budget() {
         struct Cand {
             int rank;
             std::uint64_t touch;
+            std::uint64_t in_view;
+            float distance2;
             StreamItemKey key;
         };
         std::vector<Cand> candidates;
@@ -267,7 +342,8 @@ std::vector<StreamItemKey> StreamDirector::evict_to_budget() {
             if (slot.state == StreamState::Resident) {
                 ++resident;
                 if (!slot.pinned) {
-                    candidates.push_back(Cand{mesh_evict_rank(k.kind), slot.last_touch_frame, k});
+                    candidates.push_back(Cand{mesh_evict_rank(k.kind), slot.last_touch_frame, slot.last_in_view_frame,
+                                              distance2(k.chunk), k});
                 }
             }
         }
@@ -275,6 +351,8 @@ std::vector<StreamItemKey> StreamDirector::evict_to_budget() {
         std::sort(candidates.begin(), candidates.end(), [](const Cand& a, const Cand& b) {
             if (a.rank != b.rank) return a.rank < b.rank;
             if (a.touch != b.touch) return a.touch < b.touch;
+            if (a.in_view != b.in_view) return a.in_view < b.in_view;
+            if (a.distance2 != b.distance2) return a.distance2 > b.distance2;
             return a.key < b.key;
         });
         std::size_t to_evict = resident - budget;
