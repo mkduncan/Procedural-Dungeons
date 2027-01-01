@@ -37,6 +37,11 @@ void near_bodies() {
                 float lx = plan->hub_lx, ly = plan->floor_ly + 1.9f, lz = plan->hub_lz;
                 st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true, true);
                 const Vec3Mm corner{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
+                // What is near is kept only when the rooms around have all their dripstones. A question makes those.
+                for (std::int64_t n = 0; n < 27; ++n)
+                    (void)st.eval_collision_sdf_mm({corner.x + (n % 3 - 1) * kChunkExtentMm + kChunkExtentMm / 2,
+                                                    corner.y + (n / 3 % 3 - 1) * kChunkExtentMm + kChunkExtentMm / 2,
+                                                    corner.z + (n / 9 - 1) * kChunkExtentMm + kChunkExtentMm / 2});
                 std::vector<Vec3Mm> places;
                 for (std::size_t k = 0; k < plan->prop_colliders.size(); k += 7u) {
                     const auto& solid = plan->prop_colliders[k];
