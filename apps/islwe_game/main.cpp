@@ -1781,6 +1781,8 @@ private:
     std::uint64_t upload_count_{0};
 };
 
+constexpr std::uint64_t kPicturesOfStart = 30; // Half a second in which the player waits for the world
+
 void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const world::World& w,
                                runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                                const runtime::LocalEnvironmentSample& env, PlayState& st,
@@ -2404,6 +2406,16 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     }
     std::cout << out.to_canonical_json() << "\n";
     return ok ? 0 : 1;
+}
+
+// From now on meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc
+// comes to keep them between small things that stay, and the game grows by 50 MiB more. Not from the start on, because
+// fetching each block from the system makes the first view come later. glibc moves this limit itself while threads are
+// running.
+void give_large_blocks_back() {
+#if defined(__GLIBC__)
+    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
 }
 
 int run_play(const tools::CliArgs& args) {
@@ -3499,6 +3511,7 @@ int run_play(const tools::CliArgs& args) {
         } else if (st.frame_num == 0u) {
             startup_log.log_phase("first_frame", "skipped", "mode=no-gpu");
         }
+        if (st.frame_num == kPicturesOfStart) give_large_blocks_back();
         const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
         const std::uint64_t frame_us =
             std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
@@ -3638,11 +3651,6 @@ int run_play(const tools::CliArgs& args) {
 } // namespace
 
 int main(int argc, char** argv) {
-#if defined(__GLIBC__)
-    // Meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc comes to
-    // keep them between small things that stay, and the game grows by 100 MiB more.
-    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
-#endif
     bool allow_fatal_dialog = true;
     try {
         const auto args = islwe::tools::CliArgs::parse(argc, argv);
