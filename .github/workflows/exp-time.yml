@@ -1,0 +1,393 @@
+# Experiment for 3.7.0, never merged.
+name: Experiment time
+'on':
+  push:
+    branches:
+    - experiment/3.7.0-time
+permissions:
+  contents: read
+concurrency:
+  group: exp-time-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: 42 108 777 2026 99999
+  VULKAN_SDK_VERSION: 1.4.363.1
+  VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+  MESA_LAVAPIPE_VERSION: 26.3.2
+  MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+  GLSLANG_VERSION: 16.7.0
+jobs:
+  build_debug:
+    name: Build debug
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'git checkout -q "c59ea80577fc50d01b974e3181ccb2678b85cbe6"
+
+        '
+    - name: Cache apt archives (cross-config-determinism)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-determinism-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-determinism-
+
+          '
+    - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \\\n  libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \\\n  python3\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Restore ccache (cross-config-determinism)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-
+
+          '
+    - name: Build
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 250M
+        CCACHE_COMPRESS: '1'
+      run: 'cmake --preset debug -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+
+        cmake --build --preset debug --target islwe_tests
+
+        '
+    - name: The program
+      run: mkdir -p out; cp "$(find build -name islwe_tests -type f | head -1)" out/; ls -l out
+    - name: Keep it
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tests-debug
+        path: out/islwe_tests
+        retention-days: 2
+        if-no-files-found: error
+  time_debug:
+    name: Time debug ${{ matrix.run }}
+    needs:
+    - build_debug
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'git checkout -q "c59ea80577fc50d01b974e3181ccb2678b85cbe6"
+
+        '
+    - name: Cache apt archives (cross-config-determinism)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-determinism-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-determinism-
+
+          '
+    - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \\\n  libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \\\n  python3\n"
+    - name: The program
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: tests-debug
+        path: prog
+    - name: Time of each group
+      env: {}
+      run: 'chmod +x prog/islwe_tests; lscpu | grep "Model name"
+
+        one() { local n="$1"; shift; local t0=$(date +%s.%N); local rc=0; ./prog/islwe_tests "$@" > "log_${n// /_}.txt" 2>&1 || rc=$?; echo "[TIME] debug ${{ matrix.run }} $n: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf %.1f) s, rc $rc"; [ $rc = 0 ] || { grep -aE "FAIL|ERROR|WARNING|SUMMARY" "log_${n// /_}.txt" | cut -c1-1500 | head -20; echo bad >> bad.txt; }; }
+
+        export -f one
+
+        printf ''%s\n'' "gate 3|--gate 3" "gate 4|--gate 4 --without-long" "gate 5|--gate 5 --without-long" "gate 6|--gate 6 --without-long" "gate 7|--gate 7" "long walks|--gate 4 --gate 5 --only-long" "long games|--gate 6 --only-long" | xargs -P 4 -I{} bash -c ''IFS="|" read -r n a <<< "{}"; one "$n" $a''
+
+        grep -ahE "^  -> Gate" log_*.txt | sort
+
+        [ ! -s bad.txt ]
+
+        '
+  build_tsan:
+    name: Build tsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'git checkout -q "c59ea80577fc50d01b974e3181ccb2678b85cbe6"
+
+        '
+    - name: Cache apt archives (linux-tsan)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
+          '
+    - name: Install Clang 18, libc++ 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \\\n  cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \\\n  wayland-protocols libxcb1-dev libasound2-dev python3\nclang++-18 --version\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (linux-tsan)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/linux-tsan
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (linux-tsan)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
+          '
+    - name: Configure and build full suite with ThreadSanitizer
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "test \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake -B build/tsan -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-tsan\" \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++ -fsanitize=thread\" \\\n  -DISLWE_HEADLESS_ONLY=OFF \\\n  -DISLWE_ENABLE_GPU_TESTS=OFF\ncmake --build build/tsan --target islwe_tests\nccache -s\n"
+    - name: The program
+      run: mkdir -p out; cp "$(find build -name islwe_tests -type f | head -1)" out/; ls -l out
+    - name: Keep it
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tests-tsan
+        path: out/islwe_tests
+        retention-days: 2
+        if-no-files-found: error
+  time_tsan:
+    name: Time tsan ${{ matrix.run }}
+    needs:
+    - build_tsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'git checkout -q "c59ea80577fc50d01b974e3181ccb2678b85cbe6"
+
+        '
+    - name: Cache apt archives (linux-tsan)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-tsan-
+
+          '
+    - name: Install Clang 18, libc++ 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \\\n  cmake ccache curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \\\n  wayland-protocols libxcb1-dev libasound2-dev python3\nclang++-18 --version\n"
+    - name: The program
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: tests-tsan
+        path: prog
+    - name: Time of each group
+      env:
+        TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+      run: 'chmod +x prog/islwe_tests; lscpu | grep "Model name"
+
+        one() { local n="$1"; shift; local t0=$(date +%s.%N); local rc=0; ./prog/islwe_tests "$@" > "log_${n// /_}.txt" 2>&1 || rc=$?; echo "[TIME] tsan ${{ matrix.run }} $n: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf %.1f) s, rc $rc"; [ $rc = 0 ] || { grep -aE "FAIL|ERROR|WARNING|SUMMARY" "log_${n// /_}.txt" | cut -c1-1500 | head -20; echo bad >> bad.txt; }; }
+
+        one "gate 4" --gate 4 --without-long
+
+        one "gate 5" --gate 5 --without-long
+
+        one "gate 6" --gate 6 --without-long
+
+        one "gate 7" --gate 7
+
+        one "long walks" --gate 4 --gate 5 --only-long
+
+        one "long games" --gate 6 --only-long
+
+        grep -ahE "^  -> Gate" log_*.txt | sort
+
+        [ ! -s bad.txt ]
+
+        '
+  build_asan:
+    name: Build asan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'git checkout -q "c59ea80577fc50d01b974e3181ccb2678b85cbe6"
+
+        '
+    - name: Cache apt archives (linux-sanitizers)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
+          '
+    - name: Install Clang 18, libc++ 18, lld-18, GCC 14 libstdc++, Vulkan 1.3 Lavapipe, Wayland, XCB, ALSA, Ninja, and CMake
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \\\n  g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev \\\n  mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev\nclang++-18 --version\nld.lld-18 --version\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (linux-sanitizers)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/linux-sanitizers
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (linux-sanitizers)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
+          '
+    - name: Configure and build full suite (including Wayland, XCB & Vulkan renderer) with ASan + UBSan
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "test \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset sanitize \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-sanitizers\" \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++\" \\\n  -DISLWE_HEADLESS_ONLY=OFF \\\n  -DISLWE_ENABLE_GPU_TESTS=ON\ncmake --build --preset sanitize --target islwe_tests\nccache -s\n"
+    - name: The program
+      run: mkdir -p out; cp "$(find build -name islwe_tests -type f | head -1)" out/; ls -l out
+    - name: Keep it
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tests-asan
+        path: out/islwe_tests
+        retention-days: 2
+        if-no-files-found: error
+  time_asan:
+    name: Time asan ${{ matrix.run }}
+    needs:
+    - build_asan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - name: The commit of this part
+      run: 'git checkout -q "c59ea80577fc50d01b974e3181ccb2678b85cbe6"
+
+        '
+    - name: Cache apt archives (linux-sanitizers)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-sanitizers-
+
+          '
+    - name: Install Clang 18, libc++ 18, lld-18, GCC 14 libstdc++, Vulkan 1.3 Lavapipe, Wayland, XCB, ALSA, Ninja, and CMake
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \\\n  g++-14 ninja-build cmake ccache curl ca-certificates libvulkan-dev \\\n  mesa-vulkan-drivers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev\nclang++-18 --version\nld.lld-18 --version\n"
+    - name: The program
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: tests-asan
+        path: prog
+    - name: Time of each group
+      env:
+        ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      run: 'chmod +x prog/islwe_tests; lscpu | grep "Model name"
+
+        one() { local n="$1"; shift; local t0=$(date +%s.%N); local rc=0; ./prog/islwe_tests "$@" > "log_${n// /_}.txt" 2>&1 || rc=$?; echo "[TIME] asan ${{ matrix.run }} $n: $(echo "$(date +%s.%N) - $t0" | bc | xargs printf %.1f) s, rc $rc"; [ $rc = 0 ] || { grep -aE "FAIL|ERROR|WARNING|SUMMARY" "log_${n// /_}.txt" | cut -c1-1500 | head -20; echo bad >> bad.txt; }; }
+
+        one "gate 4" --gate 4 --without-long
+
+        one "gate 5" --gate 5 --without-long
+
+        one "gate 6" --gate 6 --without-long
+
+        one "gate 7" --gate 7
+
+        one "long walks" --gate 4 --gate 5 --only-long
+
+        one "long games" --gate 6 --only-long
+
+        grep -ahE "^  -> Gate" log_*.txt | sort
+
+        [ ! -s bad.txt ]
+
+        '
