@@ -458,9 +458,8 @@ struct AroundTheEyes {
         }
     }
 
-    // How far from `eye`, seen from the eyes of the player, the first of them is, or `reach_m` when none is nearer
-    float first(Point eye, Point way, float reach_m) const {
-        float nearest = reach_m;
+    // How far from `eye`, seen from the eyes of the player, each of them is that lies on the way
+    template <typename Take> void along(Point eye, Point way, Take take) const {
         for (const auto& [a, b, c] : near) {
             const Point e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
             const Point p{way[1] * e2[2] - way[2] * e2[1], way[2] * e2[0] - way[0] * e2[2],
@@ -472,9 +471,8 @@ struct AroundTheEyes {
             const Point q{s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]};
             const float v = (way[0] * q[0] + way[1] * q[1] + way[2] * q[2]) / det;
             const float far = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
-            if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && far > 0.0f) nearest = std::min(nearest, far);
+            if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && far > 0.0f) take(far);
         }
-        return nearest;
     }
 };
 
@@ -482,7 +480,7 @@ struct AroundTheEyes {
 struct Looks {
     static constexpr float kNear = 1.3f, kReach = 2.5f;
     std::size_t eyes = 0, rays = 0, through = 0;
-    double off_m = 0.0; // Of all rays together: what is drawn from the rock
+    std::size_t fine = 0; // Something is drawn within 6 cm of where the rock begins, as cells of 256 mm do
 
     using Places = std::array<bool, 27>;
     static Point place(std::size_t i) {
@@ -525,9 +523,13 @@ struct Looks {
                 }
                 if (thin > 0.0f || deep > -0.3f) continue;
                 ++rays;
-                const float seen = picture.first(eye, look, kReach);
+                float seen = kReach, beside = kReach;
+                picture.along(eye, look, [&](float far) {
+                    seen = std::min(seen, far);
+                    beside = std::min(beside, std::fabs(far - rock));
+                });
                 through += seen > rock + 0.5f;
-                off_m += std::fabs(static_cast<double>(seen - rock));
+                fine += beside < 0.06f;
             }
         }
     }
@@ -619,15 +621,15 @@ void who_digs_stands_in_rock() {
             break;
         }
     }
-    const auto cm_off = [](const Looks& l) {
-        return 100.0 * l.off_m / static_cast<double>(std::max<std::size_t>(l.rays, 1u));
+    const auto fine_of = [](const Looks& l) {
+        return 100.0 * static_cast<double>(l.fine) / static_cast<double>(std::max<std::size_t>(l.rays, 1u));
     };
     std::cout << "[INFO] 5.22f in " << holes << " holes, of " << settled.rays << " looks at the rock from "
-              << settled.eyes << " places " << settled.through << " go through it (" << cm_off(settled)
-              << " cm off on average); while digging on " << digging.through << " of " << digging.rays
-              << "; before a border " << before.through << " of " << before.rays << " (" << cm_off(before)
-              << " cm), behind it " << behind.through << " of " << behind.rays << " (" << cm_off(behind)
-              << " cm); the rock is there after " << slowest_ms << " ms\n";
+              << settled.eyes << " places " << settled.through << " go through it, " << fine_of(settled)
+              << " % meet it where it is; while digging on " << digging.through << " of " << digging.rays
+              << "; before a border " << before.through << " of " << before.rays << ", " << fine_of(before)
+              << " %, behind it " << behind.through << " of " << behind.rays << ", " << fine_of(behind)
+              << " %; the rock is there after " << slowest_ms << " ms\n";
     CHECK_MSG(holes >= 8u && settled.rays >= 6'000u && settled.through == 0u && digging.rays >= 2'000u &&
                   digging.through == 0u,
               "5.22f in " + std::to_string(holes) + " holes that the player dug, of " + std::to_string(settled.rays) +
@@ -635,11 +637,11 @@ void who_digs_stands_in_rock() {
                   " go through it, while they dig on " + std::to_string(digging.through) + " of " +
                   std::to_string(digging.rays));
     CHECK_MSG(borders >= 2u && before.rays >= 500u && behind.rays >= 500u && before.through + behind.through == 0u &&
-                  cm_off(behind) < 1.3 * cm_off(before),
+                  fine_of(before) > 90.0 && fine_of(behind) > 90.0,
               "5.22f in " + std::to_string(borders) + " holes through a border " +
                   std::to_string(before.through + behind.through) + " of " + std::to_string(before.rays + behind.rays) +
-                  " looks go through the rock, which is drawn " + std::to_string(cm_off(before)) +
-                  " cm off before it and " + std::to_string(cm_off(behind)) + " cm behind it");
+                  " looks go through the rock; of those before it " + std::to_string(fine_of(before)) +
+                  " % meet the rock where it is, of those behind it " + std::to_string(fine_of(behind)) + " %");
 }
 
 } // namespace
