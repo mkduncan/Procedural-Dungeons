@@ -19,7 +19,7 @@ namespace islwe::tests {
 
 // 5.24 Only the rooms around the player are simulated in full: those that they left sleep, also when they left through
 // a floor or a roof, and when an older save left them awake. Otherwise every step of a long game takes longer, and
-// books more, than the one before (§4.3, §11.4).
+// books more, than the one before (§11.4).
 void rooms_left_behind() {
     using world::RealizationTier;
     const Seed128 s = seed128_from_u64(0ull, 42ull);
