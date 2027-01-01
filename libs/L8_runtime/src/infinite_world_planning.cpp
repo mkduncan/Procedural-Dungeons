@@ -3433,13 +3433,16 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         dit_v = w.Dcal.sdf_edits.find(c);
     }
     const bool has_live_dcal = (dit_v != w.Dcal.sdf_edits.end() && !dit_v->second.empty());
+    // Only what is compacted cannot be had again. Of the rest the world holds the chunk that comes now.
+    std::erase_if(w.V.chunks,
+                  [&](const auto& kv) { return kv.first != c && (!kv.second || kv.second->compaction_count() == 0u); });
     {
         std::shared_ptr<const geometry::SparseChunkVolume> vol_to_clone;
         if (!has_live_dcal) {
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
-                    vol_to_clone = sit->second;
+                if (auto edits = edits_of_locked(c)) {
+                    vol_to_clone = std::move(edits);
                 } else if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
                     vol_to_clone = cit->second;
                 }

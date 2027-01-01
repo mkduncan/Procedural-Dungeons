@@ -14,6 +14,8 @@ set(ISLWE_TEST_SOURCES
     population_in_play.cpp
     levels_by_distance.cpp
     bodies_face_their_way.cpp
+    receipts_come_once.cpp
+    rock_far_away.cpp
     walk_tiles.cpp
     worlds_keep_their_generator.cpp
     walkers.cpp
