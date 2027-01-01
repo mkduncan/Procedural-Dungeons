@@ -930,6 +930,11 @@ struct World {
 
     static World create(const Seed128& seed, const config::RuleStack& rules);
 
+    // What made the rock, the places and the things of this world (§7.4)
+    [[nodiscard]] config::WorldGenerator generator() const noexcept {
+        return config::generator_of(Omega.rules.identity);
+    }
+
     [[nodiscard]] WorldSnapshotHeader snapshot_header() const noexcept;
 
     // Clears only Derivable & Reconstructible caches (Gcal, Phi, Gamma, V, L, N, M, Psi, S)

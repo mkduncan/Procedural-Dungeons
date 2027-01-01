@@ -102,7 +102,7 @@ void disturb(world::World& w, StayCounts& n) {
 
 struct Visit {
     explicit Visit(world::World world) : w(std::make_unique<world::World>(std::move(world))) {
-        st = std::make_unique<InfiniteWorldStreamer>(w->Omega.master_seed, 1u, 0u, 256u);
+        st = std::make_unique<InfiniteWorldStreamer>(*w, 1u, 0u, 256u);
         st->set_attached_world(w.get());
     }
 
@@ -125,7 +125,7 @@ std::optional<world::World> saved_and_loaded(const world::World& w, const std::f
     std::filesystem::remove(file);
     const world::World copy = game::clone_world_for_async_save(w);
     {
-        auto sc = persistence::SaveContainer::create_new(file, w.Omega.world_id, w.Omega.master_seed);
+        auto sc = persistence::SaveContainer::create_new(file, w);
         if (!sc || !sc->save_world_snapshot(copy, true)) return std::nullopt;
     }
     std::optional<world::World> out;
@@ -251,7 +251,7 @@ void save_of_3_5_0(const std::filesystem::path& dir) {
     const Blake3Hash hash = w->compute_authoritative_hash();
 
     StayCounts n{};
-    Visit fresh(world::World::create(s, *config::resolve_rule_stack("default", s)));
+    Visit fresh(world::World::create(s, *config::resolve_rule_stack("default", s, config::WorldGenerator::V300)));
     fresh.go_to(kLeftAt);
     const auto planned = rooms_of(*fresh.w);
     Visit old(std::move(*w));

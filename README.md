@@ -1,113 +1,113 @@
 # Procedural Dungeons
 
-**Procedural Dungeons** *(internal engine name: ISLWE — Infinite Subterranean Living-World Engine)* targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.20)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) in deterministic **C++23** and **Vulkan 1.3**. Under the `3.0` Two-Ring architecture (`§1.4`), Ring-0 first-party engine kernels (`L0_core`, `L1_math`, `L1_config`, `L3_world`, `L4_generation`, `L5_simulation`, `L6_audio`, `.islwe` framing) remain completely free of third-party code, while Ring-1 statically links surgical, permissively licensed vendored dependencies verified offline by BLAKE3-256 ([`third_party/third_party.lock.toml`](third_party/third_party.lock.toml)) — pinned **`zstd 1.5.7`** (`BSD-3-Clause`, isolated to [`libs/L4_persistence/src/zstd_codec.cpp`](libs/L4_persistence/src/zstd_codec.cpp)) in `v3.0.0`, **`meshoptimizer v1.3`** (`MIT`, isolated to [`libs/L2_geometry/src/cluster_dag.cpp`](libs/L2_geometry/src/cluster_dag.cpp)) in `v3.1.0`, and **`manifold 4.0.0`** (`Apache-2.0`, isolated to [`libs/L2_geometry/src/manifold_adapter.cpp`](libs/L2_geometry/src/manifold_adapter.cpp)) plus **`joltphysics 5.7.0`** (`MIT`, isolated to [`libs/L4_physics/src/jolt_adapter.cpp`](libs/L4_physics/src/jolt_adapter.cpp)) in `v3.3.0` Phase 5, and **`recastdetour 1.6.0`** (`Zlib`, isolated to [`libs/L4_navigation/src/recast_tiles.cpp`](libs/L4_navigation/src/recast_tiles.cpp)) in `v3.5.0` (see [`third_party/THIRD_PARTY_NOTICES.md`](third_party/THIRD_PARTY_NOTICES.md)).
-
-> **Current Claim Status (`§1.1`):** Reaching an empty Appendix B (`0` open items) establishes **`SpecificationClosed`** for `SPECIFICATION.md` (`ISLWE-MONO-SPEC-3.0 (version 3.0.20)`; note tag `v3.2.0` carries `**Version:** 3.0.4`). The repository does **not** claim **`ConformancePassing`** or **`CommercialAccepted`** (remaining open gaps from Phases 1–4 assigned downstream, Phases 5–10, the Phase 10 `A1` hardware performance gate, `A2`–`A4` ray-tracing/path-tracing gates, and independent human QA panels remain open/hardware-gated in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md)).
+Procedural Dungeons is a first-person game in an underground world that goes on in every direction and is made from one number, the seed. You walk, climb, swim, dig, fight, and find your way by lamp and chalk. The program makes everything itself: rock, places, creatures, textures, sounds, music and voices. It ships no asset files. It is written in C++23 and Vulkan 1.3 for Windows and Linux; the engine is called ISLWE in the source.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
 ![Version: 3.6.0](https://img.shields.io/badge/Version-3.6.0-2ea44f.svg)
 
-*(GitHub Actions CI runs 14 jobs on full runs — with 4 quick-check jobs on draft PRs, doc-only checks on `*.md`/`docs/`, and tree-SHA deduplication on `main`/tags — across standard free `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm` runners covering Windows MSVC x64, Linux GCC 14 x64, Linux Clang 18 x64, and Linux GCC 14 ARM64, opening the packaged game window on Mesa Lavapipe on both Linux and Windows and running the 600-frame same-job play-loop benchmark, and taking every gate of 200 seeds from both sides — plus weekly ASan+UBSan `fuzz.yml` runs; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
+## What the Game Is Today
 
-![First-Person Subterranean Settlement Gameplay HUD, Arched Bridge, Waterwheel Forge, and Multi-Slice Radar](docs/images/08_gameplay_hud_settlement.png)
+Version `3.6.0` can be played, but its world is still simple:
 
-From a single 128-bit seed (`--seed <0xhex128|u64>`), Procedural Dungeons generates, simulates, renders, replays, and persists an unbounded 3D underground world on an exact `1 mm` integer coordinate lattice: vaulted stone dungeons, historical mines, multi-chunk settlements with river-driven waterwheels and arched bridges, piezometric karst caves, flooded grottoes, and selenite crystal rifts. Every cryptographic primitive (`BLAKE3`, `CRC-32C`, `Philox-4x32-10`), fixed-point math evaluator (`Q16.16`), exact 256-bit geometric predicate, LZ codec, canonical JSON parser, Asymptotic-Decider QEF Surface Nets mesher, 27 procedural 3D subject recipes, 12 coupled PBR materials, 48 kHz Sabine 8-line Hadamard FDN audio engine, `Q16.16` Klatt formant voice (`744`-word ARPAbet lexicon, provenance unconfirmed), and Arabic contextual shaper + UAX #9 Bidirectional Algorithm resolver (`P1–P3`, `X1–X10`, `W1–W7`, `N0–N2`, `I1–I2`, `L1–L4`, over the supported Latin/Greek/Cyrillic/Hebrew/Arabic script repertoire and 15 BD16 paired brackets; verified against Unicode 16.0.0 `BidiTest.txt` `770,241/770,241` and repertoire-filtered `BidiCharacterTest.txt` `15,041/15,041`) is implemented directly in this repository without external asset packs or neural inference.
+- **One room to a chunk.** The world is a grid of chunks of 32.768 m. Each holds one chamber, 18 to 28 m across and always at the same height in its chunk, with a few side rooms and short tubes. Openings in its walls, floor and roof, drawn by lot, lead to the next ones. There are no long winding caves and no wide views.
+- **Nine kinds of room:** natural cavern, flooded grotto, crystal rift, selenite geode, lava tube, vent chamber, dungeon, mine and settlement. The rock decides in part which one it is, and a lot decides the rest. A dungeon or a mine ends with its chunk. A settlement is one chunk, and some have an annex in the next.
+- **Few inhabitants.** Five persons turn up again and again, and each always says the same. There are seven kinds of animal. Two of them hunt you.
+- **Always lit.** Every room has its own light, and the view ends at 96 m. Only the lamp in your hand throws shadows. Water is an opaque surface.
 
-> **Platform Support at a Glance:**
-> - **Windows x64 (MSVC):** Interactive game (`islwe_game`, defaulting to playable mode; pass `--smoke` for the JSON smoke probe; opens an immediate loading-screen window, writes `%LOCALAPPDATA%\ProceduralDungeons\startup.log`, and displays a message box on fatal start-up errors — a build of `main` loads on the owner's laptop, and the load report stays open only until the owner confirms a published release zip loads and plays smoothly; Pause/Settings/Key-Rebinding menu, `--quality`), 5-tab QA Workbench (`islwe_showcase`), 3D Causal World Editor (`islwe_editor --ui --world`), Win32 Per-Monitor V2 DPI, HID raw mouse, XInput gamepad, WASAPI `48 kHz` audio, deterministic `Q16.16` Klatt speech by default (opt-in offline SAPI5 via `Shift+V` / `--natural-voice`), Vulkan 1.3 dynamic rendering + `vkQueueSubmit2` (with Vulkan 1.2 `VkRenderPass` fallback), per-chunk static GPU buffers, `.cmd` launchers, and CLI tools.
-> - **Linux x64 / ARM64 (GCC 14+ / Clang 18+):** Native **`xdg-shell` Wayland** (`pointer-constraints-unstable-v1` + `relative-pointer-unstable-v1` + `VK_KHR_wayland_surface`) and **XCB** (`VK_KHR_xcb_surface`, selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb`), Linux `evdev` (`/dev/input/event*`) + `/dev/input/js0` gamepad decoding, non-blocking **ALSA** `48 kHz` audio (with `ISLWE_ALSA_DEVICE` override and silent fallback), `Q16.16` Klatt speech, `.sh` launchers, and pure zero-Vulkan headless server builds (`--preset headless`).
+What works well is what you do there: dig anywhere and find it as you left it, bring down a roof or prop it up, read the air from the flame of your lamp, hide from creatures that see, hear and smell you, and stop in the middle of a fight and go on exactly there after loading.
+
+## What It Aims At
+
+[`SPECIFICATION.md`](SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version 3.0.21) describes the game that this is to become: caves that wind for kilometres as water and rock would make them, caverns seen from end to end, dungeons, mines and cities across many chunks, real darkness and real light, and peoples and animals that live without you. The project targets this specification and does **not** claim to conform to it. Of its 121 units 4 are verified, 111 are open, 3 need hardware and people to judge, and 3 are put off. [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) lists them one by one and says what is missing.
+
+![First-person view of a settlement: a stone bridge, a wooden wheel, water, and the head-up display with the radar](docs/images/08_gameplay_hud_settlement.png)
 
 ---
 
-## Visual Gallery
+## Play It
 
-All nine gallery captures below were generated deterministically at **`1280×720`** via [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py):
+Get the archive for **Windows x64** or **Linux x64** from the [releases](https://github.com/mkduncan/Procedural-Dungeons/releases). `SHA256SUMS.txt` beside them has their checksums.
 
-### Real Shipping Gameplay HUD (`islwe_game --play --offscreen`)
+- **Windows 10 or 11, x64:** You need a graphics driver with Vulkan 1.2 or 1.3, and nothing else. Unpack the `.zip` and start `play_game.cmd`. If the game cannot start, a message box says why, and `%LOCALAPPDATA%\ProceduralDungeons\startup.log` says more.
+- **Linux, x64:** You need glibc 2.39 or newer (Ubuntu 24.04), `libvulkan1` with a driver, `libwayland-client0` or `libxcb1`, and `libasound2`. Unpack the `.tar.gz` and start `./play_game.sh`.
 
-| Ancient Dungeon Spawn (`ANCIENT DUNGEON`), Warden NPC, Safety Lamp & Radar | Delver Mine (`DELVER MINE`), Haulage Rails, Ore Veins & `LAMP:HALO[^]` HUD |
+The first steps are shown in the game. A new expedition begins in the same world each time; `play_game.cmd --seed 7` makes another. The game saves by itself every 30 seconds and when you quit, and offers **Continue** at the next start. Each expedition has saves of its own.
+
+### What You Can Do
+
+- **Dig and build.** `R` takes rock away anywhere, and it stays away, also in the save. A roof that you undermine comes down in pieces and leaves a heap of rubble. A timber post (`4`) holds it up.
+- **Read the air.** In coal, methane gathers under the roof and carbon dioxide on the floor. The methane puts a pale halo round the flame of your safety lamp. Crawl in such a room, and the flame goes out for want of oxygen.
+- **Listen to the rock.** A tap of the hammer (`H`) tells a hollow wall from a solid one. Dungeons hide a vault behind such a wall.
+- **Hide or fight.** Creatures see you by the light that falls on you, hear your steps and follow your smell. They find their way over bridges, stairs, slopes and rubble, and go round by another way when you close a gate. A bite throws you, and marks at the edge of the picture show where a blow came from.
+- **Work the machines.** Levers, key rings and wheels open the gates of dungeons, and sluices raise and lower water. Mine carts roll, and hoists ride down their shafts and up again.
+- **Find the way back.** Chalk marks, flares, a map of the chunks around you, and a beacon that leads back to your last waystone by ways that you have seen.
+
+### Keys
+
+| Key | Action |
+| :--- | :--- |
+| `Esc` | Lets go of the mouse; once more opens the menu (save, load, settings, keys, quit) |
+| `W` `A` `S` `D`, mouse | Walk, wade, swim, climb, and look round. Click into the picture to catch the mouse |
+| `Space` / `C` / `Left Ctrl` / `Left Shift` | Jump and climb / crouch / crawl and dive / sprint |
+| `E` | Talk, take, pull a lever, turn a wheel, ride a hoist |
+| `H` or left click / `R` | Strike or tap with the hammer / dig |
+| `L` / `G` / `B` / `T` | Lamp / flare / chalk mark (`Shift+B` picks the sign) / steel piton with a cord |
+| `K` / `X` | Set the waystone where you wake up again / show the way back to it |
+| `1` `2` `3` `4` | Make a poultice / lamp oil / pitons and flares / a timber post |
+| `F5` / `F9` | Save / load |
+
+A gamepad works for walking, looking, jumping, crouching, `E`, the lamp, the hammer and digging. [`docs/CONTROLS.md`](docs/CONTROLS.md) has all keys, the settings, the options of the command line, the workbench and the editor.
+
+### What Is Missing
+
+These are the gaps that you notice first. The complete list is in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
+
+1. **Shape of the world:** one room to a chunk, as said above. No lock stands inside a dungeon, only in the passage to the next chunk. A mine has one level and does not follow its ore into the next chunk. A settlement is a hall of 28 m, in about half of them with up to eight small buildings.
+2. **Light:** no darkness, no light that bounces off rock, no shadows except those of the lamp, and none at all in the quality `Low`. Fog hides everything beyond 96 m.
+3. **Water:** it stands in pools. No river flows through the rooms, and no passage lies under water.
+4. **Life:** nobody trades, works, sleeps or remembers you. A second model beside the rooms computes three holds with their stocks, caravans, history and wildlife, but only in numbers. You meet it mostly where crafting takes from the stock of one hold.
+5. **Sound:** outside mines every room has the same echo. Rivers, wheels and forges have no sound of their own. Voices come from a simple formant synthesizer with a lexicon of 744 words (provenance unconfirmed); on Windows, `Shift+V` takes the voice of the system instead.
+6. **Comfort:** the menu cannot make another world, there is no map that you can unfold, and no inventory. The menu changes 15 keys; the other keys, the mouse buttons and the gamepad buttons can be changed only in a file. The language setting changes the name of the place and one line; all other text stays English.
+7. **Speed on real graphics cards is not measured in CI.** All automatic runs draw on a software renderer. The 60 frames per second that the specification asks of a desktop graphics card are not verified.
+8. **Not judged by people yet:** playing on a Linux desktop with real loudspeakers and a USB gamepad, and the panels of testers of §16.4.
+
+---
+
+## Pictures
+
+All nine are 1280×720 and were taken by [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) from version 2.3.2 (December 2026). The worlds have changed since, so these places look different today.
+
+| A dungeon with a warden | A mine with rails and a post |
 | :---: | :---: |
-| ![First-Person Ancient Dungeon Gameplay HUD, Warden-Surveyor Torvath, Davy Safety Lamp, Survey Hammer, and Multi-Slice Radar](docs/images/01_gameplay_hud_dungeon.png) | ![Delver Mine First-Person Gameplay HUD with Steel Haulage Rails, Timber Shoring, and Sulfide Ore Veins](docs/images/09_gameplay_hud_delver_mine.png) |
-
-### Verification Harness Captures (`islwe_tests --gate 8`) & Interactive Tools
-
-| Subterranean Settlement `(0,0,1)` Arched Bridge, Sluice & Waterwheel Forge *(Gate 8)* | Checkpoint Breadcrumb Waystone & Explored-Only Return Beacon *(Gate 8)* |
-| :---: | :---: |
-| ![Subterranean Settlement, Parabolic Arched Stone Bridge, Sluice Gate, and Rotating Undershot Waterwheel Forge](docs/images/07_subterranean_settlement.png) | ![Breadcrumb Waystone and Explored-Only Glowing Directional Return Beacon Path](docs/images/02_breadcrumb_return_beacon.png) |
-| **Delver Mine `(2,0,3)` Counterweight Hoist Cage & Timber Shoring *(Gate 8)*** | **Crystal Rift Cavern `(-1,0,0)` *(Gate 8)*** |
-| ![Delver Mine Counterweight Hoist Cage Lift and Timber Shoring](docs/images/03_delver_mine_hoist.png) | ![Crystal Rift Cavern with Illuminated Crystal Clusters and Surveyor NPC](docs/images/04_crystal_rift_cavern.png) |
-| **5-Tab Visual & Audio QA Workbench (`islwe_showcase`, `1280×720`)** | **3D Causal World Editor (`islwe_editor --ui`, `1280×720`)** |
-| ![QA Showcase Workbench showing Ancient Dungeon HUD, 7x7 Multi-Slice Radar, and Controls](docs/images/05_qa_showcase_workbench.png) | ![3D Causal World Editor showing Why Exists Provenance Panel, Dungeon Plan, CSG Graph, and Drop Shaft](docs/images/06_causal_world_editor.png) |
+| ![A dungeon hall with a guard in a red coat, the lamp, the hammer and the radar](docs/images/01_gameplay_hud_dungeon.png) | ![A mine with rails, a post, glowing fungi and veins of ore](docs/images/09_gameplay_hud_delver_mine.png) |
+| **A settlement** | **A waystone and the arrows that lead back to it** |
+| ![A settlement with a stone bridge and a wheel](docs/images/07_subterranean_settlement.png) | ![A glowing waystone and a row of arrows](docs/images/02_breadcrumb_return_beacon.png) |
+| **The cage of a hoist over its shaft** | **Crystals** |
+| ![A hoist cage in a mine](docs/images/03_delver_mine_hoist.png) | ![Glowing crystals in a cavern](docs/images/04_crystal_rift_cavern.png) |
+| **The workbench** | **The editor** |
+| ![The workbench with its tabs and a map of 7 by 7 chunks](docs/images/05_qa_showcase_workbench.png) | ![The editor with the plan of a dungeon](docs/images/06_causal_world_editor.png) |
 
 ---
 
-## Key Capabilities
+## Build It
 
-### 1. Causal Geology, Speleogenesis, Dungeons & Watertight 2-Manifold Surface Nets
-- **Unbounded $\mathbb{Z}^3$ Spatial Lattice:** Hierarchical power-of-two integer coordinates (`MacroCoord` [$2^{30}\text{ mm} = 1,073.74\text{ km}$ provinces] $\times$ `CellCoord` [$65.536\text{ m}$] $\times$ `ChunkCoord3D` [$32.768\text{ m}$ chunks] at exact `1 mm` resolution) paired with chunk-relative floating-origin evaluation and automatic macro-province shifting (`shift_macro`).
-- **Causal Crustal Pipeline:** 12 lithological rock units (`CryoGlacialShelf` incl. `mat.glacial_ice`), 6 crustal depth regimes, macro batholiths & pluton contact skarn aureoles, macro-continuous dipping faults with seismic strain, 3D piezometric water tables, 9 speleogenetic cave processes (`§6.1` incl. `IceCave` & kilometer mega-caverns), 8 grounded speleothem classes, and 6 ore/coal genesis models.
-- **Dungeons, Mines & Multi-Chunk Settlements:** Dominator-tree non-softlock dungeons (`generate_dungeon`, `0.85 m` hollow secret walls, `35 mm` pressure plates), economic mine block optimization (`plan_historical_mine_v3`, causal abandonment, hoist cages & rails), balanced `SdfGraph` BVH carving, and 8-district terraced `SubterraneanSettlement` holds (`grow_settlement_epochs`, linking `(0,0,1)` and East Annex `(1,0,1)` across a vaulted canal arcade).
-- **Asymptotic-Decider QEF Dual Contouring (`LOD0`/`LOD1`/`LOD2`):** 2-cell halo (`37³` at `LOD0`) extraction with 12-step canonical-edge bisection, 12-sweep Jacobi QEF solving (`ALG-MESH-DUAL-CONTOUR-v3`), bilinear Asymptotic Decider dual-component splitting + saddle-through-saddle quad-center fans (`0` non-manifold edges checked in Gate 3 on merged 27-chunk `[-1,1]^3` neighborhoods), exact 256-bit `orient3d_mm` diagonal tie-breaking, and 6-face seam identity across 20 seeds (including `cy <= -3`). Cold-chunk `(0,0,0)` LOD0 extraction (`11,585` vertices, pure `binary64` terrain SDF) measures `34.03 ms` (Linux Clang 18), `36.65 ms` (Linux GCC 14), `38.76 ms` (Linux ARM64 GCC 14), and `43.04 ms` (Windows MSVC) (`ok=true` vs `85.00 ms` budget in 12/12 green CI run [`51364527587`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/51364527587) on `main` commit `5386936`).
-
-### 2. Authoritative 6-Mode Physics, Conservation Laws, Parallel Simulation & Epistemic Separation
-- **Authoritative Millimetre Physics & 6-DOF XPBD Props:** Player motion runs through `PhysicsWorld::move_character` (`Stand`, `Crouch`, `Crawl` `0.68 m`, `Climb`/`Mantle`, `Swim`, `SubmergedDive`) over pure IEEE-754 `binary64` shared terrain SDF (`ChunkEvalAccelerator::eval_mm_d` / `eval_world_sdf_mm_exact`) and exact integer-millimetre collider primitives (`SolidColliderMm`, `radius_mm`, `half_h_mm`) in `eval_collision_sdf_mm` with no floating-point master override, coupled with `FlashFloodGrid` surge drag, thermoregulation (`35.0 °C` hypothermia onset), timber shoring (`Key 4`, persisted in `WLD5` `Dcal.shoring_posts`), attached `World::Hcal` gas sampling, and 6-DOF integer-quaternion rigid bodies (`QuatQ16`, exact sphere buoyancy, Coulomb friction, XPBD ceiling-tethered hanging lanterns, and `r × J` torque impulses). Creatures, things and heaps of rubble live in `World::E`, and so in its hash and its save (`§11.4`); what is left of the `3.0` migration of channels (`§4.1`) is listed in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
-- **Conservation & Parallel Living-World Ticks (`1T == NT`):** Exact millilitre `HydroGraph` + coupled hydrostatic pipe `FlashFloodGrid`, 3-zone & `16×3×16` `SpatialGasGrid` (`1 µmol` exact across `R0 <-> R4` tier transitions, bulk `N2`/`O2` exempt from buoyant demixing, Boyle's-law air-bells, `5.0%–15.0% CH4` deflagration), Hoek-Brown roof mechanics & rockbursts, 12-species sunlight-free ecology (`0 mg` ledger conservation), 18-good / 12-recipe gram-balanced economy with `ActiveRecipeJob`s & physical trade caravans, `R0`–`R4` realization tiers, finite-speed `RumorPacket`s, and fixed `20 Hz` `ClockSession` ticks invariant across `30/60/144 FPS` and `1..N` worker threads.
-- **Creatures on the Real Ground (`ALG-NAV-WALK-RECAST-v3`):** One map of walkable floors per chunk, made by `Recast` from the evaluated rock, the player's digging and all fixed colliders; ways in whole millimetres over bridges, stairs, slopes and rubble, round minecarts, and by another way when one closes. Tiles of two layers of rooms are joined where a slope goes through the level between them. Built beside the running world, with the same result on every target and thread count.
-- **What You Did to Them Stays Done (`ALG-REALIZATION-ASSIGN-v3`):** The world owns its creatures, things and heaps of rubble, and its save keeps what differs from the plan of each room, so a wounded creature is still wounded when you come back or load. A save also holds the moment of play: a game loaded in the middle of a fight takes the same steps as one that was not left, in 200 worlds and on all four targets. Five levels by distance, each with a budget, decide who acts, who is only drawn and who is only counted; nobody comes or goes within `40 m` of the player.
-- **Strict $\Theta$ vs. $\mathcal{K}$ Epistemic Split:** Objective world history ($\Theta$) is strictly separated from per-agent subjective beliefs ($\mathcal{K}$), finite-speed rumors, and NPC-authored parchment maps (`P` in-game).
-
-### 3. Vulkan 1.3 Renderer, 48 kHz Cavern Acoustics, Quality Tiers & Accessibility
-- **Vulkan 1.3 Renderer & Quality Tiers:** Uses Vulkan 1.3 dynamic rendering + synchronization2 + `vkQueueSubmit2` (with automatic Vulkan 1.2 `VkRenderPass` fallback), static `DEVICE_LOCAL` per-chunk GPU vertex/index buffers, 4-timestamp per-pass GPU telemetry, 4×3 12-class coupled PBR atlas, Turquin multi-scattering GGX PBR + dielectric wet clearcoat (`F0 = 0.021`), `512×512` 6-face omnidirectional lantern shadow cubemaps with 12-tap PCF, underwater Snell's window (`48.6°`), and `Low`/`Medium`/`High`/`Ultra` quality tiers (`--tier`/`--quality` + Pause Menu; defaults to `Low` on integrated GPUs, CPU devices, and software rasterizers) leaving `identity_hash` and `gameplay_hash` unchanged.
-- **48 kHz Physical Audio, 27 Subject Recipes & Speech:** All **27 procedural 3D subject recipes** (Dual-Contouring CSG, Catmull-Clark/Loop subdivision, LSCM + Skyline UVs, L-systems, screened-Poisson skinning, 24-iter XPBD cloth) and 12 PBR classes, portal-graph diffraction, 6-tap early reflections + Sabine 8-line Hadamard FDN cavern reverb, 7 NHPP ambience families, DP cultural music (`ALG-MUSIC-DP-v1`), queue-paced WASAPI & ALSA output (with synthetic 48 kHz silent mixing on hardware-free hosts), deterministic `Q16.16` Klatt speech (**`744`**-word ARPAbet lexicon, provenance unconfirmed), and Latin Extended-A + Arabic contextual shaping + UAX #9 Bidi (`P1–P3`, `X1–X10`, `W1–W7`, `N0–N2`, `I1–I2`, `L1–L4`, supported script repertoire & 15 BD16 bracket pairs).
-- **Player Basics & Accessibility:** Pause/Settings/Key-Rebinding menu (`Esc` while uncaptured; first `Esc` releases captured mouse; on the start screen, `Esc` asks before it starts a new expedition), first-run controls hint banner, keyboard/mouse/gamepad remapping saved to per-user JSON, hold-to-toggle stance/sprint/climb (`F4`), scalable UTF-8/Arabic HUD (`1.0x–1.75x`), configurable light flicker cap (`<= 8%` pulse depth), and 4-line FIFO captions.
-
-### 4. Transactional V3 Persistence (`WLD5`/`PLS4`, `ZstdFrame`), V2 Migration & Golden-Hash Determinism
-- **Crash-Safe V3 `.islwe` Container & `ISLWE-REPLAY-V4`:** 64-bit file I/O, dual 128-byte superblocks (`Slot A` / `Slot B`), vendored `zstd 1.5.7` (`ZstdFrame`, `level = 6`, bounded `windowLog <= 23` / `8 MiB`, `ZSTD_CONTENTSIZE_UNKNOWN` rejected) + `LzBlock`/`FramedLzBlock` with `ParserLimits` (`16 GiB` / `256 MiB`), 7-phase atomic commit & reverse-scan recovery validating `Superblock`/`Directory`/`TxCommit`, `"IWR3"` enforcement (`EventStubRecord`, `FluxLedgerRecord` `UPGX`/`FluxReceipt`), atomic compaction preserving `SafeToSkip`, native `WLD5`/`PLS4` (`120 kHz` ticks, `mK` temps, `BranchId`, `23` channels), `U-LAB` save write-guard (`--profile lab`), non-destructive V2 -> V3 auto-migration + `"BRK2"` SDF sign inversion (`islwe_worldtool migrate` & direct open in `islwe_game`/`islwe_headless`), non-merging branch fork (`islwe_worldtool fork`/`diff`), `F5`/`F9` quick-save/load, and BLAKE3-checksummed 10-command session replays ([`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md)). Note: new `3.0.0` seeds produce different deterministic worlds and golden hashes than `2.x` due to solid-negative SDF ($D < 0$), scoped chamber floors, `120 kHz` time, and `u64` Philox ordinals.
-- **Golden Hashes, ABI & Security Hardening:** Committed [`tests/islwe_tests/golden_hashes.json`](tests/islwe_tests/golden_hashes.json) verified bit-for-bit across Windows MSVC x64, Linux GCC 14 x64 (`Debug`/`Dev`/`Release`/`Determinism`/`Headless`), Linux Clang 18 x64 (`libc++`), and Linux GCC 14 ARM64 across 5 canonical seeds (`42`, `108`, `777`, `2026`, `99999`) via [`scripts/verify_golden_hashes.py`](scripts/verify_golden_hashes.py) (`70/70` bit-identical keys with `headless_*_hash == game_*_hash`; `50/50` keys on `headless`), optional C11/C++23 `upg_backend_v1.h` ABI header verified under `-std=c11`, 10 libFuzzer targets under `tests/fuzz/` built with `-fsanitize=fuzzer-no-link` and run in `ci.yml` + weekly `.github/workflows/fuzz.yml` (`600 s` × 10 under ASan+UBSan), ThreadSanitizer + LLVM source coverage + regression-guard CI jobs, hardened mod sandboxing, and [`SECURITY.md`](SECURITY.md).
-
----
-
-## Prebuilt Releases & Runtime Requirements
-
-Tagged GitHub Releases (`v2.2.0`, `v2.3.2+`) publish prebuilt **Windows x64** (`Procedural-Dungeons-<tag>-win64.zip`) and **Linux x64** (`Procedural-Dungeons-<tag>-linux-x64.tar.gz`) archives with combined `SHA256SUMS.txt` built and verified via `.github/workflows/release.yml` (historical `v2.3.0` and `v2.3.1` shipped Windows-only archives while CI was temporarily disabled).
-
-- **Windows x64 Runtime Requirements:** Windows 10/11 x64 and a Vulkan 1.2/1.3 GPU driver (no Microsoft Visual C++ Redistributable install required; Windows binaries statically link the MSVC runtime via `/MT`). Extract the `.zip` and launch `bin\islwe_game.exe`, `play_game.cmd`, `open_showcase.cmd`, or `open_editor.cmd`. Start-up phases and fatal errors are written to `%LOCALAPPDATA%\ProceduralDungeons\startup.log` (fatal start-up errors also show an actionable message box naming missing Vulkan driver, outdated Vulkan version, or missing suitable device unless suppressed by `--no-messagebox` or `ISLWE_NO_MESSAGEBOX=1`). The owner's load report remains open only until the owner confirms a published release zip loads and plays smoothly (a build of `main` already loads on the owner's laptop).
-- **Linux x64 Runtime Requirements:** Ubuntu 24.04+ (`glibc 2.39+`) x64 with `libvulkan1` + GPU driver (or `mesa-vulkan-drivers`), `libwayland-client0` or `libxcb1`, and `libasound2t64` / `libasound2`; extract the `.tar.gz` and run `./play_game.sh`, `./open_showcase.sh`, or `./open_editor.sh`.
-
-## Build Prerequisites
-
-- **Compiler (C++23 + C):** Windows x64 MSVC 19.38+ (Visual Studio 2022 / 2026) or Linux x64 GCC 14+ / Clang 18+ (`libc++-18-dev`).
-- **Build System:** CMake 3.24+ and Ninja.
-- **Platform & Vulkan Packages:** Vulkan SDK (`glslc` or `glslangValidator`) on Windows; `libvulkan-dev`, pinned upstream `KhronosGroup/glslang 16.7.0` (installed via `bash scripts/install_pinned_glslang.sh`), `libwayland-dev`, `libwayland-bin`, `wayland-protocols`, `libxcb1-dev`, `libasound2-dev` on Linux. Pure headless builds (`--preset headless`) require **no Vulkan, windowing, or audio headers**.
-
----
-
-## Quick Start
+**You need:** CMake 3.24 or newer, Ninja, and Visual Studio 2022 or newer (MSVC 19.38) on Windows, or GCC 14 or Clang 18 on Linux. On Windows the Vulkan SDK gives the shader compiler. `--preset headless` builds the tools without Vulkan, window or sound.
 
 ### Windows x64
 
 ```powershell
 cmake --preset determinism
 cmake --build --preset determinism
-
-# Run verification gates (on GPU-less machines, `--gate 8 --skip-gpu` exits with CTest skip code 77)
 ctest --preset determinism --output-on-failure
 
-# Verify golden hashes, hygiene lint, spec sync & budgets
-python scripts/verify_golden_hashes.py --build-dir build/determinism
-python scripts/check_hygiene_and_determinism.py
-python scripts/sync_spec.py --check
-.\build\determinism\apps\islwe_game\islwe_game.exe --verify-budgets --frames 20 --threads 4
-
-# Launch the game, 5-tab QA Workbench, or 3D Causal World Editor
 .\launch_game.cmd
 .\launch_qa_showcase.cmd
 .\launch_editor.cmd
 ```
 
-### Linux x64 / ARM64
+### Linux x64 and ARM64
 
 ```bash
 sudo apt-get install -y gcc-14 g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers \
@@ -121,68 +121,56 @@ cmake --build --preset determinism
 ctest --preset determinism --output-on-failure
 
 ./launch_game.sh
-./launch_qa_showcase.sh
-./launch_editor.sh
 ```
 
----
+Without a graphics card, `--gate 8 --skip-gpu` ends with code 77, which CTest counts as skipped. Before a pull request, run `python scripts/prepush.py` and `python scripts/verify_golden_hashes.py --build-dir build/determinism`.
 
-## Controls Summary
+## Programs
 
-| Key / Gamepad | Action |
+All eight say their version, `3.6.0`, with `--version`, explain themselves with `--help`, and take a seed of 64 bits (`42`) or 128 bits (`0x…`).
+
+| Program | What it is for |
 | :--- | :--- |
-| `Esc` | Release captured mouse cursor; press again while uncaptured for **Pause & Settings Menu** (Save/Load/Quit, Quality Tier, Volume, FOV, Sensitivity, Key Rebinding) |
-| `W` `A` `S` `D` + `Mouse` / `Left & Right Sticks` | Move (`Walk`, `Wade`, `Swim`, `Climb`) & first-person look (click viewport or `M` to capture; `Esc` releases; hold `RMB` looks uncaptured) |
-| `Space` / `C` / `Left Ctrl` | Jump, climb/swim up / Crouch / Crawl (`0.68 m`, trap-safe) or dive down |
-| `Left Shift` / `F` | Sprint / Toggle Free-Fly inspection camera |
-| `E` | Interact (NPCs, sluice wheels, mine hoist lifts, traps, fungi/ore/parchment maps) |
-| `H` (`LMB` while captured) / `R` | Survey-hammer melee & `< 1.8 m` acoustic echo tap (first `LMB` while uncaptured captures mouse) / Excavate persistent `Dcal` rock & veins (`RMB` defaults to hold-to-look) |
-| `L` / `G` / `B` (`Shift+B`) / `T` / `Y` | Safety lamp / Flare / 7 Chalk blazes / Piton + `100 m` guideline / Gyro transit |
-| `P` / `K` / `X` | Epistemic **Parchment Map** / **Checkpoint Breadcrumb** / **Explored-Only Return Beacon** |
-| `V` (`Shift+V`) | Speak status via `Q16.16` Klatt voice (`Shift+V` toggles optional Windows SAPI5 voice) |
-| `1` / `2` / `3` / `4` | Gram-balanced crafting & shoring: **Poultice** (`1`), **Lamp Oil** (`2`), **Pitons/Flares** (`3`), **Timber Shoring** (`4`) |
-| `F2` / `F3` / `F4` / `F6` / `F7` | UI scale (`1.0x–1.75x`) / Locale (`en`/`ar`/`en-XA`) / Hold-vs-Toggle / Diagnostic shade modes / Frame time display (its key can be changed) |
-| `F5` / `F9` | Transactional Quick-Save (`WLD5`/`PLS4`) / Quick-Load |
-
-See [`docs/CONTROLS.md`](docs/CONTROLS.md) for full gameplay, CLI, QA Workbench, and Causal World Editor documentation.
+| `islwe_game` | The game. `--smoke`, `--verify-budgets` and `--determinism-check` test it without a player |
+| `islwe_showcase` | Workbench with five tabs: world, 27 canonical objects and 12 materials, sound, voice and text, checks |
+| `islwe_editor` | Editor: fly through a world, see why a place is as it is, carve rock and save it |
+| `islwe_headless` | The simulation without graphics: `genesis`, `simulate`, `hash-geometry`, `stats`, `region`, `audit`, `record`, `replay` |
+| `islwe_worldtool` | Save files: `diff`, `repair`, `compact`, `drop-caches`, `migrate`, `fork`; and `seedscan`, `conformance`, `slo` |
+| `islwe_mediagen` | Writes the objects as `.obj` and the materials as `.bmp` |
+| `islwe_assetc` | Packs and checks `.islwepak` packages. The game checks and mounts them, but uses nothing of them yet |
+| `islwe_bench` | Measures the simulation, the meshing, the sound, memory and the picture |
 
 ---
 
-## Executable Suite & Verification
+## How It Is Made
 
-All 8 executables report version `3.6.0` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex (`0x`-prefixed or `a-f`) or 64-bit decimal `--seed` values:
+- **The same world everywhere.** Everything that decides what happens runs on whole numbers and on floating-point arithmetic with fixed rules. 70 hashes over 5 seeds ([`golden_hashes.json`](tests/islwe_tests/golden_hashes.json)) are the same on Windows (MSVC), Linux (GCC and Clang) and ARM64. One thread and many give the same world too.
+- **Its own code, and five libraries.** The core (`L0_core`, `L1_math`, `L1_config`, `L3_world`, `L4_generation`, `L5_simulation`, `L6_audio`) uses no third-party code. Around it stand five pinned libraries, each used from one file only and checked by hash when a build is configured ([`third_party.lock.toml`](third_party/third_party.lock.toml), [notices](third_party/THIRD_PARTY_NOTICES.md)): `zstd 1.5.7` packs saves, `manifold 4.0.0` breaks rock into pieces, `joltphysics 5.7.0` lets them fall, `recastdetour 1.6.0` maps the ground that creatures walk on, and `meshoptimizer 1.3` builds meshes in steps of detail, which the game does not draw yet.
+- **Rock as a field.** One function says for each point whether it is rock. Walls, floors and what you dig come from it, and so do the surface that you see and the ground that you stand on. Distances are whole millimetres.
+- **Saves that survive a crash.** A save is added to its file and counts only when its last part is written. If the program or the computer stops before that, the file opens with the state before. Saves of 2.3 are converted into a new file when they are opened; those of 2.2.0 are refused. A save also keeps the creatures, things and heaps that differ from the plan of their room, and the moment of play.
+- **Replays.** `--record-replay` writes the commands to the simulated world with checksums, and `--replay-file` runs them again and compares the results ([`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md)). This repeats the simulation, not a played game: the player and the creatures are not in it. The checksum (BLAKE3) has no key, so it finds damage and not forgery.
+- **Out of scope:** playing together over a network, and scripts in packages.
 
-| Executable | Purpose | Verified Command Example |
-| :--- | :--- | :--- |
-| `islwe_game` | First-person game (default playable launch; `--smoke` runs the JSON smoke probe), Pause/Settings, `--tier`/`--quality`, `--mods-dir`, `--slice`, `--record-replay`/`--replay-file`, `--verify-budgets`, `--determinism-check` | `.\build\determinism\apps\islwe_game\islwe_game.exe --verify-budgets --frames 20 --threads 4` |
-| `islwe_showcase` | 5-tab interactive Vulkan 1.3 + 48 kHz QA Workbench (`--frames <n>`, `--smoke`) | `.\build\determinism\apps\islwe_showcase\islwe_showcase.exe --smoke` |
-| `islwe_editor` | 3D Causal World Editor with `--world` / `--save-out`, $\Theta$/$\mathcal{K}$ inspector & undoable `Dcal` | `.\build\determinism\apps\islwe_editor\islwe_editor.exe --save-out test.islwe` |
-| `islwe_headless` | Zero-GPU `genesis`, parallel `simulate [--turn-based]`, `hash-geometry`, `stats`, `region`, `audit`, `record`/`replay` | `.\build\determinism\apps\islwe_headless\islwe_headless.exe simulate --seed 42 --ticks 40 --threads 4` |
-| `islwe_worldtool` | `.islwe` `diff`, `repair`, `compact`, `drop-caches`, `migrate`, `fork`, `seedscan`, `conformance`, `slo` | `.\build\determinism\apps\islwe_worldtool\islwe_worldtool.exe conformance` |
-| `islwe_mediagen` | Procedural 3D mesh (`.obj`) & coupled PBR map (`.bmp`) compiler/exporter | `.\build\determinism\apps\islwe_mediagen\islwe_mediagen.exe` |
-| `islwe_assetc` | Deterministic `.islwepak` content packager (`pack`) & sandbox verifier (`verify`) | `.\build\determinism\apps\islwe_assetc\islwe_assetc.exe --help` |
-| `islwe_bench` | Single- & multi-threaded 20 Hz tick, Surface Nets LOD0, 48 kHz FDN, RAM, VRAM & GPU timestamp benchmark | `.\build\determinism\apps\islwe_bench\islwe_bench.exe --runs 1` |
+### Tests
 
-### Automated Verification Suite (`ctest`)
+`ctest` runs the eight gates below and two groups of long walks and games taken out of gates 4 to 6. A *check* is a line of a test that can fail; an *assertion* is one run of it.
 
-`islwe_tests` registers **8 independent CTest gates** and two entries for the long tests of gates 4 to 6 (`long_walks_of_gates_4_and_5`, `long_games_of_gate_6`) (with `180 s` / `300 s` / `420 s` timeouts, `SKIP_RETURN_CODE 77` on `--skip-gpu`, and a 0-assertion failure guard) reporting both **distinct check sites** (`__FILE__:__LINE__`) and **executed assertions** (per-sample/per-vertex loop inflation has been collapsed into honest aggregate checks):
-
-| CTest Target | Scope | Distinct Check Sites | Executed Assertions |
+| Gate | What it tests | Checks | Assertions |
 | :--- | :--- | :---: | :---: |
-| `gate_1_crypto_math_config` | Official BLAKE3 multi-chunk/keyed/derive-key vectors, CRC32C, Philox `u64`/`u32` carries/`uniform_int`/`bernoulli`, `FailureKind` `0..13`, `StableIdRegistry` KAT, checked/wide/128-bit `wide_divmod_s`+LE/Q16 RNE math + all 21 §3.3.1 KATs + `120 kHz` time/`mK` temp, UTF-8/JSON/`ParserLimits`/`parse_toml`, 3D `"ISLWE/NOISE"` noise & independent 27-neighbor `worley3_q16` oracle (`[8192, 57344]` jitter, `f2 - f1 > 0`, neighbor-cell wins), `256`-bit `orient3d_mm`, `ScopedDeterministicFp` (FTZ/DAZ/FZ + §2.1 layout `static_assert`s), Part 1 governance (`SpecAmbiguity` all 5 fields, ordered `MaturityStage`s) & full `A0–A4` `HardwareTierBudget`/`parse_hardware_tier`/`apply_hardware_tier`, device-based quality-tier selection (`select_quality_tier_for_device`), `islwe_tablegen`, `JobSystem` (1–8T FP guard, `kClosed` non-stall, `low_priority_workers` OS priority + 2-worker `enqueue()` poison-then-probe), `upg_backend_v1.h` C11/C++23 ABI, `A0–A4` config + strict TOML overrides | `380` | `1,124` |
-| `gate_2_spatial_and_predicates` | 1 mm power-of-two 3D coords (`Region`/`District`/`Chunk`/`BrickKey`/`OriginAnchor`), zero-FP conversions, `normalize_world_position` (`FailureKind::Overflow`) & `rebase_origin_mm` `abs(Δmacro) > 2^33` overflow, exact 256-bit/512-bit + binary64-filtered `orient2d_mm`/`orient3d_mm`/`insphere_mm`, SoS tie-breaking, permutation-invariant 3D Bowyer-Watson Delaunay, right-handed `render::make_look_at` camera basis (`-Z` forward, `+X` right, `+Y` up) | `84` | `722` |
-| `gate_3_sdf_surfacenets_portal_lattice` | All 15 `SdfGraph` nodes (`D < 0` solid-negative convention incl. `SmoothMax` & `Warp` Lipschitz bounds + binary/smooth AABB pruning; real content reaches `Plane`/`Box`/`Capsule`/`Sweep`/`Union`/`Intersect`/`Warp` from `csg_root` on 5 fixed chunks after removing the non-spec alcove; remaining 8 node kinds are unit-tested only pending Phases 5/8), certified `128 mm` `SparseChunkVolume` bricks & `compact_overflowing_dcal_chunks` no-double-apply compaction, `ALG-MESH-DUAL-CONTOUR-v3` (12-step canonical-edge bisection + Jacobi QEF incl. `rank_eps`, `0.08`, subproblems, & multi-component crease QEF, `orient3d_mm` tie-break, skirtless `LOD1`, Asymptotic Decider + `saddle_pinch_fans`, `brick_interval_mm()` soundness, `240×` 20-seed 6-face `0 ULP` seams on `LOD0`/`LOD1` + `cy <= -3`, runtime `HeroLOD`, mixed-LOD ray-cast seals), `UNI-MESH-001..004` manifold/enclosure verifier (`HeroLOD` `512 mm` thin-wall, piercing/coplanar/`>100k`-tri, `300`-voxel enclosure), Ring-1 `meshoptimizer` Cluster DAGs (`<=64v/<=124t`), crack-free cuts, Region merge & 64-bit VisBuffer bit-packing, `A0–A3` budgets & `A0` `LOD2`, portal-BFS unpinned `LOD1`, `7×7×7` `LOD2`, `LOD2->LOD1->LOD0` eviction, async `ChunkPlan` (`0` stalls, 100-frame `commit_barrier p99 <= 2.0 ms`, `Gamma_G` `prefetch`), `-16,384 mm` background / `1250/1150/850 mm` `smax` / `+3.2 m` halo / `[-2,400, +3,200]` early-out, all 9 causal archetypes, pre-relief `DepositTalus` composition, `TalusCollapse` + solid 8-class speleothem SDF union (incl. `IceCave` `mat_id == 12`) & deferred-vs-eager `speleothem_bounds_mm` parity, worker-pool `1T == 4T`, `<= 8%` flicker cap, LRU eviction, integer `CharacterBody`, `eval_collision_sdf_mm` & `SolidColliderMm`, fixed-chunk `1.6` prop-collider (`col_c={-1,0,-1}`), `3.17` settlement seam (`c_settle0={1,0,-1}<->c_annex={2,0,-1}`), & `AP3-A10` karst (`kAp3KarstChunk={1,-1,-1}`), plus all 6 formerly `find_causal_chunk` checks pinned (`c_sv`/`c_floor`/`c_ceil={0,-1,1}`, `c_hoist={3,-3,-1}`, `c_mine_dry={-1,0,0}`, `AP3-E10` `cs`), §1.2 camera `yaw=0` basis / extracted `SurfaceNetVertex` outward normals / `smax`/`smin` duality / `kSdfBackgroundSolidMm = -16,384 mm`, bounded rockfall & melee combat, `3.32` safe spawn clearance & throw by a bite (incl. obstructed-hub masonry) / `4.60 m` walk-in & `ActiveArc` melee / 5-point LOS / `3.65 m` prompt parity / low-overhang walker grounding, `3.33` Ring-1 `Manifold v4.0.0` CSG/watertightness/Voronoi fracture (`<=24` shards), `3.34` live survey-hammer Voronoi collapse -> Jolt fall -> volume-conserved `Dcal` talus bake (`§9.3.2`), `3.35` bounded LRU `ChunkEvalAccelerator` cache & out-of-range entity writeback parity, `3.36` Low-tier `48`-mesh zero eviction-thrashing across `(0,0,0)->(0,0,-1)`, `3.37` commit-barrier O(ready) `StreamDirector` / 1-chunk async spawn amortization / immutable `ChunkPlan` speleothem upgrade, `3.38` forced-order async streaming determinism (entities, physics props, render scene), pinned hammer/blaze checks (zero search loops), `World::A` settlements, `Hcal` gas, `WLD5`+`PLS4` active-play round-trip | `651` | `124,595` |
-| `gate_4_geology_hydro_gas_structure_dungeons` | Field-by-field 12 rocks, `"ISLWE/GEO/VORONOI"`, Delaunay 1-ring topological `neighbor_edges` & all 6 `dominant_crustal_regime`s, `(dist_sq_mm ASC, site_id ASC)` bisector, `PrincipalStressTensorQ16` `{s1, s2, s3, azimuth_q16}` consumers (`Hoek-Brown`, `rockburst`, `speleogenesis`), verbatim 6 depth names & `T(Y)`, `5.3-R1a` pluton stocks (`120–420 m`)/`1–3` dikes/`85 m` aureole/Skarn+Marble & `25 km` batholiths, `"ISLWE/GEO/STRATA"` + macro-continuous `dip_faults[]` strata & `GeologicAgeYears` beds, `[48..78 deg]` faults (`GSI -25`, `10x` perm), 6-model ore precedence `1>2>3>4>5>6` + `ore_richness_u16` (`1..95%` clamp) + multi-pluton/fault runtime `dispatch_ore_multi`, `CryoGlacialShelf` & `mu=0.08` `mat.glacial_ice` sliding, host-gated `r^-3` dipoles (`±65,000 mdeg` clamp & gyro immunity), §6.1 `4.194 km` untruncated Bridson (`k=30`, `5×5×5` hash, `2*r` halo) + SoS Delaunay + Q16.16 Dijkstra 4-key tie-break (`sort_cave_dispatch_candidates`) + monotonic `Q_e` + 9-process precedence + MegaCavern (`arch_support_envelope_mm -> Rho` + waterfall/watershed/mist)/quiet-transit pacing, §6.2 N-way 3D weaving (`ALG-ENCOUNTER-NWAY-v3` all 4 dispositions incl. `GradeSeparate` in `4.21`/`4.27(a)`, 6-key `StableId` tie-break, `hard_lock`, 7-pt cubic B-spline sweep collision, adjacent vertex-sharing skip, Philox `Reroute`, `eval_morph_generic` resolved span, `encounters_converged`, District non-overwrite & wet settlement `Road×River` `Intersect` -> `AquiferFlood`/`Gamma` `kind==3` idempotency + `encounter_event` replay round-trip in `4.27(f)`), pure parent-Region `DistrictCaveNetwork`/fixed-chunk `FlowBoundaryContract` (water+air) slicing (`kFixedSliceChunks`/`reg_chunk`/`rt_chunk` + `dnet_quiet.edges.empty()`), `4.194 km` spanning lattice, `VerticalMorphologyProfile` (`1..5`) + `"GENERATION_PROFILE_UNSATISFIED"`, `Minecart`/`Hoist` & `Gamma_{S,G,N}`, `12..36`-node B-spline `CaveSkeleton` + jumpable chasms (`<= 3.2 m`), §6.3 8-class / 4-material speleothems (`dm/dt`, `D_world = min(D_world, D_spel)`, `column_support_mm -> Rho`, `Psi`/`Hcal` `3*5 mL` drips + `compute_stalactite_drip_audio` Minnaert consumer, `15°–65°` drapery, `-350 mm` rimstone micro-pool, `+250 mm` helictite/hoarfrost, `±1,100 mm` selenite, host-rock-only `S03` burial via `include_speleothems=false`), §10.1 attributed grammars & `ConstraintCoordinator` (`ALG-07`, 18 motifs, 6 programs, multi-hop/`Soft`/lexicographic solver, non-commuting 4-key permutation invariance, `max_candidates` `BudgetExceeded`, `§4.2.1` Part 4 commit, 6 `HistoricalMotifEvent`s, `(WorldId, ReservationId)` unique reservation + `WLD5` persistence, runtime `ensure_plan`/`run_world_genesis`/real-geology `sync_chunk`), §10.2 multi-story non-softlockable BSP dungeons (`ALG-08`, `builder_culture`, `gate_count <= 4`, `ChasmBridge`, `concealed_secret_wall` `SecretHollowVault`, `n*16*2` proof, `PressureTrap` provenance & `piton_count > 0`, full multi-elevation room carving & lock/key gate unlocking), §10.3 historical mines (`ALG-09`, 3-stage `OreEstimate`, `sample_geology_with_macro` Worley `-4` GSI & `surface_datum_temp_mK`, `sort_mine_extraction_order` permutation tie-break, `route_mine_haulage_astar <= 8%`, `tech_tier`/`hydro_risk_u16`, hoist/soughs/brattices/minecart brakes, runtime `DelverMine`) & 3D terraced subterranean cities (`ALG-10`, enum-indexed `kDistrictSizes[8]`, exact `epochs`, non-hard-gated dry growth, `sort_settlement_candidates` tie-break, `reoccupy_settlement_epoch` in `run_world_genesis`/`ensure_plan`, `role == 2u` `has_sluice_gate`/`has_undershot_waterwheel` meshing/spawning/animation, pinned `4.32(c)` chunks), `S02` (`seed 21002`, `0/5/10 m`, `1 m` arched bridge, `x=0` `0 ULP` seam, 18-pair nav/flood-fill parity)/`S03` (`seed 21003` real `s03_rnet` `Vadose->Keyhole->Phreatic` + fixed `kS03KarstChunks`/`kS03IceMacro`), `FiredampBlast`, `R0 <-> R4` gas & water sweeps, 6-DOF/XPBD + `2.1-R3c` poisoned-FP entry/restore guards (`move_character`, `step_rigid_bodies_and_constraints`, `step_hydrology`), `4.34` Phase 5B §8.1 `F0`–`F2` hydrology (`DarcySeepage`, proportional scaling, Boyle's-law air-bell equilibrium, Audusse lake-at-rest, HLL dam-break + Manning friction, `1T==4T` spill/drain `FluxReceipt`s, steam hiss, Jolt drag), `4.35` Phase 5C §8.2 AMD (`O2` exhaustion, `pH_q8 == 563`, proportional `mg` advection, `MassMg(1)`/`EnergyMilliJ(1)` `FluxReceipt`s, `20×6,000 == 1×120,000` invariance) & `334 kJ/kg` freeze-thaw (`0 mg` drift, cyclic `Rho` `GSI -2 >= 15`), `4.36` Phase 5D (1,000-tick `3×3×3` all-6-faces/corners `0 mL` water `1T == 4T`, 6-face cross-chunk gas/thermal `FluxReceipt` balance `1T == 4T`, `Psi` Helmholtz wind whistle + scent, Davy lamp threshold matrix + shielded non-ignition, `0-µmol`/`0-mJ` fire, wall conduction PDE, `IceCave` melt, `Gamma_G` shockwave blocked by closed door & Jolt blast impulse), `4.37` Phase 5E §9.3 (exact analytical Hoek-Brown `SF_q16` `123,649`/`45,487`, clamping, shoring `+0.60`, pore-water `GSI -6` hysteresis, exact `Z > 2,500 m`/`2,831 vs 2,832`/`{1,7,12}`/`1,499 vs 1,500` rockburst boundaries, `Manifold`+`Jolt` `<=24` watertight Voronoi collapse-to-talus, strict `<=8%` real-collapse voxel check, derived `<=5h/(4R)` sweep across `R=1,000..3,000 mm` × 128 floor heights × 2 horizontal alignments, `PhysicsSemanticCommit` `ImpactDamage` & single-epoch invalidation, `n=64` `1T == 4T`), `4.38` Phase 5 integrated scenes (`S05 WATER` `21005`, `S07 COLLAPSE` `21007`, `S08 GAS_FIRE` `21008`, `S09 ICE` `21009`, zero search loops), `450 mm`-compliant A*, `4.39` smell on the wind in live worlds, `4.40` 200-seed shut portcullis BFS & walk/crawl/climb block, `4.41` sluice flash-flood surge current, `4.42` firedamp 6 m/s blast throw | `1,218` | `117,756` |
-| `gate_5_ecology_economy_epistemic_realization` | Epoch genesis, field-by-field 12-species / 18-good / 12-recipe / 3-culture catalogs, `ActiveRecipeJob`s, caravans, `RumorPacket`s, `R0 <-> R4`, all 23 `kChannelRegistry` entries (index/symbol/member/`StateClass`/`DeterminismClass` incl. `Gcal`/`Gamma` `AuthoritativeSemantic`), `drop_derivable_caches()` preserving compacted `SBK3` `V.chunks`, `H`/`L`/`T`/`EventStub`/`E.soa`+`active_index`, 9-step `step_world_tick` epochs & `Rho.last_tick_{accepted,rejected}_proposals`, all 8 `ConservedQuantity` ordinals (`1..8`), exact 86B `FluxReceipt` LE offsets & negative tests (incl. both-null rejection in `deserialize_flux_receipt`/`serialize_upgx_batch`), `UPGX` 56B `ConservationGate`, exact 7-field `§4.2.1` `StateProposal` (`proposer_id.hi`, 20-item 3-key tie-stability `exclusive=false/true`, empty `AabbMm`), all 12 `WorldEventType` ordinals (`0..11`) & 8-field `WorldEvent` layout, `1T == 4T == 8T` & `30/60/144 Hz` invariance, `1.2M`-tick `ClockSession`, 10-cmd `ISLWE-REPLAY-V4` + lowercase seed hex + `ReplaySession::from_json_verified` bounds (`history_years`, `fixed_step_ticks`, `ParserLimits`), `5.15` PR #78/5C/5D `>= 64` micro-dispatch loop thresholds (incl. `step_freeze_thaw_phase_coupling` & `step_thermal_conduction`) + 1T==4T parity, `5.16` Ring-1 `JoltPhysics v5.7.0` deterministic debris & `§9.3.2` `PhysicsSemanticCommit` sort/hysteresis, `5.17` Stage-4 conductance sync (`Hcal`/`Gamma_G`), `5.18` `R0 <-> R4` `SpatialGasGrid` `ConservationGate` accounting across shared-parent demotion/re-promotion + walk/revisit determinism + an account for each chunk after loading, `5.5b`–`5.5j` sight, hearing, smell, chase lamp speed, clear-line flare dazzle, and open-air mimic speech of creatures and `5.1b` their travel, also in live worlds, QA `stance`/`sluice` | `412` | `921` |
-| `gate_6_persistence_crash_recovery_sandbox` | 64-bit I/O, golden `LzBlock`/`WLD5` (`principal_stress_s2_q16`, `span_azimuth_q16`, all 12 `WorldEventType` ordinals `0..11` + invalid `12` rejection, `6.Y` `DarcySeepage` `mid=4`/`mid=5` rejection & `W5EX` tags `1`+`2`+`3` surge momentum + chamber chem/ice + thermal state, `6.Z` mid-fall collapse breakout `CarveSphere` + `W5EX` tag `4` pending falling shards round-trip/corruption/post-reload talus settle & `shift_macro` bake)+`PLS4`+`DCV1` `Gcal` vectors, vendored `zstd 1.5.7` (`ZstdFrame` `level=6`, `8 MiB` `windowLog=23` cap with pre-alloc `windowLog=24` `ParserBound` rejection, ratio-bomb `ParserBound`, `ZSTD_CONTENTSIZE_UNKNOWN` rejection), strict `"IWR3"` across all 4 record types (`Superblock`, `Directory`, `TxCommit`, `Segment`) + `EventStubRecord`/`FluxLedgerRecord` + `"SBK3"` compacted V3 `DeltaArchive` round-trip, `TxCommit` chain validation, `ParserLimits` (incl. `max_record_raw_bytes` & `max_directory_entries` `ParserBound` propagation), `U-LAB` write-guard, non-destructive `migrate_v2_to_v3`/`open_or_migrate_world_container` + `MigrationEpoch` (`7`) + exact `×120` V2 ticks & `Overflow` + `"BRK2"` inversion on `tests/fixtures/v233_genesis_seed42.islwe`, `fork_local_branch`/`detect_branch_conflict`, dual superblock A/B fallback, 7-phase torn-write recovery, legacy `v2.2.0` `WLD2` refusal, `drop_derivable_caches` -> rebuild parity, atomic compaction (`compact_overflowing_dcal_chunks` + `applied_dcal_counts_` reload guard) preserving `SafeToSkip`, hostile inputs, `.islwepak` sandbox, TCP loopback QA dispatcher (`11` ops incl. `pitch_mrad`/`frame`/`mouse_captured`/`controls_hint_visible`/`screenshot`/`creatures` & live `sdf_*_mm`/`melee_hits_total`) | `687` | `934` |
-| `gate_7_media_audio_klatt_bidi` | All Part 13 solvers, 27 recipes, 12 PBR classes + `mat.glacial_ice` (`IOR = 1.310`, roughness `0.065`, `128×128` & `256×256` synthesis), NHPP ambiences, FDN/Sabine/ITD/pinna, DP music, `Q16.16` Klatt (`744`-word lexicon), `AudioDevice` + silent starvation underflow fault injection, CPU renderer, XInput press+release, `is_linux_js_gamepad_device` non-gamepad `/dev/input/js*` rejection, `Win32RawMouseDecoder` (`MOUSE_MOVE_ABSOLUTE`, `100 ms` gap re-seed, `RawMouseTelemetry` & relative camera delta decoding) & platform key/gamepad tests, `UserSettings` JSON (`schema_version` `1 -> 2` sensitivity migration, `quality_tier_explicit`, `controls_hint_seen`), `evaluate_mouse_capture_and_pause`, `advance_controls_hint`, `FrameTimeSummary` / `FrameTimeSamples` (incl. `max_ms`, `frames_over_100ms`, `chunk_border_crossings`, `worst_frame_index`/`worst_frame_pass`) / `nearest_rank_percentile_u64`, `ChunkWorldSyncQueue` (deterministic `due_tick` schedule), `warm_plan_async` / `has_cached_plan`, live-async distant `Dcal` deferral & deterministic deferred pre-bake (incl. late-worker discard after sync fallback) in `sync_world_edits_from_dcal`, faster-start `immediate_neighbors_only` `1T == 4T` & HeroLOD check, `FastStartPolicyInput` / `should_use_fast_live_startup` / `choose_streamer_worker_threads`, `QuitSavePolicyInput` / `should_save_on_normal_exit` / `AsyncAutosaver::save_sync`, rotating atomic autosave / `resolve_continue_save` corrupt-skipping / `should_open_startup_continue_menu` / `AsyncAutosaver` serialized-channel deep-clone concurrency & startup Continue parked-mouse protection, `compute_scaled_scene_extent`, `select_vulkan_physical_device`, `vulkan_present_mode_name`, `format_fatal_startup_dialog_message`, Latin Extended-A + UAX #9 Bidi conformance (`P1–P3`, `X1–X10`, `W1–W7`, `N0–N2`, `I1–I2`, `L1–L4`, supported script repertoire & Unicode 16.0.0 edge cases) | `658` | `1,882` |
-| `gate_8_vulkan_shadowed_ggx_screenshots` | Live Vulkan 1.3 dynamic rendering + Sync2 + `vkQueueSubmit2` + legacy `VkRenderPass` + non-sRGB/RGBA + High-vs-Low pixel-delta + scaled-scene `968x605` / full-size `1440x900` HUD (both dynamic & legacy paths) + 5-tap perceptual sRGB Keys bicubic (`B=0, C=0.35`) Low-tier upscale & 4-scene RMSE/MAE vs Bilinear verification + 8-heading frustum-culling pixel-identity check (`shadows=false/true`, non-vacuous vertex reduction) + deferred chunk-buffer retirement VRAM check + `mat_id == 12` (`mat.glacial_ice` `IOR = 1.310` + `4×4` PBR atlas tile 12 UV sampling) vs `mat_id == 7` checks, 54B BMP header validation, sRGB-EOTF HUD legibility (`lum < 55` & `> 165` & contrast `>= 80`), all 19 mandatory `256×144` reference PPM checks + pinned shot-16 waterfall chunk `{-3,-1,-3}` check (`--skip-gpu` exits `77`) | `188` | `423` |
-| **Gates 1–7 Headless Subtotal** | **Zero-GPU CPU Verification Suite (Windows MSVC, Linux GCC 14, Linux Clang 18)** | **`4,090`** | **`247,934`** |
-| **Full 8-Gate Total** | **Complete CPU + Vulkan 1.3 Suite (`v3.5.0` had `247,818/4,158`; recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md))** | **`4,278`** | **`248,357`** |
+| `gate_1_crypto_math_config` | Hashes, random numbers, whole-number mathematics, text and settings against known values, and the C interface | `380` | `1,124` |
+| `gate_2_spatial_and_predicates` | Places in millimetres, exact geometry, and the directions of the camera | `84` | `722` |
+| `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `651` | `124,595` |
+| `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,218` | `117,756` |
+| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `412` | `921` |
+| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `710` | `1,984` |
+| `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `658` | `1,882` |
+| `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `188` | `423` |
+| **Gates 1 to 7** | Without a graphics card | **`4,113`** | **`248,984`** |
+| **All** | | **`4,301`** | **`249,407`** |
 
-### Measured Benchmarks (`islwe_bench` & `islwe_game --verify-budgets`)
+CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A full run has 15 jobs. Besides the gates they run ten fuzz targets, the address, leak, undefined-behaviour and thread sanitizers, static analysis and coverage, compare the hashes of all four builds, go through every gate of 200 worlds from both sides, and start and play the packaged game in a window. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists the runs.
 
-*(Windows MSVC x64, Linux GCC 14 x64 (`Dev`/`Release`/`Determinism`/`Headless`), Linux Clang 18 x64 (`libc++`), and Linux GCC 14 ARM64 builds verify bit-for-bit against [`tests/islwe_tests/golden_hashes.json`](tests/islwe_tests/golden_hashes.json) across all 5 canonical seeds (`42, 108, 777, 2026, 99999`): `70/70` keys with `headless_*_hash == game_*_hash`, and `50/50` keys on `headless` (`20 game_*` keys skipped in `--headless-only` mode); see [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
+### Measurements
 
 <!-- BENCH_TABLE_START -->
 Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).
@@ -207,38 +195,19 @@ Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchma
 
 ---
 
-## Limitations & Scope Boundaries
+## Documents
 
-A transparent summary of current physical-hardware boundaries, deferred checks, and intentional design scope (see also [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) and [`docs/STATUS.md`](docs/STATUS.md)):
-
-1. **GPU frame-time target & integrated GPUs:** The `60 FPS` (`16.6 ms`) `High`-tier interactive target applies to mid-range discrete desktop GPUs (`1440×900`/`1080p` High) and has not been benchmarked on discrete hardware. Standard free GitHub Actions CI renders offscreen and runs packaged windowed start-up smoke checks on pinned **Mesa Lavapipe** (CPU software rasterizer) on both Linux and Windows; physical discrete-GPU `60 FPS` performance and integrated-GPU `A0` frame times are not demonstrated in CI.
-2. **Physical Linux workstation hardware:** GitHub Actions CI (`15` jobs across `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`) verifies Linux GCC 14 (x64 & ARM64) and Clang 18 (x64) builds, 4-target golden hashes, ASan/LSan/UBSan + 10 libFuzzer targets (plus weekly 10-minute `fuzz.yml` runs with `-fsanitize=fuzzer-no-link`), ThreadSanitizer, LLVM source coverage, regression-guard verification, Mesa Lavapipe + Khronos Vulkan Validation Layers, and headless Weston Wayland / `Xvfb` XCB + `ALSA null` launcher smoke checks. Interactive human playtesting on a physical Linux desktop, audible verification on physical Linux speaker hardware, and physical USB gamepad testing remain manual (see [`docs/STATUS.md`](docs/STATUS.md) and [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
-3. **Two-worlds boundary & fluid/gas discretization scope:** Terrain meshing and collision share a plan-driven field, player motion runs through `PhysicsWorld::move_character` over exact integer-mm `eval_collision_sdf_mm` with no floating-point master override, settlement chunks reserve all 8 `grow_settlement_epochs` district plots in `World::A`, and attached play reads live `World::Hcal` gas; creatures, things and heaps of rubble live in `World::E`; several channels are not yet used as the specification says (`§4.1` in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md)). Water surges use coupled `32×32` 2.5D Audusse/HLL shallow-water `FlashFloodGrid`s plus lumped `HydroGraph` conservation (`1 mL` exact), and resident atmospheric plumes use coupled `16×3×16` 3D `SpatialGasGrid`s plus 3-zone chamber columns rather than full 3D Navier-Stokes volumetric CFD.
-4. **Replays use unkeyed BLAKE3 checksums:** `ISLWE-REPLAY-V4` records authoritative simulation commands and intermediate state checkpoints guarded by an unkeyed BLAKE3-256 digest (`session_blake3`), not a public-key or HMAC signature. See [`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md).
-5. **Speech defaults & Windows SAPI5:** Both `islwe_game` and `islwe_showcase` default to the deterministic built-in `Q16.16` Klatt formant synthesizer (`744`-word ARPAbet lexicon, provenance unconfirmed) on all platforms; optional Windows offline SAPI5 natural speech (`Shift+V` / `--natural-voice`) depends on OS-installed voices and is non-deterministic across machines.
-6. **Save-file compatibility & single-player offline scope:** Save Container V3 writes `"IWR3"` / `WLD5` / `PLS4` checkpoints compressed with vendored `zstd 1.5.7` (reads V2 `WLD3`/`WLD4`/`PLS1`–`PLS3` and migrates `v2.x` saves non-destructively via `islwe_worldtool migrate`). Because terrain generation changed between `v2.2.0` -> `v2.3.x` -> `v3.0.0`, `load_world_snapshot()` explicitly refuses legacy `v2.2.0` `WLD2` saves and mismatched or all-zero `generator_bundle_hash` headers with `SchemaMismatch` unless migrated (`MigratedFromV2` pinning the frozen `v2.3.3` bundle). Unsupported future container or schema versions also fail closed with `SchemaMismatch`. Networked multiplayer and external scripting VMs are out of scope.
-
----
-
-## Repository Structure & Documentation
-
-- **[`docs/VERIFICATION.md`](docs/VERIFICATION.md):** Authoritative log of CI runs, tracked local verification logs (`docs/verification_logs/`), golden-hash checks, delegated owner decisions, and outward-facing approvals.
-- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement `ISLWE-MONO-SPEC-3.0 (version 3.0.20)` conformance ledger tracking `59` spec sections, `8` gates/panels, `18` scenes (`S01`–`S18`), and `36` `ALG-*-v3` contracts, backed by [`docs/conformance/part-01.md`](docs/conformance/part-01.md)–[`part-16.md`](docs/conformance/part-16.md).
-- **[`docs/STATUS.md`](docs/STATUS.md):** 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.20)` status matrix, active verification snapshot (`248,357` assertions across `4,278` check sites), and manual physical-hardware / CI checklist.
-- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md):** Acyclic 20-target CMake library DAG (`libs/L0_core`–`libs/L7_*` incl. pure-CPU `islwe_hud_canvas` + Layer 8 `libs/L8_runtime` & `islwe_debug_deck` in `L7_tools_common` + `apps/islwe_*`), enforced by [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake) (`§2.2`).
-- **[`docs/CONTROLS.md`](docs/CONTROLS.md):** First-person game, Pause/Settings/Key-Rebinding menu, accessibility flags, QA Workbench, and 3D Causal World Editor controls.
-- **[`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md):** Complete schema and verification algorithm for deterministic replays (`ISLWE-REPLAY-V4` defined in §16.1.5).
-- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.20)` mathematical, physical, cryptographic, and systems specification (`SpecificationClosed`, `§` citations & `§14.4`/`§14.5` blocks verified via `scripts/sync_spec.py`, 5 catalogs checked via `scripts/verify_doc_counts.py`).
-- **[`CONTRIBUTING.md`](CONTRIBUTING.md)** | **[`CHANGELOG.md`](CHANGELOG.md)** | **[`SECURITY.md`](SECURITY.md)**
-
----
+- [`SPECIFICATION.md`](SPECIFICATION.md): what the game is to become, and by which rules.
+- [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md): how much of it is there, requirement by requirement.
+- [`docs/STATUS.md`](docs/STATUS.md): the same on one page.
+- [`docs/VERIFICATION.md`](docs/VERIFICATION.md): every CI run, and the decisions.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the libraries and how they depend on each other.
+- [`docs/CONTROLS.md`](docs/CONTROLS.md), [`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md).
 
 ## Development Approach
 
-This project was designed and specified (`SPECIFICATION.md`) by the repository author with iterative implementation, review, and auditing assisted by AI coding agents. All current local verification evidence, baseline failures, and remaining conformance gaps are recorded openly in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) and [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
-
----
+The repository's author designed and specified this project (`SPECIFICATION.md`). AI coding agents assist with implementation, review and audits. The evidence, the failures and the open gaps stand in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) and [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
 
 ## License
 
-Released under the [MIT License](LICENSE). Copyright (c) 2026 Mike Duncan.
+[MIT License](LICENSE). Copyright (c) 2026 Mike Duncan.

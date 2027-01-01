@@ -2,8 +2,8 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.20` (Part 12 Layers of Rooms Amendment)  
-**Date:** `2026-12-31`  
+**Version:** `3.0.21` (Base Document Restored)  
+**Date:** `2027-01-01`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
 **Language Baseline:** ISO C++23 (`-std=c++23` / `/std:c++latest`), optional feature-probed ISO C++26; strict ISO C11 (`-std=c11`) compatibility on external C-ABI headers  
@@ -90,6 +90,17 @@
 - **`3.0.15` (Work Item 1 of `3.5.0` — Part 12 Walkable Tiles Amendment under Decisions 1 & 2):**
   1. **§12.3.1 Whole Cells:** The profile gave lengths that are no multiple of a cell, and in four places two values for one thing: a radius of `320 mm` and of `1.25` cells, a height of `1,800 mm` and of `14..15` cells, a step of `450 mm` and of `3` cells, and three or four keys for ties. Now stated in whole cells: a step of `3` cells and `450 mm` at most, `2` cells from a wall and `1` from a ledge, a height of `15`, `10` and `6` cells, and ties by all four keys. The keys are named: a portal is the chunk that the way enters, a route the layer, the ordinal the polygon.
   2. **§12.3 Tier 3 (`ALG-NAV-WALK-RECAST-v3`):** What a tile is made from, what a way costs, how gates, changes of the ground and joining work, and what stays unlinked. `Detour` is not used: it adds up costs in fractions and breaks ties by the order in memory. The search over the polygons is the engine's own. Appendix B remains empty (`0` open items).
+- **`3.0.21` (Work Item 1 of `3.7.0` — Base Document Restored):** Version `3.0.3` had filled gaps from the `2.x` engine, and its parameter sections demanded what the sections above them forbid, above all one room in every `32.768 m` chunk. Each change below goes back to the purpose of the base document `3.0.2`; Appendix B says what was decided where the base document leaves something open, and what was chosen in its sense.
+  1. **§1.1, item 3 of the protocol:** A section with parameters `MUST NOT` narrow the section that it belongs to.
+  2. **§7.4, §6.2.1, §6.1.1, §6.1.2, §6.2.2, Appendix C:** A chunk is a cut through what Region and District laid out. It makes no room, floor or opening of its own. The layout of earlier versions holds for worlds that were made with it, and only for those. The water table follows the aquifer, the radius of a passage follows its water, and the amounts of rock, passages and places are stated.
+  3. **§5.3.1:** Order of the ore models as in §5.3.
+  4. **§7.4 item 1, §16.3.1:** Fine rock near the player, sight to the end of every line, and no memory ceiling below those of §1.3.
+  5. **§10.1.2, §10.2.1:** Sizes and numbers of dungeons, mines and settlements; a large dungeon has several sections.
+  6. **§11.4, §12.3, §9.3.2:** Nothing stands still because it is far away; things move in the whole cube; rock dampens sound instead of cutting it off; smell uses the grid of §9.1; ladders, ropes, hoists, climbs and crawls are links; a chunk has one place on a route for each of its open spaces; heaps hold their volume to `1%`.
+  7. **§14.3, §16.6:** Height-correlated Smith term and probes that know the direction of light, as the text of the base document asked for.
+  8. **§15.6.1, §16.1.3, §16.1.5, §16.5:** Buttons for pause, radar and sprint; water and locks have one owner; a world keeps the generators that made it, and a program leaves a save alone whose generators it does not know; a replay of a played game has its creatures; light may be built before Phase 10.
+  9. **§4.2:** A gate forgets receipts after one second of the world, and refuses an old one by its `tick`.
+
 - **`3.0.20` (Work Item 4 of `3.6.0` — Part 12 Layers of Rooms Amendment under Decisions 1 & 2):**
   1. **§12.3 `ALG-NAV-WALK-RECAST-v3`:** Tiles of chunks above each other had no passage, so a slope through the level between two layers of rooms had none either, and scene `S02` asks for one. Now stated which tile a floor belongs to, how a step between two of them joins their polygons, and what becomes of ground too small for `Recast`.
   2. **§12.1 item 8 Throw after Loading:** It said that loading a save ends a throw. §16.1.3 item 7 asks since `3.0.18` that a loaded game goes on step for step, so that held only for saves without a `PlayMoment`. Now stated so. Appendix B remains empty (`0` open items).
@@ -129,6 +140,7 @@
 16. [Part 16 — `.islwe` V3/V2 Transactional Persistence, Local-Branch UX, Mod Security, 18-Scene (`S01`–`S18`) Oracles, Human QA & Raster-First Gates](#part-16--islwe-v3v2-transactional-persistence-local-branch-ux-mod-security-18-scene-s01s18-oracles-human-qa--raster-first-gates)
 17. [Appendix A — Supersession Map](#appendix-a--supersession-map)
 18. [Appendix B — Open Items](#appendix-b--open-items)
+19. [Appendix C — Layout of Worlds Made before the Region Layout](#appendix-c--layout-of-worlds-made-before-the-region-layout)
 
 ---
 
@@ -136,7 +148,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.20`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.21`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -148,13 +160,15 @@ This document is a **flat-authority standalone specification**. All multi-docume
 ### Mandatory `SpecAmbiguity` STOP Protocol & 4-Stage Claim-Honesty Ladder
 
 1. **Algorithmic Closure & `SpecAmbiguity` STOP Gate:**
-   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.12)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
+   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.21)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
 2. **Strict 4-Stage Claim-Honesty Ladder (Zero Self-Certification):**
    Implementations and release manifests `MUST` distinguish four strictly ordered maturity states—no earlier state implies any later state, and no automated agent may self-certify human perceptual quality:
    - `SpecificationClosed`: Zero unresolved normative design choices or missing wire/math definitions.
    - `ImplementationComplete`: All applicable `Ring 0` and `Ring 1` modules, shaders, tools, and tests compiled with zero placeholders or stubs on active profile paths.
    - `ConformancePassing`: 100% of automated unit, KAT, manifold/enclosure, conservation, `1T == NT` determinism, crash-recovery, optical oracle (`S13`/`S14`), security (`S16`), and target-hardware performance SLOs (`S01`–`S18`) pass with raw evidence hashes.
    - `CommercialAccepted`: `ConformancePassing` **plus** passing scores from independent human visual, audio, fluent TTS listener, and accessibility QA panels (§16.4).
+3. **A Parameter Section Fills In, and Never Narrows:**
+   - A section that gives parameters for another one (`x.y.1` for `x.y`, tables, budgets, contracts of §16.6) `MUST NOT` narrow, weaken or contradict that section or this one. Where two sentences do not fit together, the one that states the purpose holds, and the next version of this document settles the conflict. That an engine does something already is never a reason for a requirement.
 
 ### Non-Negotiable Core Axioms
 
@@ -169,7 +183,7 @@ This document is a **flat-authority standalone specification**. All multi-docume
 
 To eliminate sign inversions, clock drift, seed breakage, and wire-size mismatches across all subsystems, every module in `ISLWE-MONO-SPEC-3.0` `MUST` obey the following single set of reconciled conventions:
 
-| Domain | Canonical `ISLWE-MONO-SPEC-3.0` (`3.0.4`) Contract |
+| Domain | Canonical `ISLWE-MONO-SPEC-3.0` Contract |
 |---|---|
 | **Coordinate Frame** | Right-handed Cartesian metric space: $+X$ East, $-X$ West, $+Y$ Up/Zenith, $-Y$ Down/Crustal Depth ($Z_{\text{depth}} = -Y$), $-Z$ North (camera forward at `yaw = 0, pitch = 0`), $+Z$ South. Spatial vertical shifts (`+Y` upward into ceiling rock, `-Y` downward into floor rock) are distinct from scalar SDF field signs. |
 | **SDF Sign Convention** | **Solid-Negative / Void-Positive:** $D(\mathbf{p}) < 0 \Rightarrow \text{Solid Host Rock / Masonry / Ice}$; $D(\mathbf{p}) = 0 \Rightarrow \text{Isosurface}$; $D(\mathbf{p}) > 0 \Rightarrow \text{Open Traversable Void / Fluid Space}$. Outward rock-to-void surface normal is $\mathbf{n}(\mathbf{p}) = +\nabla D(\mathbf{p}) / \|\nabla D(\mathbf{p})\|_2$. |
@@ -190,7 +204,7 @@ Every schema field, channel, and task `MUST` declare one `DeterminismClass`:
 1. `AuthoritativeBitStable (1)`: Bit-for-bit identical across all compilers, OS targets, CPU architectures (x86_64 / ARM64), and worker thread counts (`1..64`). Required for IDs, RNG, integer coordinates, conservation ledgers, `Q16.16` math, `Theta`, `Dcal`, `Xi`, `Lambda`, `Kappa`, and `.islwe` canonical checkpoint hashes.
 2. `AuthoritativeSemantic (2)`: Bounded `binary64` (`/fp:strict`, FMA contraction disabled, `ScopedDeterministicFp`) or Jolt fixed-tick state whose persistent outcomes cross quantized integer commit barriers (`PhysicsSemanticCommit`, `FluxReceipt`), producing identical authoritative hashes within certified toolchain classes.
 3. `LocalPhysical (3)`: Active `R4` Jolt rigid-body microstate prior to semantic barrier quantization, `F3` APIC/FLIP waterfall/splash fluid presentation (one-way consumer of `F0`–`F2`; never mutates authoritative `Hcal` or emits `FluxReceipt`s), and XPBD secondary cable/cloth motion.
-4. `DerivedCache (4)`: Regenerable cluster-DAG meshlets, `Manifold` prop meshes, virtual texture pages, Jolt BVHs, `Recast/Detour` navigation tiles, BLAS/TLAS acceleration structures, and TTS audio buffers keyed by content BLAKE3 digest.
+4. `DerivedCache (4)`: Regenerable cluster-DAG meshlets, `Manifold` prop meshes, virtual texture pages, Jolt BVHs, `Recast` navigation tiles, BLAS/TLAS acceleration structures, and TTS audio buffers keyed by content BLAKE3 digest.
 5. `CosmeticNondeterministic (5)`: Frame-rate interpolation, GPU particles, temporal denoiser/upscaler histories, and uncommitted pre-exposure Edge-LLM drafts.
 
 ### Operating Profiles & Hardware Capability Tiers (`A0`–`A4`)
@@ -226,7 +240,7 @@ Only the following **11 source-vendored, statically linked, permissively license
 | 3 | `VulkanMemoryAllocator` | `3.2.x+` pinned commit | `MIT` | `L7_render_vk` | Device-local heap, virtual texture page pool, staging ring, and `VK_EXT_memory_budget` queries |
 | 4 | `JoltPhysics` | `5.2.x+` pinned commit | `MIT` | `L4_physics` | `R4` convex/compound rigid bodies, CCD, ragdolls, Voronoi debris (`JPH_CROSS_PLATFORM_DETERMINISTIC=ON`), gated behind quantized `PhysicsSemanticCommit` |
 | 5 | `Manifold` | `3.0.x+` pinned commit | `Apache-2.0` | `L2_geometry` / `L5_media` | Watertight solid mesh Boolean CSG for sub-millimetre discrete 3D props and closed Voronoi rock-fracture shards (`MANIFOLD_PAR=OFF`, `MANIFOLD_DOWNLOADS=OFF`; `DerivedCache` only) |
-| 6 | `RecastDetour` | `1.6.x+` pinned commit | `Zlib` | `L4_navigation` | Multi-layer local walkable cave, stair, ramp, and bridge navmesh tiles (`DerivedCache` behind canonical semantic route tie-breaking) |
+| 6 | `RecastDetour` | `1.6.x+` pinned commit | `Zlib` | `L4_navigation` | Multi-layer local walkable cave, stair, ramp, and bridge navmesh tiles (`DerivedCache`). Only `Recast` is used; the search over the polygons is the engine's own (§12.3) |
 | 7 | `meshoptimizer` | `0.22+` / `1.x` pinned commit | `MIT` | `L2_geometry` | Cluster-DAG meshlet building (`64` verts / `124` tris), vertex cache/fetch optimization, locked-seam QEM simplification |
 | 8 | `zstd` (`lib/` only) | `1.5.7` pinned commit | `BSD-3-Clause` | `L4_persistence` | Durable `.islwe` V3 archival segment compression (`codec_id = 3`) with bounded window size |
 | 9 | `KTX-Software` (+ `BasisU`) | `4.3.x+` pinned commit | `Apache-2.0` | `L5_media` / `L7_render_vk` | 4-channel `BC7` (with `RGBA8` fallback) Sparse Virtual Texture page transcoding |
@@ -774,7 +788,7 @@ Every semantic fact in `World` has **exactly one authoritative channel owner**. 
 | 16 | `Rcal` | `realization` | Global / Region | `Authoritative` | `R0`–`R4` and authoritative `F0`–`F2` fidelity assignments (+ one-way `F3` presentation attachment) + conserved aggregate-to-individual sufficient statistics |
 | 17 | `E` | `entities` | Active `R3`/`R4` | `Authoritative` | Realized first-party SoA entity tables + $O(1)$ bidirectional `ActiveEntityIndex` (`ObjectId <-> EntityHandle` bijection) |
 | 18 | `L` | `fidelity` | Region / Chunk | `Derivable` | Independent `GeometryFidelity` (`ClusterDAG` cut) and `SimulationFidelity` (`R0`–`R4`) budgets & priorities |
-| 19 | `N` | `navigation` | Macro $\to$ Chunk | `Derivable` | 4-tier route cache: macro/region gateway graphs, `Recast/Detour` layered walk tiles, sparse 3D swim/fly cells, off-mesh climb/hoist links |
+| 19 | `N` | `navigation` | Macro $\to$ Chunk | `Derivable` | 4-tier route cache: macro/region gateway graphs, `Recast` layered walk tiles, sparse 3D swim/fly cells, off-mesh climb/hoist links |
 | 20 | `S` | `style` | Region / Faction | `Derivable` | Weighted architectural/geological/decay `StyleInfluence` vectors, cultural phonotactics & musical grammars |
 | 21 | `M` | `materials` | Global / Surface | `Derivable` | Physical material properties + `MaterialSynthesisDescriptor` state (wetness, ice frost, yellowboy ochre, soot, wear, calcite sheen) |
 | 22 | `Psi` | `acoustics` | Zone / Portal | `Derivable` | 3D acoustic zone/portal graph, Sabine $\text{RT}_{60}$, 6-tap early reflections, 8-line Hadamard FDN state, echolocation taps |
@@ -830,6 +844,7 @@ struct FluxReceipt {
     `0x00: 4B magic "UPGX" (0x58475055u)` | `0x04: u16 major (3)` | `0x06: u16 minor (0)` | `0x08: u32 record_kind (1 = ReceiptBatch)` | `0x0C: u32 flags (0; nonzero rejected)` | `0x10: u64 payload_bytes (8 + 86 * receipt_count)` | `0x18: 32B blake3_hash(payload)` (**Total Header $= 4 + 2 + 2 + 4 + 4 + 8 + 32 = 56\text{ bytes}$**), immediately followed by `u64 receipt_count || receipt_count * 86B packed FluxReceipts`.
   - Inside `.islwe` V3 containers (§16.1), `UPGX` batches are persisted both as streaming append-log records (`record_type = 8` `FluxLedgerRecord`) and indexed in `DirectoryEntryV3` under `segment_type = 11` (`FluxLedgerArchive`, `state_class = Irreversible`).
 - **Hard Conservation Gate:** At commit, `WideInt128` summation verifies that for every `(ConservedQuantity, subtype_id)`, $\text{Initial} + \sum \text{ExternalSources} - \sum \text{ExternalSinks} - \text{Final} == 0$ (zero clamp-hiding of negative stocks; any overflow, negative donor balance, duplicate `transaction_id`, nonzero `flags`, or stale read-set rejects the transaction cleanly without mutating canonical state).
+- **How Long a Gate Remembers:** A gate knows at least every receipt of the last second of the world (`120,000` ticks) and forgets older ones, so that its memory does not grow with the length of a game. A receipt that comes again within that time is refused by its `transaction_id`, an older one by its `tick`. It `MUST NOT` be accepted because it was forgotten. After loading, everything from before the tick of the save counts as committed. A save holds the receipts of the last step and those since (`FluxLedgerArchive`).
 
 ### 4.2.1 Deterministic Proposal Sort Key & Exclusive-Reservation Conflict Resolution
 
@@ -895,12 +910,12 @@ Every immutable causal record appended to `Theta` carries `{ std::uint64_t seque
 
 | Precedence | Logical ID (`Assemblage`) | Exact Causal Condition | Base Prob | Grade (`ppm`) | Systemic Flags |
 |---|---|---|---|---|---|
-| 1 | `mineral.coal_seam_measure` (`Anthracite + Adsorbed CH4`) | `rock.combustible_seam && regime == EpiphreaticKarstCoal` (Regime 1) | `100%` | `100,000–650,000` (`w[0] % 550,001`) | `amd_reactive`, `emits_ch4` |
+| 1 | `mineral.hydrothermal_vein` (`Au-Ag-Quartz-Chalcopyrite`) | `fault.present && dist <= w_dmg && aperture_mm > 120 && fracture_accepted` | `68%` | `1,200–18,000` (`w[1] % 16,801`) | Structural vein |
 | 2 | `mineral.contact_skarn` (`Cu-W-Magnetite`) | `intr.in_contact_aureole && !rock.is_intrusion && rock.id in {2, 6, 8}` | `70%` | `2,500–24,000` (`w[1] % 21,501`) | Magnetic dipole source |
-| 3 | `mineral.hydrothermal_vein` (`Au-Ag-Quartz-Chalcopyrite`) | `fault.present && dist <= w_dmg && aperture_mm > 120 && fracture_accepted` | `68%` | `1,200–18,000` (`w[1] % 16,801`) | Structural vein |
-| 4 | `mineral.bedded_sulfide` (`Pyrite-Sphalerite-Galena`) | `rock.stratiform_host && horizon_idx in {0, 2}` (`floor_div(global_y_mm, 24,000) mod 4`) | `36%` | `3,000–16,000` (`w[1] % 13,001`) | `amd_reactive` |
-| 5 | `mineral.karst_precipitate` (`Fluorite-Barite-Amethyst`) | `rock.soluble_for_karst && (thermal_plume_mK > 0 \|\| regime >= 1 \|\| in_river_channel)` | `28%` | `1,500–12,000` (`w[1] % 10,501`) | Karst void lining |
-| 6 | `mineral.placer_heavy` (`Cassiterite-NativeGold`) | `(rock.id == 4 [Sandstone] \|\| in_river_channel)` (`(w[2] >> 8) % 100`) | `32%` | `800–6,500` (`w[1] % 5,701`) | Point-bar alluvial |
+| 3 | `mineral.bedded_sulfide` (`Pyrite-Sphalerite-Galena`) | `rock.stratiform_host && horizon_idx in {0, 2}` (`floor_div(global_y_mm, 24,000) mod 4`) | `36%` | `3,000–16,000` (`w[1] % 13,001`) | `amd_reactive` |
+| 4 | `mineral.karst_precipitate` (`Fluorite-Barite-Amethyst`) | `rock.soluble_for_karst && (thermal_plume_mK > 0 \|\| regime >= 1 \|\| in_river_channel)` | `28%` | `1,500–12,000` (`w[1] % 10,501`) | Karst void lining |
+| 5 | `mineral.placer_heavy` (`Cassiterite-NativeGold`) | `(rock.id == 4 [Sandstone] \|\| in_river_channel)` (`(w[2] >> 8) % 100`) | `32%` | `800–6,500` (`w[1] % 5,701`) | Point-bar alluvial |
+| 6 | `mineral.coal_seam_measure` (`Anthracite + Adsorbed CH4`) | `regime == EpiphreaticKarstCoal` (Regime 1) and either `rock.combustible_seam` or a seam between shale and sandstone | `100%` | `100,000–650,000` (`w[0] % 550,001`) | `amd_reactive`, `emits_ch4` |
 
 ---
 
@@ -929,18 +944,34 @@ To eliminate 33-meter chunk-room repetition, natural cave topology `MUST` be aut
 
 ### 6.1.1 Piezometric Water-Table, 9-Process Precedence & Anisotropic Conduit Cost Parameters
 
-- **Piezometric Surface $W(x,z)$:** Evaluated at global horizontal coordinates via `sample_water_table_y_mm`:
-  $$W(x, z) = -185{,}000\text{ mm} + \operatorname{mul\_q16}(\text{fbm\_gradient\_noise3}(\text{0xA901u}, 524{,}288\text{ mm}, 3),\; 120{,}000) + \operatorname{mul\_q16}(\text{grad\_noise3\_q16}(\text{0xA902u}, 131{,}072\text{ mm}),\; 24{,}000)$$
+- **Piezometric Surface $W(x,z)$:** Interpolated between the heads of the macro aquifer at the infiltration sources, springs and rivers of the Region, and lower where the rock lets water through (§6.1 item 1). Noise `MAY` move it by at most `10%` of the local difference in head. It `MUST` be continuous over the borders of Regions.
 - **Canonical Conduit Cost Weights (`Q16.16`):** In §6.1 item 1's anisotropic cost $c(e)$, normalized multipliers are fixed as: `w_lith = 22,938` (`0.35`), `w_perm = 16,384` (`0.25`), `w_up = 19,661` (`0.30`), `w_joint = 9,830` (`0.15`), `w_barrier = 65,536` (`1.00`), evaluated in fixed `Q16.16` integer arithmetic over edge length $L_e$ (mm).
-- **Deterministic 9-Process Dispatch Precedence & Nominal Radii (`k = clamp(karst_solubility_scale_u16 * 2, 45875, 85196)` = `0.70..1.30x`):**
-  1. `IceCave` (`CryoGlacialShelf && T < 273,150 mK && regime == 0`, radius `3,600 mm`);
-  2. `EvaporiteGeode` (`rock == EvaporiteGypsum && thermal_plume_mK > 2,000`, radius `7,800 mm`, `is_megachamber`);
-  3. `LavaTube` (`rock.lava_tube_host`, radius `4,200 mm`);
-  4. `HypogeneSulfuric` (`dy_w < -12,000 mm && h2s_upwelling`, radius `16,000 mm` [up to `64 m` cupola], `is_megachamber`);
+- **Deterministic 9-Process Dispatch Precedence & Reference Radii $r_0$ (`k = clamp(karst_solubility_scale_u16 * 2, 45875, 85196)` = `0.70..1.30x`):**
+  1. `IceCave` (`CryoGlacialShelf && T < 273,150 mK && regime == 0`, `3,600 mm`);
+  2. `EvaporiteGeode` (`rock == EvaporiteGypsum && thermal_plume_mK > 2,000`, `7,800 mm`);
+  3. `LavaTube` (`rock.lava_tube_host`, `4,200 mm`);
+  4. `HypogeneSulfuric` (`dy_w < -12,000 mm && h2s_upwelling`; its chambers span `40..120 m`, drawn for each chamber at Region scale; the passages between them `4,000 mm`);
   5. `rock.soluble_for_karst`: `VadoseKarst` (`dy_w > +4,000 mm`, `mul_q16(3400, k)`), `EpiphreaticKeyhole` (`|dy_w| <= 4,000 mm`, `mul_q16(3800, k)`), or `PhreaticConduit` (`dy_w < -4,000 mm`, `mul_q16(3600, k)`);
-  6. `TalusCollapse` (`rock.base_gsi < 45 || effective_gsi < 45`, radius `4,800 mm`);
-  7. `TectonicFissure` (`in_damage_zone || fracture_accepted`, radius `2,600 mm`);
-  8. Intact non-soluble un-faulted host rock (`causal_cave_present = false`, tight `1,900 mm` portal-only jointing).
+  6. `TalusCollapse` (`rock.base_gsi < 45 || effective_gsi < 45`, `4,800 mm`);
+  7. `TectonicFissure` (`in_damage_zone || fracture_accepted`, `2,600 mm`);
+  8. Rock without any of these causes has **no cave**.
+- **Radius of a Passage:** $r_e = \operatorname{clamp}(r_0 \sqrt{Q_e / Q_0},\; 340\text{ mm},\; 4\,r_0)$ with the discharge $Q_e$ of §6.1 item 1 and $Q_0$, the median discharge of the passages of its Region. So passages range from squeezes, just wide enough to crawl (§6.2.1), to halls within one cave. What is narrower carries water and air only.
+- **Shape:** Each process `MUST` carve the shape that §6.1 names for it: canyon and pitch, keyhole, tube and loop, cupola, vug, rift along the dip, tube with benches, dome above scree, tube in ice. A process that differs from another only in colour does not meet §6.1.
+
+### 6.1.2 Amounts of Rock, Passages and Places
+
+The three quantities of §6.1 item 3 are measured apart from each other over every Region, and `MUST` lie within these bounds:
+
+| Quantity | Bounds |
+|---|---|
+| `traversable_network_density`: length of passages that can be walked, crawled, climbed or swum, for each District (`524.288 m` cube) | `2..6 km` in soluble rock, `0..1 km` in other rock; more only around mega-caverns and settlements |
+| `void_volume_fraction`: open share of the rock outside mega-caverns | at most `3%` |
+| Chunks that no feature touches | more than half of all chunks of a Region |
+| Mega-caverns for each Region | `1..3`, and from the place where a game begins one of them within an hour's walk |
+| `landmark_content_density` | one dungeon, mine or settlement in `30..60` minutes of walking, the first within `10` minutes of the place where a game begins |
+
+- A passage `MUST` be able to run for `300 m` and more without a chamber. Dead ends, squeezes and passages above each other are part of the network.
+- Passages and chambers that people dug (§10) need no cause of §6.1.1 and count towards the same bounds.
 
 ## 6.2 N-Way 3D Topological Weaving, `BoundaryContract` Slicing & Verbatim $\mathbb{Z}^3$ Spanning Backbone
 
@@ -983,14 +1014,14 @@ To eliminate 33-meter chunk-room repetition, natural cave topology `MUST` be aut
 
 ### 6.2.1 3D `CaveSkeleton` Geometry, Overpass Separation & Portal Thresholds
 
-- **`CaveSkeleton` Node & Cubic B-Spline Construction (`"ISLWE/CAVE/SKELETON"`):**
-  Synthesizes $12 + \operatorname{uniform\_int}(21)$ base nodes plus coupled vertical shaft top/bottom pairs ($\le 36$ nodes total; Node `0` hub at local `{16,384, 14,000, 16,384} mm` with `suggested_radius_mm`; other nodes in `[4,000..28,767] × [5,000..26,999] × [4,000..28,767] mm` with radius `[1,300..4,099] mm`; vertical shafts separate upper rim `[22,500..26,999] mm` from lower sump by `10,500 mm`, minimum `5,000 mm`). Edges use uniform clamped 4-point cubic B-splines ($B_0(t)=\frac{(1-t)^3}{6}, B_1(t)=\frac{3t^3-6t^2+4}{6}, B_2(t)=\frac{-3t^3+3t^2+3t+1}{6}, B_3(t)=\frac{t^3}{6}$) with deterministic perpendicular lateral meander `±1,800 mm` and vertical meander `±600 mm`.
+- **`CaveSkeleton` of a Region (`"ISLWE/CAVE/SKELETON"`):**
+  The skeleton belongs to the Region. Its nodes are the anchors and junctions of §6.1 item 1, its edges the routed conduits; each District adds the side passages along them. Nothing is placed relative to a chunk. Edges use uniform clamped 4-point cubic B-splines ($B_0(t)=\frac{(1-t)^3}{6}, B_1(t)=\frac{3t^3-6t^2+4}{6}, B_2(t)=\frac{-3t^3+3t^2+3t+1}{6}, B_3(t)=\frac{t^3}{6}$) with deterministic lateral and vertical meander, and run through the borders of chunks without a step or a bend that the rock does not give. Vertical shafts join passages of different levels; their height follows from the passages that they join.
 - **2D XZ Plan-Crossing Overpass Check:** Uses `orient2d_mm` to test edge plan crossings. Whenever two passages cross in XZ with vertical clearance $|\Delta y| \ge r_{\text{new}} + r_{\text{prev}} + 2{,}400\text{ mm}$, preserve both as a **grade-separated 3D overpass** (`0` SDF merge); otherwise merge at an explicit junction/karst-piracy node.
 - **Capability Graph Thresholds & Non-Forced Portals:**
   - `Fluid` ($G_{\text{fluid}}$): conduit diameter `>= 100 mm`;
   - `Walk` ($G_{\text{walk}}$): `width >= 900 mm`, `height >= 1,800 mm`, `slope <= 38 deg` (`|dy|*1000 <= horiz*781`), `dy_water > -600 mm`;
   - `Crawl` (`>= 680 mm`), `Climb` (`slope > 38 deg` or shaft), `Swim`/`Dive` (`dy_water <= -600 mm`), jumpable chasm `<= 3.2 m`.
-  - Non-forced lattice boundary faces open via `bernoulli_raw` on `"ISLWE/PORTAL/3D"` with $p_{\text{horiz}} = 0.40$ (`26214/65535`) and $p_{\text{vert}} = 0.16$ (`10486/65535`).
+  - A face of a chunk is open exactly where a feature of Region or District scale crosses it. No face is opened by chance. Whether a trunk conduit crosses a face between two Regions is decided by `is_forced_spanning_portal_3d` (§6.2); `compute_shared_portal_3d`, which draws lots, is for worlds of Appendix C only.
 
 ### 6.2.2 `VerticalMorphologyProfile` & Volumetric Conformance Archetypes
 
@@ -1016,7 +1047,7 @@ struct VerticalMorphologyProfile {
 };
 ```
 
-- **Fixed-Point Volumetric Topology Metrics (`Q16.16`):** Over the accepted `CaveSkeleton` edge set $E$ (length $L_e = \max(1, \|\mathbf{p}_b - \mathbf{p}_a\|_2)$ in mm) and fundamental cycle basis $C$:
+- **Fixed-Point Volumetric Topology Metrics (`Q16.16`):** Over the accepted `CaveSkeleton` edge set $E$ of the Region, shafts included (length $L_e = \max(1, \|\mathbf{p}_b - \mathbf{p}_a\|_2)$ in mm) and fundamental cycle basis $C$:
   - $V_z = \lfloor (\sum_{e \in E} |\Delta y_e| \ll 16) / \max(1, \sum_{e \in E} L_e) \rfloor$;
   - $R_{\text{overlap}} = \lfloor (|\{e \in E_{\text{nonshaft}} : \exists e' \text{ XZ-crossing } e \text{ with } |\Delta y| \ge r_e + r_{e'} + \text{min\_septum\_mm}\}| \ll 16) / \max(1, |E_{\text{nonshaft}}|) \rfloor$;
   - $R_{\text{vcycle}} = \lfloor (|\{c \in C : (\max_{v \in c} y_v - \min_{v \in c} y_v) \ge 8{,}000\text{ mm}\}| \ll 16) / \max(1, |C|) \rfloor$.
@@ -1030,7 +1061,7 @@ struct VerticalMorphologyProfile {
 | `4: vertical_mine_ruin` | `[29,491 .. 51,118]` (`0.45..0.78`) | `16,384` (`0.25`) | `13,107` (`0.20`) | `0.45 / 0.32 / 0.28` | `2.40` (`157,286`) | `2,400` | `true` (stopes/levels only) |
 | `5: mega_cavern_network` | `[26,214 .. 49,152]` (`0.40..0.75`) | `13,107` (`0.20`) | `9,830` (`0.15`) | `0.30 / 0.24 / 0.22` | `1.80` (`117,965`) | `3,200` | `false` |
 
-- **Repair & Failure Rule:** Violation of any non-zero hard floor invokes deterministic skeleton regeneration on `"ISLWE/CAVE/SKELETON"` advancing `retry_ordinal` up to `max_profile_retries = 4`; persistent failure returns `FailureKind::UnsatisfiableConstraint` (error code `"GENERATION_PROFILE_UNSATISFIED"`) rather than shipping a collapsed 2D floorplan.
+- **Repair & Failure Rule:** Violation of any non-zero hard floor lays the Region out again on `"ISLWE/CAVE/SKELETON"` advancing `retry_ordinal` up to `max_profile_retries = 4`; persistent failure returns `FailureKind::UnsatisfiableConstraint` (error code `"GENERATION_PROFILE_UNSATISFIED"`) rather than shipping a collapsed 2D floorplan.
 
 ## 6.3 Eight-Class Causally Grounded Speleothems (Zero Floating Geometry)
 
@@ -1087,21 +1118,26 @@ To render kilometer-scale mega-caverns simultaneously with centimeter-scale fore
 
 ## 7.4 Asynchronous 3D Volumetric Streamer, Residency Shells & `ChunkPlan` (`L8_runtime`)
 
-1. **Three-Tier Volumetric Residency & LRU Cache Budgets:**
-   - **Inner `3 × 3 × 3` Cube (`27` chunks, `98.304 m` edge):** Pinned at `LOD0` (`1,024 mm` contour cells, full `R4` collision, Cluster DAGs, lights, and props); never evicted while inside the active `3³` cube.
-   - **Outer `5 × 5 × 5` Horizon Shell (`98` shell slots out to `163.840 m`):** Scheduled selectively at `LOD1` (`2,048 mm` cells) for sightline-connected chunks across every tier (`A0`–`A4`), prioritized below `LOD0` during LRU eviction.
-   - **Far `7 × 7 × 7` Megachamber Horizon (`LOD2`, `4,096 mm` cells out to `229 m`):** Handed off seamlessly beyond `229 m` into §7.3 Region-scale Cluster DAG macro-clusters (`A0`–`A3`), bounded by per-tier mesh/plan budgets (`A0: 48` meshes / `256` plans; `A1: 96` / `320`; `A2: 160` / `512`; `A3: 256` / `768`) and evicted in strict LRU order (`LOD2 -> non-pinned LOD1 -> out-of-cube LOD0`).
+1. **Residency by Distance:**
+   - Rock is held at `256 mm` contour cells within `16 m` of the player, at `1,024 mm` in the `3 × 3 × 3` cube (`98.304 m` edge; full `R4` collision, lights and props; never evicted), at `2,048 mm` in the `5 × 5 × 5` and at `4,096 mm` in the `7 × 7 × 7` cube. What is finer than `256 mm` is displacement and normal in the material (§13.2), down to the sub-centimetre relief of §1.1.
+   - Every chunk of a shell that the player could see into is loaded, nearest first. None is left out because a count is reached.
+   - Beyond them the clusters of §7.3 show the Region up to the end of every line of sight, `2,000 m` and more, with no gap, no fog and no fade that hides the change from one level to the next.
+   - What is held is bounded by the memory of the tier (§1.3) alone. Eviction is strict LRU from the farthest shell inwards.
 2. **Asynchronous `StreamDirector` State Machine (`StreamItemKey`):**
    - Keys every streamable unit as `StreamItemKey { StreamableKind, RegionId, ChunkCoord3D, std::uint8_t lod }` transitioning strictly `Unrequested -> Queued -> Loading -> ReadyToCommit -> Resident -> Unloaded`.
    - Worker threads (`JobSystem`) execute `ensure_plan`, geometry extraction, and Cluster DAG cooking off the main thread; GPU buffers upload once per unique `(MacroCoord, ChunkCoord3D, lod)` and retire strictly in lockstep with CPU LRU eviction, `Dcal` edits, and `OriginAnchor` shifts.
    - `commit_barrier()` atomically promotes ready chunks at frame start within `p99 <= 2.0 ms` (`main_thread_mesh_stalls == 0`); `prefetch()` projects player velocity up to `6` chunks ahead along open $\Gamma_G$ portals.
-3. **`ChunkPlan` & Unified `3 × 3 × 3` Neighbor SDF Composition (`D < 0` Solid):**
-   - `ensure_plan(cx, cy, cz)` queries `sample_geology`, `sample_cave`, `sample_hydrology`, and 6-face `compute_shared_portal_3d`, assigns causal `ChunkArchetype` (`NaturalCavern`, `AncientDungeon`, `DelverMine`, `CrystalRift`, `SeleniteGeode`, `FloodedGrotto`, `LavaTubeGallery`, `AbyssalVentChamber`, `SubterraneanSettlement`), and builds the chunk `SdfGraph` BVH + horizontal/vertical capsule arrays.
-   - **Restated in 3.0 Solid-Negative Convention (§1.2):** World SDF starts at background rock `d_world = -16,384 mm` (solid). Over the `3 × 3 × 3` neighbor `ChunkPlan`s:
-     1. Each chamber shell ($D_{\text{shell}} > 0$ inside void) applies its **scoped local floor** $D_{\text{ch}} = \min(D_{\text{shell}},\; y - y_{\text{local\_floor}}(x, z))$ and carves void via $\operatorname{smax}(D_{\text{world}}, D_{\text{ch}}, 1{,}250\text{ mm})$;
-     2. Horizontal N/S/E/W portal/skeleton capsules (`+3.2 m` halo overlap, lerped local floor) carve via $\operatorname{smax}(D_{\text{world}}, D_{\text{cap}}, 1{,}150\text{ mm})$;
-     3. Vertical Up/Down shafts unite **after** chamber floors via $\operatorname{smax}(D_{\text{world}}, D_{\text{shaft}}, 850\text{ mm})$, punching cleanly across vertical chunk layers without sealing deeper $c_y$;
+3. **`ChunkPlan`: A Chunk Is a Cut, Not a Place (`D < 0` Solid):**
+   - `ensure_plan(cx, cy, cz)` collects everything laid out at Region and District scale (§6.1, §6.2, §8, §10) that touches the chunk with its margin: passages, chambers, mega-caverns, rivers, dungeons, mines, settlements and roads. It `MUST NOT` make a room, a floor, an opening or a kind of place of its own. **A chunk that nothing touches is solid rock, and that is the normal case.**
+   - A kind (`NaturalCavern`, `AncientDungeon`, `DelverMine`, `CrystalRift`, `SeleniteGeode`, `FloodedGrotto`, `LavaTubeGallery`, `AbyssalVentChamber`, `SubterraneanSettlement`) belongs to a feature. One chunk `MAY` hold parts of several, and most features go through many chunks.
+   - A floor belongs to the feature that it lies in, follows its slope, and runs through the border of the chunk.
+   - **Composition (§1.2 Solid-Negative):** World SDF starts at background rock `d_world = -16,384 mm` (solid). Over the features of the `3 × 3 × 3` neighbor `ChunkPlan`s:
+     1. Each chamber ($D_{\text{shell}} > 0$ inside void) applies the floor of its feature $D_{\text{ch}} = \min(D_{\text{shell}},\; y - y_{\text{floor}}(x, z))$ and carves void via $\operatorname{smax}(D_{\text{world}}, D_{\text{ch}}, 1{,}250\text{ mm})$;
+     2. Passages carve along their splines with their own cross-section and floor via $\operatorname{smax}(D_{\text{world}}, D_{\text{pass}}, 1{,}150\text{ mm})$;
+     3. Shafts unite **after** chamber floors via $\operatorname{smax}(D_{\text{world}}, D_{\text{shaft}}, 850\text{ mm})$;
      4. Sparse `Dcal` `128 mm` brick edits and solid speleothems/talus ($\min(D, D_{\text{solid}})$) apply, with fast early-out outside `[-2,400 mm, +3,200 mm]` before adding deterministic `WorldKey`-keyed `Q16.16` rock relief.
+   - **Check:** Over a Region, the heights of floors, the widths of passages and the places of chambers `MUST NOT` show a period of `32,768 mm`, and the rock of a world `MUST` change where one of its conduits is taken out.
+   - **Worlds of earlier versions** keep the layout that they were made with (Appendix C). The layout is chosen by the generator bundle of the save, never by the version of the program. A program that does not know the bundle of a save `MUST` say so and leave the file as it is.
 
 ---
 
@@ -1217,7 +1253,7 @@ struct PhysicsSemanticCommit {
   1. **Voronoi shard sum (`Manifold`):** $\left|\sum V_{\text{shard}} - V_{\text{src}}\right| \le 1\text{ mm}^3$ per shard ($\le 24\text{ mm}^3$ for $\le 24$ shards), accounting solely for per-shard integer-`mm^3` volume truncation of watertight clipped meshes.
   2. **`DebrisTalusBake` semantic commit (`magnitude_q16`):** $\le 1{,}000\text{ mm}^3$ (`1 mL`) quantization between settled shard volume and the committed talus volume, because `PhysicsSemanticCommit::magnitude_q16` stores baked volume in integer millilitres.
   3. **Authoritative `Dcal` `DepositTalus` hemisphere radius (`radius_mm`):** $\left|V_{\text{dome}}(R) - V_{\text{src}}\right| / V_{\text{src}} \le 0.5\%$ for valid collapse domes $R \ge 300\text{ mm}$ ($V_{\text{src}} \ge 5.65 \times 10^7\text{ mm}^3$), because `SdfEditDelta::radius_mm` is quantized to the nearest integer millimetre ($|\Delta R| \le 0.5\text{ mm} \implies |\Delta V|/V \le 3|\Delta R|/R = 1.5/R \le 0.005$).
-  4. **`128 mm` `SparseChunkVolume` voxelized deposit:** $\left|V_{\text{vox}} - V_{\text{src}}\right| / V_{\text{src}} \le \frac{5h}{4R} = \frac{3h}{4R} + \frac{h}{2R}$ (exact integer check $\left|V_{\text{vox}} - V_{\text{src}}\right| \cdot 4R \le V_{\text{src}} \cdot 5h$) for center-sampled $h = 128\text{ mm}$ cubic voxels ($128^3\text{ mm}^3$ each) above a flat floor at $R \ge 1{,}000\text{ mm}$ ($16.00\%$ at $1{,}000\text{ mm}$, $13.33\%$ at $1{,}200\text{ mm}$, $8.00\%$ at $2{,}000\text{ mm}$, $5.33\%$ at $3{,}000\text{ mm}$). Derivation ($V_{\text{src}} = \frac{2}{3}\pi R^3$, $h/R \le 0.128$):
+  4. **`128 mm` `SparseChunkVolume` voxelized deposit:** The height of a heap is fitted until its voxels hold the volume to `1%`, or the remainder is booked. Before the fitting, the error of the dome alone is $\left|V_{\text{vox}} - V_{\text{src}}\right| / V_{\text{src}} \le \frac{5h}{4R} = \frac{3h}{4R} + \frac{h}{2R}$ (exact integer check $\left|V_{\text{vox}} - V_{\text{src}}\right| \cdot 4R \le V_{\text{src}} \cdot 5h$) for center-sampled $h = 128\text{ mm}$ cubic voxels ($128^3\text{ mm}^3$ each) above a flat floor at $R \ge 1{,}000\text{ mm}$ ($16.00\%$ at $1{,}000\text{ mm}$, $13.33\%$ at $1{,}200\text{ mm}$, $8.00\%$ at $2{,}000\text{ mm}$, $5.33\%$ at $3{,}000\text{ mm}$). Derivation ($V_{\text{src}} = \frac{2}{3}\pi R^3$, $h/R \le 0.128$):
      - *(a) Exact vertical-slice quadrature ($A(y) = \pi(R^2 - (y-y_0)^2)$, $A''' \equiv 0$):* Let the lowest sampled voxel plane strictly above $y_0$ be $y_1 = y_0 + \alpha h$ ($\alpha \in (0, 1]$, $t = \alpha - \tfrac{1}{2} \in (-\tfrac{1}{2}, \tfrac{1}{2}]$) and the highest inside the dome be $y_N = y_0 + R - \beta h$ ($\beta \in [0, 1)$, $s = \tfrac{1}{2} - \beta \in (-\tfrac{1}{2}, \tfrac{1}{2}]$). The exact midpoint-rule identity is $h\sum_{k=1}^{N}\pi(R^2 - (y_k - y_0)^2) - \frac{2}{3}\pi R^3 = -\pi R^2 h\,t + \pi R h^2\!\left(\frac{1}{12} - s^2\right) + \pi h^3\!\left(\frac{t^3 - s^3}{3} + \frac{s - t}{12}\right)$. Dividing by $V_{\text{src}}$: the basal-shift term $-\frac{3h}{2R}t$ is bounded by $\frac{3h}{4R}$ ($|t| \le \tfrac{1}{2}$), and since $|\frac{1}{12}-s^2| \le \tfrac{1}{6}$ and $|\frac{t^3-s^3}{3}+\frac{s-t}{12}| \le \tfrac{1}{12}$, the apex curvature and truncation remainder is bounded by $\frac{h^2}{4R^2} + \frac{h^3}{8R^3} \le 0.0341\,\frac{h}{R}$ for $R \ge 1{,}000\text{ mm}$.
      - *(b) Integer-mm `radius_mm` rounding and `isqrt128` floor expansion:* $|\Delta R_{\text{round}}| \le 0.5\text{ mm}$ plus `isqrt128(sq) <= R` ($\iff \sqrt{\text{sq}} < R + 1\text{ mm}$, outward shift $\le 1.0\text{ mm}$) shift the effective radius by at most $1.5\text{ mm}$, contributing at most $\frac{3 \times 1.5\text{ mm}}{R} = \frac{4.5}{128}\,\frac{h}{R} \approx 0.0352\,\frac{h}{R}$.
      - *(c) Curved-cap 2D-slice lattice discrepancy (3D Gauss sphere scaling):* Summing horizontal $128\text{ mm}$ disc lattice discrepancies $\sum_{k=1}^N (h^2 M_2(r_k) - \pi r_k^2)\,h$ over the hemispherical cap scales as $O((R/h)^{3/2})$ in volume, i.e., $O((h/R)^{3/2})$ relative to $V_{\text{src}}$. Exhaustive verification over $R \in [1{,}000, 3{,}000]\text{ mm}$, all $128$ floor heights, and horizontal sub-voxel phases satisfies $|\Delta V_{\text{lat}}|/V_{\text{src}} \le 1.1\,(h/R)^{3/2} \le 1.1\sqrt{0.128}\,\frac{h}{R} \approx 0.3935\,\frac{h}{R}$ (peak observed total error $-12.40\%$ at $R = 1{,}030\text{ mm}$ voxel-centered vs. the $15.53\%$ bound).
@@ -1298,6 +1334,18 @@ struct MotifDefinition {
 
 - **Semantic Transformation Law:** Applying any historical event (`Fire`, `RoofCollapse`, `Flood`, `Freeze`, `Abandonment`, `SettlementGrowth`) applies the corresponding `MotifTransformBit` mask onto an already committed motif instance (`R3`/`Dcal`)—replacing damaged segments, deposing soot/talus/corrosion, or blocking secondary sockets while preserving unique `MotifId` identity and provenance. Unique motifs (`max_global_count == 1`) reserve globally via `(WorldId, ReservationId)` before local chunk realization.
 
+### 10.1.2 Sizes and Numbers of Built Places
+
+Built places are laid out at Region and District scale (§6.1.2, §7.4 item 3). The reference extents, for each Region of `4.194 km`:
+
+| Place | Extent | Number |
+|---|---|---|
+| Dungeon (§10.2) | `60..200 m` across, `3..8` storeys | `2..5` |
+| Mine (§10.3 item 1) | `200..800 m` along the ore, levels every `15..30 m` | `3..8` |
+| Settlement (§10.3 item 2) | `300..1,000 m` across | `1..2` |
+
+A place `MUST` have a reason that the world gives: an ore body, a river, a road, a natural cave, an event of `Theta`. It `MUST NOT` be cut down to fit a chunk. Each can be reached from the natural network. Where two places meet, or a place and a cave, item 1 of §6.2 decides what becomes of it.
+
 ## 10.2 Multi-Story Non-Softlockable Dungeons (`ALG-DUNGEON-GRAMMAR-v3`)
 
 - Partitions 3D `AabbMm` envelopes into multi-elevation chambers (`EntryVestibule`, `PillaredNave`, `SpiralStepwellShaft`, `ChasmBridge`, `HydraulicSluiceChamber`, `CatacombCrypt`, `SanctumAltar`, and `SecretHollowVault` concealed behind a $0.85\text{ m}$ stone wall detectable via survey-hammer acoustic drumminess).
@@ -1309,6 +1357,7 @@ struct MotifDefinition {
 - **Minimum Chamber Extents & Masonry Gaps:** `kMinRoomXMm = 6,000`, `kMinRoomYMm = 4,200`, `kMinRoomZMm = 6,000`; inter-room half-gaps `kWallHalfXZMm = 400` (`800 mm` walls) and `kSlabHalfYMm = 300` (`600 mm` floor/ceiling slabs).
 - **BSP Split & Room Count:** Splits an axis iff `sx >= 12,800` (X), `sz >= 12,800` (Z), or `sy >= 9,000` (Y), sampling split ratio `frac_q16 in [26,214..39,321]` (`0.40..0.60`), clamped to `[min_cut, extent - min_cut]`, up to `depth = 5` and `<= 28` BSP leaves (`8–32` rooms including concealed vault behind `850 mm` wall).
 - **Face-Adjacency & Non-Softlock State Space:** Horizontal portal adjacency requires `gap_xz <= 900 mm`, `oy >= 2,200 mm`, lateral overlap `>= 1,600 mm`; vertical stair/shaft adjacency requires `gap_y <= 700 mm`, `ox >= 2,000 mm`, `oz >= 2,000 mm`. Cooper-Harvey-Kennedy dominator tree + `verify_no_softlock_states` BFS checks `n * 16 * 2` states (`<= 4` gate bits, reversible `dr in {0, 1}` sluice state) to prove `entry` and `sanctum` remain reachable from every reachable state.
+- **Sections:** The numbers above hold for one section of a dungeon. A dungeon that is larger (§10.1.2) `MUST` have several, joined by stairs, shafts and passages, and the proof `MUST` cover the dungeon as a whole, with the gates and the water of all its sections.
 
 ### 10.2.2 Portcullises in a Passage between Chunks
 
@@ -1415,28 +1464,28 @@ Every good in `Xi` carries an exact integer `unit_mass_g`, and every production 
      - **Lamp speed & flare dazzle:** A chasing sighted predator moves at `2.6 m/s` only in a step in which it sees the player with a lit lamp, and at `4.4 m/s` otherwise; the blind echo stalker stays at `4.2 m/s`. A magnesium flare within `6.5 m` dazzles a sighted predator only when the line from the predator's eyes to the flare is clear.
    - **3D Portal Hearing:** Propagates source band power across `Psi` portals (attenuated by bends, doors, and rock walls; alerted by `mycelial_cord` floor vibrations).
      - **Loudness:** A source has a level in each of four bands (`125`, `500`, `2,000`, `8,000 Hz`). After a way of `m` whole metres each has lost $6 \lfloor\log_2 m\rfloor$ dB, `4.5 dB` per bend and `18 dB` per closed door, and what lies above the cut-off of the low-pass of §15.2 `12 dB` per octave more. The loudest band decides.
-     - **Ways:** The straight line, if no rock is in it. Otherwise from room to room over points in the open air: the mouths of the passages, the middle of the room, the feet of the shafts and the bends of the passages, at most `12` per room. Two points are joined only by a clear line, and each point on a way is a bend. Every line that crosses a shut portcullis, also the first and the last one, passes a closed door; for sound it closes its passage over the whole height and width. Rock lets nothing through. The game searches the `27` rooms around the player; it measures one room per step, and again after an edit.
-     - **Threshold:** `14 dB` for blind creatures, `22 dB` for others. In the listener's room running water drowns what is below `24 dB`, and wind of `v m/s` what is below $6 \lfloor\log_2 4v\rfloor$ dB.
-     - **Web of cords:** A step on `mycelial_cord` is felt up to `20 m` along the same ways by creatures that walk in a room with such a web, whatever the noise. Animals attend in every fourth step to the loudest sound, and to a step on the web, of the last four; predators attend in every step.
+     - **Ways:** The straight line, if no rock is in it. Otherwise from chunk to chunk over points in the open air: the mouths of the passages, the middle of the chamber, the feet of the shafts and the bends of the passages, at most `12` per chunk. Two points are joined only by a clear line, and each point on a way is a bend. Every line that crosses a shut portcullis, also the first and the last one, passes a closed door; for sound it closes its passage over the whole height and width. A wall of rock up to `2 m` thick lets the band of `125 Hz` through with a loss of `12 dB` and the band of `500 Hz` with `30 dB` for each metre; higher bands and thicker rock let nothing through. The game searches the `27` chunks around the player; it measures one chunk per step, and again after an edit.
+     - **Threshold:** `14 dB` for blind creatures, `22 dB` for others. In the listener's chunk running water drowns what is below `24 dB`, and wind of `v m/s` what is below $6 \lfloor\log_2 4v\rfloor$ dB.
+     - **Web of cords:** A step on `mycelial_cord` is felt up to `20 m` along the same ways by creatures that walk over ground with such a web, whatever the noise. Animals attend in every fourth step to the loudest sound, and to a step on the web, of the last four; predators attend in every step.
      - **What is learned:** On the straight line, where the source is. Round a bend, only the last point the sound came from. A blind echo stalker mimics speech within `24 m` only when an open-air sound way reaches the player (never through solid rock).
    - **Wind-Advected Olfaction:** Transports chemical scent plumes downwind along `Hcal` barometric/chimney airflow vectors.
-     - **Scent grid:** One value from `0` to `65,536` per room. The player leaves `50,000` in its room once a second, but not under water. A room takes over from the air that comes in the share of the difference that the wind carries through its `32.768 m` in the step; so it never smells stronger than its source, and nothing travels against the wind. Scent fades with a time constant of `120 s`.
-     - **Who smells:** The blind echo stalker, from `16,384` on, once a second while it neither hears nor feels prey. It walks to the neighbouring room from which the air brings the strongest scent, at most `32.768 m` from where it lives.
-   - **Evidence:** Each step makes its `ObservationEvidence` anew, in the order of the contract. A creature acts on where it perceived the player, not on where the player is. Only once it has noticed the player and is near does it feel where the player is: a predator within `2.45 m` on a clear line, a companion within `1.55 m`. What it then believes is kept in $\Kappa_a$ as one record per creature, with room, sense and confidence, until the room or the sense changes.
+     - **Scent grid:** Values from `0` to `65,536`, on the grid of §9.1 (`16 × 3 × 16` for each open space) in the cube around the player, one for each open space elsewhere. So a smell leads along a wall and round a corner. The player leaves `50,000` in its cell once a second, but not under water. A cell takes over from the air that comes in the share of the difference that the wind carries through its own length in the step; so it never smells stronger than its source, and nothing travels against the wind. A space that has one value is one cell as long as its chunk. Scent fades with a time constant of `120 s`.
+     - **Who smells:** Each species has a threshold of its own; one that cannot smell has none. The blind echo stalker notices from `16,384` on, once a second while it neither hears nor feels prey. It walks towards the neighbouring cell from which the air brings the strongest scent, at most `32.768 m` from where it lives.
+   - **Evidence:** Each step makes its `ObservationEvidence` anew, in the order of the contract. A creature acts on where it perceived the player, not on where the player is. Only once it has noticed the player and is near does it feel where the player is: a predator within `2.45 m` on a clear line, a companion within `1.55 m`. What it then believes is kept in $\Kappa_a$ as one record per creature, with chunk, sense and confidence, until the chunk or the sense changes.
 2. **Epistemic Parchment Maps & Overdue Guild Rescue Expeditions (`Kappa`, `Sigma`):**
    - NPC `item.parchment_map` scrolls serialize the author's actual $\Kappa_a$ beliefs—accurate along surveyed routes, blank in unvisited branches, and potentially outdated where a `RoofCollapse` or `AquiferFlood` occurred after the survey date!
    - Guild shifts record `expected_return_tick` in the hold's ledger; if a party fails to return past `grace_ticks`, the hold commissions a physical **Rescue Expedition** equipped with `miners_safety_lamp`, `climb_piton`, `rope_coil`, and `medicine` along their filed route.
 3. **Conserved `R0`–`R4` Realization & Unified Clock Drivers:**
    - `R0` (Latent) $\leftrightarrow$ `R1` (Statistical) $\leftrightarrow$ `R2` (Traveling Cohort) $\leftrightarrow$ `R3` (Semantic Individual) $\leftrightarrow$ `R4` (Active ECS + Jolt + Render/Audio) promote and demote with hysteresis (`ALG-REALIZATION-ASSIGN-v3`) verified by `FluxReceipt` conservation.
-     - **Who has a level:** Each creature and each thing of `World::E` has one, and nobody else keeps a copy of it. It follows from where the player is, so it is neither saved with the world nor part of `world_checkpoint_hash`; a `PlayMoment` (§16.1.3 item 7) holds it, because the bonus depends on it.
+     - **Who has a level:** Each creature and each thing of `World::E` has one, and nobody else keeps a copy of it. The level follows from where the player is, so it is neither saved with the world nor part of `world_checkpoint_hash`; a `PlayMoment` (§16.1.3 item 7) holds it, because the bonus depends on it. What a group or a number carries at `R0`..`R2` belongs to `Rcal`, is `Authoritative` (§4.1) and is saved.
      - **Priority:** `131,072` less the distance from the eyes of the player in millimetres, as `Q16.16`, so one whole is worth `65.536 m`. A creature that sees or hears the player, or follows a smell, has `65,536` more.
-     - **Levels:** `R4` takes `81,920` (at rest: `49.152 m`), `R3` `73,728` (`57.344 m`), `R2` `32,768` (`98.304 m`), `R1` `0` (`131.072 m`); the rest is `R0`. The bonus of `8,192` counts for the present level and for those below it: a creature that has a level keeps it while it is short of it by `8,192` or less, and loses it at `8,193`.
+     - **Levels:** Whoever is in the `3 × 3 × 3` cube around the player asks for `R4`, however far away. Elsewhere `R4` takes `81,920` (at rest: `49.152 m`), `R3` `73,728` (`57.344 m`), `R2` `32,768` (`98.304 m`), `R1` `0` (`131.072 m`); the rest is `R0`. The bonus of `8,192` counts for the present level and for those below it: a creature that has a level keeps it while it is short of it by `8,192` or less, and loses it at `8,193`.
      - **Budgets and ties:** `R4` holds `1,500`, `R3` `4,096`, `R2` `16,384`. First `R4` takes those that ask for it, in the order of the contract with the bonus counted, then `R3` those that are left, then `R2`. `ObjectId`s are compared as numbers; those of things stand below those of creatures.
-     - **What each level does:** At `R4` it moves, decides, is heard and is drawn. At `R3` it is drawn as it stands. At `R2` and below it is only counted, with the others of its species from the same room: they are a herd. Its state stays as it was. Things move only in the room of the player.
-     - **Ground:** `R4` needs ground that is ready. A creature gets it only in the room of the player or one next to it, and keeps it one room farther. Where the player can look, this is never nearer than `32.768 m`, and whoever does not get `R4` for it is `R3`, so it does not vanish.
+     - **What each level does:** At `R4` it moves, decides, is heard and is drawn, with full contact, and things move there too. At `R3` it goes on along its route and its daily round without touching anything, is drawn with the shared moving poses of §12.2 and is heard. At `R2` it is part of a group that travels over $\Gamma_N$ at the speed of its slowest member, and arrives. At `R1` and `R0` births, deaths, hunger and trade go on by numbers. What one could see `MUST NOT` stand still because of its level.
+     - **Ground:** `R4` needs ground that is ready. Whoever does not get `R4` for want of ground is `R3`, so it does not vanish.
      - **Barrier:** Levels change once in each step of the creatures, before the first of them moves, and when the player is set down in another place. Within `40 m` of the player, no creature appears or goes.
-     - **Who is there:** the creatures and things of all rooms up to two away from the player, and of those rooms farther away from which one strayed to there.
-     - **Books:** For each room and species, the herd and the animals one by one have an account each in `BiomassMg`, at `adult_mass_mg` (§11.2) each; an abyssal lurker weighs as an echo stalker. An animal that goes from `R2` to `R3` or back is moved from one to the other, and one that dies leaves its account, with receipts whose ids come from `"ISLWE/REALIZE/PROMOTE"`, the account, the tick and the revision of the books. They take no number from `next_flux_tx_ordinal`: that somebody looks at a place is no event in the world.
+     - **Who is there:** Every creature and thing of the Region has a level. Those of the `5 × 5 × 5` cube, and those that strayed from farther away into it, are held one by one; the others `MAY` be held as groups and numbers.
+     - **Books:** For each chunk and species, the herd and the animals one by one have an account each in `BiomassMg`, at `adult_mass_mg` (§11.2) each; an abyssal lurker weighs as an echo stalker. An animal that goes from `R2` to `R3` or back is moved from one to the other, and one that dies leaves its account, with receipts whose ids come from `"ISLWE/REALIZE/PROMOTE"`, the account, the tick and the revision of the books. They take no number from `next_flux_tx_ordinal`: that somebody looks at a place is no event in the world.
    - `Realtime`, `TurnBased`, `RealtimeWithPause`, `Replay`, and `FastForward` clock drivers all advance the single `120 kHz` simulation (`SlowWorld` default under sustained CPU overload—never dropping authoritative ticks).
 
 ### 11.4.1 Clock Drivers & Bounded Catch-Up Policy (`ClockSession`)
@@ -1476,7 +1525,7 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
 2. **Terrain-Conforming Foot/Hand/Limb Inverse Kinematics (`IK`):** Two-bone analytical limb IK + ankle/pelvis alignment places feet, claws, and climbing hands onto uneven karst talus, stairs, ladder rungs, and narrow cave ledges queried against the local `LOD0` collision proxy, adjusting gait stride and posture slope without altering the authoritative `CharacterBody` capsule position.
 3. **Locomotion Blending & Jolt Physical Ragdoll Transitions:** State-machine / feature-matched locomotion blends walk, crouch-walk, crawl, ladder/rock climb, swim, flight, tool-work, and telegraphed attack windup/active-arc/recovery windows synced to `120 kHz` authoritative action markers (`ActionMarker`). Knockdown, blast shockwaves, or death transition smoothly into articulated **Jolt** ragdoll constraints (`CosmeticPhysical` presentation around the committed corpse/entity coordinate; animation never teleports an entity through solid rock or authors damage outside `PhysicsSemanticCommit`).
 
-## 12.3 Diegetic Surveying, Echolocation, Non-Cheating Return Beacon & 4-Tier `Recast/Detour` + 3D Navigation
+## 12.3 Diegetic Surveying, Echolocation, Non-Cheating Return Beacon & 4-Tier `Recast` + 3D Navigation
 
 - **Diegetic Caving Instruments:**
   - **Survey Hammer (`item.survey_hammer`):** Melee/excavation tool (`1,150 mm` `Dcal` rock carve) + acoustic probe: tapping rock emits a bisected ($\le 1\text{ mm}$) **echolocation impulse** (`Psi`) measuring chasm/shaft depth in pitch darkness and shifting flexural **drumminess** pitch downward when a `SecretHollowVault` or cave lies $< 1.8\text{ m}$ behind solid stone!
@@ -1484,10 +1533,10 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
   - **Spooling Guideline Reel (`good.rope_coil`):** Anchors to pitons/stalagmites and pays out `100 m` of physical XPBD-tethered line with tactile follow-back interaction in zero-visibility silt-outs or darkness.
   - **Gyroscopic/Optical Survey Transit (`item.survey_transit`):** Immune to magnetite skarn compass anomalies; logs exact clinometer/azimuth stations into $\Kappa$.
   - **Explored-Only Checkpoint Breadcrumb & Return Beacon:** Routes A\* **strictly over the player's physically traversed and short-LOS (`<= 6.5 m`) observed epistemic graph** with directed reverse-climbability checks—never cheating across unexplored rock or sheer un-roped drops.
-- **Four-Tier 3D Navigation (`L4_navigation` + `Recast/Detour`):**
+- **Four-Tier 3D Navigation (`L4_navigation` + `Recast`):**
   - **Tier 0–2 (`ALG-NAV-HIER-ASTAR-v3`):** Macro route graph $\to$ Region gateway graph $\to$ District 3D portal graph.
-    - **District level:** Nodes are chunks. Edges are the real passages of $\Gamma_N$ between chunks that share a face; an edge that is only intended (`Gamma_S`), blocked, or closed by a gate `MUST NOT` be used. A level passage admits `Walk`, `Crawl`, `Fly` and `Fluid`, a shaft `Climb`, `Fly` and `Fluid`; standing water adds `Swim` and `Dive`. A step costs `10`, through a shaft `14`.
-    - **Region and macro level:** A district holds `16³` chunks, a region `128³`. The chunks of a district (districts of a region) that are connected for a capability mask form one area, named by its smallest `ChunkCoord3D`. A step into an area of a neighbouring cluster costs as much as crossing the cluster: `160` or `224` between districts, `1,280` or `1,792` between regions.
+    - **District level:** Nodes are the connected open spaces of a chunk, as the tiles below find them: a chunk with two passages that do not meet has two, solid rock has none. Before a chunk has tiles, they are the spaces that its plan lays out. A node is named by its `ChunkCoord3D` and the number of the space in the chunk, counted by the smallest cell of each. Edges are the real passages of $\Gamma_N$ between them; an edge that is only intended (`Gamma_S`), blocked, or closed by a gate `MUST NOT` be used. A level passage admits `Walk`, `Crawl`, `Fly` and `Fluid`, a shaft `Climb`, `Fly` and `Fluid`; standing water adds `Swim` and `Dive`. A step costs `10`, through a shaft `14`.
+    - **Region and macro level:** A district holds `16³` chunks, a region `128³`. The nodes of a district (areas of a region) that are connected for a capability mask form one area, named by its smallest node. A step into an area of a neighbouring cluster costs as much as crossing the cluster: `160` or `224` between districts, `1,280` or `1,792` between regions.
     - **Use of the levels:** To the same or an adjoining district the district level alone finds the cheapest way within `search_radius_chunks`. Farther away the region level first chooses the areas to pass, and between regions that do not adjoin the macro level before it. A way `MUST` be found exactly when one exists within the radius; a far one `MAY` cost more than the cheapest.
     - **Passages of $\Gamma_N$:** When both chunks have joined the world, their passage and the state of its gate `MUST NOT` depend on which of them joined first. For a chunk that has not joined, a creature's search asks the chunk's plan.
     - **Use in the game:** A creature whose goal is out of reach of its local search goes to the passage into the next chunk of its route, not straight at the goal. A local search that ends at its limit leads to the reached place that is nearest to its goal. The return beacon prefers a way without closed gates and cave-ins, and otherwise shows the explored way.
@@ -1497,13 +1546,13 @@ Active `R4` NPCs and multi-legged/winged/swimming troglomorphic creatures `MUST 
     - **Gates:** The ground under a gate is a polygon of its own. It is open to a creature exactly when the gate lets that creature through.
     - **Joining:** A tile is built beside the running world and joins it in a step that is fixed when its build begins: `60` steps later for a new tile, `12` for one that is built again. Where the ground changes, the polygons there `MUST` close in the same step; what a change opens joins with the new tile. A tile that is built again after a change `MUST` equal one that is built anew.
     - **Use in the game:** Creatures that walk follow such a way when the chunks at both of its ends have tiles. Until then, and where the tiles give no way, they use the local search below. The first `4 m` of a way lead around things that are not in the tiles (minecarts, other creatures), over cells of `256 mm`. A creature comes within `300 mm` of things and of rock. One that gets no farther than `300 mm` in `0.6 s` looks for another way. The second time in a row, or the third time in five, it uses the local search for `3 s`, and unless it hunts, it goes to its next goal instead. Where neither finds a way, it does not walk there. Chunks within `2` of the player get tiles, the nearest first, when a creature wants to go there.
-    - **Between layers of rooms:** A floor belongs to the tile of the chunk that its first open cell lies in. A step from there to a floor of the chunk above or below (§12.3.1) joins a polygon of the one tile to a polygon of the other, across the common edge of the two cells; cells side by side make one passage. The polygon of a cell is the nearest one of its region, at most `512 mm` away. Ground that `Recast` leaves out because it is small, and that goes on in the other chunk, is kept: each of its cells is a polygon. A flood over the cells and the search over the polygons `MUST` reach the same places in both layers.
-    - **Not linked:** Places that need climbing, a ladder, a rope or a hoist (semantic off-mesh links `Climb`, `Ladder`, `Rope`, `HoistLift`).
+    - **Between layers of chunks:** A floor belongs to the tile of the chunk that its first open cell lies in. A step from there to a floor of the chunk above or below (§12.3.1) joins a polygon of the one tile to a polygon of the other, across the common edge of the two cells; cells side by side make one passage. The polygon of a cell is the nearest one of its region, at most `512 mm` away. Ground that `Recast` leaves out because it is small, and that goes on in the other chunk, is kept: each of its cells is a polygon. A flood over the cells and the search over the polygons `MUST` reach the same places in both layers.
+    - **Links:** Semantic off-mesh links (`Climb`, `Ladder`, `Rope`, `HoistLift`) join the tiles wherever a feature has a climb, a ladder, a rope or a hoist, and crawl links wherever a squeeze lets a body through. Each creature uses those that its body and its clearance allow. Where several ways are equally good, the route is chosen by `(quantized_semantic_cost, portal_id, route_id)`.
   - **Tier 3 Volumetric Swim/Fly (`ALG-NAV-VOLUME-SPARSE3D-v3`) & Crowd Avoidance (`ALG-CROWD-ORCA-v3`):** Sparse 3D octree A\* (`512 mm` leaf cells) for `blind_cavefish`, `cave_bat`, and submerged siphon divers, plus deterministic stable-ID ORCA local velocity steering.
     - **Octree:** One tree per chunk. A block of at most `4,096 mm` whose middle proves it wholly open (more than `200 mm` from rock) or wholly solid is one node. A search through blocks `MUST` give the same way as one through single leaves.
     - **On the ground (`14` moves):** One step rises `450 mm` at most, a drop is `2,048 mm` deep at most, and a crawler needs `680 mm` of height.
     - **In the volume (`26` neighbours):** A step costs `10`, `14` or `17` along one, two or three axes, and every cell of the box between two cells must be open. `Fly` `MUST NOT` be used under water, `Swim` and `Dive` `MUST NOT` be used above it, and more than `500 mm` under the surface needs `Dive`.
-    - **Use in the game:** `blind_cavefish`, `cave_salamander` and `cave_bat` travel between places near their home, straight where the way is clear, otherwise by such routes. They `MUST NOT` enter rock or leave their element; one that is placed without room moves to the nearest place with room, and is left out if there is none within `4 m`. At most one such search runs per step of the world, with at most `512` expansions.
+    - **Use in the game:** `blind_cavefish`, `cave_salamander` and `cave_bat` travel between places near their home, straight where the way is clear, otherwise by such routes. They `MUST NOT` enter rock or leave their element; one that is placed without space moves to the nearest place with space, and is left out if there is none within `4 m`. At most one such search runs per step of the world, with at most `512` expansions.
 
 ### 12.3.1 Frozen Multi-Layer Navigation Profile (`RecastReferenceProfileV3`)
 
@@ -1623,10 +1672,10 @@ Acquire & Retire -> Upload Dirty Meshlet/SVT/BLAS Pages -> TLAS Update (A2/A3)
 ## 14.3 Subterranean Surface Shading, True Darkness, GI & Optical Water
 
 1. **Energy-Conserving Subterranean BSDF (`ALG-RENDER-BRDF-GGX-v3`):**
-   - Scene-linear FP16/FP32 radiance: Trowbridge-Reitz GGX NDF, separable Smith $G_2 = G_1(\mathbf{n}\cdot\mathbf{v})\,G_1(\mathbf{n}\cdot\mathbf{l})$ (matching `accumulate_ggx_clearcoat` in §14.4), dielectric/conductor Fresnel, **Turquin multi-scattering energy compensation**, subsurface wrap transmission (`sss = 0.45` calcite draperies, `0.55` glacial ice `IOR 1.31`, `0.65` selenite beams, `0.68` bioluminescent fungi/snares), and **physical dielectric water-meniscus clearcoat** (`IOR = 1.333`, $F_0 = 0.021$, $\alpha_c = 0.0032$) on wet karst walls, flowstone, and damp timber.
+   - Scene-linear FP16/FP32 radiance: Trowbridge-Reitz GGX NDF, height-correlated Smith $G_2$ (the listing of §14.4 has the separable form; `accumulate_ggx_clearcoat` `MUST` use the height-correlated one), dielectric/conductor Fresnel, **Turquin multi-scattering energy compensation**, subsurface wrap transmission (`sss = 0.45` calcite draperies, `0.55` glacial ice `IOR 1.31`, `0.65` selenite beams, `0.68` bioluminescent fungi/snares), and **physical dielectric water-meniscus clearcoat** (`IOR = 1.333`, $F_0 = 0.021$, $\alpha_c = 0.0032$) on wet karst walls, flowstone, and damp timber.
    - **Zero Artificial Cave Ambient:** Sealed caverns with zero active emitters evaluate to **exact `0.0` linear radiance** (`S01 DARK` leaked luminance $\le 1\%$ across `0.25 m` wall; `S14` white-furnace energy error $\le 2\%$; direct inverse-square error $\le 3\%$).
 2. **Global Illumination & Many-Light Transport:**
-   - `A0` / `A1`: 3-cascade `16×16×16` (`2 m / 8 m / 32 m`) clipmap **L0 irradiance + Chebychev radial-depth-moment** visibility probes (`uProbeIrradianceL0[3]` + `uProbeDepthMoments[3]`, as implemented in `visbuffer_shade.comp`) relocated strictly inside certified `KnownVoid` cells ($D > +150\text{ mm}$).
+   - `A0` / `A1`: 3-cascade `16×16×16` (`2 m / 8 m / 32 m`) clipmap **L2-SH irradiance + Chebychev radial-depth-moment** visibility probes, so that bounced light shows where it comes from (the listing of §14.4 reads `uProbeIrradianceL0[3]`; its probes `MUST` be given the further bands, beside `uProbeDepthMoments[3]`) relocated strictly inside certified `KnownVoid` cells ($D > +150\text{ mm}$).
    - `A2+`: ReSTIR DI (proposal PDF, nonnegative target $\hat{p}$, temporal + spatial neighbor reservoir reuse with Jacobian/normal/depth guards and `rayQueryEXT` shadow visibility) + hardware-RT **octahedral DDGI** probe atlases (irradiance + depth moments) + roughness-gated RT specular reflections.
    - `A3` / `A4`: Wavefront MIS path tracer with Owen-scrambled Sobol sampling, NEE, BSDF/phase importance sampling, and Russian roulette (`A4` `REFIMG` disables all biased reuse/clamping at `1024+ spp` as the ground-truth optical oracle).
 3. **Froxel Media, Refractive Water & Snell's Window:**
@@ -2335,14 +2384,14 @@ public:
 | Move (`W/A/S/D`) | `'W','A','S','D'` | `W/A/S/D` | Left Stick (`move_x/move_y`) |
 | Jump / Ascend | `0x20` (`Space`) | `Space` | South (`A`/`Cross` -> `0x20`) |
 | Crouch / Crawl | `'C'` / `0x11` (`Ctrl`) | `C` / `LCtrl` | East (`B`/`Circle` -> `'C'`) |
-| Sprint | `0x10` (`Shift`) | `LShift` | Unmapped by default |
+| Sprint | `0x10` (`Shift`) | `LShift` | Left Stick pressed |
 | Interact / Pick up | `'E'` / MMB (`3`) | `E` / `SDL_BUTTON_MIDDLE` | West (`X`/`Square` -> `'E'`) |
 | Lantern Toggle | `'L'` | `L` | North (`Y`/`Triangle`) & `LT >= 120/255` |
 | Survey Hammer / Attack | `'H'` / LMB (`1`) | `H` / `SDL_BUTTON_LEFT` | `RB` & `RT >= 120/255` |
 | Excavate Rock | `'R'` | `R` | `LB` -> `'R'` |
 | Look Hold / Free-Fly | RMB (`2`) / `'F'` | `SDL_BUTTON_RIGHT` / `F` | Right Stick (`look_x/look_y`) |
-| Radar Slice `[` / `]` | `0xDB` / `0xDD` | `[` / `]` | Keyboard only |
-| Pause / Settings Menu | `0x1B` (`Esc`) | `Escape` | Keyboard only |
+| Radar Slice `[` / `]` | `0xDB` / `0xDD` | `[` / `]` | D-Pad down / up |
+| Pause / Settings Menu | `0x1B` (`Esc`) | `Escape` | `Menu`/`Start` |
 | Mouse Capture Toggle | `'M'` | `M` + `SDL_SetWindowRelativeMouseMode` | Right Stick (`look_x/look_y`) |
 
 ### 15.6.2 Queue-Paced Audio Device Contract & Hardware-Free Silent Mixing
@@ -2368,7 +2417,7 @@ public:
 | `0x018` | `16` | `uint8[16]` | `world_id` (`StableId` `hi_le || lo_le`) |
 | `0x028` | `16` | `uint8[16]` | `master_seed` (`Seed128`; derives `WorldKey` via `"ISLWE/MASTER-SEED-KEY/v1"`) |
 | `0x038` | `32` | `uint8[32]` | `content_manifest_hash` (BLAKE3-256) |
-| `0x058` | `32` | `uint8[32]` | `generator_bundle_hash` (BLAKE3-256; distinguishes V2 vs. V3 baseline generator bundles) |
+| `0x058` | `32` | `uint8[32]` | `generator_bundle_hash` (BLAKE3-256 of the name of the generators that made the world, §16.1.3 item 8) |
 | `0x078` | `8` | `uint64_le` | `superblock_a_offset` (`0` if unused) |
 | `0x080` | `8` | `uint64_le` | `superblock_a_generation` |
 | `0x088` | `8` | `uint64_le` | `superblock_b_offset` (`0` if unused) |
@@ -2431,17 +2480,30 @@ public:
      5. Append a `MigrationEpoch` segment (`segment_type = 7`) recording pre/post semantic hashes.
 
 6. **`Population` (`segment_type = 13`, `"PPL1"`) — Creatures, Things & Heaps of Loose Rock:**
-   - **What it holds:** Of each creature and thing that differs from what the plan of its room makes, the members that can change: place, speed and turn, health, goal and way, what it perceived, the swing of its attack, whether it is dead, broken or in use. And each heap of rock that came down. Everything else is as the plan makes it. The records are kept by the room (`ChunkCoord3D`) that the creature or thing comes from. A room that is no longer streamed stays in the form in which the save holds it, together with its `BLAKE3`, so that neither the hash of the world nor a save has to go through it again.
-   - **Form:** The `BLAKE3` of the raw payload of the `Checkpoint` that it belongs to (`32 B`), then `"PPL1"`, the count of rooms, and for each room in the order of `(x, y, z)` its coordinates as differences from those of the room before, the count of its bytes, and these bytes: the creatures in the order of their `StableId`, then the things in the order of their ids. Ids are drawn by lot, so several in a room can have the same one; when one of these differs, all of them are written, in the order in which the plan makes them. The heaps follow in the order in which they fell. Whole numbers are written in groups of seven bits, the lowest first and without zeros in front, signed ones doubled, and inverted when negative; places in `mm` from the corner of their room, all measures that are not whole in steps of $2^{-40}$ of their unit. A byte in front of every eight members marks those that differ from their usual value, and only these are written. So a population has exactly one form, and a reader `MUST` refuse every other.
+   - **What it holds:** Of each creature and thing that differs from what the plan of its chunk makes, the members that can change: place, speed and turn, health, goal and way, what it perceived, the swing of its attack, whether it is dead, broken or in use. And each heap of rock that came down. Everything else is as the plan makes it. The records are kept by the chunk (`ChunkCoord3D`) that the creature or thing comes from. A chunk that is no longer streamed stays in the form in which the save holds it, together with its `BLAKE3`, so that neither the hash of the world nor a save has to go through it again.
+   - **Form:** The `BLAKE3` of the raw payload of the `Checkpoint` that it belongs to (`32 B`), then `"PPL1"`, the count of chunks, and for each chunk in the order of `(x, y, z)` its coordinates as differences from those of the chunk before, the count of its bytes, and these bytes: the creatures in the order of their `StableId`, then the things in the order of their ids. Ids are drawn by lot, so several in a chunk can have the same one; when one of these differs, all of them are written, in the order in which the plan makes them. The heaps follow in the order in which they fell. Whole numbers are written in groups of seven bits, the lowest first and without zeros in front, signed ones doubled, and inverted when negative; places in `mm` from the corner of their chunk, all measures that are not whole in steps of $2^{-40}$ of their unit. A byte in front of every eight members marks those that differ from their usual value, and only these are written. So a population has exactly one form, and a reader `MUST` refuse every other.
    - **The `Checkpoint` that it belongs to:** The segment is flagged `SafeToSkip`. A version before `3.6.0` opens the save with creatures and things as their plans make them, and keeps the segment when it saves again. A reader therefore takes the segment only if the hash at its start is that of the `Checkpoint` that it has read; otherwise, and in a save without the segment, creatures and things are as their plans make them.
    - **Never at the cost of the world:** A writer reads the population back before it saves. If it cannot, or if it does not fit into one record, it saves the world with an empty one.
-   - **Hash of the world:** After all other channels `compute_authoritative_hash()` takes in one `BLAKE3` over the coordinates and the `BLAKE3` of each room, and over the heaps; if there is nothing to store, it takes in nothing.
+   - **Hash of the world:** After all other channels `compute_authoritative_hash()` takes in one `BLAKE3` over the coordinates and the `BLAKE3` of each chunk, and over the heaps; if there is nothing to store, it takes in nothing.
 
 7. **`PlayMoment` (`segment_type = 14`, `"PMT1"`) — What the Next Step of the Game Needs Besides:**
    - **Rule:** A game that is saved and loaded `MUST` go on exactly as one that was not, step for step, as long as the same commands follow: the same places, turns, health and goals of all creatures and things, and the same hash of the world. This holds from the first step after loading, in the middle of a fight too.
-   - **What it holds:** All that a step reads and that is neither in the `Checkpoint` nor in `PlayerState` nor in the `Population`: the speed, posture, breath, blow and hit marks of the player down to the last bit; the number of the step, by which creatures take turns to listen; the last sounds that the player made; what was thrown and still flies; for each fall of rock (§9.3.2) that has not become a heap, the id of the collapse, the number of steps since the rock broke off, and the ids and levels of its pieces, whose places follow from that number; how far each gate has moved and which locks are open; the height of the water behind each sluice wheel; the tiles of the walkable ground that creatures know (§12.3.1), and which of them were being drawn and when they are due; the rooms whose creatures and things are there, and those whose turn is still to come and when; the rooms that wait to join the world, and the passages, layers of rock and echoes of those that joined.
+   - **What it holds:** All that a step reads and that is neither in the `Checkpoint` nor in `PlayerState` nor in the `Population`: the speed, posture, breath, blow and hit marks of the player down to the last bit; the number of the step, by which creatures take turns to listen; the last sounds that the player made; what was thrown and still flies; for each fall of rock (§9.3.2) that has not become a heap, the id of the collapse, the number of steps since the rock broke off, and the ids and levels of its pieces, whose places follow from that number; how far each gate has moved (which locks and gates are open is in `Dcal`, and the height of water follows from its volume in `Hcal`: each has that one owner); the tiles of the walkable ground that creatures know (§12.3.1), and which of them were being drawn and when they are due; the chunks whose creatures and things are there, and those whose turn is still to come and when; the chunks that wait to join the world, and the passages, layers of rock and echoes of those that joined.
    - **Form:** The `BLAKE3` of the raw payload of the `Checkpoint` that it belongs to (`32 B`), then `"PMT1"`, then the members in a fixed order, written as in item 6. A writer first brings the game into the state in which a reader takes it up: it begins a tile that was being drawn anew when its ground has changed since, and lets all digging that waits join the world. A fall that has lasted for more than `2,400` steps is left out and begins anew after loading; none lasts nearly as long.
-   - **Derivable, and never needed:** Its `state_class` is `Derivable` and it is flagged `SafeToSkip`, so it is not part of `world_checkpoint_hash`. A reader `MUST` refuse a moment that is not in this form, that names a place, room, corner or level that cannot be, or that belongs to another `Checkpoint`. It then opens the save without it: the player stands in the same place, creatures and things are as the `Population` has them, and the rest is worked out anew within the first seconds. The same holds for a save of an earlier version.
+   - **Derivable, and never needed:** Its `state_class` is `Derivable` and it is flagged `SafeToSkip`, so it is not part of `world_checkpoint_hash`. A reader `MUST` refuse a moment that is not in this form, that names a place, chunk, corner or level that cannot be, or that belongs to another `Checkpoint`. It then opens the save without it: the player stands in the same place, creatures and things are as the `Population` has them, and the rest is worked out anew within the first seconds. The same holds for a save of an earlier version.
+
+8. **The Generators of a World:**
+   - **Rule:** A world is made by one set of generators, and keeps it for good: its rock, passages, places and things, where nobody changed them, are those that the version showed which made the world. Each save writes the same `generator_bundle_hash` again, also one that a later version writes. A program `MUST NOT` go on with a world by other generators than those which made it.
+   - **Names:** The hash is the `BLAKE3` of one of these ASCII names. A version that changes what a new world is made of adds a name; a version that does not, keeps the last one.
+
+     | Worlds | Name | `generator_epoch` of the `Checkpoint` |
+     |---|---|---|
+     | converted from `"V2"` (item 5) | `ISLWE/GENERATOR-BUNDLE/v2.3.1\|geology=6\|sdf=v2\|surfacenets=qef\|checkpoint=WLD4` | `2` |
+     | made by a version from `3.0.0` to `3.6.0` | `ISLWE/GENERATOR-BUNDLE/v3.0.0\|geology=6\|sdf=v3-solid-neg\|ticks=120khz\|checkpoint=WLD5` | `3`, in the first of them `2` |
+     | made by `3.7.0` | `ISLWE/GENERATOR-BUNDLE/v3.7.0\|geology=6\|sdf=v3-solid-neg\|ticks=120khz\|checkpoint=WLD5` | `4` |
+
+   - **Agreement:** `generator_bundle_hash` and `generator_epoch` say the same thing twice. A save in which they contradict each other is damaged, and a reader `MUST` refuse it.
+   - **A name that the program does not know:** Opening `MUST` fail with `FailureKind::SchemaMismatch` and the code `"E_UNKNOWN_GENERATOR"`, the player is told that a later version made the world, and nothing is written to the file. This holds for every program, the command-line tools as well.
 
 ### 16.1.4 Verbatim Ring-0 `LzBlock` (`codec_id = 1`), `FramedLzBlock` (`codec_id = 2`) & `ZstdFrame` (`codec_id = 3`)
 
@@ -2587,7 +2649,8 @@ inline Result<std::vector<std::uint8_t>> lz_block_decompress(
 `ISLWE-REPLAY-V4` is the deterministic, BLAKE3-checksummed authoritative command-and-checkpoint container emitted by `islwe_headless record` and `islwe_game --record-replay` and verified fail-closed by `islwe_headless replay --file` and `islwe_game --replay-file`:
 
 - **Scope & Integrity Honesty:** `ISLWE-REPLAY-V4` records authoritative simulation commands and periodic world-state checkpoints (never raw per-frame OS input polling). `session_blake3` is an **unkeyed `BLAKE3-256` integrity checksum** detecting accidental file corruption or editing—never a public-key or HMAC signature.
-- **What a Replay Leaves Out:** the creatures, things and heaps of loose rock of `E` (§11.4 item 3). A replay repeats the commands of the player in a world made by `run_world_genesis`, and no creature lives in it. Each `state_hash` and the `expected_final_hash` are those of the world without them.
+- **Two Kinds of Replay:** A replay of a **played game** begins with the save that the game began with, repeats the commands of the player in the world in which one plays, has all its creatures, things and heaps of loose rock, and ends in the same `world_checkpoint_hash`. A replay that begins with `run_world_genesis` and has none of them is a **test of the simulation** and is called that wherever it is offered; each `state_hash` and the `expected_final_hash` of it are those of the world without them.
+- **What This Version Holds:** The envelope, the commands and the procedure below are those of the test of the simulation. A replay of a played game needs a version of its own, which also names the `world_checkpoint_hash` of the save that it begins with and holds what each step of the game reads from the player. Until that version is there, a program `MUST NOT` call a file of this version a replay of a played game.
 - **Canonical JSON Envelope (§3.6.2 Sorted Keys, No Extraneous Whitespace, Trailing `\n`):**
 
 ```json
@@ -2702,7 +2765,7 @@ In addition to §1.3 tier frame-rate/VRAM caps (`A0: 30 Hz / 1.5 GiB`, `A1: 60 H
 | Cold `LOD0` chunk extraction (`chunk_lod0_mesh_us`) | `<= 85,000 µs` (`85 ms`) | `L2_geometry` off main thread |
 | Main-thread streaming commit (`commit_barrier`) | `p99 <= 2.0 ms`, `main_thread_mesh_stalls == 0` | `L8_runtime` (`S11 FAST`) |
 | Real-time audio DSP block (`256` frames @ `48 kHz`) | `audio_block_avg_us <= 600 µs`, `audio_underflows == 0` | `L5_media::audio` + `L6_audio` |
-| Baseline resident working set (`working_set_bytes`) | `<= 640 MiB` RAM, `<= 512 MiB` baseline VRAM (`S01`–`S10` baseline; tier caps in §1.3) | `L8_runtime` + `L7_render_vk` |
+| Resident working set (`working_set_bytes`) | RAM and VRAM of the tier (§1.3); no growth while one stands still, or walks in a circle for an hour | `L8_runtime` + `L7_render_vk` |
 
 ## 16.4 Mandatory Automated KAT Gates (`islwe_tests`) & Independent Human QA Panels
 
@@ -2723,14 +2786,14 @@ Automated tests cannot self-certify `CommercialAccepted`. Release certification 
 
 ## 16.5 Mandatory 12-Phase Greenfield Implementation Sequence (Raster-First Calibration Rule)
 
-An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` `MUST` execute in this dependency order—**never starting `A2`/`A3` ray tracing or `F3` 3D APIC fluids before Phase 10 (`A1` Navigable Raster Pilot) passes on target hardware**:
+An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0` `MUST` execute in this dependency order—**never starting `A2`/`A3` ray tracing or `F3` 3D APIC fluids before Phase 10 (`A1` Navigable Raster Pilot) passes on target hardware**:
 
 1. **Phase 1 — Ring-0 Deterministic Kernel (`L0_core`, `L1_math`, `L1_config`):** `ScopedDeterministicFp`, checked 64/128/256 math, `CRC-32C`, `BLAKE3-256`, `"ISLWE/MASTER-SEED-KEY/v1"`, `Philox-4x32-10`, power-of-two $\mathbb{Z}^3$ coordinates, `120 kHz` `WorldTime`, `Q16.16` Horner/CORDIC math, 3D noise/Worley, 256-bit `orient3d_mm`, UTF-8/JSON, disjoint config hashes, and `islwe_tablegen`.
 2. **Phase 2 — 23-Channel World Store & `.islwe` V3/V2 Persistence (`L3_world`, `L4_persistence`):** 23 channels, deterministic proposal barrier, `56-byte`-header `UPGX` + `86-byte` `FluxReceipt` ledger, `LzBlock`/`FramedLzBlock`/`ZstdFrame`, `124-byte` `EventStub`, 7-phase commit, reverse-scan recovery, and V2 $\to$ V3 migration.
 3. **Phase 3 — Sparse `128 mm` SDF Bricks, 6-Face QEF Dual-Feature Mesher & Cluster DAGs (`L2_geometry`):** Solid-negative scoped-floor `SdfGraph`, certified `16^3` bricks, `0 ULP` halo QEF Dual-Feature mesher, conservative enclosure verifier, and `meshoptimizer` Cluster DAGs.
 4. **Phase 4 — Multiscale 3D Geology, 9-Process Speleogenesis (incl. Ice Caves) & Constructed Spaces (`L4_generation`):** Tectonic provinces, 6 depth regimes, 12 `RockUnit`s, plutons/faults/ores, `4.194 km` regional piezometric + `IceCave` skeletons, `2 km` mega-caverns, N-way 3D weaving, 8 grounded speleothems, bidirectional `ConstraintCoordinator`, non-softlock dungeons, mines, and hydraulic cities.
 5. **Phase 5 — Coupled `F0`–`F2` Hydrology, 3-Zone/Spatial Gas, Davy Lamp & `Manifold`+`Jolt` Collapse (`L5_simulation`, `L4_physics`):** `HydroGraph` + Boyle's-law siphon air-bells, `F2` HLL `FlashFloodGrid`, AMD, freeze-thaw latent heat, 3-zone & `16×3×16` gas buoyancy, barometric/chimney wind, `5–15% CH4` deflagration, Hoek-Brown/rockbursts, and `Manifold` Voronoi fracture $\to$ Jolt debris $\to$ `Dcal` SDF talus.
-6. **Phase 6 — `HistoricalFrontier` Civilizations, Troglomorphic Biosphere, Gram-Balanced Economy & Epistemic AI (`L5_simulation`, `L4_navigation`):** Genesis envelope + lazy `FrontierContract`s, 3 cultural languages/historiographies, 12 sunlight-free species, 18 goods & 12 gram-balanced recipes, `Recast/Detour` multi-layer + sparse 3D navigation, photonic/acoustic/scent AI, parchment maps, rescue expeditions, and `R0`–`R4` realization.
+6. **Phase 6 — `HistoricalFrontier` Civilizations, Troglomorphic Biosphere, Gram-Balanced Economy & Epistemic AI (`L5_simulation`, `L4_navigation`):** Genesis envelope + lazy `FrontierContract`s, 3 cultural languages/historiographies, 12 sunlight-free species, 18 goods & 12 gram-balanced recipes, `Recast` multi-layer + sparse 3D navigation, photonic/acoustic/scent AI, parchment maps, rescue expeditions, and `R0`–`R4` realization.
 7. **Phase 7 — 6-Mode Subterranean Locomotion, Siphon Diving, Skeletal/IK/Ragdoll & Diegetic Instruments (`L4_physics`, `L8_runtime`):** Kinematic/Jolt character traversal, silt-out diving, thermoregulation, `R4` skeletal skinning + foot/hand IK + Jolt ragdoll blends, survey-hammer echolocation/drumminess, chalk blazes, guideline reels, gyro transit, and explored-only return beacon.
 8. **Phase 8 — Sub-mm `Manifold` 3D Assets (28 Recipes), 12 Coupled PBR Classes & SVT Baker (`L5_media`):** Discrete sub-mm `Manifold` CSG + LSCM/heat-skin/XPBD/space-colonization asset compiler, 12 causal PBR layer graphs, and `KTX2` Sparse Virtual Texture page baker.
 9. **Phase 9 — 48 kHz Physical Audio, Sabine 8-Line FDN + HRTF, DP Music, Unit-Selection + Klatt Speech & Vector Bidi UI (`L6_audio`, `L6_text`, `L6_platform`):** SDL3 platform/audio, modal/waveguide/Minnaert SFX, 6-tap + 8-line Hadamard FDN + HRTF mixer, DP music, Unit-Selection + `Q16.16` Klatt TTS, and FreeType/HarfBuzz + UAX #9 Bidi `HudCanvas`.
@@ -2738,9 +2801,11 @@ An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0
 11. **Phase 11 — `A2` Hybrid RT (ReSTIR DI + RT DDGI), `A3` Real-Time Wavefront Path Tracing & `F3` 3D APIC Waterfall Presentation:** Activate KHR BLAS/TLAS streaming, ReSTIR DI/GI, octahedral RT DDGI/reflections, SVGF/NRD denoising, optional `UPG_BACKEND_V1_H` C-ABI upscalers, and bounded `F3` `LocalPhysical` 3D APIC/FLIP waterfall presentation domains.
 12. **Phase 12 — Full Tooling (`islwe_showcase`, `islwe_editor`, `U-CINE`), `S01`–`S18` Stress Soak, Security Audit & Human QA Release Certification:** Complete integrated Vulkan Showcase/Editor, `U-CINE` 4K HDR exporter, `.islwepak` attack-corpus & device-loss validation (`S16`), 24-hour deterministic soak (`S18`), and independent human visual/audio/TTS/accessibility sign-off.
 
+**Before Phase 10:** Light, shadow, exposure, darkness and the views of §7.4 item 1 `MAY` be built earlier, in the renderer that is there, because no cave can be judged in a picture without them. What is locked until Phase 10 passes stays locked.
+
 ## 16.6 Canonical Algorithm Contract Registry (All 36 `ALG-*-v3` Identifiers)
 
-Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
+Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
 
 ### 16.6.1 Geology, Speleogenesis, Meshing & Constructed Spaces (`ALG-*`, `1–10`)
 
@@ -2749,11 +2814,11 @@ Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (vers
 | `ALG-GEO-PROVINCE-VORONOI-v3` | `AuthoritativeSemantic`, §5.1 | `(WorldKey, macro_coord, WorldPosition)` | `ProvinceId`, dominant crustal regime, neighbor edges | `1,073.74 km` `MacroCoord` lattice cell (`kMacroExtentMm`); axis jitter bounded to central `[0.25, 0.75]` cell fraction evaluated over `3×3×3` stencil (`27` neighbors) | `(dist_sq_mm ASC, site_id ASC)` | `"ISLWE/GEO/VORONOI"` |
 | `ALG-GEO-STRATA-IMPLICIT-v3` | `AuthoritativeSemantic`, §5.2 | `(WorldKey, province_profile, dip_faults[], p_mm)` | `RockUnitId (1..12)`, stratum thickness, GSI/Mohs/strength props | Dip angle bounded `[48..78 deg]`; hanging-wall coordinates unfaulted before evaluating continuous folded horizons (`68 m` strike fold + `42 m` 3-octave fBm, strictly positive bed thickness `>= 512 mm`); `6` crustal depth regimes | `(layer_rank ASC, unit_id ASC)` | `"ISLWE/GEO/STRATA"` |
 | `ALG-GEO-ORE-DISPATCH-v3` | `AuthoritativeSemantic`, §5.3, §5.3.1 | `(WorldKey, crust_voxel, RockUnit, plutons[], faults[], p_mm)` | `OreModel (1..6)`, `mineral_id`, `grade_ppm` (`int32_t`), deposit flag | `16,384 mm` global ore-block lattice (`65,536` blocks per macro axis including `MacroCoord`); model thresholds & `grade_ppm` verbatim per §5.3.1 | `(model_precedence ASC, pluton_or_fault_id ASC)` | `"ISLWE/GEO/ORE"` |
-| `ALG-CAVE-DISPATCH-v3` | `AuthoritativeSemantic`, §6.1, §6.1.1 | `(WorldKey, region_coord, W(x,z), geology, Bridson anchors)` | Classified `9`-process passage conduits (`CaveSkeleton` + radii) | Bridson `k=30`, `2r` scope halo, `5×5×5` hash stencil (`r*37837/65536`); `Q16.16` weights `w_lith=22938, w_perm=16384, w_up=19661, w_joint=9830, w_barrier=65536`; §6.1.1 `9`-process precedence | `(process_priority ASC, f_cost ASC, g_cost ASC, dst_node_id ASC)` | `"ISLWE/CAVE/DISPATCH"` |
+| `ALG-CAVE-DISPATCH-v3` | `AuthoritativeSemantic`, §6.1, §6.1.1, §6.1.2 | `(WorldKey, region_coord, W(x,z), geology, Bridson anchors)` | Classified `9`-process passage conduits (`CaveSkeleton` + radii) | Bridson `k=30`, `2r` scope halo, `5×5×5` hash stencil (`r*37837/65536`); `Q16.16` weights `w_lith=22938, w_perm=16384, w_up=19661, w_joint=9830, w_barrier=65536`; §6.1.1 `9`-process precedence | `(process_priority ASC, f_cost ASC, g_cost ASC, dst_node_id ASC)` | `"ISLWE/CAVE/DISPATCH"` |
 | `ALG-ENCOUNTER-NWAY-v3` | `AuthoritativeSemantic`, §6.2, §6.2.1, §6.2.2 | `(parent_scope, features[], EnvelopeAabb, VerticalMorphologyProfile)` | `EncounterDisposition` (`Intersect \| GradeSeparate \| Reroute \| Reserve`), repair ops | `min_septum_mm >= 2,400 mm`; max `max_profile_retries = 4`; hard predicates never relaxed | `(hard_lock DESC, hydro_commit DESC, res_priority DESC, history_age ASC, FeatureId ASC, local_ordinal ASC)` | `"ISLWE/CAVE/SKELETON"` |
 | `ALG-MESH-DUAL-CONTOUR-v3` | `DerivedCache`, §7.2 | `(SurfaceFieldFn + Chunk16³ SdfBricks, 2-cell global border halo [0, N+4]³, HeroLOD 256 mm / LOD0 1,024 mm / LOD1 2,048 mm)` | Watertight manifold indexed triangle mesh (`0 ULP` seams) + cluster inputs | `12`-step exact canonical-edge bisection; `12`-sweep `QEF` Jacobi eigensolver (`rank_eps = 2^-40 * lambda_max`, Tikhonov `lambda = 0.08`, `[2 mm, Delta_mm - 2 mm]³` snap); Nielson asymptotic decider + saddle-through-saddle 2-manifold fan | `(cell_zyx ASC, feature_slot ASC, corner_mask ASC)` | `None` |
 | `ALG-CONSTRUCT-GRAPH-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.1, §10.1.1 | `(SemanticProgram root, MotifDefinition[], SolveBudget, WorldSnapshot)` | Committed structural nodes/edges, reservations, transformed motifs | Hard predicates never relaxed; `SolveBudget { max_evaluations <= 4096, max_sweeps <= 64, max_candidates <= 256 }`; cycle detection via per-sweep BLAKE3 digest | `(priority_class DESC, production_id ASC, candidate_ordinal ASC)` | `"ISLWE/CONSTRUCT/GRAMMAR"` |
-| `ALG-DUNGEON-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.2, §10.2.1 | `(WorldKey, District AabbMm, builder_culture, gate_count <= 4)` | Non-softlock `3D` BSP room graph, portals, `KeyRing`/sluice DAG, fair traps | `kMinRoom = (6000, 4200, 6000) mm`, walls `800 mm`, slabs `600 mm`, depth `<= 5`, `<= 28` leaves (`8..32` rooms); `verify_no_softlock_states` BFS over `n * 16 * 2` states | `(bsp_node_id ASC, room_id ASC, edge_id ASC)` | `"ISLWE/DUNGEON/BSP"` |
+| `ALG-DUNGEON-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.1.2, §10.2, §10.2.1 | `(WorldKey, District AabbMm, builder_culture, gate_count <= 4)` | Non-softlock `3D` BSP room graph, portals, `KeyRing`/sluice DAG, fair traps | `kMinRoom = (6000, 4200, 6000) mm`, walls `800 mm`, slabs `600 mm`, depth `<= 5`, `<= 28` leaves (`8..32` rooms) for each section; `verify_no_softlock_states` BFS over `n * 16 * 2` states of a section, and a proof for the whole | `(bsp_node_id ASC, room_id ASC, edge_id ASC)` | `"ISLWE/DUNGEON/BSP"` |
 | `ALG-MINE-HISTORICAL-OPT-v3` | `AuthoritativeSemantic`, §10.3 | `(WorldKey, OreEstimate, RockUnit, hydro_risk, tech_tier)` | Vertical shafts, hoist stations, haulage galleries, soughs, shoring, `abandoned` flag | Positive profitability cutoff `J(b_k) > 0`; grade-constrained A* corridor; `has_counterweight_hoist` iff `profitable_count > 0 && shaft_stations >= 2` | `(j_profit_q16 DESC, level_y DESC, block_coord ASC)` | `"ISLWE/MINE/HISTORY"` |
 | `ALG-SETTLEMENT-GROWTH-v3` | `AuthoritativeSemantic`, §10.3 | `(WorldKey, District envelope, G_walk, river_arcs, culture, epochs)` | Found site, district zones, bridges/sluices/waterwheels, epoch growth events | Bridson surface candidates (`k=30`); single growth action per epoch via normalized settlement utility; reoccupation mutates existing fabric | `(utility_q16 DESC, candidate_id ASC, epoch_idx ASC)` | `"ISLWE/SETTLEMENT/GROWTH"` |
 
@@ -2781,13 +2846,13 @@ Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (vers
 
 | Algorithm ID | Class & Owner | Inputs | Outputs | Constants & Profile Bounds | Canonical Tie-Break Key | RNG Domain Tag |
 |---|---|---|---|---|---|---|
-| `ALG-NAV-HIER-ASTAR-v3` | `AuthoritativeSemantic`, §12.3 | `(start/goal ChunkCoord3D, capability_mask, Gamma_N portal fn, radius)` | Ordered coarse chunk corridor (`MacroPathResult`) + cost | `step_cost = 10` horizontal, `14` vertical shaft (§12.3); bounded by `search_radius_chunks` | `(f_cost ASC, g_cost ASC, ChunkCoord3D ASC)` | `None` |
+| `ALG-NAV-HIER-ASTAR-v3` | `AuthoritativeSemantic`, §12.3 | `(start/goal (ChunkCoord3D, space), capability_mask, Gamma_N portal fn, radius)` | Ordered coarse chunk corridor (`MacroPathResult`) + cost | `step_cost = 10` horizontal, `14` vertical shaft (§12.3); bounded by `search_radius_chunks` | `(f_cost ASC, g_cost ASC, ChunkCoord3D ASC, space ASC)` | `None` |
 | `ALG-NAV-WALK-RECAST-v3` | `DerivedCache`, §12.3, §12.3.1 | `(evaluated rock, player edits, fixed colliders, water level, gates, RecastReferenceProfileV3)` | Multi-layer walkable tiles `(ChunkCoord3D, layer_idx)` + ways in whole mm | `cs_mm = 256, ch_mm = 128, max_layers = 16`, heights `15 / 10 / 6` cells, step `3` cells and `450 mm`, slope `<= 38 deg`, radius `2` cells (wall) and `1` (ledge), query cap `2048` nodes (§12.3.1) | `(quantized_semantic_cost ASC, portal_id ASC, route_id ASC, local_ordinal ASC)` | `None` |
 | `ALG-NAV-VOLUME-SPARSE3D-v3` | `DerivedCache`, §12.3, §12.3.1 | `(start_mm, goal_mm, cap_mask, SdfFn, water_y_mm, corridor)` | Sparse 3D `512 mm` voxel A* waypoints (`LocalPathResult`) | `leaf_cell_mm = 512, max_safe_drop_mm = 2,048` (`4` cells), `kMaxWalkStepUpMm = 450`, `14`-move terrain / `26`-neighbor volume, default cap `4,096` | `(f_cost ASC, g_cost ASC, GridCell ASC)` | `None` |
 | `ALG-CROWD-ORCA-v3` | `LocalPhysical`, §12.3 | `(active R4 agents[], preferred velocities, Recast bounds, dt_ticks)` | Collision-free local steering velocities (fine visual motion only) | Deterministic half-plane LP solve with fixed neighbor horizon & `time_horizon = 1.5 s` (`180,000` ticks); never alters authoritative route edge without barrier | `(ObjectId ASC, neighbor_id ASC)` | `None` |
 | `ALG-ASSET-COLLISION-DISPATCH-v3` | `DerivedCache`, §13.1 | `(SemanticAssetDescriptor mesh, static/dynamic flag, tolerance)` | Watertight Jolt convex/compound or static QEM collision hull | Dispatch ladder: primitive fit (`<= 2%` err) -> single QuickHull (`<= 1%` err) -> `<= 16`-hull dynamic decomposition; static -> constrained QEM | `(tier_ordinal ASC, hull_idx ASC, vertex_id ASC)` | `None` |
 | `ALG-PBR-LAYERED-v3` | `DerivedCache`, §13.2 | `(12-class MaterialSpec, world/object UV + curvature + cavity + wetness/soot)` | Coupled `BC7` (or `RGBA8`) Albedo/Normal/Roughness/Metallic/AO/Emissive SVT tiles | `8`-layer fixed evaluation order (§13.2 item 1); coupled Fresnel `F0 = ((IOR-1)/(IOR+1))^2`; albedo-only weathering forbidden | `(layer_idx ASC, texel_xy ASC)` | `"ISLWE/MEDIA/PBR"` |
-| `ALG-RENDER-BRDF-GGX-v3` | `DerivedCache`, §14.3, §14.4 | `(N, V, L, linear albedo, metallic, perceptual roughness r, IOR, clearcoat)` | Linear shaded RGB radiance (`visbuffer_shade.comp` canonical path) | Clamp `r >= 0.045`, `alpha = r^2`; isotropic GGX $D$, separable Smith $G_2 = G_1(NoV)G_1(NoL)$, Schlick $F$; multi-scatter Kulla-Conty compensation; white-furnace `<= 2%` error | `(pixel_xy ASC, light_id ASC)` | `None` |
+| `ALG-RENDER-BRDF-GGX-v3` | `DerivedCache`, §14.3, §14.4 | `(N, V, L, linear albedo, metallic, perceptual roughness r, IOR, clearcoat)` | Linear shaded RGB radiance (`visbuffer_shade.comp` canonical path) | Clamp `r >= 0.045`, `alpha = r^2`; isotropic GGX $D$, height-correlated Smith $G_2$, Schlick $F$; Turquin multi-scattering compensation; white-furnace `<= 2%` error | `(pixel_xy ASC, light_id ASC)` | `None` |
 | `ALG-AMBIENT-NHPP-v3` | `DerivedCache`, §15.1, §15.1.1 | `(listener chunk, 7 causal rates lambda(t), window_idx = ticks / 120,000)` | Accepted ambient SFX trigger timestamps within `1.0 s` window | Fixed `120,000`-tick (`1.0 s`) windows; candidate cap `lambda_max` per family; frame rate & entry order invariant; `1,024`-frame window crossfade | `(window_idx ASC, family_id ASC, candidate_ordinal ASC)` | `"ISLWE/AUDIO/AMBIENT"` |
 | `ALG-MUSIC-DP-v3` | `DerivedCache`, §15.3, §15.3.1 | `(culture_id, section_id, now.ticks, duration_ticks, tension_q16, danger_q16)` | `bar_steps`, Bjorklund rhythm mask, `midi_notes[]` | `num_bars = clamp(dur/288000, 1, 6)`; `3` cultural scales (`Delver/Deepfolk/Warden`); `10` pitch states; verbatim DP leap/repetition cost (§15.3.1) | `(step_idx ASC, pitch_degree ASC)` | `"ISLWE/AUDIO/MUSIC"` |
 | `ALG-TTS-UNITSELECT-v3` | `DerivedCache`, §15.4 | `(normalized UTF-8 NFC text, .islwevox diphone inventory, ToBI prosody)` | `48 kHz` float PCM + exact phoneme/viseme millisecond intervals | Requires `>= 98%` diphone coverage (`>= 12 hr` source) for `ProductionVoice`; WSOLA window `960` samples; auto-falls back to `ALG-TTS-KLATT-v3` on missing unit | `(target_cost + join_cost ASC, unit_id ASC)` | `None` |
@@ -2797,13 +2862,13 @@ Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (vers
 
 # Appendix A — Supersession Map
 
-This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.3`)** and **every major part/appendix area of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`** to its exact `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` target section (or explicitly records its retirement with rationale).
+This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.3`)** and **every major part/appendix area of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`** to its exact `ISLWE-MONO-SPEC-3.0` target section (or explicitly records its retirement with rationale).
 
 ## A.1 Complete Section-by-Section Map of Prior `SPECIFICATION.md` (`v2.3.3`, All 97 Numbered Headings)
 
-*(Prior v2 section numbers are shown without `§` so automated citation validation checks exclusively against `3.0` (`3.0.4`) headings.)*
+*(Prior v2 section numbers are shown without `§` so automated citation validation checks exclusively against `3.0` headings.)*
 
-| Prior `v2` Heading | Prior Topic | `3.0.4` Disposition |
+| Prior `v2` Heading | Prior Topic | `3.0` Disposition |
 |---|---|---|
 | `1.1` | Product Definition | §1.1 (expanded with Flat-Authority governance & 4-stage claim ladder) |
 | `1.2` | Self-Contained Normative Keywords | §1.1–§1.2, §1.4 (keyword semantics retained; dependency table moved to Ring 0 / Ring 1) |
@@ -2830,8 +2895,8 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | `6.3` | 3D Folded Stratigraphy, Intrusions, Faults, Geochemistry | §5.2, §5.3 |
 | `6.4` | Causal 6-Model Ore & Coal Seam Dispatcher | §5.3, §5.3.1 |
 | `7.1` | Piezometric Water-Table Speleogenesis | §6.1, §6.1.1 (upgraded from 5 to 9 causal cave processes incl. `IceCave` & `MegaCavern`) |
-| `7.2` | 3D `CaveSkeleton` Weaving & Capability Connectivity Graphs | §6.2, §6.2.1, §6.2.2 (adds N-way weaving & `VerticalMorphologyProfile`) |
-| `7.3` | Single-Component $\mathbb{Z}^3$ Spanning Portal Lattice | §6.2 (lifted to `4.194 km` Regional scale for V3; chunk scale preserved for V2 replay) |
+| `7.2` | 3D `CaveSkeleton` Weaving & Capability Connectivity Graphs | §6.2, §6.2.1, §6.2.2 at Region scale (adds N-way weaving & `VerticalMorphologyProfile`); the skeleton of a chunk in Appendix C |
+| `7.3` | Single-Component $\mathbb{Z}^3$ Spanning Portal Lattice | §6.2 (lifted to `4.194 km` Regional scale for V3; chunk scale in Appendix C, for worlds made with it) |
 | `7.4` | Eight-Class Grounded Speleothem Mineralogy | §6.3 (solid-negative sign updated: $D_{\text{world}} \leftarrow \min(D_{\text{world}}, D_{\text{spel}})$) |
 | `8.1`, `8.1.4` | Conserved `HydroGraph`, Air-Bells, `FlashFloodGrid` Surge, AMD | §8.1, §8.2 (upgraded to positivity-preserving HLL + freeze-thaw; `F3` APIC presentation-only) |
 | `8.2`, `8.2.1–8.2.5` | 3-Zone Gas, Fire/Deflagration, Davy Lamp, Wind, `SpatialGasGrid` | §9.1, §9.2, §9.2.1 (`120 kHz` time & `8` gas species incl. `H2O_vapor` + `Radon_Spores`) |
@@ -2845,7 +2910,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | `10.4` | Cultural Grammars, Sensory AI, Rescue & Epistemic Maps | §11.1, §11.4 (tri-modal perception + `item.parchment_map` + guild rescue charters) |
 | `10.5` | Five Realization Tiers (`R0`–`R4`), Ticks & Clock Drivers | §11.4, §11.4.1 (`ClockSession` `120 kHz` driver & `SlowWorld` cap) |
 | `11.1` | Six-Mode Millimetre Character Controller | §12.1 |
-| `11.2` | Telegraphed Combat, Echolocation & Two-Tier $\mathbb{Z}^3$ Nav | §12.2, §12.3, §12.3.1 (adds IK/Ragdoll & 4-tier `Recast/Detour` `RecastReferenceProfileV3` + ORCA) |
+| `11.2` | Telegraphed Combat, Echolocation & Two-Tier $\mathbb{Z}^3$ Nav | §12.2, §12.3, §12.3.1 (adds IK/Ragdoll & 4-tier `Recast` `RecastReferenceProfileV3` + ORCA) |
 | `11.3` | Multi-Body Rigid Dynamics, XPBD Ropes, Drag & Thermoregulation | §9.3.2, §12.1, §12.2 |
 | `12.1`, `12.1.1–12.1.3` | `.islwe` V2 Binary Format, `FileHeaderV2`, `DirectoryEntryV2` | §16.1.1–§16.1.3 (`FileHeaderV3`/`RecordHeaderV3` superseding V2 + `65B` hash + frozen V2 migration) |
 | `12.2` | Verbatim `LzBlock` & `FramedLzBlock` Codecs | §16.1.4 (retains `LzBlock`/`FramedLzBlock` + adds Ring-1 `ZstdFrame` `codec_id = 3`) |
@@ -2858,10 +2923,10 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | `14.4`, `14.4.1–14.4.3` | Pure-`Q16.16` Unity-DC Klatt Formant Speech Synthesis | §15.4, §15.4.1, §15.4.2 (primary Unit-Selection + Ring-0 Klatt fallback + pinned CMUdict) |
 | `14.4.4` | Optional Presentation-Layer Offline OS SAPI Extension | **Retired** (superseded cleanly by non-ML Unit-Selection `.islwevox` + Ring-0 Klatt in §15.4) |
 | `14.5` | Multilingual Catalog, Contextual Arabic, Bidi & Glyph Atlas | §15.5, §15.5.2 (FreeType+HarfBuzz `1024^2` atlas + pinned UCD `16.0.0` + OFL Noto subsets) |
-| `15.1` | Unbounded 3D Chunk Lattice, Async Meshing & `StreamDirector` | §7.4 (`StreamDirector` moved next to SDF/meshing; `R0–R4`/`E` entities kept in `L3_world`) |
-| `15.2` | Per-Chunk Causal `ChunkPlan` & True 3D Volumetric SDF | §7.4 (rewritten in solid-negative $D < 0$ convention) |
+| `15.1` | Unbounded 3D Chunk Lattice, Async Meshing & `StreamDirector` | §7.4, Appendix C (`StreamDirector` moved next to SDF/meshing; `R0–R4`/`E` entities kept in `L3_world`) |
+| `15.2` | Per-Chunk Causal `ChunkPlan` & True 3D Volumetric SDF | **Retired** for new worlds (§7.4 item 3: a chunk is a cut, not a place); Appendix C for worlds made with it |
 | `15.3` | 3D Floating-Origin Rebasing, Light Gather & Multi-Slice Radar | §3.5.1, §15.5 |
-| `15.4` | Extended `LOD2`, Waterfalls, Survival/Respawn & Return Beacon | §7.4, §12.3 |
+| `15.4` | Extended `LOD2`, Waterfalls, Survival/Respawn & Return Beacon | §7.4, §7.3, §12.3 |
 | `16.1–16.3` | Vulkan 1.3 GGX Forward Renderer, Cubemap & GLSL Shaders | §14.1–§14.4 (forward `presentation.frag` superseded by Cluster-DAG 64-bit VisBuffer `visbuffer_shade.comp` + Hybrid RT/PT) |
 | `16.4` | Vulkan Memory Selector, `ImmediateDeck` HUD & BMP Readback | §14.1, §15.5, §15.5.1, §16.3 (`ImmediateDeck` retained strictly for dev tools; `HudCanvas` uses HarfBuzz/FreeType) |
 | `17.1`, `17.2` | Native Win32/POSIX Windowing, Input & Queue-Paced Audio | §15.6, §15.6.1, §15.6.2 (unified over Ring-1 `SDL3` adapter in `L6_platform`) |
@@ -2875,7 +2940,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 ## A.2 Area Supersession Map of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`
 
-| `v2.2.1` Part / Sections / Appendices | `v2.2.1` Topic Scope | `3.0.4` Target Section / Disposition |
+| `v2.2.1` Part / Sections / Appendices | `v2.2.1` Topic Scope | `3.0` Target Section / Disposition |
 |---|---|---|
 | Part I & II (`UPG_BACKEND_V1_H`, ABI Fixes) | 64-bit Vendor Upscaler/Denoiser C11 ABI & Corrective Clauses | §14.5 (verbatim 16/64/48-byte C-ABI header preserved) |
 | Part III `0`–`3`, `69`–`71`, `AV`, `GP`, `GS`, `GR`, `IZ` | Charter, Technology Policy, Acyclic DAG, Lockfile, Release Eng | §1.1–§1.4.1, §2.1–§2.3.1, §16.2 item 2 |
@@ -2890,7 +2955,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.13)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2898,6 +2963,52 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 **Open items: `0` (all specification ambiguities, carried-forward contracts, named types/profiles, canonical `ALG-*-v3` contracts, and external input pins are resolved).**
 
-*This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
+**Decided in `3.0.21` where the base document `3.0.2` is silent or contradicts itself:**
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.20) -->
+| Question | Decision |
+|---|---|
+| Order of work (§16.5) | Light and darkness before Phase 10; `A2`/`A3` ray tracing and `F3` stay locked until it passes |
+| Amounts of rock, passages and places; sizes of built places | §6.1.2 and §10.1.2. They `MUST` be tried on the map of one Region before rock is carved from it |
+| Darkness | The default (§1.1). The player has a setting for brightness, which lights nothing that has no light |
+| Worlds made by earlier versions | They keep their layout (Appendix C). New worlds get the layout of §6 and §7.4 |
+| Cloud synchronization, `U-CINE` (`S17`), recorded voice packs, vendor upscalers (§14.5), glTF export (§1.3), Edge-LLM prose (§15.4) | Later. Each stays a requirement of a build that claims it |
+| Replay of a played game (§16.1.5) | Needs a version of the container of its own. What is there until then is called a test of the simulation |
+
+**Chosen in the sense of the base document, and open to change:** the probes of `A0`/`A1` know the direction of light (§14.3), at about four times the memory of one band; the finest mesh has cells of `256 mm`, and what is finer is in the material (§7.4 item 1); beyond the `3 × 3 × 3` cube everything moves without touching (§11.4 item 3); rock dampens sound as §11.4 says; the numbers of §10.2.1 hold for one section of a dungeon; a passage is at least `680 mm` wide (§6.1.1); whoever is in the `3 × 3 × 3` cube asks for `R4` (§11.4 item 3); `F3` shows water and never moves the masses of the world (§8.1); the search over the walkable ground is the engine's own (§12.3).
+
+---
+
+# Appendix C — Layout of Worlds Made before the Region Layout
+
+Every world made by a `2.x` or `3.x` program before the layout of §6 and §7.4 has one room in each chunk. Such a world stays playable with its rock, its edits and its places, by the generator bundle that its save names. This appendix describes that layout for those worlds. It `MUST NOT` be used for a new world, and nothing in it is a requirement of §6 or §7.4.
+
+- **Water Table:**
+  Evaluated at global horizontal coordinates via `sample_water_table_y_mm`:
+  $$W(x, z) = -185{,}000\text{ mm} + \operatorname{mul\_q16}(\text{fbm\_gradient\_noise3}(\text{0xA901u}, 524{,}288\text{ mm}, 3),\; 120{,}000) + \operatorname{mul\_q16}(\text{grad\_noise3\_q16}(\text{0xA902u}, 131{,}072\text{ mm}),\; 24{,}000)$$
+- **Radii:**
+  1. `IceCave` (`CryoGlacialShelf && T < 273,150 mK && regime == 0`, radius `3,600 mm`);
+  2. `EvaporiteGeode` (`rock == EvaporiteGypsum && thermal_plume_mK > 2,000`, radius `7,800 mm`, `is_megachamber`);
+  3. `LavaTube` (`rock.lava_tube_host`, radius `4,200 mm`);
+  4. `HypogeneSulfuric` (`dy_w < -12,000 mm && h2s_upwelling`, radius `16,000 mm` [up to `64 m` cupola], `is_megachamber`);
+  5. `rock.soluble_for_karst`: `VadoseKarst` (`dy_w > +4,000 mm`, `mul_q16(3400, k)`), `EpiphreaticKeyhole` (`|dy_w| <= 4,000 mm`, `mul_q16(3800, k)`), or `PhreaticConduit` (`dy_w < -4,000 mm`, `mul_q16(3600, k)`);
+  6. `TalusCollapse` (`rock.base_gsi < 45 || effective_gsi < 45`, radius `4,800 mm`);
+  7. `TectonicFissure` (`in_damage_zone || fracture_accepted`, radius `2,600 mm`);
+  8. Intact non-soluble un-faulted host rock (`causal_cave_present = false`, tight `1,900 mm` portal-only jointing).
+- **Skeleton of a Chunk:**
+  Synthesizes $12 + \operatorname{uniform\_int}(21)$ base nodes plus coupled vertical shaft top/bottom pairs ($\le 36$ nodes total; Node `0` hub at local `{16,384, 14,000, 16,384} mm` with `suggested_radius_mm`; other nodes in `[4,000..28,767] × [5,000..26,999] × [4,000..28,767] mm` with radius `[1,300..4,099] mm`; vertical shafts separate upper rim `[22,500..26,999] mm` from lower sump by `10,500 mm`, minimum `5,000 mm`). Edges use uniform clamped 4-point cubic B-splines ($B_0(t)=\frac{(1-t)^3}{6}, B_1(t)=\frac{3t^3-6t^2+4}{6}, B_2(t)=\frac{-3t^3+3t^2+3t+1}{6}, B_3(t)=\frac{t^3}{6}$) with deterministic perpendicular lateral meander `±1,800 mm` and vertical meander `±600 mm`.
+- **Openings:**
+  Non-forced lattice boundary faces open via `bernoulli_raw` on `"ISLWE/PORTAL/3D"` with $p_{\text{horiz}} = 0.40$ (`26214/65535`) and $p_{\text{vert}} = 0.16$ (`10486/65535`).
+- **Order of the Ore Models:** coal seam (only where `rock.combustible_seam && regime == EpiphreaticKarstCoal`), contact skarn, hydrothermal vein, bedded sulfide, karst precipitate, placer.
+- **Residency:**
+  - **Inner `3 × 3 × 3` Cube (`27` chunks, `98.304 m` edge):** Pinned at `LOD0` (`1,024 mm` contour cells, full `R4` collision, Cluster DAGs, lights, and props); never evicted while inside the active `3³` cube.
+  - **Outer `5 × 5 × 5` Horizon Shell (`98` shell slots out to `163.840 m`):** Scheduled selectively at `LOD1` (`2,048 mm` cells) for sightline-connected chunks across every tier (`A0`–`A4`), prioritized below `LOD0` during LRU eviction.
+  - **Far `7 × 7 × 7` Megachamber Horizon (`LOD2`, `4,096 mm` cells out to `229 m`):** Handed off seamlessly beyond `229 m` into §7.3 Region-scale Cluster DAG macro-clusters (`A0`–`A3`), bounded by per-tier mesh/plan budgets (`A0: 48` meshes / `256` plans; `A1: 96` / `320`; `A2: 160` / `512`; `A3: 256` / `768`) and evicted in strict LRU order (`LOD2 -> non-pinned LOD1 -> out-of-cube LOD0`).
+- **Plan of a Chunk:**
+  - `ensure_plan(cx, cy, cz)` queries `sample_geology`, `sample_cave`, `sample_hydrology`, and 6-face `compute_shared_portal_3d`, assigns causal `ChunkArchetype` (`NaturalCavern`, `AncientDungeon`, `DelverMine`, `CrystalRift`, `SeleniteGeode`, `FloodedGrotto`, `LavaTubeGallery`, `AbyssalVentChamber`, `SubterraneanSettlement`), and builds the chunk `SdfGraph` BVH + horizontal/vertical capsule arrays.
+  - **Restated in 3.0 Solid-Negative Convention (§1.2):** World SDF starts at background rock `d_world = -16,384 mm` (solid). Over the `3 × 3 × 3` neighbor `ChunkPlan`s:
+    1. Each chamber shell ($D_{\text{shell}} > 0$ inside void) applies its **scoped local floor** $D_{\text{ch}} = \min(D_{\text{shell}},\; y - y_{\text{local\_floor}}(x, z))$ and carves void via $\operatorname{smax}(D_{\text{world}}, D_{\text{ch}}, 1{,}250\text{ mm})$;
+    2. Horizontal N/S/E/W portal/skeleton capsules (`+3.2 m` halo overlap, lerped local floor) carve via $\operatorname{smax}(D_{\text{world}}, D_{\text{cap}}, 1{,}150\text{ mm})$;
+    3. Vertical Up/Down shafts unite **after** chamber floors via $\operatorname{smax}(D_{\text{world}}, D_{\text{shaft}}, 850\text{ mm})$, punching cleanly across vertical chunk layers without sealing deeper $c_y$;
+    4. Sparse `Dcal` `128 mm` brick edits and solid speleothems/talus ($\min(D, D_{\text{solid}})$) apply, with fast early-out outside `[-2,400 mm, +3,200 mm]` before adding deterministic `WorldKey`-keyed `Q16.16` rock relief.
+
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.21) -->

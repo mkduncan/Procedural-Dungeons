@@ -15,6 +15,7 @@ set(ISLWE_TEST_SOURCES
     levels_by_distance.cpp
     bodies_face_their_way.cpp
     walk_tiles.cpp
+    worlds_keep_their_generator.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp
     ../../apps/islwe_game/play_core.cpp

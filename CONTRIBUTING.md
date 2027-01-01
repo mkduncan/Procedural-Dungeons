@@ -1,6 +1,6 @@
 # Contributing to Procedural Dungeons (ISLWE)
 
-Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.6)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, a zero-third-party Ring-0 kernel, a surgical pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `zstd 1.5.7` in `v3.0.0`, `meshoptimizer v1.3` in `v3.1.0`, `manifold 4.0.0` and `joltphysics 5.7.0` in `v3.3.0` Phase 5, `recastdetour 1.6.0` in `v3.5.0`, locked in `third_party/third_party.lock.toml`), and clean acyclic library boundaries.
+Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.21)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, a zero-third-party Ring-0 kernel, a surgical pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `zstd 1.5.7` in `v3.0.0`, `meshoptimizer v1.3` in `v3.1.0`, `manifold 4.0.0` and `joltphysics 5.7.0` in `v3.3.0` Phase 5, `recastdetour 1.6.0` in `v3.5.0`, locked in `third_party/third_party.lock.toml`), and clean acyclic library boundaries.
 
 ## Core Engineering Rules
 
@@ -86,6 +86,6 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 ## Pull Request Checklist
 
 - Branch from `main` with focused, logical commits.
-- Confirm all **11** CI workflow checks (`format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-arm64`, `linux-sanitizers` including libFuzzer smoke runs with `-fsanitize=fuzzer-no-link`, `linux-tsan`, `cross-config-determinism` across `debug`/`dev`/`release`/`determinism`/`headless`, `linux-coverage`, `verify-233-regressions`, and `cross-compiler-determinism`) pass cleanly. **Windows x64**, **Linux x64**, and **Linux ARM64** are first-class `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` determinism targets (`§2.1`), using pinned `KhronosGroup/glslang 16.7.0` (`scripts/install_pinned_glslang.sh`) on Linux and weekly `.github/workflows/fuzz.yml` (`600 s` × 7 targets).
+- Confirm that all jobs of a full CI run pass (`ci-plan`, `format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-arm64`, `linux-sanitizers` including short libFuzzer runs, `linux-tsan`, `cross-config-determinism`, `linux-coverage`, `verify-233-regressions`, `many-seeds` in two parts, `play-loop-bench` and `cross-compiler-determinism`). Drafts run only four quick ones. **Windows x64**, **Linux x64**, and **Linux ARM64** are first-class `ISLWE-MONO-SPEC-3.0 (version 3.0.21)` determinism targets (`§2.1`), using pinned `KhronosGroup/glslang 16.7.0` (`scripts/install_pinned_glslang.sh`) on Linux and weekly `.github/workflows/fuzz.yml` (`600 s` × 10 targets).
 - Keep `docs/CONFORMANCE.md`, `docs/STATUS.md`, `docs/ARCHITECTURE.md`, `SPECIFICATION.md`, and `README.md` accurate when changing behavior, CLI flags, or conformance status.
 - Run `prepush.py`, `verify_golden_hashes.py`, and the full verification suite before requesting review.

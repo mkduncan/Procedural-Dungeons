@@ -63,9 +63,9 @@ std::string_view chunk_archetype_display_name(ChunkArchetype a, std::string_view
     return text::localize_string(locale, chunk_archetype_l10n_key(a));
 }
 
-InfiniteWorldStreamer::InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads,
+InfiniteWorldStreamer::InfiniteWorldStreamer(const WorldSource& source, std::uint32_t worker_threads,
                                              std::size_t max_cached_meshes, std::size_t max_cached_plans)
-    : master_seed_(seed), world_key_(derive_world_key(seed)), jobs_(worker_threads, true),
+    : source_(source), world_key_(derive_world_key(source.seed)), jobs_(worker_threads, true),
       director_(max_cached_meshes, max_cached_plans), max_cached_meshes_(max_cached_meshes),
       max_cached_plans_(max_cached_plans) {
     geo_ctx_.world_key = world_key_;
@@ -312,6 +312,7 @@ namespace {
 
 struct GlobalRegionKey {
     WorldKey wk{};
+    config::WorldGenerator generator{};
     std::int32_t geothermal_bias_mK_per_m{0};
     std::uint16_t karst_solubility_scale_u16{32'768u};
     std::uint16_t ore_richness_u16{32'768u};
@@ -336,6 +337,7 @@ struct GlobalRegionCache {
 
 struct GlobalDistrictKey {
     WorldKey wk{};
+    config::WorldGenerator generator{};
     DistrictCoord3D district{};
     std::uint32_t profile_id{2u};
     auto operator<=>(const GlobalDistrictKey&) const noexcept = default;
@@ -377,6 +379,7 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
     }
 
     const GlobalRegionKey gk{world_key_,
+                             generator(),
                              geo_ctx_.geothermal_bias_mK_per_m,
                              geo_ctx_.karst_solubility_scale_u16,
                              geo_ctx_.ore_richness_u16,
@@ -463,7 +466,7 @@ InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
         }
     }
 
-    const GlobalDistrictKey gk{world_key_, district, region_net.profile_id};
+    const GlobalDistrictKey gk{world_key_, generator(), district, region_net.profile_id};
     std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> shared_net;
     {
         std::lock_guard<std::mutex> glk(g_dist_cache.mtx);
@@ -1053,7 +1056,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         gsite.world_key = world_key_;
         gsite.world_id =
             derive_stable_id_v3(world_key_, "ISLWE/WORLD-ID/v3", 1u,
-                                std::span<const std::uint8_t, 16>(master_seed_.data(), master_seed_.size()), 0ull);
+                                std::span<const std::uint8_t, 16>(master_seed().data(), master_seed().size()), 0ull);
         gsite.chunk = ChunkCoord3D{gcx, gcy, gcz};
         gsite.origin_mm =
             Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 22'000LL, gcz * kChunkExtentMm + 16'384LL};

@@ -2,7 +2,7 @@
 
 **Procedural-Dungeons** (*Infinite Subterranean Living-World Engine — ISLWE*) is a deterministic C++23 and Vulkan engine under the `§1.4` Two-Ring architecture: Ring-0 first-party engine kernels depend only on the C++ standard library, OS system libraries, and Vulkan, while surgical Ring-1 libraries (`zstd 1.5.7` in `v3.0.0`, `meshoptimizer 1.3` in `v3.1.0`, `manifold 4.0.0` and `joltphysics 5.7.0` in `v3.3.0`, `recastdetour 1.6.0` in `v3.5.0`) are vendored under `third_party/`, verified offline via BLAKE3-256 lockfiles, and isolated behind project-owned adapters.
 
-For the full design blueprint, see [`SPECIFICATION.md`](../SPECIFICATION.md). For an honest section-by-section breakdown of implementation status, CI verification coverage, and manual hardware boundaries, see [`STATUS.md`](STATUS.md).
+For the full design blueprint, see [`SPECIFICATION.md`](../SPECIFICATION.md). This page describes the libraries and the code in them. What of it a player meets, [`STATUS.md`](STATUS.md) and the [README](../README.md) say: several parts are computed and not yet shown.
 
 ---
 
@@ -94,7 +94,7 @@ Floating-point (`float`) coordinates exist strictly inside a camera-relative ori
 
 ## 3. Causal World Pipeline & Epistemic Separation ($\Theta$ vs. $\mathcal{K}$)
 
-1. **Causal Generation Chain:** Tectonic province & crustal depth $\rightarrow$ 12-unit host lithology, intrusions & fault permeability $\rightarrow$ 3D piezometric water table & 9 speleogenetic cave processes $\rightarrow$ 6-model ore genesis $\rightarrow$ historical mine excavation & Hoek-Brown roof stability $\rightarrow$ chemosynthetic & detrital ecology $\rightarrow$ factions, hydraulic works, dungeons, and pre-play history.
+1. **Order of Generation:** Tectonic province & crustal depth $\rightarrow$ 12-unit host lithology, intrusions & fault permeability $\rightarrow$ 3D water table & 9 cave processes $\rightarrow$ 6-model ore genesis $\rightarrow$ the plan of the chunk (`ChunkPlan`): its room, its openings, and what kind of place it is $\rightarrow$ dungeon, mine or settlement inside the chunk $\rightarrow$ creatures and things. The regional cave networks of §6.1 are computed and not carved. History, factions, trade and ecology run beside it in `L5_simulation`, and do not decide what stands in a chunk.
 2. **Epistemic Split:**
    - **$\Theta$ (Objective History):** Immutable ledger of physical events, collapses, excavations, and single-custodian artifact provenance.
    - **$\mathcal{K}$ (Subjective Knowledge):** Per-NPC and per-faction belief records, rumors, and hand-drawn maps that may become stale relative to $\Theta$. Likewise, the player's **Explored-Only Return Path Beacon** (`Key X`) routes back to the active **Checkpoint Breadcrumb** (`Key K`) strictly through nodes recorded from physical traversal and line-of-sight observation.
