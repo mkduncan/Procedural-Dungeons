@@ -1191,6 +1191,14 @@ private:
     void put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits);
     void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
     [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
+    // The changed rock of a chunk and of the 26 around it, for a worker that builds a mesh. What lies packed stays so
+    // for all others: unpack_around() unpacks it for this worker alone, outside of the lock, and says if there is any.
+    struct EditsAround {
+        std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> whole{};
+        std::array<std::shared_ptr<const PackedEdits>, 27> packed{};
+    };
+    [[nodiscard]] EditsAround edits_around_locked(ChunkCoord3D c) const;
+    [[nodiscard]] static bool unpack_around(EditsAround& around);
     void pack_far_edits();
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
@@ -1458,8 +1466,8 @@ private:
     std::set<ChunkCoord3D> in_flight_dcal_prebakes_;
     std::map<ChunkCoord3D, std::uint64_t> dcal_due_tick_;
     std::map<ChunkCoord3D, PrebakedDcalBatch> prebaked_dcal_;
-    // Where the rock has changed. Unpacked that takes 16 KB for each 2 m, so far from the player it lies packed. Only
-    // edits_of_locked() and put_edits_locked() know of it.
+    // Where the rock has changed. Unpacked that takes 16 KB for each 2 m, so far from the player it lies packed. Who
+    // reads one goes through edits_of_locked() or edits_around_locked().
     mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     mutable std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_;
     bool packs_edits_{false}; // A worker does, for one chunk

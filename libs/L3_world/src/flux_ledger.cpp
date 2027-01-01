@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -401,58 +402,51 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
         }
     }
     const std::int64_t tick = std::ranges::max_element(receipts, {}, &FluxReceipt::tick)->tick;
-    if (latest_.receipts.empty()) {
+    if (latest_.ids.count == 0u) {
         latest_.from_tick = tick;
     } else if (tick - latest_.from_tick >= kReceiptKnownTicks) {
         std::swap(before_, latest_);
-        latest_.clear();
+        latest_.ids.clear();
         latest_.from_tick = tick;
     }
     for (const FluxReceipt& r : receipts)
-        latest_.add(r);
+        latest_.add(r.transaction_id);
+    kept_.insert(kept_.end(), receipts.begin(), receipts.end());
     ++revision_;
     return {};
 }
 
-void ConservationGate::Known::add(const FluxReceipt& r) {
+void ConservationGate::Known::add(StableId id) {
     ids.reserve_for(ids.count + 1u);
-    ids.insert_unchecked(r.transaction_id);
-    receipts.push_back(r);
-}
-
-void ConservationGate::Known::clear() noexcept {
-    ids.clear();
-    receipts.clear();
-}
-
-std::vector<FluxReceipt> ConservationGate::committed_receipts() const {
-    auto all = before_.receipts;
-    all.insert(all.end(), latest_.receipts.begin(), latest_.receipts.end());
-    return all;
+    ids.insert_unchecked(id);
 }
 
 std::vector<FluxReceipt> ConservationGate::committed_receipts_of(std::int64_t tick) const {
-    auto all = committed_receipts();
-    std::erase_if(all, [&](const FluxReceipt& r) { return r.tick != tick; });
-    return all;
+    std::vector<FluxReceipt> of;
+    std::ranges::copy_if(kept_, std::back_inserter(of), [&](const FluxReceipt& r) { return r.tick == tick; });
+    return of;
+}
+
+void ConservationGate::keep_receipts_from(std::int64_t tick) {
+    std::erase_if(kept_, [&](const FluxReceipt& r) { return r.tick < tick; });
 }
 
 void ConservationGate::restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev,
                                                 std::int64_t now_tick) {
-    before_.clear();
-    latest_.clear();
+    before_.ids.clear();
+    latest_.ids.clear();
+    kept_.clear();
     for (const auto& r : receipts) {
-        if (!r.transaction_id.is_null()) latest_.add(r);
+        if (r.transaction_id.is_null()) continue;
+        latest_.add(r.transaction_id);
+        kept_.push_back(r);
     }
     before_.from_tick = latest_.from_tick = now_tick;
     revision_ = rev;
 }
 
 void ConservationGate::clear() noexcept {
-    balances_.clear();
-    before_ = {};
-    latest_ = {};
-    revision_ = 0u;
+    *this = {};
 }
 
 } // namespace islwe::tx

@@ -79,9 +79,13 @@ public:
     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
                                        std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
-    // Those that the gate still knows: the ones of the last one to two kReceiptKnownTicks
-    [[nodiscard]] std::vector<FluxReceipt> committed_receipts() const;
+    // Those that it still keeps whole, for a save and for whoever asks what moved. Each step of the world lets go of
+    // those from before the last one.
+    [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return kept_; }
     [[nodiscard]] std::vector<FluxReceipt> committed_receipts_of(std::int64_t tick) const;
+    void keep_receipts_from(std::int64_t tick);
+    // How many it knows by their ids: those of the last one to two kReceiptKnownTicks
+    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.ids.count + latest_.ids.count; }
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
@@ -155,15 +159,14 @@ private:
     };
     struct Known {
         FlatTxIdSet ids;
-        std::vector<FluxReceipt> receipts;
         std::int64_t from_tick{std::numeric_limits<std::int64_t>::min()}; // Every receipt from here on is known
 
-        void add(const FluxReceipt& r);
-        void clear() noexcept;
+        void add(StableId id);
     };
 
     std::map<BalanceKey, std::int64_t> balances_;
     Known before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
+    std::vector<FluxReceipt> kept_;
     std::uint64_t revision_{0};
 };
 
