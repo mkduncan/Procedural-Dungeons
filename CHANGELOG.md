@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Your old worlds stay as they are.** A save now says which generators made its world, and the game goes on with those. What later versions change in the rock, the floors and the places of new worlds does not reach into a world that you have begun: it keeps its rock, its openings and its places as `3.6.0` showed them, with everything that you dug.
 - **A save from a later version is named as such.** If a world needs generators that this version does not have, the game says that another version made it, and leaves the file as it is. Until now such a save was called corrupt.
 
+### Fixed
+- **Worlds that you saved with `3.0.0`, `3.1.0` or `3.2.0` open again.** Since `3.2.1` every version called such a save damaged as soon as you had walked through a few rooms, because it expected more about each roof than those versions had written. The file was never touched. Roofs of such a world bear what they bore before.
+
 ### Regressions and known limitations (compared with 3.6.0)
 - **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.
 
