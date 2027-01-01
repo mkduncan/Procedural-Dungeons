@@ -161,6 +161,7 @@ void old_worlds_keep_their_rock(const std::filesystem::path& dir) {
 
         const auto points = dug_points(*w);
         std::vector<float> before;
+        before.reserve(points.size());
         for (const Vec3Mm& p : points)
             before.push_back(st.eval_world_sdf_global_mm(p));
         st.sync_world_edits_from_dcal(*w, true);
