@@ -3025,9 +3025,9 @@ void gate_7_media_audio_klatt_bidi() {
                       &game::MainMenuInput::has_continue_arg, &game::MainMenuInput::has_seed_arg,
                       &game::MainMenuInput::has_frames_arg, &game::MainMenuInput::has_screenshot_arg,
                       &game::MainMenuInput::has_record_replay_arg}) {
-                    game::MainMenuInput in{};
-                    in.*option = true;
-                    CHECK(!game::should_open_main_menu(in));
+                    game::MainMenuInput start{};
+                    start.*option = true;
+                    CHECK(!game::should_open_main_menu(start));
                 }
             }
 

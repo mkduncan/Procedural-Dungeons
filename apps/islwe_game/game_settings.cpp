@@ -613,8 +613,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 (void)save_user_settings(settings_path, settings);
                 menu.quit_requested = true;
             }
-            hud.add_text(px + 24.0f, cur_y + 8.0f * sc, 0.90f * sc, "Seed of this world: " + menu.seed_text, 0.92f,
-                         0.95f, 0.98f, 1.0f);
+            hud.add_text(px + 24.0f, cur_y + 8.0f * sc, sc, "Seed of this world: " + menu.seed_text, 0.92f, 0.95f,
+                         0.98f, 1.0f);
         }
     } else if (menu.page == 1) {
         bool act = false;
@@ -749,7 +749,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             menu.cursor = 2;
         }
         if (menu.expeditions.size() > expedition_rows) {
-            hud.add_text(px + 24.0f, py + ph - 50.0f * sc, 0.90f * sc,
+            hud.add_text(px + 24.0f, py + ph - 50.0f * sc, sc,
                          "The " + std::to_string(expedition_rows) + " played last, of " +
                              std::to_string(menu.expeditions.size()) + ". The others stay in the saves folder.",
                          0.92f, 0.95f, 0.98f, 1.0f);
@@ -775,7 +775,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             menu.page = 0;
             menu.cursor = saved_rows;
         }
-        hud.add_text(px + 24.0f, cur_y + 8.0f * sc, 0.90f * sc,
+        hud.add_text(px + 24.0f, cur_y + 8.0f * sc, sc,
                      "The seed decides what the world is like. Type digits for your own.", 0.92f, 0.95f, 0.98f, 1.0f);
     } else {
         bool act = false;
@@ -813,7 +813,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     }
 
     if (!menu.status_banner.empty()) {
-        hud.add_text(px + 24.0f, py + ph - 26.0f * sc, 0.90f * sc, menu.status_banner, 0.56f, 0.96f, 0.78f, 1.0f);
+        hud.add_text(px + 24.0f, py + ph - 26.0f * sc, sc, menu.status_banner, 0.56f, 0.96f, 0.78f, 1.0f);
     }
 }
 
