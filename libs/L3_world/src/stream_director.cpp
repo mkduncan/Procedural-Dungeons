@@ -132,7 +132,7 @@ std::vector<StreamItemKey> StreamDirector::pop_queued(std::size_t max_batch) {
 }
 
 std::optional<StreamItemKey> StreamDirector::out_of_view_for(StreamableKind kind) const {
-    constexpr std::uint64_t kUnseenSteps = 30u;
+    constexpr std::uint64_t kUnseenSteps = 100u;
     std::optional<StreamItemKey> found;
     std::uint64_t seen = 0u;
     for (const StreamableKind far : {StreamableKind::ChunkMeshLod2, StreamableKind::ChunkMeshLod1}) {
