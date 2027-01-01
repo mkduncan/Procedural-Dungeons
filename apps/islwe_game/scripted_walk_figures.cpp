@@ -885,6 +885,8 @@ void ScriptedWalk::count_bodies(float part, const render::RenderFrameDesc& frame
         const auto known = known_bodies_.find({b.id, b.twin});
         if (known == known_bodies_.end() || known->second.step != step_) continue;
         auto& body = known->second;
+        static std::map<StableId, runtime::BodyInPicture> probe_before;
+        const auto probe_at = streamer.body_in_picture(b.id, part);
         double mx = 0.0, mz = 0.0;
         const auto n = static_cast<double>(b.last - b.first);
         for (std::uint32_t i = b.first; i < b.last; ++i) {
@@ -900,7 +902,16 @@ void ScriptedWalk::count_bodies(float part, const render::RenderFrameDesc& frame
             ++f.body_frames;
             // A third of a step lies between two frames. Half as much again is for a change of its speed.
             if (std::hypot(x - body.drawn_x, z - body.drawn_z) > way_m * 0.5 + 0.01) ++f.body_jumps;
+            if (probe_at && probe_before.contains(b.id) && std::hypot(x - body.drawn_x, z - body.drawn_z) > way_m * 0.5 + 0.01) {
+                const auto& from = probe_before[b.id];
+                float turned = probe_at->front - from.front;
+                while (turned > 3.14159265f) turned -= 6.2831853f;
+                while (turned < -3.14159265f) turned += 6.2831853f;
+                std::printf("JUMP step %lld part %.2f %s way %.3f m in the step, shape %.3f m on, place %.3f m on, turned by %.1f degrees\n", static_cast<long long>(step_), static_cast<double>(part), kind_name(b.kind, b.subtype).c_str(),
+                            way_m, std::hypot(x - body.drawn_x, z - body.drawn_z), flat_m(probe_at->at_mm, from.at_mm), static_cast<double>(turned) * 57.29578);
+            }
         }
+        if (probe_at) probe_before[b.id] = *probe_at;
         body.drawn_x = x;
         body.drawn_z = z;
         body.drawn_frame = frame_;
@@ -1187,6 +1198,8 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
     }
 
     if (clear > 0) {
+        std::printf("EYE step %lld ", static_cast<long long>(step_));
+        streamer.probe_eye(eye_[0], eye_[1], eye_[2]);
         std::map<std::string, int> ends;
         for (std::size_t y = 0; y < height; y += clear < 500 ? 1u : 9u)
             for (std::size_t x = 0; x < width; x += clear < 500 ? 1u : 9u) {
@@ -1228,6 +1241,7 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
                         end += other ? ", at a border of levels" : none ? ", next to a chunk without a mesh" : ", inside";
                     }
                 }
+                if (open < 0.0f && t < 4.0f) end += streamer.probe_ray(eye_.data(), d.data(), look_.data());
                 ++ends[end];
             }
         for (const auto& [end, n] : ends)
@@ -1456,3 +1470,48 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
 }
 
 } // namespace islwe::game
+
+namespace islwe::runtime {
+void InfiniteWorldStreamer::probe_eye(float x, float y, float z) {
+    const float open = eval_local_sdf(x, y, z);
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    std::int64_t d = 0;
+    const auto edits = edits_of_locked(origin_chunk_);
+    const Vec3Mm eye{std::llround(x * 1000.0f), std::llround(y * 1000.0f), std::llround(z * 1000.0f)};
+    const bool own = edits && edits->try_sample_override_mm(eye, d);
+    std::printf("eye (%.2f, %.2f, %.2f), %.3f m from rock, which has changed there %d; wanted around %d, fine patch %d of %zu, around %d",
+        static_cast<double>(x), static_cast<double>(y), static_cast<double>(z), static_cast<double>(open), own, changed_around_mm_.has_value(), has_fine_patch_locked(),
+        hero_lod_mesh_ ? hero_lod_mesh_->indices.size() / 3u : 0u, hero_lod_mesh_ && hero_lod_mesh_->changed_around_mm.has_value());
+    if (hero_lod_mesh_ && hero_lod_mesh_->changed_around_mm) std::printf(" (%.2f, %.2f, %.2f)", static_cast<double>(hero_lod_mesh_->changed_around_mm->x) * 0.001, static_cast<double>(hero_lod_mesh_->changed_around_mm->y) * 0.001, static_cast<double>(hero_lod_mesh_->changed_around_mm->z) * 0.001);
+    std::printf("\n");
+}
+std::string InfiniteWorldStreamer::probe_ray(const float* eye, const float* way, const float* look) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    std::string said;
+    const auto cast = [&](const auto& mesh, const char* name) {
+        float front = 1e9f, back = 1e9f;
+        for (std::size_t i = 0; i + 2u < mesh.indices.size(); i += 3u) {
+            const auto& a = mesh.vertices[mesh.indices[i]]; const auto& b = mesh.vertices[mesh.indices[i + 1u]]; const auto& c = mesh.vertices[mesh.indices[i + 2u]];
+            const float e1[3] = {b.x - a.x, b.y - a.y, b.z - a.z}, e2[3] = {c.x - a.x, c.y - a.y, c.z - a.z};
+            const float p[3] = {way[1] * e2[2] - way[2] * e2[1], way[2] * e2[0] - way[0] * e2[2], way[0] * e2[1] - way[1] * e2[0]};
+            const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+            if (std::fabs(det) < 1e-9f) continue;
+            const float s[3] = {eye[0] - a.x, eye[1] - a.y, eye[2] - a.z};
+            const float u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+            const float q[3] = {s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]};
+            const float v = (way[0] * q[0] + way[1] * q[1] + way[2] * q[2]) / det, far = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+            if (u < -1e-4f || v < -1e-4f || u + v > 1.0001f || far <= 0.0f) continue;
+            (det > 0.0f ? front : back) = std::min(det > 0.0f ? front : back, far);
+        }
+        const float ahead = way[0] * look[0] + way[1] * look[1] + way[2] * look[2];
+        said += std::string("; ") + name;
+        if (front * ahead < 0.03f) said += " before the near plane";
+        else if (front < 4.0f) said += " in front of it";
+        else if (back < 4.0f) said += " from behind";
+        else said += " nowhere";
+    };
+    if (hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_) cast(*hero_lod_mesh_, "fine patch");
+    if (const auto m = mesh_to_draw_locked(origin_chunk_, 0)) cast(*m, "mesh");
+    return said;
+}
+} // namespace islwe::runtime
