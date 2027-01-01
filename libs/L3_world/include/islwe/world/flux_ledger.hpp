@@ -155,12 +155,13 @@ private:
             slots[idx] = id;
             ++count;
         }
-        // Empty, for about as many as `next`. It keeps its slots unless they are far more than that, after a second in
-        // which the world booked much more than usual.
-        void clear_for(std::size_t next) noexcept {
-            if (slots.size() > 4'096u && slots.size() > next * 16u) slots = {};
+        // Empty, for about as many as `next`. It lets go of slots when that many need less than half of them, after a
+        // second in which the world booked more than usual.
+        void clear_for(std::size_t next) {
+            if (slots.size() > 4'096u && slots.size() > next * 4u) slots = {};
             std::fill(slots.begin(), slots.end(), StableId{});
             count = 0u;
+            reserve_for(next);
         }
     };
     struct Known {
