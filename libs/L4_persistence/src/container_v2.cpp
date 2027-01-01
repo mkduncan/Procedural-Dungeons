@@ -36,10 +36,16 @@ Blake3Hash default_content_manifest_hash() noexcept {
     return kHash;
 }
 
-Blake3Hash default_generator_bundle_hash() noexcept {
-    static const Blake3Hash kHash =
+Blake3Hash generator_bundle_hash(config::WorldGenerator generator) noexcept {
+    static const Blake3Hash kV300 =
         blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.0.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
-    return kHash;
+    static const Blake3Hash kV370 =
+        blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.7.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
+    return generator == config::WorldGenerator::V300 ? kV300 : kV370;
+}
+
+Blake3Hash default_generator_bundle_hash() noexcept {
+    return generator_bundle_hash(config::kNewestGenerator);
 }
 
 namespace {
@@ -99,6 +105,27 @@ inline bool is_all_zero_hash(const std::uint8_t* p) noexcept {
 
 inline bool is_all_zero_hash(const Blake3Hash& h) noexcept {
     return is_all_zero_hash(h.data());
+}
+
+// The generators that a save names, if this program has them
+std::optional<config::WorldGenerator> generator_named_by(const FileHeaderV2& h) noexcept {
+    const auto names = [&h](const Blake3Hash& bundle) {
+        return std::memcmp(h.generator_bundle_hash, bundle.data(), 32u) == 0;
+    };
+    for (const auto g : {config::WorldGenerator::V370, config::WorldGenerator::V300}) {
+        if (names(generator_bundle_hash(g))) return g;
+    }
+    // A save that was converted from V2 names the generators of V2.
+    if ((h.flags & kFileFlagMigratedFromV2) != 0u && names(frozen_v2_generator_bundle_hash())) {
+        return config::WorldGenerator::V300;
+    }
+    return std::nullopt;
+}
+
+Error unknown_generator() {
+    return Error{FailureKind::SchemaMismatch, std::string(kUnknownGenerator),
+                 "another version of the game made this world, with generators that this version does not have; the "
+                 "file is left as it is"};
 }
 
 inline bool is_known_segment(std::uint32_t type) noexcept {
@@ -951,6 +978,11 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
     return sc;
 }
 
+Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& path, const world::World& w) {
+    return create_new(path, w.Omega.world_id, w.Omega.master_seed, {},
+                      persistence::generator_bundle_hash(w.generator()));
+}
+
 Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits,
                                                      RecoveryReport* report_out) {
     if (static_cast<std::uint64_t>(bytes.size()) > limits.max_file_bytes) {
@@ -1143,7 +1175,6 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         if (!rep.legacy_zero_hashes) {
             const Blake3Hash def_cmh = default_content_manifest_hash();
             const Blake3Hash v2_cmh = frozen_v2_content_manifest_hash();
-            const Blake3Hash def_gbh = default_generator_bundle_hash();
             const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
             const bool is_v2_baseline = (sc.header_.container_version == kContainerVersionV2) ||
                                         ((sc.header_.flags & kFileFlagMigratedFromV2) != 0u);
@@ -1151,7 +1182,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                 (std::memcmp(sc.header_.content_manifest_hash, def_cmh.data(), 32u) != 0) &&
                 !(is_v2_baseline && std::memcmp(sc.header_.content_manifest_hash, v2_cmh.data(), 32u) == 0);
             rep.generator_hash_mismatch =
-                (std::memcmp(sc.header_.generator_bundle_hash, def_gbh.data(), 32u) != 0) &&
+                !generator_named_by(sc.header_) &&
                 !(is_v2_baseline && std::memcmp(sc.header_.generator_bundle_hash, v2_gbh.data(), 32u) == 0);
         }
     }
@@ -2595,6 +2626,12 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         !rd.read_u8(b0) || !rd.read_u8(b1) || !rd.read_u8(b2)) {
         return fail("truncated rules");
     }
+    if (const auto named = generator_named_by(hdr);
+        named && (*named != config::generator_of(rules->identity) ||
+                  rules->identity.generator_epoch > static_cast<std::uint32_t>(config::kNewestGenerator))) {
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
+                                     "generator_epoch of the checkpoint mismatches generator_bundle_hash"});
+    }
     if (is_wld5) {
         if (step_val < 120u || step_val > 1'200'000u) {
             return fail("invalid fixed_step_ticks");
@@ -3450,6 +3487,12 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         return std::unexpected(Error{FailureKind::InputValidation, "PolicyDenied",
                                      "U-LAB operating profile cannot write U-LIVE saves (§1.3)"});
     }
+    const auto named = generator_named_by(header_);
+    if (!named && active_superblock().generation > 0u) return std::unexpected(unknown_generator());
+    if (named && *named != w.generator()) {
+        return std::unexpected(Error{FailureKind::InputValidation, "container_v2",
+                                     "the save holds a world that other generators made; nothing was written"});
+    }
     std::vector<SegmentWriteSpec> segs;
     const std::uint64_t lseq = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
 
@@ -3653,24 +3696,15 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
                                      "world identity unrecoverable from torn header; cannot load snapshot"});
     }
-    // 1.3 (Delegated Decision 7) + §16.1.3 #5: Refuse saves with all-zero v2.2.0 or mismatched generator hashes
-    // unless MigratedFromV2 pins the frozen V2 generator bundle hash (or allow_incompatible_generator == true).
+    // 1.3 (Delegated Decision 7) + §16.1.3 #5: Refuse saves with all-zero v2.2.0 or unknown generator hashes
+    // (unless allow_incompatible_generator == true).
     if (!allow_incompatible_generator) {
-        const Blake3Hash expected_gbh = default_generator_bundle_hash();
-        const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
-        const bool is_migrated_v2 = ((header_.flags & kFileFlagMigratedFromV2) != 0u) &&
-                                    (std::memcmp(header_.generator_bundle_hash, v2_gbh.data(), 32u) == 0);
         if (is_all_zero_hash(header_.generator_bundle_hash)) {
             return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2",
                                          "incompatible legacy save (all-zero generator_bundle_hash from v2.2.0 or "
                                          "earlier): refusing to load into mismatched terrain"});
         }
-        if (!is_migrated_v2 && std::memcmp(header_.generator_bundle_hash, expected_gbh.data(), 32u) != 0) {
-            return std::unexpected(
-                Error{FailureKind::SchemaMismatch, "container_v2",
-                      "incompatible save generator_bundle_hash (created by a different terrain/"
-                      "simulation generator version): refusing to load to prevent silent corruption"});
-        }
+        if (!generator_named_by(header_)) return std::unexpected(unknown_generator());
     }
     const WorldId wid = decode_stable_id_le(header_.world_id);
     auto ck_res = read_segment(SegmentTypeV2::Checkpoint, wid);

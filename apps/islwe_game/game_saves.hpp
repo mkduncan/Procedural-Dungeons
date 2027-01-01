@@ -97,6 +97,7 @@ struct SkippedCorruptSave {
     std::filesystem::path path;
     std::string filename;
     std::string reason;
+    bool other_version{false}; // Not damaged: another version of the game made the world
 };
 
 struct ContinueSaveResolution {
