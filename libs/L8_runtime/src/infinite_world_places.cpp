@@ -304,7 +304,7 @@ std::optional<float> rock_from(const RockMm& rock_mm, float x, float y, float z,
 void put_dungeon(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     constexpr std::array<std::array<float, 5>, 2> kFires = {
         {{18.0f, 1.00f, 0.56f, 0.22f, 2.5f}, {18.0f, 1.00f, 0.52f, 0.20f, 2.3f}}};
-    for (const int piece : {kDungeonBrazier, kDungeonBrazier + 1}) {
+    for (int piece = kDungeonBrazier; piece < kDungeonBrazier + 2; ++piece) {
         const auto i = static_cast<std::size_t>(piece);
         const auto [x, z] = dungeon_brazier_at(p, piece);
         const Ground stand = around(x, z, 0.0f, 0.0f);
