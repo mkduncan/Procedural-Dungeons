@@ -329,10 +329,9 @@ int main(int argc, char** argv) try {
                                    " drifts / " + std::to_string(cp->mine_plan_v3.base.blocks.size()) + " blocks",
                                0.96f, 0.78f, 0.48f);
             } else if (cp->has_settlement) {
-                deck.text_line(std::string("Settlement: ") +
-                                   (cp->settlement_district_role == 0u   ? "hold"
-                                    : cp->settlement_district_role == 1u ? "market"
-                                                                         : "town"),
+                deck.text_line(std::string("Settlement: ") + (cp->settlement_district_role == 0u   ? "hold"
+                                                              : cp->settlement_district_role == 1u ? "market"
+                                                                                                   : "town"),
                                0.92f, 0.88f, 0.56f);
             }
             if (cp->csg_graph && cp->csg_root != geometry::SdfGraph::kInvalidNode) {
