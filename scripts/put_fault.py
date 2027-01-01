@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Experiment, never merged: put_fault.py <number>: puts one fault in, or prints how many there are."""
+import sys
+FAULTS = [('the layout of 3.0.0 to 3.2.0 is not tried', 'libs/L4_persistence/src/container_v2.cpp', 'return of_320 ? std::move(of_320) : std::move(w);', 'static_cast<void>(of_320); return w;'), ('a save names the newest generators', 'libs/L4_persistence/src/container_v2.cpp', 'persistence::generator_bundle_hash(w.generator()));', 'persistence::generator_bundle_hash(config::kNewestGenerator));'), ('new worlds say that the old generators made them', 'libs/L1_config/src/config.cpp', 's.identity.generator_epoch = static_cast<std::uint32_t>(generator);', 's.identity.generator_epoch = static_cast<std::uint32_t>(generator) - 1u;'), ('a world with unknown generators is read', 'libs/L4_persistence/src/container_v2.cpp', 'if (!generator_named_by(header_)) return std::unexpected(unknown_generator());', 'if (header_.flags == 0xFFFFFFFFu) return std::unexpected(unknown_generator());'), ('a save with unknown generators is written to', 'libs/L4_persistence/src/container_v2.cpp', 'if (!named && active_superblock().generation > 0u) return std::unexpected(unknown_generator());', 'if (!named && active_superblock().generation > 0xFFFFFFFu) return std::unexpected(unknown_generator());'), ('a save may hold a world of other generators', 'libs/L4_persistence/src/container_v2.cpp', 'if (named && *named != w.generator()) {', 'if (named && *named != w.generator() && !named) {'), ('the name and the number in the checkpoint may differ', 'libs/L4_persistence/src/container_v2.cpp', 'named && (*named != config::generator_of(rules->identity) ||', 'named && ((*named != config::generator_of(rules->identity) && !named) ||')]
+if len(sys.argv) < 2:
+    print(len(FAULTS)); sys.exit()
+name, path, old, new = FAULTS[int(sys.argv[1])]
+s = open(path, encoding="utf-8").read()
+assert s.count(old) == 1, (name, s.count(old))
+open(path, "w", encoding="utf-8").write(s.replace(old, new)); print("FAULT", name)
