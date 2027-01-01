@@ -139,7 +139,8 @@ def table(paths: list[str]) -> int:
 
 
 def same(a: str, b: str) -> int:
-    """All but what follows the clock: how soon a mesh is there in the part at its pace, and how bright a lamp flickers."""
+    """All but what follows the clock: how soon a mesh is there in the part at its pace, and how bright a lamp flickers.
+    The flicker can also move a pixel over the limit to the clear colour: ten of them in a walk are no difference."""
     x, y = load(a), load(b)
     figures = []
     for walk in (x, y):
@@ -147,7 +148,13 @@ def same(a: str, b: str) -> int:
         kept["lamp_off"] = {k: v for k, v in walk.get("lamp_off", {}).items() if k != "least_mean_milli"}
         kept["paced"] = {"deaths": walk["paced"]["deaths"], "bodies": walk["paced"]["bodies"]}
         figures.append(flat(kept))
-    wrong = [k for k in sorted(set(figures[0]) | set(figures[1])) if figures[0].get(k) != figures[1].get(k)]
+    def differs(k: str) -> bool:
+        one, other = figures[0].get(k), figures[1].get(k)
+        if k.endswith("clear_pixels") and isinstance(one, int) and isinstance(other, int):
+            return abs(one - other) > 10
+        return one != other
+
+    wrong = [k for k in sorted(set(figures[0]) | set(figures[1])) if differs(k)]
     for k in wrong:
         print(f"differs: {k}: {figures[0].get(k)} and {figures[1].get(k)}")
     print(f"{len(figures[0]) - len(wrong)} figures are the same, {len(wrong)} are not")
@@ -328,6 +335,8 @@ def self_test() -> int:
         assert table([first]) == 0 and same(first, write("walk-42-again", walk)) == 0
         assert same(first, write("walk-42-again", changed("rock/spans", 1))) == 1, "another number of roofs passed"
         assert same(first, write("walk-42-again", changed("paced/chunks/missing", 5))) == 0, "the speed of the machine counts"
+        assert same(first, write("walk-42-again", changed("settled/pictures/clear_pixels", 9))) == 0, "a flicker counts"
+        assert same(first, write("walk-42-again", changed("settled/pictures/clear_pixels", 99))) == 1, "a hole passed"
         for fault, path, value in (
             ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
             ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
