@@ -37,7 +37,9 @@ public:
         sync_tasks_.clear();
     }
 
-    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick = 0u);
+    // `rooms`: those of the world. Without them only what lay around the player is looked at.
+    void enqueue_crossing(ChunkCoord3D prev_c, ChunkCoord3D cur_c, std::uint64_t current_tick = 0u,
+                          const world::RealizationChannel* rooms = nullptr);
 
     [[nodiscard]] std::vector<ChunkTierTask> pop_tier_batch(std::size_t max_count);
 
