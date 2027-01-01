@@ -623,11 +623,11 @@ void who_digs_stands_in_rock() {
             const auto in_untouched_brick = [&](Point x) {
                 constexpr float kBrickM = static_cast<float>(kBrickExtentMm) * 0.001f;
                 bool untouched_there = true;
-                for (int i = 0; i < 27 && untouched_there; ++i) {
+                for (int point = 0; point < 27 && untouched_there; ++point) {
                     const auto in = [&](std::size_t axis, int n) {
                         return (std::floor(x[axis] / kBrickM) + 0.25f * static_cast<float>(1 + n % 3)) * kBrickM;
                     };
-                    untouched_there = as_it_was({in(0u, i), in(1u, i / 3), in(2u, i / 9)});
+                    untouched_there = as_it_was({in(0u, point), in(1u, point / 3), in(2u, point / 9)});
                 }
                 return untouched_there;
             };
@@ -709,7 +709,7 @@ void who_digs_stands_in_rock() {
               << before.rays << ", " << fine_of(before) << " %, behind it " << behind.through << " of " << behind.rays
               << ", " << fine_of(behind) << " %; the rock is there after " << slowest_ms << " ms\n";
     CHECK_MSG(holes >= 8u && settled.rays >= 6'000u && settled.through == 0u && digging.rays >= 2'000u &&
-                  digging.through == 0u && beside.rays >= 2'000u && beside.through == 0u && fine_of(beside) > 70.0 &&
+                  digging.through == 0u && beside.rays >= 2'000u && beside.through == 0u && fine_of(beside) > 80.0 &&
                   close_by.rays >= 5'000u && close_by.through == 0u,
               "5.22f in " + std::to_string(holes) + " holes that the player dug, of " + std::to_string(settled.rays) +
                   " looks at the rock around " + std::to_string(settled.through) + " go through it, of " +
