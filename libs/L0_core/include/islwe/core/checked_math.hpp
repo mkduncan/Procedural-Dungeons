@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 namespace islwe {
 
@@ -329,6 +331,16 @@ constexpr void encode_wide128_le(std::uint8_t* dst, WideInt128 v) noexcept {
 
 // Exact integer square roots (§3.2)
 [[nodiscard]] constexpr std::uint32_t isqrt64(std::uint64_t x) noexcept {
+    if (!std::is_constant_evaluated()) {
+        // The root of the processor is at most one off, also where a double rounds x. Whole numbers decide.
+        constexpr std::uint64_t kMost = std::numeric_limits<std::uint32_t>::max();
+        std::uint64_t r = std::min(static_cast<std::uint64_t>(std::sqrt(static_cast<double>(x))), kMost);
+        if (r * r > x)
+            --r;
+        else if (r < kMost && (r + 1ull) * (r + 1ull) <= x)
+            ++r;
+        return static_cast<std::uint32_t>(r);
+    }
     if (x == 0ull) return 0u;
     std::uint64_t rem = x;
     std::uint64_t res = 0;

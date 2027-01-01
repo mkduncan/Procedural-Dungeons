@@ -442,6 +442,16 @@ WorldSnapshotHeader World::snapshot_header() const noexcept {
     return hdr;
 }
 
+std::vector<std::uint8_t> World::upgx_batch_for_save() const {
+    const auto since_last_step = flux_gate.committed_receipts_of(Omega.now.ticks);
+    if (since_last_step.empty()) return last_upgx_batch;
+    auto receipts = tx::deserialize_upgx_batch(last_upgx_batch).value_or(std::vector<tx::FluxReceipt>{});
+    for (const auto& r : since_last_step)
+        if (std::ranges::find(receipts, r.transaction_id, &tx::FluxReceipt::transaction_id) == receipts.end())
+            receipts.push_back(r);
+    return tx::serialize_upgx_batch(receipts).value_or(last_upgx_batch);
+}
+
 void World::drop_derivable_caches() {
     Gcal.chunk_cache.clear();
     Phi.chunks.clear();

@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <map>
 #include <tuple>
+#include <utility>
 
 // Tiles of ALG-NAV-WALK-RECAST-v3 (§12.3.1). The height field is filled in whole numbers: a point in the middle of each
 // cell is rock or not. Slope, steps, ledges and walls are decided here, on that field. Recast makes regions, contours
@@ -457,11 +458,26 @@ std::vector<std::uint8_t> number_layers(const rcCompactHeightfield& chf, WalkTil
 
 // A region of one or two cells can have a contour of fewer than three corners. It gets no polygon then, and ways that
 // lead over it would be missing. So it becomes a part of a region beside it. Returns whether there was one.
+// The same becomes of what lies in a hole whose contour encloses no more than one cell. Recast rounds its area to 0 and
+// takes it for a second outline of the region around it. The other holes of that region are joined to it then, and the
+// ground around the region's pillars is no longer connected to the rest.
 bool give_away_tiny_regions(rcCompactHeightfield& chf, const rcContourSet& contours) {
     const auto inside = [](std::uint16_t region) { return region != 0u && (region & RC_BORDER_REG) == 0u; };
     std::vector<bool> has_contour(static_cast<std::size_t>(chf.maxRegions) + 1u, false);
     for (int i = 0; i < contours.nconts; ++i)
         has_contour[contours.conts[i].reg] = true;
+    std::map<std::uint16_t, const rcContour*> outlines;
+    for (int i = 0; i < contours.nconts; ++i) {
+        const rcContour* hole = &contours.conts[i];
+        if (hole->nverts == 0) continue; // It was joined to the outline.
+        const auto [outline, is_first] = outlines.try_emplace(hole->reg, hole);
+        if (is_first) continue;
+        if (hole->nrverts > outline->second->nrverts) std::swap(hole, outline->second);
+        for (int k = 0; k < hole->nrverts; ++k) {
+            const auto within = static_cast<std::uint16_t>(hole->rverts[k * 4 + 3] & RC_CONTOUR_REG_MASK);
+            if (inside(within)) has_contour[within] = false;
+        }
+    }
     struct Cell {
         int column{0};
         unsigned span{0};

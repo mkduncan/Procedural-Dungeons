@@ -16,6 +16,7 @@
 #include "islwe/navigation/walk_mesh.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/realization.hpp"
@@ -95,6 +96,7 @@ struct WorldLightPoint {
     float radius{12.0f};
     float r{1.0f}, g{0.7f}, b{0.35f};
     float intensity{1.6f};
+    bool flame{false}; // Something burns there in the open
 };
 
 // Solid 3D physical collider for props, columns, timbers, gates, minecarts, boulders & ladders
@@ -143,9 +145,10 @@ struct LocalEnvironmentSample {
     float o2_pct{20.9f};
     float ch4_pct{0.0f};
     float co2_pct{0.04f};
-    float ch4_halo{0.0f};      // [0.1] Davy safety lamp pale-blue aureole cap
-    float safety_factor{2.4f}; // Hoek-Brown roof arch SF
-    bool lamp_choked{false};   // True when O2 < 12.5% extinguishes flame
+    float ch4_halo{0.0f};                // [0.1] Davy safety lamp pale-blue aureole cap
+    float safety_factor{2.4f};           // Hoek-Brown roof arch SF
+    bool lamp_choked{false};             // True when O2 < 12.5% extinguishes flame
+    simulation::SafetyLampReading air{}; // The same air, as a flame behind gauze shows it
     bool near_waterfall{false};
     float waterfall_az_rad{0.0f};
     float wind_speed_mps{0.35f};
@@ -222,10 +225,12 @@ struct ScenePresentationOptions {
     bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
     std::uint32_t max_static_gpu_uploads_per_frame{0u}; // 0 = unlimited (tests/offscreen)
+    bool all_in_view_at_once{false};                    // Whatever the limit
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
     std::vector<DrawnBody>* drawn_bodies_out{nullptr}; // For measurements
+    float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
 };
 
 // The meshes of a chunk, by level: bit 0 = the nearest
@@ -246,6 +251,13 @@ struct RockCells {
     }
 };
 
+// Where a picture shows a body, and which way it looks there, as a yaw. No part of the world.
+struct BodyInPicture {
+    Vec3Mm at_mm{};
+    float front{0.0f};
+    float walk_phase{0.0f};
+};
+
 struct LivingWorldAudioEvents {
     bool player_attacked{false};
     float attack_damage{0.0f};
@@ -255,6 +267,7 @@ struct LivingWorldAudioEvents {
     std::string predator_mimic_speech;
     bool stepped_mycelium{false};
     bool firedamp_deflagration{false};
+    Vec3Mm firedamp_mm{};
     bool trap_triggered{false};
     Vec3Mm trap_pos_mm{};
     bool hoist_moving{false};
@@ -273,6 +286,9 @@ struct LivingWorldAudioEvents {
     bool talus_baked_this_frame{false};
     std::int64_t talus_baked_volume_mL{0};
     std::int32_t talus_baked_radius_mm{0};
+    bool roof_fell{false};
+    Vec3Mm roof_fell_mm{};
+    bool hit_by_rock{false};
 };
 
 // Hashes of the state that live play keeps outside the World, to compare two runs step by step
@@ -308,6 +324,8 @@ struct SoundNet {
     simulation::SoundField field;
     std::map<ChunkCoord3D, std::vector<int>> points;
 };
+
+inline constexpr float kFlareLifeS = 28.0f;
 
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
@@ -345,6 +363,34 @@ struct MegaCavernVaultSpec {
     std::int32_t watershed_discharge_mL_s{25'000};
     std::int64_t mist_layer_top_y_mm{0};
     std::uint16_t mist_density_u16{18'000};
+};
+
+// A timber frame of a mine, or its brattice, in metres in its chunk: on the lower floor of its two ends, under the roof
+struct MineFrame {
+    float floor_ly{0.0f};
+    float height_m{0.0f};
+};
+
+// Rails or a gutter along z, as far as the floor below them is level, or rails on a bank this thick
+struct MineLane {
+    float floor_ly{0.0f};
+    float z0{0.0f}, z1{0.0f};
+    float bank_m{0.0f};
+};
+
+// A ready-made thing (kTpl...) that lies in a room, in metres in its chunk
+struct LaidThing {
+    std::size_t tpl{0};
+    float lx{}, ly{}, lz{}, yaw{}, scale{1.0f};
+    float tint_r{1.0f}, tint_g{1.0f}, tint_b{1.0f};
+    bool of_the_rock{false}; // Looks like the rock of its room
+};
+
+// What has held up a roof that is too weak for its room since long before anybody came
+enum class RoofCare : std::uint8_t {
+    None,
+    Pillar,  // Rock that nature left standing between floor and roof
+    OldFall, // A heap under the open dome that it fell out of
 };
 
 struct ChunkPlan {
@@ -392,6 +438,17 @@ struct ChunkPlan {
     std::uint8_t settlement_district_role{
         0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::CityPlanV3 city_plan_v3{};
+    // Worlds of 3.7.0 and later: which pieces of a settlement or a mine stand (infinite_world_places.hpp), and how far
+    // a building of the first settlement, or the bridge of any, is moved, because its place is in a stair or a shaft
+    std::uint16_t place_pieces{0};
+    std::array<std::array<float, 2>, 7> hold_shift_m{};
+    std::array<MineFrame, 4> mine_frames{};
+    std::array<MineLane, 2> mine_lanes{};
+    std::array<float, 2> brazier_ly{}; // The floor under the two braziers of a dungeon
+    std::vector<LaidThing> laid_things;
+    // Worlds of 3.7.0 and later: what nature gave a roof that needs more than its timber, in metres in the chunk
+    RoofCare roof_care{RoofCare::None};
+    float roof_care_lx{0.0f}, roof_care_lz{0.0f}, roof_care_r{0.0f}, roof_care_roof_ly{0.0f};
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};
@@ -448,12 +505,41 @@ struct ChunkPlan {
     std::vector<WorldLightPoint> lights;
 };
 
+// What can stop a body near the first place that a movement asks for
+struct WhatIsNear {
+    struct Solids {
+        const ChunkPlan* plan{nullptr};
+        std::vector<const SolidColliderMm*> solids;
+    };
+    Vec3Mm middle_mm{};
+    std::vector<Solids> rooms;
+    std::vector<const world::Inhabitant*> inhabitants;
+    std::vector<const world::RubbleHeap*> heaps;
+    std::vector<const world::LooseThing*> things;
+};
+
+// How wide the roof over the middle of a room spans (§9.3)
+[[nodiscard]] std::int32_t room_span_mm(const ChunkPlan& plan) noexcept;
+
+// The changed rock of a chunk, packed without loss
+struct PackedEdits {
+    std::vector<std::uint8_t> bytes;
+    std::size_t raw_size{0};
+};
+
+// The changed rock of a chunk and of the 26 around it, for a worker. What lies packed stays so for all others: the
+// worker unpacks it for itself, and nobody waits for that.
+struct EditsAround {
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> whole{};
+    std::array<std::shared_ptr<const PackedEdits>, 27> packed{};
+};
+
 // What can change about the ground of a chunk and around it, at one moment, to build its walkable tile on any thread
 // (§12.3.1)
 struct WalkGroundSnapshot {
     ChunkCoord3D chunk{};
     MacroCoord macro_shift{};
-    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> edits{};
+    EditsAround edits;
     std::array<float, 27> water_rise_m{}; // From the sluice wheels
 };
 
@@ -801,6 +887,9 @@ public:
 
     // Evaluates rock SDF at origin-chunk-local coordinates (lx, ly, lz)
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
+    // Where the picture of the player is taken from: from their eyes, but 30 cm away from rock where there is room. The
+    // body keeps 16 cm only, and a sharp edge of rock is drawn up to 15 cm from where it is.
+    [[nodiscard]] std::array<float, 3> view_from(float lx_m, float ly_m, float lz_m);
     [[nodiscard]] std::array<float, 3> eval_local_sdf_grad(float lx_m, float ly_m, float lz_m);
 
     // What the rock distance needs to know around one chunk. Queries that follow each other while nothing changes in
@@ -814,6 +903,8 @@ public:
         bool may_use_prepared{false};   // Only on the thread that moves the creatures: it fills itself on use
         bool has_box_domain{false};     // Optional caller-supplied box within chunk: gather once and reuse inside box
         AabbMm box_domain_mm{};
+        bool for_one_movement{false}; // Until the last question nothing moves, comes or goes: `near` may be used.
+        std::optional<WhatIsNear> near;
     };
 
     // Evaluates authoritative unified collision SDF in exact integer millimetres + binary64 math (§1.2, 1.6)
@@ -822,6 +913,14 @@ public:
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
+    // What `around` knows to be near this place, or null when all has to be asked
+    [[nodiscard]] const WhatIsNear* near_locked(CollisionSurroundings& around, Vec3Mm g_mm) const;
+    // The distance for a route search that takes the figure of one place for a whole block (§12.3). `collision_mm` is
+    // what eval_collision_sdf_mm() says there. It knows a dripstone only from 200 mm on; this one knows from afar all
+    // that dripstones_around() has found once for the room in which the search goes on.
+    [[nodiscard]] static std::int64_t route_distance_mm(const std::vector<AabbMm>& dripstones, Vec3Mm g_mm,
+                                                        std::int64_t collision_mm);
+    [[nodiscard]] std::vector<AabbMm> dripstones_around(ChunkCoord3D room);
     // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
     [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
                                                  std::uint16_t* hit_mat_out = nullptr,
@@ -904,6 +1003,10 @@ public:
                               LivingWorldAudioEvents* out_events = nullptr, float cam_yaw = 0.0f);
 
     // Samples live 3-zone buoyancy gas stratification (Zone 0 CO2, Zone 1 O2, Zone 2 CH4) & Hoek-Brown arch SF.
+    // The air at a place in a room, for everything that burns, breathes or measures there. The room joins the world
+    // when it has not yet; nothing without a world.
+    [[nodiscard]] std::optional<simulation::SafetyLampReading> air_at(ChunkCoord3D c, float lx, float ly, float lz,
+                                                                      bool lying = false);
     [[nodiscard]] LocalEnvironmentSample sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
                                                                   const FpsControllerState& ctrl, float cam_yaw = 0.0f);
 
@@ -914,7 +1017,7 @@ public:
     // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§12.3).
     [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz, float yaw, float pitch);
 
-    // Context-sensitive interaction (NPC speech/trade, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
+    // Context-sensitive interaction (speech, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
     [[nodiscard]] std::string peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                       float dir_y, float dir_z);
     InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
@@ -967,6 +1070,7 @@ public:
         ChunkCoord3D coord{};
         Vec3Mm local_origin_mm{};
         std::uint64_t edit_epoch{0};
+        std::optional<Vec3Mm> changed_around_mm; // In changed rock the patch lies around the player, and here is where
         std::vector<render::GpuPresentationVertex> vertices;
         std::vector<std::uint32_t> indices;
     };
@@ -974,7 +1078,7 @@ public:
     // Compacts a chunk's Dcal edit chain into authoritative SparseChunkVolume bricks when chain length > 64 (§7.1 #2)
     bool compact_chunk_deltas(world::World& w, ChunkCoord3D c);
     bool compact_overflowing_dcal_chunks(world::World& w);
-    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
+    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c, std::optional<Vec3Mm> changed_around_mm);
     [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
     // In frames, workers prepare what later steps need; otherwise each step has all of it done before it goes on.
@@ -984,6 +1088,9 @@ public:
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
+
+    // Where the player looks, as a direction of length 1: what lies there is loaded first (§7.4 #1).
+    void look_along(float x, float y, float z) noexcept { look_ = {x, y, z}; }
 
     // Waits for any in-flight async chunk jobs and commits them to the mesh cache
     void flush_streaming();
@@ -1001,6 +1108,11 @@ public:
 
     // Appends persistent SDF edit delta into Dcal sparse bricks for a chunk and invalidates its meshes
     void apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta);
+    struct EditMemory {
+        std::size_t chunks{0}, bytes{0};               // With all their voxels
+        std::size_t packed_chunks{0}, packed_bytes{0}; // Far from the player
+    };
+    [[nodiscard]] EditMemory edit_memory() const;
     void reset_chunk_edits(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits);
 
     // Gathers frustum-culled 3x3x3 LOD0 + 5x5x5 LOD1 + 7x7x7 LOD2 meshes, frontier caps, live 3D NPCs/fauna,
@@ -1062,6 +1174,8 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    // As ScenePresentationOptions::between_steps. None: nothing moved this body since it appeared.
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture(StableId id, float between_steps) const;
     [[nodiscard]] const PerceptionStats& last_perception() const noexcept { return last_perception_; }
     [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
@@ -1095,6 +1209,11 @@ public:
                                       std::size_t& gamma_n_walk_edges_out);
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
     ensure_district_network(DistrictCoord3D district, const generation::speleogenesis::RegionCaveNetwork& region_net);
+    [[nodiscard]] generation::speleogenesis::RegionCoord region_of(ChunkCoord3D c) const noexcept;
+    [[nodiscard]] std::uint32_t profile_of_region(generation::speleogenesis::RegionCoord region);
+    // The one whose box comes within 16 m of the chunk
+    [[nodiscard]] MegaCavernVaultSpec great_cavern_at(const generation::speleogenesis::RegionCaveNetwork& net,
+                                                      ChunkCoord3D c) const noexcept;
 
 private:
     struct ExploredNavNode {
@@ -1205,6 +1324,25 @@ private:
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
+    void outdate_meshes_locked(ChunkCoord3D c);
+    bool make_room_for_locked(world::streaming::StreamableKind kind);
+    void drop_outdated_meshes_locked();
+    void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
+    [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
+    [[nodiscard]] std::shared_ptr<ChunkMeshEntry> mesh_to_draw_locked(ChunkCoord3D c, int shell) const;
+    [[nodiscard]] std::shared_ptr<const geometry::SparseChunkVolume> edits_of_locked(ChunkCoord3D c) const;
+    void put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits);
+    void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
+    [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
+    [[nodiscard]] EditsAround edits_around_locked(ChunkCoord3D c) const;
+    [[nodiscard]] static bool unpack_around(EditsAround& around); // Says if there is any
+    void pack_far_edits();
+
+    // Where the player is, when the rock there or less than a metre beside them was changed. In cells of a metre a hole
+    // is not as wide as it is, so that they would look through the rock from inside it. The fine patch lies there
+    // instead.
+    [[nodiscard]] std::optional<Vec3Mm> changed_rock_around_locked(float lx_m, float ly_m, float lz_m) const;
+    [[nodiscard]] bool has_fine_patch_locked() const; // The one that belongs to where the player is
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1214,12 +1352,19 @@ private:
                                                       bool register_pending_spawn = true);
     void maybe_delay_async_worker(ChunkCoord3D c) const noexcept;
     void populate_plan_speleothems(ChunkPlan& plan) const;
+    // `vault` is the great cavern that cuts through the room, also where the plan does not hold it.
+    void plan_roof_care(ChunkPlan& plan, const MegaCavernVaultSpec& vault) const;
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3_for_domain(std::int64_t cx, std::int64_t cy,
                                                                                        std::int64_t cz,
                                                                                        const AabbMm* speleo_domain_mm,
                                                                                        bool require_self_speleothems);
+    // To the rock, with what was dug in `room`. `plans` are those of the room and of its neighbours.
+    [[nodiscard]] double rock_distance_mm(Vec3Mm global_mm, ChunkCoord3D room,
+                                          const std::array<std::shared_ptr<const ChunkPlan>, 27>& plans,
+                                          const geometry::SparseChunkVolume* dug, std::uint16_t* mat_id_out = nullptr,
+                                          bool include_speleothems = true) const noexcept;
 
     struct PrebakedDcalBatch {
         MacroCoord macro_shift{};
@@ -1250,15 +1395,54 @@ private:
                                            std::size_t most_things = 512u);
     void apply_edits_from(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits, std::size_t first);
     void catch_up_with_edits(ChunkCoord3D c);
+    // A slab that has come loose in a room
+    struct LooseRock {
+        StableId id{};
+        ChunkCoord3D chunk{};
+        Vec3Mm middle_mm{}; // In the chunk
+        Vec3Mm half_mm{};
+        Vec3Mm target_mm{}; // In the world, on the floor
+        std::int32_t density_kg_m3{2600};
+        bool is_rockburst{false};
+        bool undermined{false}; // By the hammer, in this step
+    };
+    struct FallingPieces {
+        std::uint32_t cluster_id{0}, count{0};
+        std::int64_t source_volume_mm3{0}, volume_mm3{0};
+        bool all_watertight{false};
+    };
+    struct FallPlace {
+        Vec3Mm roof_mm{};
+        std::int64_t floor_mm{0};
+    };
+    [[nodiscard]] std::optional<std::int64_t> rock_along_y(Vec3Mm from_mm, std::int64_t to, std::int64_t reach_mm,
+                                                           CollisionSurroundings& around);
+    [[nodiscard]] std::optional<FallPlace> fall_place(const ChunkPlan& plan, Vec3Mm air_mm,
+                                                      std::int64_t least_height_mm, CollisionSurroundings& around);
+    void set_roof_slab(LooseRock& rock, const FallPlace& place) const noexcept;
+    [[nodiscard]] static Vec3Mm burst_velocity_mm_s(const AabbMm& slab_mm, Vec3Mm target_mm) noexcept;
+    FallingPieces let_fall(const LooseRock& rock, WorldTime now);
+    void lay_down(const LooseRock& rock, WorldTime now);
+    void bring_down_roofs();
+    // History knows the rooms that a roof fell in or that were stormed, but not their floors. From edit `first` on its
+    // heaps come to lie in them, beside the ways (§6.3, §10.1.1).
+    void lay_heaps_down(world::World& w, ChunkCoord3D c, std::size_t first);
+    // A piece that is still falling hurts whoever is under it, and the cloud of a fall settles.
+    void fall_on_player(Vec3Mm player_mm, FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* out_events);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
+    bool set_off_firedamp(Vec3Mm at_mm);
+    void feel_blasts(Vec3Mm body_mm, FpsControllerState& ctrl, LivingWorldAudioEvents* out_events);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
     WorldSource source_;
+    bool history_lies_{true}; // False from when a world is attached until its first room joins
     WorldKey world_key_{};
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;
     world::streaming::StreamDirector director_;
+    std::map<ChunkCoord3D, world::streaming::PortalConnectivityMask> openings_; // By the place in the whole world
+    ChunkCoord3D openings_around_{};
 
     MacroCoord macro_shift_{};
     ChunkCoord3D origin_chunk_{0, 0, 0};
@@ -1402,7 +1586,7 @@ private:
     navigation::WalkMesh walk_mesh_;
     std::map<ChunkCoord3D, WalkResident> walk_residents_;
     std::set<ChunkCoord3D> walk_wanted_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
     WalkTileNumbers walk_numbers_;
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
@@ -1425,7 +1609,17 @@ private:
         std::int32_t breakout_radius_mm{0};
         std::unique_ptr<simulation::structure::LiveFractureDebris> debris;
         std::uint32_t steps{0}; // That it has been falling for
+        bool hit_player{false}; // Once at most
     };
+    // The cloud under a fall, in worlds of 3.7.0 and later. It is only a picture, and no save has it.
+    struct FallDust {
+        Vec3Mm roof_mm{};
+        std::int64_t floor_mm{0};
+        float age_s{0.0f};
+        bool heard{false};
+    };
+    static constexpr float kFallDustSeconds = 6.0f;
+    std::vector<FallDust> fall_dust_;
     std::vector<LiveClusterEntry> active_fracture_debris_;
     std::uint32_t next_fracture_cluster_id_{1};
     std::uint64_t baked_talus_count_{0};
@@ -1435,6 +1629,16 @@ private:
     std::vector<SparkBurstParticle> spark_particles_;
     std::uint32_t next_phys_prop_id_{1};
     std::vector<ThrownProjectile> projectiles_;
+    std::uint64_t blasts_felt_up_to_{0}; // The first event of the world that no step has looked at
+    struct FollowedBody {
+        StableId id{};
+        BodyInPicture from{}, to{};
+        float mps{0.0f}; // Over the ground
+    };
+    std::vector<FollowedBody> followed_; // Of the last step, for the pictures until the next; by id
+    void follow_bodies_locked(float dt);
+    [[nodiscard]] const FollowedBody* followed_body_locked(StableId id) const;
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture_locked(StableId id, float between_steps) const;
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};
     std::vector<GuidelineAnchor> guideline_anchors_;
@@ -1451,8 +1655,11 @@ private:
     float beacon_path_length_m_{0.0f};
 
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
+    // Meshes of chunks whose rock has changed since: drawn until the new one is there (§7.4 #1)
+    std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> outdated_meshes_;
     std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
     bool pending_gpu_clear_all_{false};
+    std::array<float, 3> look_{}; // Of the thread that plays
     struct InFlightMeshState {
         std::uint64_t latest_epoch{0};
         std::uint32_t active_jobs{0};
@@ -1464,7 +1671,11 @@ private:
     std::set<ChunkCoord3D> in_flight_dcal_prebakes_;
     std::map<ChunkCoord3D, std::uint64_t> dcal_due_tick_;
     std::map<ChunkCoord3D, PrebakedDcalBatch> prebaked_dcal_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    // Where the rock has changed. Unpacked that takes 16 KB for each 2 m, so far from the player it lies packed. Who
+    // reads one goes through edits_of_locked() or edits_around_locked().
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_;
+    bool packs_edits_{false}; // A worker does, for one chunk
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
@@ -1481,6 +1692,7 @@ private:
     bool hero_lod_desired_{false};
     ChunkCoord3D hero_lod_requested_chunk_{};
     std::uint64_t hero_lod_requested_epoch_{0};
+    std::optional<Vec3Mm> changed_around_mm_; // Where the player is, to half a metre, while the rock there was changed
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
 
     std::atomic<std::uint64_t> frame_counter_{1};

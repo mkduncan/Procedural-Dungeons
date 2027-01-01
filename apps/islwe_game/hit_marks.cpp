@@ -63,15 +63,18 @@ float bearing_rad(Vec3Mm from_mm, Vec3Mm player_mm, float yaw) {
     return std::remainder(std::atan2(dx, -dz) - yaw, 2.0f * kPi);
 }
 
-std::string new_hit_side(const runtime::FpsControllerState& ctrl, runtime::HitKind kind, Vec3Mm player_mm, float yaw) {
+std::string side_of(Vec3Mm from_mm, Vec3Mm player_mm, float yaw) {
     static constexpr std::array<const char*, 8> kSides = {
         "from the front", "from the front right",    "from the right", "from behind on the right",
         "from behind",    "from behind on the left", "from the left",  "from the front left"};
+    const int eighth = static_cast<int>(std::lround(bearing_rad(from_mm, player_mm, yaw) / (kPi / 4.0f)));
+    return kSides[static_cast<std::size_t>((eighth + 8) % 8)];
+}
+
+std::string new_hit_side(const runtime::FpsControllerState& ctrl, runtime::HitKind kind, Vec3Mm player_mm, float yaw) {
     for (const runtime::HitMark& mark : ctrl.hit_marks) {
-        if (mark.source.kind != kind || mark.left_s < runtime::HitMark::kShownS) continue;
-        const int eighth =
-            static_cast<int>(std::lround(bearing_rad(mark.source.from_mm, player_mm, yaw) / (kPi / 4.0f)));
-        return kSides[static_cast<std::size_t>((eighth + 8) % 8)];
+        if (mark.source.kind == kind && mark.left_s >= runtime::HitMark::kShownS)
+            return side_of(mark.source.from_mm, player_mm, yaw);
     }
     return {};
 }

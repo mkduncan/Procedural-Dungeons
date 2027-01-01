@@ -43,6 +43,7 @@ struct PlayMoment {
         std::uint32_t steps{0};           // Since it broke off
         std::uint32_t first_thing_id{0};  // Of its pieces
         std::vector<std::uint8_t> levels; // Of its pieces that are here
+        bool hit_player{false};           // It does so once at most.
     };
     std::vector<Fall> falls;                                  // In the order in which they broke off
     std::map<ChunkCoord3D, std::int64_t> gates_moving;        // As in the streamer, like all that follow

@@ -1,0 +1,12 @@
+{
+ "from_the_code": {
+  "Open space that was laid out over more than one part of the world": "none but the great caverns",
+  "Lights that cast a shadow": "the lamp, and not on Low",
+  "Rivers that one can follow": "none",
+  "Bodies with a skeleton": "none"
+ },
+ "pictures": {
+  "8-great-cavern": "1.8 km above the start: floors, houses and water hang in the air"
+ },
+ "runs": "the hours and the census are of the commit `58ee120` (run [`53173188050`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53173188050)), on the free runners of GitHub with software Vulkan, on Low; the two hours in `42` agree in all 151 figures. After it the code of the game changed only for rooms that a great cavern reaches: they get no pillar, and no old fall of rock, where the cavern has taken their roof away (`f378fe4`). No part of the world that the hours entered and none that the census looked at lies within a kilometre of a great cavern, and the first five minutes in each of the three worlds end in the same state of the world on both commits (runs [`53176010231`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53176010231) and [`53184276384`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53184276384)). The pictures are of the later commit (run [`53183981890`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53183981890))."
+}

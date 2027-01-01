@@ -248,6 +248,14 @@ inline void credit_recipe_completion(world::World& w, std::size_t hold_index, co
     }
 }
 
+// What was too weak to stand fell or was held up long before anybody came (§6.3, §9.3). So no roof comes down and no
+// wall bursts of itself because a room joins the world.
+void stand_since_long_ago(world::StructuralSpan& sp) {
+    sp.column_support_mm = structure::support_needed_mm(sp);
+    sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
+    sp.rockburst_triggered = structure::check_deep_rockburst_risk(sp);
+}
+
 } // namespace
 
 const std::array<SpeciesDef, 12>& species_catalog() noexcept {
@@ -750,30 +758,13 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                                                             (i == 2), geo);
         w.Hcal.chambers.push_back(ch);
 
-        const auto& ru = generation::geology::rock_unit_by_id(geo.rock_id);
-        world::StructuralSpan sp{};
+        world::StructuralSpan sp = structure::span_of_room(geo, 6'400, 800, 160 + static_cast<std::int32_t>(i) * 80);
         sp.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/SPAN", 4u, seed_scope, static_cast<std::uint64_t>(i),
                                     &w.id_registry);
         sp.chunk = hc;
         sp.center_mm =
             Vec3Mm{hc.x * kChunkExtentMm + 16'384, hc.y * kChunkExtentMm + 18'000, hc.z * kChunkExtentMm + 16'384};
-        sp.rock_unit_id = geo.rock_id;
-        sp.gsi = geo.effective_gsi;
-        sp.sigma_ci_mpa = ru.sigma_ci_mpa;
-        sp.density_kg_m3 = ru.density_kg_m3;
-        sp.span_mm = 6'400;
-        sp.arch_thickness_mm = std::clamp<std::int32_t>(
-            std::min<std::int32_t>(2'400 + (geo.stratum_thickness_mm - 24'000) / 20, geo.stratum_thickness_mm), 600,
-            3'200);
-        sp.shoring_support_mm = 800;
-        sp.depth_m = 160 + static_cast<std::int32_t>(i) * 80;
-        sp.principal_stress_s1_q16 = geo.province.stress.sigma_1_q16;
-        sp.principal_stress_s2_q16 = geo.province.stress.sigma_2_q16;
-        sp.principal_stress_s3_q16 = geo.province.stress.sigma_3_q16;
-        sp.principal_stress_azimuth_q16 = geo.province.stress.azimuth_q16;
-        sp.span_azimuth_q16 =
-            static_cast<std::int32_t>((static_cast<std::int64_t>(geo.province.fabric_axis) * math::kPiQ16) / 3LL);
-        sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
+        if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp);
         w.Rho.spans.push_back(sp);
 
         // Sunlight-free troglomorphic RegionEcology scaled by local geochemistry (ZERO solar)
@@ -1969,6 +1960,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     const world::WorldSnapshotHeader snap = w.snapshot_header();
     const WorldTime next_now = advance_world_time(snap.tick, WorldDuration{dt_ticks});
     const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ticks, 0LL, 120'000'000LL));
+    w.flux_gate.keep_receipts_from(snap.tick.ticks - dt_ticks);
     std::size_t pre_sdf_edits = 0u;
     for (const auto& [cc, vec] : w.Dcal.sdf_edits) {
         (void)cc;
@@ -2445,6 +2437,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         const auto scope = chunk_scope_bytes(c);
         const std::uint64_t flags = static_cast<std::uint64_t>(cmd.arg3);
         const std::uint32_t anchor_kind = static_cast<std::uint32_t>((flags >> 11u) & 3u);
+        // A replay has no rooms, but gets their falls as commands, as the game had them
+        if (((flags >> 20u) & 1u) != 0u) w.Rho.rooms_take_falls = true;
         generation::geology::GeologyContext gctx{};
         gctx.world_key = w.Omega.world_key;
         gctx.geothermal_bias_mK_per_m = w.Omega.rules.identity.geothermal_bias_mK_per_m;
@@ -2637,32 +2631,18 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         }
         if (!has_span) {
-            const auto& ru = generation::geology::rock_unit_by_id(geo.rock_id);
-            world::StructuralSpan sp{};
-            sp.id = derive_stable_id(w.Omega.world_key, "RHO_SPAN", scope, 0u);
-            sp.chunk = c;
             const std::int64_t hub_lx_mm = static_cast<std::int64_t>((flags >> 29u) & 0xFFFFu) * 10LL;
             const std::int64_t hub_lz_mm = static_cast<std::int64_t>((flags >> 45u) & 0xFFFFu) * 10LL;
-            sp.center_mm = Vec3Mm{c.x * kChunkExtentMm + (hub_lx_mm > 0 ? hub_lx_mm : 16384LL), cmd.arg0 + 4000LL,
-                                  c.z * kChunkExtentMm + (hub_lz_mm > 0 ? hub_lz_mm : 16384LL)};
-            sp.rock_unit_id = geo.rock_id;
-            sp.gsi = geo.effective_gsi;
-            sp.sigma_ci_mpa = ru.sigma_ci_mpa;
-            sp.density_kg_m3 = ru.density_kg_m3;
-            sp.span_mm = span_mm;
-            sp.arch_thickness_mm = std::clamp<std::int32_t>(
-                std::min<std::int32_t>(2'400 + (geo.stratum_thickness_mm - 24'000) / 20, geo.stratum_thickness_mm), 600,
-                3'200);
-            sp.shoring_support_mm = is_delver_mine ? 1'200 : 600;
-            const std::int64_t depth_mm = std::max<std::int64_t>(0LL, -sp.center_mm.y);
-            sp.depth_m = static_cast<std::int32_t>(std::max<std::int64_t>(80LL, depth_mm / 1000LL));
-            sp.principal_stress_s1_q16 = geo.province.stress.sigma_1_q16;
-            sp.principal_stress_s2_q16 = geo.province.stress.sigma_2_q16;
-            sp.principal_stress_s3_q16 = geo.province.stress.sigma_3_q16;
-            sp.principal_stress_azimuth_q16 = geo.province.stress.azimuth_q16;
-            sp.span_azimuth_q16 =
-                static_cast<std::int32_t>((static_cast<std::int64_t>(geo.province.fabric_axis) * math::kPiQ16) / 3LL);
-            sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
+            const Vec3Mm center_mm{c.x * kChunkExtentMm + (hub_lx_mm > 0 ? hub_lx_mm : 16384LL), cmd.arg0 + 4000LL,
+                                   c.z * kChunkExtentMm + (hub_lz_mm > 0 ? hub_lz_mm : 16384LL)};
+            const std::int64_t depth_mm = std::max<std::int64_t>(0LL, -center_mm.y);
+            world::StructuralSpan sp =
+                structure::span_of_room(geo, span_mm, structure::timber_of_room_mm(is_delver_mine),
+                                        static_cast<std::int32_t>(std::max<std::int64_t>(80LL, depth_mm / 1000LL)));
+            sp.id = derive_stable_id(w.Omega.world_key, "RHO_SPAN", scope, 0u);
+            sp.chunk = c;
+            sp.center_mm = center_mm;
+            if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp);
             w.Rho.spans.push_back(sp);
         }
 
@@ -2794,10 +2774,21 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             fl.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg2, 650'000LL, 2'400'000LL));
             fl.shielded_safety_lamp = false;
             fl.active = true;
+            // With a place, it is a flame or a spark that met firedamp there.
+            if (const std::size_t c1 = cmd.tag.find(','); c1 != std::string::npos) {
+                const std::size_t c2 = cmd.tag.find(',', c1 + 1u);
+                Vec3Mm at{};
+                const char* text = cmd.tag.data();
+                if (c2 != std::string::npos && std::from_chars(text, text + c1, at.x).ec == std::errc{} &&
+                    std::from_chars(text + c1 + 1u, text + c2, at.y).ec == std::errc{} &&
+                    std::from_chars(text + c2 + 1u, text + cmd.tag.size(), at.z).ec == std::errc{})
+                    fl.met_firedamp_mm = at;
+            }
             w.Rho.fires.push_back(fl);
             if (cmd.arg3 != 0) {
                 (void)step_fire_and_deflagration(w, 50);
             }
+            w.Rho.fires.back().met_firedamp_mm.reset();
         }
     } else if (cmd.command_type == "place_shoring" || cmd.command_type == "shore") {
         const bool is_v3_shoring = (cmd.command_type == "place_shoring");
@@ -2865,13 +2856,15 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                                               static_cast<std::uint32_t>(w.Dcal.guidelines.size() + 1u));
         w.Dcal.guidelines.push_back(world::GuidelineAnchor{
             gid, start_mm, end_mm, static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 100'000LL))});
-    } else if (cmd.command_type == "collapse_breakout") {
+    } else if (cmd.command_type == "collapse_breakout" || cmd.command_type == "rock_breakout") {
+        // The second is for a span of which Rho knows already that it fell, or burst
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 1LL, 8000LL));
         w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
                                                                      Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2}, Vec3Mm{},
                                                                      rad_mm, 0, 0, w.Omega.now.ticks});
         for (auto& sp : w.Rho.spans) {
+            if (cmd.command_type == "rock_breakout") break;
             if (sp.chunk == cmd.chunk && !sp.collapsed) {
                 sp.collapsed = true;
                 w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, cmd.chunk,
@@ -2946,6 +2939,22 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
+    } else if (cmd.command_type == "lay_heap") {
+        // A heap that history left comes to lie at arg0, arg1, arg2 in its room, or was cleared away.
+        const auto room = w.Dcal.sdf_edits.find(cmd.chunk);
+        if (room == w.Dcal.sdf_edits.end() || cmd.arg3 < 0 ||
+            cmd.arg3 >= static_cast<std::int64_t>(room->second.size()))
+            return;
+        auto& heap = room->second[static_cast<std::size_t>(cmd.arg3)];
+        if (heap.kind != geometry::SdfEditKind::DepositTalus) return;
+        if (cmd.arg0 < 0) {
+            room->second.erase(room->second.begin() + static_cast<std::ptrdiff_t>(cmd.arg3));
+            return;
+        }
+        heap.local_center_mm = Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2};
+        heap.flags |= kHeapLies;
     } else if (cmd.command_type == "collapse_talus") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 1LL, 8000LL));
@@ -2974,6 +2983,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
     } else if (cmd.command_type == "collapse_pair") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));

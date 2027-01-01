@@ -13,9 +13,19 @@ set(ISLWE_TEST_SOURCES
     moment_in_saves.cpp
     population_in_play.cpp
     levels_by_distance.cpp
+    rock_without_holes.cpp
+    bodies_face_their_way.cpp
+    receipts_come_once.cpp
+    rock_far_away.cpp
+    rooms_left_behind.cpp
     walk_tiles.cpp
+    drawn_is_solid.cpp
+    near_bodies.cpp
+    roofs_hold.cpp
+    air_and_flame.cpp
     worlds_keep_their_generator.cpp
     walkers.cpp
+    ../../apps/islwe_game/air_words.cpp
     ../../apps/islwe_game/game_saves.cpp
     ../../apps/islwe_game/play_core.cpp
 )
@@ -113,12 +123,15 @@ add_test(NAME gate_7_media_audio_klatt_bidi                COMMAND islwe_tests -
 # The long tests of gates 4 to 6: creatures on their ways, and games that are saved, loaded and gone on with
 add_test(NAME long_walks_of_gates_4_and_5                  COMMAND islwe_tests --gate 4 --gate 5 --only-long)
 add_test(NAME long_games_of_gate_6                         COMMAND islwe_tests --gate 6 --only-long)
+# What a player sees of the rock, in thousands of pictures
+add_test(NAME long_views_of_gate_5                         COMMAND islwe_tests --gate 5 --only-views)
 set(_islwe_gate_timeout 180)
 set(_islwe_gate3_timeout 420)
 set(_islwe_gate4_timeout 180)
 set(_islwe_gate5_timeout 180)
 set(_islwe_long_walks_timeout 180)
 set(_islwe_long_games_timeout 180)
+set(_islwe_long_views_timeout 180)
 set(_islwe_gate8_timeout 300)
 if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     # Unoptimized /Od /RTC1 debug builds with checked STL iterators are 10-15x slower than /O2 (B-11)
@@ -126,9 +139,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_islwe_gate3_timeout 2400)
     set(_islwe_gate4_timeout 793) # 1.5 times the slowest of the five runs of PROBE-351s
     set(_islwe_gate5_timeout 480)
-    # 1.5 times the slowest of five runs: 665.0 s and 637.3 s (PROBE-360t)
-    set(_islwe_long_walks_timeout 998)
-    set(_islwe_long_games_timeout 956)
+    # 1.5 times the slowest of five runs: 1,068.1 s and 858.2 s (WORLD-370t)
+    set(_islwe_long_walks_timeout 1602)
+    set(_islwe_long_games_timeout 1287)
+    set(_islwe_long_views_timeout 935) # As above, with three other tests beside it: 622.8 s (PROBE-370cc)
     set(_islwe_gate8_timeout 600)
 endif()
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
@@ -136,15 +150,16 @@ if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
     set(_islwe_gate3_timeout 911)
     set(_islwe_gate4_timeout 343)
     set(_islwe_gate5_timeout 249)
-    # As above: 282.1 s and 370.3 s of five (PROBE-360t)
-    set(_islwe_long_walks_timeout 424)
-    set(_islwe_long_games_timeout 556)
+    # As above: 423.6 s and 392.1 s of five (WORLD-370t)
+    set(_islwe_long_walks_timeout 635)
+    set(_islwe_long_games_timeout 588)
+    set(_islwe_long_views_timeout 336) # As above: 223.9 s of ten (PROBE-370z, PROBE-370aa)
 elseif(ISLWE_SANITIZE)
     # 1.5 times the slowest of five runs on ubuntu-24.04: 164.23 s (PROBE-351q)
     set(_islwe_gate4_timeout 247)
-    # As above: 134.8 s and 173.1 s (PROBE-360t)
-    set(_islwe_long_walks_timeout 203)
-    set(_islwe_long_games_timeout 260)
+    # As above: 260.1 s and 229.3 s (WORLD-370t)
+    set(_islwe_long_walks_timeout 390)
+    set(_islwe_long_games_timeout 344)
 endif()
 set_tests_properties(
     gate_1_crypto_math_config
@@ -159,6 +174,7 @@ set_tests_properties(gate_4_geology_hydro_gas_structure_dungeons PROPERTIES TIME
 set_tests_properties(gate_5_ecology_economy_epistemic_realization PROPERTIES TIMEOUT ${_islwe_gate5_timeout})
 set_tests_properties(long_walks_of_gates_4_and_5 PROPERTIES TIMEOUT ${_islwe_long_walks_timeout})
 set_tests_properties(long_games_of_gate_6 PROPERTIES TIMEOUT ${_islwe_long_games_timeout})
+set_tests_properties(long_views_of_gate_5 PROPERTIES TIMEOUT ${_islwe_long_views_timeout})
 if(NOT ISLWE_HEADLESS_ONLY AND ISLWE_ENABLE_GPU_TESTS)
     add_test(NAME gate_8_vulkan_shadowed_ggx_screenshots   COMMAND islwe_tests --gate 8)
     set_tests_properties(gate_8_vulkan_shadowed_ggx_screenshots PROPERTIES TIMEOUT ${_islwe_gate8_timeout} SKIP_RETURN_CODE 77)

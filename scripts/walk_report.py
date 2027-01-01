@@ -83,8 +83,8 @@ def rows(walk: dict) -> list[tuple[str, str]]:
             continue
         c, p, b = f["chunks"], f["pictures"], f["bodies"]
         out.append((f"{name}: frames with a chunk missing in view",
-                    f"{c['frames_with_a_missing_chunk']} of {f['frames']} ({share(c['frames_with_a_missing_chunk'], f['frames'])})"
-                    + (f"; longest gap {c['longest_gap_frames']} frames" if "longest_gap_frames" in c else "")))
+                    f"{c['frames_with_a_missing_chunk']} of {f['frames']} ({share(c['frames_with_a_missing_chunk'], f['frames'])}); "
+                    f"longest gap {c['longest_gap_frames']} frames"))
         out.append((f"{name}: chunks missing, by reason",
                     f"upload {c['missing_waits_for_upload']}, in work {c['missing_in_work']}, not asked for {c['missing_not_asked_for']}; "
                     f"around the player {c['missing_around_the_player']}, vanished {c['vanished']}"
@@ -92,9 +92,8 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         out.append((f"{name}: clear pixels", f"{p['clear_pixels']} in {p['with_clear_pixels']} of {p['pictures']} pictures, at most "
                     f"{p['most_clear_pixels']} ({share(p['most_clear_pixels'], p['pixels'] / max(p['pictures'], 1))})"))
         out.append((f"{name}: lines of sight that go through rock", f"{p['lines_through_rock']} of {p['lines_of_sight']}"))
-        if "farthest_seen_mm" in p:
-            out.append((f"{name}: farthest rock, drawn and seen",
-                        f"{p['farthest_drawn_mm'] / 1000:.0f} m, {p['farthest_seen_mm'] / 1000:.0f} m"))
+        out.append((f"{name}: farthest rock, drawn and seen",
+                    f"{p['farthest_drawn_mm'] / 1000:.0f} m, {p['farthest_seen_mm'] / 1000:.0f} m"))
         out.append((f"{name}: front of a body more than 10 degrees off its way",
                     f"{b['front_differs_over_10_degrees']} of {b['steps']} steps ({share(b['front_differs_over_10_degrees'], b['steps'])}), "
                     f"shape unknown {b['unknown_shape']}"))
@@ -169,7 +168,7 @@ FAULTS = {
     "jumping-bodies": (("settled.bodies.frames_with_a_jump",), 10_000),
     "missing-chunk": (("settled.chunks.missing_around_the_player",), 60),
     "weak-roofs": (("rock.fell_when_they_joined", "rock.fell_later_by_themselves"), 20),
-    "stone-in-air": (("rock.small_pieces_in_the_air",), 2),
+    "stone-in-air": (("rock.small_pieces_in_the_air", "rock.heaps_in_the_air"), 2),  # In the mesh, or in the rock
     "paper-wall": (("settled.walked_through.", "settled.drawn_not_solid."), 2),
     "undrawn-wall": (("settled.solid_not_drawn",), 5),
 }

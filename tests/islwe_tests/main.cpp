@@ -30,8 +30,11 @@ int main(int argc, char** argv) try {
     std::uint64_t gates_first_seed = 0u, gates_last_seed = 0u;
     std::uint64_t walkers_first_seed = 0u, walkers_last_seed = 0u;
     std::uint64_t fights_first_seed = 0u, fights_last_seed = 0u;
+    std::uint64_t places_first_seed = 0u, places_last_seed = 0u;
+    std::uint64_t roofs_first_seed = 0u, roofs_last_seed = 0u;
+    std::uint64_t flames_first_seed = 0u, flames_last_seed = 0u;
     bool walkers_in_time = false;
-    bool long_tests = true, other_tests = true;
+    bool long_tests = true, long_views = true, other_tests = true;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
@@ -41,7 +44,8 @@ int main(int argc, char** argv) try {
                 << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--keep-captures] [--skip-gpu] "
                    "[--stress-async-streaming <N>] [--stop-after-failures <K>] [--gates <first seed> <last seed>] "
                    "[--walkers <first seed> <last seed>] [--walkers-in-time] [--fights <first seed> <last seed>] "
-                   "[--without-long | --only-long]\n";
+                   "[--places <first seed> <last seed>] [--roofs <first seed> <last seed>] "
+                   "[--flames <first seed> <last seed>] [--without-long | --only-long | --only-views]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -71,12 +75,20 @@ int main(int argc, char** argv) try {
                 return 2;
             }
             stress_stop_after_failures = static_cast<int>(k_long);
-        } else if ((arg == "--gates" || arg == "--walkers" || arg == "--fights") && i + 2 < argc) {
+        } else if ((arg == "--gates" || arg == "--walkers" || arg == "--fights" || arg == "--places" ||
+                    arg == "--roofs" || arg == "--flames") &&
+                   i + 2 < argc) {
             auto& first = (arg == "--gates")    ? gates_first_seed
                           : (arg == "--fights") ? fights_first_seed
+                          : (arg == "--places") ? places_first_seed
+                          : (arg == "--roofs")  ? roofs_first_seed
+                          : (arg == "--flames") ? flames_first_seed
                                                 : walkers_first_seed;
             auto& last = (arg == "--gates")    ? gates_last_seed
                          : (arg == "--fights") ? fights_last_seed
+                         : (arg == "--places") ? places_last_seed
+                         : (arg == "--roofs")  ? roofs_last_seed
+                         : (arg == "--flames") ? flames_last_seed
                                                : walkers_last_seed;
             first = std::strtoull(argv[++i], nullptr, 10);
             last = std::strtoull(argv[++i], nullptr, 10);
@@ -87,9 +99,11 @@ int main(int argc, char** argv) try {
         } else if (arg == "--walkers-in-time") {
             walkers_in_time = true;
         } else if (arg == "--without-long") {
-            long_tests = false;
+            long_tests = long_views = false;
         } else if (arg == "--only-long") {
-            other_tests = false;
+            other_tests = long_views = false;
+        } else if (arg == "--only-views") {
+            other_tests = long_tests = false;
         } else if (arg == "--gate" && i + 1 < argc) {
             char* end = nullptr;
             const long g_long = std::strtol(argv[++i], &end, 10);
@@ -118,6 +132,21 @@ int main(int argc, char** argv) try {
 
     if (fights_first_seed != 0u) {
         fights_go_on(fights_first_seed, fights_last_seed, std::filesystem::temp_directory_path());
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (places_first_seed != 0u) {
+        drawn_is_solid(places_first_seed, places_last_seed, true);
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (roofs_first_seed != 0u) {
+        roofs_hold(roofs_first_seed, roofs_last_seed, true);
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (flames_first_seed != 0u) {
+        air_and_flame(flames_first_seed, flames_last_seed, true);
         return g_failures == 0 ? 0 : 1;
     }
 
@@ -155,10 +184,20 @@ int main(int argc, char** argv) try {
         if (!long_tests) return;
         smell_on_the_wind();
         walks_between_layers();
+        drawn_is_solid(1u, 1u, false);
+        roofs_hold(1u, 2u, false);
+        near_bodies();
+        air_and_flame(9u, 9u, false); // Few worlds have firedamp near the start.
     });
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();
-        if (long_tests) levels_by_distance();
+        if (other_tests) receipts_come_once();
+        if (other_tests) rooms_left_behind();
+        if (long_views) rock_without_holes();
+        if (!long_tests) return;
+        levels_by_distance();
+        rock_far_away();
+        bodies_face_their_way();
     });
     run_gate(6, "persistence_crash_recovery_sandbox", [&] {
         if (other_tests) gate_6_persistence_crash_recovery_sandbox();

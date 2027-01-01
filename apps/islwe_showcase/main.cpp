@@ -579,7 +579,7 @@ int main(int argc, char** argv) try {
         if (ev.firedamp_deflagration) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_blast, 1.0f, 0.0f, 6500.0f);
             piezo_flash = flicker_cap;
-            live_status = "[DEFLAGRATION!] Open flare ignited ceiling CH4 firedamp pocket!";
+            live_status = "[DEFLAGRATION!] Firedamp exploded!";
         } else {
             piezo_flash = std::min(flicker_cap, std::max(0.0f, piezo_flash - dt_s * 1.8f));
         }

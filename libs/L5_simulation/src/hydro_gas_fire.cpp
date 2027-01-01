@@ -7,10 +7,20 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace islwe::simulation {
 
 namespace {
+
+// What has held up a room for ages does not go in the minutes that somebody is near. In new worlds only posts rust that
+// came on top of the timber of a room (§9.3). Fire also takes the frames of mines and settlements (§9.2); a cave has
+// none.
+std::int32_t lasting_timber_mm(const world::World& w, bool in_fire) noexcept {
+    return w.generator() >= config::WorldGenerator::V370 ? structure::timber_of_room_mm(!in_fire) : 0;
+}
 
 // Molar masses (g/mol * 100) for buoyancy sorting against standard air (28.97 g/mol = 2897) (§9.1, 3.0.7)
 inline constexpr std::array<std::int32_t, 8> kMolarMassCenti = {
@@ -2357,6 +2367,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
     const std::int32_t base_corr =
         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
+    const std::int32_t lasts_mm = lasting_timber_mm(w, false);
     for (std::size_t i = 0; i < n; ++i) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
         if (marks[i].ch_o2_debit > 0) {
@@ -2442,8 +2453,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
                             w.Dcal.door_states[ent.id] = false;
                         }
                     }
-                    if (!sp.collapsed && sp.shoring_support_mm > 0 && bolt_decay > 0) {
-                        sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - bolt_decay);
+                    if (!sp.collapsed && sp.shoring_support_mm > lasts_mm && bolt_decay > 0) {
+                        sp.shoring_support_mm = std::max(lasts_mm, sp.shoring_support_mm - bolt_decay);
                     }
                 }
             }
@@ -3167,6 +3178,46 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
     return r;
 }
 
+std::optional<SafetyLampReading> air_at(const world::World& w, ChunkCoord3D chunk, float local_x_m,
+                                        std::uint8_t gas_zone, float local_z_m) noexcept {
+    if (const auto it = w.Hcal.gas_grids.find(chunk); it != w.Hcal.gas_grids.end() && it->second.active)
+        return sample_spatial_gas_lamp(it->second, local_x_m, gas_zone, local_z_m);
+    for (const auto& ch : w.Hcal.chambers)
+        if (ch.chunk == chunk) return evaluate_safety_lamp(ch, gas_zone);
+    return std::nullopt;
+}
+
+namespace {
+
+// The cells of a layer through which a flame runs from the one it stands in: all that touch and can burn (§9.2)
+std::vector<std::size_t> cells_that_burn(const world::SpatialGasGrid& grid, Vec3Mm flame_mm, std::uint8_t layer) {
+    constexpr int kDX = world::SpatialGasGrid::kDimX, kDZ = world::SpatialGasGrid::kDimZ;
+    const auto cell_of = [](std::int64_t mm, std::int64_t chunk, int cells) {
+        return std::clamp(static_cast<int>((mm - chunk * kChunkExtentMm) / 2'048LL), 0, cells - 1);
+    };
+    std::array<bool, static_cast<std::size_t>(kDX) * static_cast<std::size_t>(kDZ)> seen{};
+    std::vector<std::size_t> burning;
+    std::vector<std::array<int, 2>> next{
+        {cell_of(flame_mm.x, grid.chunk.x, kDX), cell_of(flame_mm.z, grid.chunk.z, kDZ)}};
+    while (!next.empty()) {
+        const auto [x, z] = next.back();
+        next.pop_back();
+        if (x < 0 || x >= kDX || z < 0 || z >= kDZ) continue;
+        bool& here = seen[static_cast<std::size_t>(z) * static_cast<std::size_t>(kDX) + static_cast<std::size_t>(x)];
+        if (std::exchange(here, true)) continue;
+        world::HydroChamberNode air{};
+        const std::size_t cell = world::SpatialGasGrid::cell_index(x, layer, z);
+        air.gas_umol[layer] = grid.gas_umol[cell];
+        if (!evaluate_safety_lamp(air, layer).explosive_envelope) continue;
+        burning.push_back(cell);
+        for (const auto& [dx, dz] : std::array<std::array<int, 2>, 4>{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}})
+            next.push_back({x + dx, z + dz});
+    }
+    return burning;
+}
+
+} // namespace
+
 FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
                                           std::vector<tx::FluxReceipt>* out_flux, physics::JoltDebrisWorld* debris) {
     ScopedDeterministicFp fp_guard;
@@ -3182,7 +3233,12 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         psi.blast_overpressure_Pa = 0;
     }
 
-    for (auto& fire : w.Rho.fires) {
+    // A flame that has just met firedamp, which is the last one, comes first: where the air of a room is known only as
+    // a whole, a fire that stands in the layer would burn it otherwise, and the blast would not be where the flame is.
+    const std::size_t n_fires = w.Rho.fires.size();
+    const std::size_t first = (n_fires > 0u && w.Rho.fires.back().met_firedamp_mm) ? n_fires - 1u : 0u;
+    for (std::size_t k = 0; k < n_fires; ++k) {
+        auto& fire = w.Rho.fires[(first + k) % n_fires];
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
         auto& ch = w.Hcal.chambers[fire.chamber_index];
         world::SpatialGasGrid* fg = find_active_gas_grid_for_chamber(w, fire.chamber_index);
@@ -3241,9 +3297,13 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         const std::int64_t ch4_avail = get_zone_species(world::GasSpecies::CH4);
         const std::int64_t o2_permille = (o2_avail * 1000LL) / tot;
         const std::int64_t ch4_permille = (ch4_avail * 1000LL) / tot;
+        // A flame that met firedamp at a place burns what touches it there, whatever the rest of the layer holds.
+        const std::vector<std::size_t> pocket = (fg != nullptr && fire.met_firedamp_mm)
+                                                    ? cells_that_burn(*fg, *fire.met_firedamp_mm, z)
+                                                    : std::vector<std::size_t>{};
 
         // Self-extinguishes below 12.0% O2 or out of fuel (§9.1)
-        if (o2_permille < 120 || fire.fuel_g <= 0 || fire.temperature_mK < 520'000) {
+        if (pocket.empty() && (o2_permille < 120 || fire.fuel_g <= 0 || fire.temperature_mK < 520'000)) {
             fire.active = false;
             if (o2_permille < 120) ++rep.fires_extinguished_low_o2;
             continue;
@@ -3251,18 +3311,33 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
 
         // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration.
         // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§9.2, §9.2.1).
-        if (!fire.shielded_safety_lamp && w.Omega.rules.gameplay.enable_firedamp_deflagration && ch4_permille >= 50 &&
-            ch4_permille <= 150 && o2_permille >= 120) {
+        // Where the air is known cell by cell, the mean of a layer lights nothing: a flame has to meet firedamp.
+        if (!fire.shielded_safety_lamp && w.Omega.rules.gameplay.enable_firedamp_deflagration &&
+            (!pocket.empty() || (fg == nullptr && ch4_permille >= 50 && ch4_permille <= 150 && o2_permille >= 120))) {
             // Exact stoichiometric balance: CH4 + 2 O2 -> CO2 + 2 H2O_vapor (0 umol drift)
-            const std::int64_t react_ch4 = std::min<std::int64_t>(ch4_avail, o2_avail / 2LL);
+            std::int64_t react_ch4 = 0LL;
             seed_species(world::GasSpecies::CH4);
             seed_species(world::GasSpecies::O2);
             seed_species(world::GasSpecies::CO2);
             seed_species(world::GasSpecies::H2O_vapor);
-            add_zone_species(world::GasSpecies::CH4, -react_ch4);
-            add_zone_species(world::GasSpecies::O2, -(react_ch4 * 2LL));
-            add_zone_species(world::GasSpecies::CO2, react_ch4);
-            add_zone_species(world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
+            for (const std::size_t ci : pocket) {
+                auto& cell = fg->gas_umol[ci];
+                auto& ch4 = cell[static_cast<std::size_t>(world::GasSpecies::CH4)];
+                auto& o2 = cell[static_cast<std::size_t>(world::GasSpecies::O2)];
+                const std::int64_t burns = std::min<std::int64_t>(ch4, o2 / 2LL);
+                ch4 -= burns;
+                o2 -= burns * 2LL;
+                cell[static_cast<std::size_t>(world::GasSpecies::CO2)] += burns;
+                cell[static_cast<std::size_t>(world::GasSpecies::H2O_vapor)] += burns * 2LL;
+                react_ch4 += burns;
+            }
+            if (pocket.empty()) {
+                react_ch4 = std::min<std::int64_t>(ch4_avail, o2_avail / 2LL);
+                add_zone_species(world::GasSpecies::CH4, -react_ch4);
+                add_zone_species(world::GasSpecies::O2, -(react_ch4 * 2LL));
+                add_zone_species(world::GasSpecies::CO2, react_ch4);
+                add_zone_species(world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
+            }
             emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CH4", fire.chamber_index, gas_oid, StableId{},
                                   world::GasSpecies::CH4, react_ch4);
             emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-O2", fire.chamber_index, gas_oid, StableId{},
@@ -3396,8 +3471,9 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                 }
             }
 
-            const Vec3Mm blast_pos{ch.chunk.x * kChunkExtentMm + 16'384LL, ch.floor_y_mm + 2'000LL,
-                                   ch.chunk.z * kChunkExtentMm + 16'384LL};
+            const Vec3Mm blast_pos =
+                fire.met_firedamp_mm.value_or(Vec3Mm{ch.chunk.x * kChunkExtentMm + 16'384LL, ch.floor_y_mm + 2'000LL,
+                                                     ch.chunk.z * kChunkExtentMm + 16'384LL});
             rep.blast_impulses.push_back(BlastImpulseEvent{blast_pos, 16'000LL, 250'000LL, ch.chunk});
             if (debris != nullptr) {
                 debris->apply_blast_impulse_mm(blast_pos, 16'000LL, 250'000LL);
@@ -3405,6 +3481,8 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             w.Theta.append_event(w.Omega.now, world::WorldEventType::FiredampBlast, fire.id, ch.id, ch.chunk, blast_pos,
                                  "Stoichiometric CH4 firedamp deflagration");
             ++rep.firedamp_deflagrations;
+            // A flame that met firedamp is over with its blast. What goes on burning there asks the air again itself.
+            if (fire.met_firedamp_mm) fire.active = false;
             continue;
         }
 
@@ -3452,9 +3530,10 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         if (is_uncontrolled_blaze) {
             const std::int32_t burn_shoring_mm =
                 static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
+            const std::int32_t lasts_mm = lasting_timber_mm(w, true);
             for (auto& sp : w.Rho.spans) {
-                if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > 0) {
-                    sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - burn_shoring_mm);
+                if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > lasts_mm) {
+                    sp.shoring_support_mm = std::max(lasts_mm, sp.shoring_support_mm - burn_shoring_mm);
                 }
             }
         }

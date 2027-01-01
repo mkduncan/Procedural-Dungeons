@@ -40,7 +40,7 @@
 | `B` (`Shift+B` cycles 7 symbols) / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Drive a steel piton into the rock and pay out cord, `100 m` in all, drawn as a row of beads; beside a piton you can climb / Read the survey transit |
 | `P` | Says in one line how many rooms your newest parchment map covers, and its note. The map itself is not drawn |
 | `K` / `X` | Place **Checkpoint Breadcrumb Waystone** (respawn anchor) / Toggle **Explored-Only Return Path Beacon** |
-| `V` (`Shift+V`) | Speaks a test sentence with the built-in voice (`Shift+V` or `--natural-voice` changes to a voice of Windows and back). It is the same sentence in good and in bad air: trust the lamp, not the voice |
+| `V` (`Shift+V`) | Says what is in the air at your head, how much of it and what it does, and names firedamp that gathers under the roof above you. The words stand on the screen too. `Shift+V` or `--natural-voice` changes to a voice of Windows and back |
 
 ### Field Crafting, Accessibility, Diagnostics & CLI Flags
 | Input / CLI Flag | Action |

@@ -53,13 +53,15 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
         std::lock_guard<std::mutex> flk(fracture_mtx_);
         for (const LiveClusterEntry& fall : active_fracture_debris_) {
             if (fall.steps > PlayMoment::kMostFallSteps) continue;
-            m.falls.push_back({fall.collapse_id, fall.steps, 0u, {}});
+            m.falls.push_back({fall.collapse_id, fall.steps, 0u, {}, fall.hit_player});
             clusters.push_back(fall.cluster_id);
         }
     }
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    evict_distant_entities_locked(); // No room is here that would not be here after loading.
+    evict_distant_entities_locked(); // No room is here that would not be here after loading,
+    rooms_come_when_asked_ = true;   // nor does one come from now on that would not come then (take_up_rooms()).
+    run_in_frames(true);
     sort_canonical_entities_and_props_locked();
     for (const LivePhysicsProp& t : population().things) {
         const auto at = t.jolt_driven ? std::ranges::find(clusters, t.fracture_cluster_id) : clusters.end();
@@ -144,6 +146,7 @@ void InfiniteWorldStreamer::take_up_falls(const PlayMoment& m) {
             if (fall == active_fracture_debris_.end()) continue;
             room = fall->chunk;
             cluster_id = fall->cluster_id;
+            fall->hit_player = f.hit_player;
             before = now = fall->debris->snapshot_shards();
             for (; fall->steps < f.steps; ++fall->steps) {
                 (void)fall->debris->step(WorldTime{}, 2u, 6'000);

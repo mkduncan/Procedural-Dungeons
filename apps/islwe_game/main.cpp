@@ -1,3 +1,4 @@
+#include "air_words.hpp"
 #include "game_cli_modes.hpp"
 #include "game_hud.hpp"
 #include "game_saves.hpp"
@@ -42,6 +43,10 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 // NOTE: islwe_game MUST NEVER include or link islwe/ui/immediate_deck.hpp (§1.1 #7, §14.1 #3).
 
@@ -1348,10 +1353,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     }
     if (in.keys_pressed[bind.key_voice]) {
         if (in.keys[bind.key_sprint]) st.prefer_natural_voice = !st.prefer_natural_voice;
-        const char* msg =
-            st.prefer_natural_voice
-                ? "Safety lamp is steady, and the cavern air is clear and breathable."
-                : "Klatt formant synthesizer active. Safety lamp is steady, and the cavern air is breathable.";
+        const std::string msg = game::air_around_in_words(streamer, st.last_env.air, st.lx, st.ly, st.lz);
         auto tts = audio::synthesize_speech_48k(wk, msg, 120, static_cast<std::uint32_t>(st.frame_num),
                                                 st.prefer_natural_voice);
         mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.94f,
@@ -1433,11 +1435,12 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         st.push_caption("[GAS] CHOKEDAMP! O2 below 12.5% in floor sump — Davy Safety Lamp extinguished!");
     }
     if (ev.firedamp_deflagration) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 1.0f, 0.0f, 6500.0f);
-        const std::string side =
-            game::new_hit_side(st.fps_ctrl, runtime::HitKind::Blast, game::player_mm(streamer, st), st.yaw);
-        st.push_caption("[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!" +
-                        (side.empty() ? side : " Caught by the blast, " + side + "!"));
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 1.0f,
+                                   120.0f, ev.firedamp_mm, 6500.0f);
+        const Vec3Mm at = game::player_mm(streamer, st);
+        const bool caught = !game::new_hit_side(st.fps_ctrl, runtime::HitKind::Blast, at, st.yaw).empty();
+        st.push_caption(std::string("[GAS] FIREDAMP EXPLODES! ") + (caught ? "Caught by the blast, " : "Heard ") +
+                        game::side_of(ev.firedamp_mm, at, st.yaw) + "!");
     }
     const ChunkCoord3D cur_c = streamer.origin_chunk();
     if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end()) {
@@ -1530,6 +1533,20 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     if (ev.stepped_mycelium) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_mycelium, 0.55f, 0.0f, lp_cut);
         st.push_caption("[ROCK-STRESS] Stepped on conductive rhizomorph web — seismic pulse sent 20 m!");
+    }
+    if (ev.roof_fell) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.95f,
+                                   96.0f, ev.roof_fell_mm, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.92f, 90.0f, ev.roof_fell_mm, lp_cut);
+        st.push_caption("[COLLAPSE!] A part of the roof crashes down, heard " +
+                        game::side_of(ev.roof_fell_mm, game::player_mm(streamer, st), st.yaw) + "!");
+    }
+    if (ev.hit_by_rock) {
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.90f, 0.0f, lp_cut);
+        const std::string side =
+            game::new_hit_side(st.fps_ctrl, runtime::HitKind::FallingRock, game::player_mm(streamer, st), st.yaw);
+        st.push_caption("[COLLAPSE!] Falling rock hit you" + (side.empty() ? side : ", " + side) + "!");
     }
     if (ev.talus_baked_this_frame) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.72f, 0.0f, lp_cut);
@@ -1660,14 +1677,7 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
                 }
                 st.geology_timer_s = (env.safety_factor < 1.35f ? 3.5f : 8.5f) + st.next_nhpp_u01() * 9.0f;
             }
-            simulation::SafetyLampReading cur_lamp{};
-            if (auto git = w.Hcal.gas_grids.find(cur_c); git != w.Hcal.gas_grids.end()) {
-                cur_lamp =
-                    simulation::sample_spatial_gas_lamp(git->second, st.lx, streamer.last_breathing_gas_zone(), st.lz);
-            } else if (!w.Hcal.chambers.empty()) {
-                cur_lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
-            }
-            if (cur_lamp.audible_hiss && st.fps_ctrl.lantern_lit) {
+            if (env.air.audible_hiss && st.fps_ctrl.lantern_lit) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.flare_hiss, 0.42f, 0.0f,
                                 std::min(lp_cut, 6200.0f));
                 st.push_caption("[DAVY LAMP] Gauze blue flame hiss - FIREDAMP >= 5.0% CH4!");
@@ -1728,6 +1738,8 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     }
     if (timing_out) add_elapsed(timing_out->audio_us, aud1_t0);
 
+    streamer.look_along(game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch), game_det_sin_f(st.pitch),
+                        -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch));
     game::step_play_rooms(w, streamer, st, offscreen, recording_replay, allow_async_chunk_sync, sim_step_index,
                           timing_out);
     const ChunkCoord3D post_oc = streamer.origin_chunk();
@@ -1779,6 +1791,19 @@ private:
     std::uint64_t upload_count_{0};
 };
 
+constexpr std::uint64_t kPicturesOfStart = 30; // Half a second in which the player waits for the world
+
+// The meshes that may go to the graphics card in one picture, 0 = all that are ready
+struct Uploads {
+    std::uint32_t in_each_picture{0u};
+    bool all_in_view{false};
+};
+
+// Two in a picture of a game, so that none takes long, but at the start all that the player would see
+Uploads uploads_of_picture(std::uint64_t picture) noexcept {
+    return {2u, picture < kPicturesOfStart};
+}
+
 void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const world::World& w,
                                runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                                const runtime::LocalEnvironmentSample& env, PlayState& st,
@@ -1786,30 +1811,24 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                float interp_alpha, float look_dx, float look_dy, float look_dz,
                                const std::filesystem::path& capture_screenshot_bmp_path,
                                render::StaticGpuMeshSink* gpu_sink, render::RenderFrameDesc& frame,
-                               std::uint32_t max_static_gpu_uploads_per_frame = 0u,
-                               std::vector<runtime::DrawnBody>* drawn_bodies = nullptr) {
+                               Uploads uploads = {}, std::vector<runtime::DrawnBody>* drawn_bodies = nullptr) {
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
     const float r_lz = st.prev_lz + (st.lz - st.prev_lz) * a;
 
     render::HudCanvas hud(width, height, &atlas);
-    simulation::SafetyLampReading lamp{};
-    if (auto git = w.Hcal.gas_grids.find(streamer.origin_chunk()); git != w.Hcal.gas_grids.end()) {
-        lamp = simulation::sample_spatial_gas_lamp(git->second, r_lx, streamer.last_breathing_gas_zone(), r_lz);
-    } else if (!w.Hcal.chambers.empty()) {
-        lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
-    }
-    game::build_play_hud(hud, width, height, w, streamer, cur_plan, env, lamp, st, in, look_dx, look_dy, look_dz);
+    game::build_play_hud(hud, width, height, w, streamer, cur_plan, env, env.air, st, in, look_dx, look_dy, look_dz);
 
     const float horiz_spd = std::sqrt(st.fps_ctrl.vx * st.fps_ctrl.vx + st.fps_ctrl.vz * st.fps_ctrl.vz);
     const float bob_y = (st.fps_ctrl.grounded && !st.fps_ctrl.free_fly)
                             ? game_det_sin_f(st.fps_ctrl.walk_bob_phase) * std::min(0.038f, horiz_spd * 0.008f)
                             : 0.0f;
-    const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
+    const auto [cam_x, cam_y, cam_z] = streamer.view_from(r_lx, r_ly - st.fps_ctrl.camera_dip_m + bob_y, r_lz);
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
-    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height));
-    const auto view = render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
+    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height),
+                                                      render::kPlayerNearPlaneM);
+    const auto view = render::make_look_at(cam_x, cam_y, cam_z, cam_x + look_dx, cam_y + look_dy, cam_z + look_dz,
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
@@ -1820,24 +1839,26 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.max_point_lights = pres.max_point_lights;
     sopts.volumetric_dust_enabled = pres.volumetric_dust_enabled;
     sopts.flicker_cap_frac = flicker_cap;
-    sopts.max_static_gpu_uploads_per_frame = max_static_gpu_uploads_per_frame;
+    sopts.max_static_gpu_uploads_per_frame = uploads.in_each_picture;
+    sopts.all_in_view_at_once = uploads.all_in_view;
     sopts.static_gpu_renderer = gpu_sink;
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
     sopts.drawn_bodies_out = drawn_bodies;
+    sopts.between_steps = a;
 
-    const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
+    const float ch4_halo = env.ch4_halo;
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
-    streamer.build_render_scene(time_s, r_lx, cam_y, r_lz, ch4_halo, st.piezo_flash, total_silt,
+    streamer.build_render_scene(time_s, cam_x, cam_y, cam_z, ch4_halo, st.piezo_flash, total_silt,
                                 static_cast<float>(st.shade_mode), frame.world_vertices, frame.world_indices,
                                 frame.lights, &frame.shadow_index_count, &mvp,
                                 st.fps_ctrl.free_fly ? nullptr : &st.fps_ctrl, st.yaw, st.pitch, &sopts);
 
     frame.push.mvp = mvp;
-    frame.push.camera_pos_mode = {r_lx, cam_y, r_lz, 1.0f};
+    frame.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
     const float lamp_r = st.fps_ctrl.lantern_lit ? (st.fps_ctrl.diving ? 13.5f : 18.5f) : 2.8f;
-    frame.push.light_pos_radius = {r_lx + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f,
-                                   r_lz + 0.28f * game_det_sin_f(st.yaw), lamp_r};
+    frame.push.light_pos_radius = {cam_x + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f,
+                                   cam_z + 0.28f * game_det_sin_f(st.yaw), lamp_r};
     if (st.fps_ctrl.diving) {
         const std::int32_t silt_q16 = static_cast<std::int32_t>(std::lround(total_silt * 121242.0f));
         const float fog_d = physics::silt_turbidity_to_underwater_fog_density(silt_q16);
@@ -1854,17 +1875,17 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
 }
 
+// `frame` is one for all pictures of a game, so that its vectors keep their room, which is megabytes.
 Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
                          runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                          const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
                          text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
                          float look_dz, const std::filesystem::path& capture_screenshot_bmp_path,
-                         std::uint64_t* prep_us_out = nullptr) {
+                         render::RenderFrameDesc& frame, std::uint64_t* prep_us_out = nullptr) {
     const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
-    render::RenderFrameDesc frame{};
     prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
                               interp_alpha, look_dx, look_dy, look_dz, capture_screenshot_bmp_path, &vk, frame,
-                              ropts.offscreen ? 0u : 2u);
+                              ropts.offscreen ? Uploads{} : uploads_of_picture(st.frame_num));
     vk.upload_glyph_atlas(atlas);
     if (prep_us_out) {
         const std::uint64_t prep_t1 = platform::Platform::monotonic_time_us();
@@ -1884,14 +1905,15 @@ Status render_walk_step(game::ScriptedWalk& walk, render::VulkanRenderer& vk, co
                         const world::World& w, runtime::InfiniteWorldStreamer& streamer,
                         const runtime::ChunkPlan& cur_plan, const runtime::LocalEnvironmentSample& env, PlayState& st,
                         const platform::InputState& in, text::GlyphAtlas512& atlas, float look_dx, float look_dy,
-                        float look_dz) {
+                        float look_dz, render::RenderFrameDesc& frame) {
     constexpr int kFrames = 3;
     for (int i = 1; i <= kFrames; ++i) {
         const float part = static_cast<float>(i) / static_cast<float>(kFrames);
         const float time_s = (static_cast<float>(st.frame_num) + part) * 0.05f;
-        render::RenderFrameDesc frame{};
+        const auto picture = static_cast<std::uint64_t>(kFrames) * st.frame_num + static_cast<std::uint64_t>(i) - 1u;
         prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s, part,
-                                  look_dx, look_dy, look_dz, {}, &vk, frame, 2u, &walk.bodies());
+                                  look_dx, look_dy, look_dz, {}, &vk, frame, uploads_of_picture(picture),
+                                  &walk.bodies());
         walk.frame(part, static_cast<float>(ropts.width) / static_cast<float>(ropts.height), frame, streamer, st);
         if (i < kFrames || (!walk.wants_picture() && st.frame_num > 0u)) continue;
         // Once as the player sees it, and once in the view of the depth, in which each pixel tells how far away it is
@@ -1916,6 +1938,7 @@ constexpr std::int64_t kFightDecisionSteps = 3;
 constexpr std::int64_t kFightHuntSteps = 240;
 constexpr std::int64_t kFightDigSteps = 60;        // Digs for at most this long before it leaves
 constexpr std::int64_t kFightGiveUpDecisions = 40; // Without progress; then the next open portal
+constexpr std::int64_t kFightLeaveBeDecisions = 6; // Without progress; then it turns to no creature
 constexpr std::int64_t kFightDigs = 2;
 
 struct ScriptedFight {
@@ -1975,13 +1998,43 @@ struct ScriptedFight {
         }
     }
 
+    // Says how far it is on the level
+    static std::int64_t turn_to(Vec3Mm target, Vec3Mm eye, PlayState& st) {
+        const std::int64_t dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+        const std::int64_t horiz = isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz));
+        st.yaw = static_cast<float>(math::atan2_q16(dx, -dz)) * (1.0f / 65536.0f);
+        st.pitch = std::clamp(static_cast<float>(math::atan2_q16(dy, horiz)) * (1.0f / 65536.0f), -1.2f, 1.2f);
+        return horiz;
+    }
+
+    // Around the obstacle, or a wider hole through it
+    void turn_aside(std::int64_t horiz, PlayState& st) {
+        if (horiz + 300LL < nearest_mm) {
+            nearest_mm = horiz;
+            without_progress = 0;
+        } else {
+            ++without_progress;
+        }
+        constexpr std::array<float, 5> kAside{0.0f, 0.7f, -0.7f, 1.4f, -1.4f};
+        st.yaw += kAside[static_cast<std::size_t>(without_progress / 4 % 5)];
+    }
+
+    void head_for_way_out(runtime::InfiniteWorldStreamer& streamer, PlayState& st) {
+        const Vec3Mm eye = eye_of(streamer, st);
+        turn_aside(turn_to(next_waypoint(streamer, eye), eye, st), st);
+    }
+
+    static Vec3Mm eye_of(const runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+        const ChunkCoord3D oc = streamer.origin_chunk();
+        return Vec3Mm{oc.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
+                      oc.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
+                      oc.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+    }
+
     void decide(std::int64_t step, const world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
                 platform::InputState& in) {
         const auto& bind = w.Omega.rules.presentation.bindings;
-        const ChunkCoord3D oc = streamer.origin_chunk();
-        const Vec3Mm eye{oc.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
-                         oc.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
-                         oc.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+        const Vec3Mm eye = eye_of(streamer, st);
         auto dist2 = [](Vec3Mm a, Vec3Mm b) noexcept -> std::int64_t {
             const Vec3Mm d{a.x - b.x, a.y - b.y, a.z - b.z};
             return d.x * d.x + d.y * d.y + d.z * d.z;
@@ -1997,12 +2050,13 @@ struct ScriptedFight {
             return;
         }
 
-        // The nearest creature; on the way out only one within reach, and only at every other decision
+        // The nearest creature; on the way out only one within reach, only at every other decision, and none while the
+        // player gets no further
         const std::int64_t max_d2 = hunting ? std::numeric_limits<std::int64_t>::max() : 3'000LL * 3'000LL;
         Vec3Mm target{};
         std::int64_t target_d2 = -1;
         StableId target_id{};
-        if (hunting || decision % 2 == 0) {
+        if (hunting || (decision % 2 == 0 && without_progress < kFightLeaveBeDecisions)) {
             for (const auto& e : streamer.snapshot_entities()) {
                 const bool is_creature = e.kind == runtime::InteractiveKind::FaunaCreature ||
                                          e.kind == runtime::InteractiveKind::HostilePredator;
@@ -2021,21 +2075,8 @@ struct ScriptedFight {
         const bool on_the_way = target_d2 < 0;
         if (on_the_way) target = next_waypoint(streamer, eye);
 
-        const std::int64_t dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
-        const std::int64_t horiz = isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz));
-        st.yaw = static_cast<float>(math::atan2_q16(dx, -dz)) * (1.0f / 65536.0f);
-        st.pitch = std::clamp(static_cast<float>(math::atan2_q16(dy, horiz)) * (1.0f / 65536.0f), -1.2f, 1.2f);
-        if (on_the_way) {
-            if (horiz + 300LL < nearest_mm) {
-                nearest_mm = horiz;
-                without_progress = 0;
-            } else {
-                ++without_progress;
-            }
-            // Around the obstacle, or a wider hole through it
-            constexpr std::array<float, 5> kAside{0.0f, 0.7f, -0.7f, 1.4f, -1.4f};
-            st.yaw += kAside[static_cast<std::size_t>(without_progress / 4 % 5)];
-        }
+        const std::int64_t horiz = turn_to(target, eye, st);
+        if (on_the_way) turn_aside(horiz, st);
         if (horiz > 1'200LL) in.keys[bind.key_forward] = true;
         if (!hunting) in.keys[bind.key_sprint] = true;
         if (in_reach) {
@@ -2238,6 +2279,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     platform::InputState fight_input{};
     std::vector<std::string> step_hashes;
     std::int64_t outside_routes = 0;
+    render::RenderFrameDesc frame{};
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
         const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
@@ -2257,6 +2299,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
             in.raw_mouse_dy = ((f % 80) < 40) ? 0.5f : -0.5f;
             const std::int64_t seg = f % 100;
             if (seg < 55) {
+                if (seg % 5 == 0) fight.head_for_way_out(streamer, st);
                 in.keys[bind.key_forward] = true;
             } else if (seg < 75) {
                 in.keys[bind.key_right] = true;
@@ -2328,7 +2371,6 @@ int run_play_loop_bench(const tools::CliArgs& args) {
 
         const auto cur_plan =
             streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
-        render::RenderFrameDesc frame{};
         prepare_play_render_frame(req_w, req_h, w, streamer, *cur_plan, st.last_env, st, in, atlas,
                                   static_cast<float>(st.frame_num) * frame_dt_s, 1.0f, look_dx, look_dy, look_dz, {},
                                   &noop_gpu, frame);
@@ -2450,6 +2492,16 @@ std::optional<std::filesystem::path> qa_screenshot_path(const std::string& raw_p
     return candidate;
 }
 
+// From now on meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc
+// comes to keep them between small things that stay, and the game grows by 50 MiB more. Not from the start on, because
+// fetching each block from the system makes the first view come later. glibc moves this limit itself while threads are
+// running.
+void give_large_blocks_back() {
+#if defined(__GLIBC__)
+    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
+}
+
 int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     g_play_quit_signal = 0;
@@ -2478,6 +2530,7 @@ int run_play(const tools::CliArgs& args) {
         return game::emit_game_cli_error("--walk looks at pictures, so it needs a device that draws");
     const bool offscreen = args.has("offscreen") || no_gpu || walking;
     const bool live = !offscreen || walking; // Loads and steps as it does for a player
+    render::RenderFrameDesc picture{};
     std::optional<game::ScriptedWalk> walk;
     if (walking) {
         game::WalkOptions wopts{};
@@ -3040,16 +3093,14 @@ int run_play(const tools::CliArgs& args) {
         streamer_ptr->sync_world_edits_from_dcal(w, false);
     }
     if (live) {
+        // The creatures ask for the rock of all rooms around in the first step. Those beside this one come first.
         const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
-                        streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
-                    }
-                }
+        for (std::int64_t away = 0; away <= 3; ++away)
+            for (std::int64_t i = 0; i < 27; ++i) {
+                const std::int64_t dx = i % 3 - 1, dy = (i / 3) % 3 - 1, dz = i / 9 - 1;
+                if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) == away)
+                    streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
             }
-        }
     }
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
@@ -3103,6 +3154,8 @@ int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp_post_init;
 
     AsyncMusicComposer music_composer;
+    JobSystem memory_job{2u, true}; // One worker, which gives free memory back while the game goes on
+    double since_memory_went_back_s = 0.0;
     game::AsyncAutosaver autosaver(st.expedition_dir, game::choose_next_autosave_slot(st.expedition_dir));
     const bool autosave_enabled = !offscreen && !recording_replay && st.operating_profile != OperatingProfile::ULab &&
                                   st.autosave_interval_s > 0.0;
@@ -3466,16 +3519,20 @@ int run_play(const tools::CliArgs& args) {
             f_sim_audio_us += cb_audio_us;
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
+            since_memory_went_back_s += static_cast<double>(frame_dt_s);
+            if (since_memory_went_back_s >= 10.0) {
+                since_memory_went_back_s = 0.0;
+                memory_job.enqueue([] { release_support::give_free_memory_back(); });
+            }
             if (autosave_enabled) {
                 st.autosave_timer_s += static_cast<double>(frame_dt_s);
                 if (st.autosave_timer_s >= st.autosave_interval_s && !autosaver.busy()) {
                     st.autosave_timer_s = 0.0;
                     if (const auto claimed = claim_expedition_dir(st, autosaver); claimed) {
                         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
-                        world::World world_snap = game::clone_world_for_async_save(w);
-                        persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+                        game::MomentToSave now = game::moment_to_save(w, *streamer_ptr, st);
                         const std::uint64_t snap_us = elapsed_since(snap_t0);
-                        (void)autosaver.submit(std::move(world_snap), std::move(ps_snap), st.operating_profile,
+                        (void)autosaver.submit(std::move(now.world), std::move(now.player), st.operating_profile,
                                                snap_us);
                     } else {
                         startup_log.log_phase("autosave", "error",
@@ -3569,11 +3626,11 @@ int run_play(const tools::CliArgs& args) {
                 walk->after_step(w, *streamer_ptr, st, mixer.current_rt60());
                 if (!walk->paced()) streamer_ptr->flush_streaming();
             }
-            const Status rf_st =
-                walk ? render_walk_step(*walk, vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas,
-                                        look_dx, look_dy, look_dz)
-                     : render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas, time_s,
-                                         interp_alpha, look_dx, look_dy, look_dz, capture_path, &render_prep_us);
+            const Status rf_st = walk ? render_walk_step(*walk, vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st,
+                                                         in, atlas, look_dx, look_dy, look_dz, picture)
+                                      : render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in,
+                                                          atlas, time_s, interp_alpha, look_dx, look_dy, look_dz,
+                                                          capture_path, picture, &render_prep_us);
             if (walk) walk->end_step(w, *streamer_ptr, st);
             if (!rf_st.ok() && st.frame_num == 0u) {
                 audio_dev.stop();
@@ -3609,6 +3666,7 @@ int run_play(const tools::CliArgs& args) {
         } else if (st.frame_num == 0u) {
             startup_log.log_phase("first_frame", "skipped", "mode=no-gpu");
         }
+        if (st.frame_num == kPicturesOfStart) give_large_blocks_back();
         const std::uint64_t frame_end_us = platform::Platform::monotonic_time_us();
         const std::uint64_t frame_us =
             std::max<std::uint64_t>(1u, (frame_end_us >= frame_start_us) ? (frame_end_us - frame_start_us) : 0u);
@@ -3704,8 +3762,7 @@ int run_play(const tools::CliArgs& args) {
     };
     const auto save_to_expedition = [&]() -> std::string {
         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
-        world::World world_snap = game::clone_world_for_async_save(w);
-        const persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+        game::MomentToSave now = game::moment_to_save(w, *streamer_ptr, st);
         const std::uint64_t snap_us = elapsed_since(snap_t0);
         if (const auto claimed = claim_expedition_dir(st, autosaver); !claimed) {
             startup_log.log_phase("quit_save", "error",
@@ -3713,7 +3770,7 @@ int run_play(const tools::CliArgs& args) {
             return claimed.error().message;
         }
         const game::AutosaveCompletion qres =
-            autosaver.save_sync(std::move(world_snap), ps_snap, st.operating_profile, snap_us);
+            autosaver.save_sync(std::move(now.world), now.player, st.operating_profile, snap_us);
         st.autosave_count = qres.completed_count;
         startup_log.log_phase("quit_save", qres.ok ? "ok" : "error", autosave_log_detail(qres));
         return qres.ok ? std::string{} : qres.error;

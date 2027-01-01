@@ -84,7 +84,7 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
         out.process = CaveProcess::HypogeneSulfuric;
         out.profile = geometry::PassageProfile::MegaChamber;
         out.component_id = "ALG-CAVE-HYPOGENE-v3";
-        out.suggested_radius_mm = 16'000; // Up to 64 m span cupola megachambers (§6.1)
+        out.suggested_radius_mm = 16'000; // What a chunk makes of it is smaller
         out.is_megachamber = true;
     } else if (rock.soluble_for_karst) {
         if (out.dy_water_mm > 4'000LL) {

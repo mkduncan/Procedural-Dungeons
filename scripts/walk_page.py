@@ -72,8 +72,7 @@ class Release:
              f"{spread([w['way']['longest_without_a_hall_mm'] / 1000 for w in walks], ' m')} on the walk"),
             ("Heights of floors", f"{worlds['floor within 0.75 m of that height']} of all floor lies within 0.75 m of one height in its part, "
              f"{worlds['commonest height of a floor in its block']} over its lower edge"),
-            ("Farthest rock in the picture", spread([w["settled"]["pictures"]["farthest_seen_mm"] / 1000 for w in walks], " m")
-             if all("farthest_seen_mm" in w["settled"]["pictures"] for w in walks) else "to be measured again"),
+            ("Farthest rock in the picture", spread([w["settled"]["pictures"]["farthest_seen_mm"] / 1000 for w in walks], " m")),
             ("Light with the lamp off", f"the darkest picture has {spread([d['least_mean_milli'] / 1000 for d in dark])} of 255 on average, and "
              f"{min(d['least_lit_share_milli'] for d in dark) / 10:.1f} % of it is not black" if dark else "-"),
             ("Nearest great cavern", worlds["nearest great cavern"]),
@@ -92,14 +91,14 @@ class Release:
             ("Frames without the part around the player, in the first 630 s", each(lambda w: w["paced"]["chunks"]["missing_around_the_player"])),
             ("Pictures with a hole in the world, of one pixel or more",
              f"{each(lambda w: both(w, 'pictures', 'with_clear_pixels'))} of {walks[0]['paced']['pictures']['pictures'] + walks[0]['settled']['pictures']['pictures']}; "
-             "the largest hole takes " + each(lambda w: f"{100 * max(w[p]['pictures']['most_clear_pixels'] for p in ('paced', 'settled')) / (1280 * 720):.0f} %") + " of its picture"),
+             "the largest hole takes " + each(lambda w: f"{100 * max(w[p]['pictures']['most_clear_pixels'] for p in ('paced', 'settled')) / (1280 * 720):.2f} %") + " of its picture"),
             ("Roofs that fall as soon as they are there", each(lambda w: f"{w['rock']['fell_when_they_joined']} of {w['rock']['spans']}")),
             ("Heaps of rock that hang in the air", each(lambda w: f"{w['rock']['heaps_in_the_air']} of {w['rock']['heaps']}")),
             ("Things in the air", each(lambda w: sum(w["rock"]["things_in_the_air"].values()))),
             ("Places where one walks through something drawn", each(lambda w: sum(w["paced"]["walked_through"].values()) + sum(w["settled"]["walked_through"].values()))),
             ("Places where nothing drawn stops one", each(lambda w: both(w, "stopped_by_nothing_drawn"))),
             ("Memory", f"{spread([e['mib'] for e in ends], ' MiB')} after {spread([e['step'] / 1200 for e in ends])} minutes, "
-             f"{spread([report.memory_growth(w, 6000, e['step']) for w, e in zip(walks, ends)])} MiB more each minute"),
+             f"{spread([report.memory_growth(w, 6000, e['step']) for w, e in zip(walks, ends)], digits=1)} MiB more each minute"),
         ]
         return out + [(k, f"{v} *(from the code)*") for k, v in self.by_hand.get("from_the_code", {}).items()]
 

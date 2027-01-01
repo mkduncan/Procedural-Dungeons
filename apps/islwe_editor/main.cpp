@@ -329,8 +329,9 @@ int main(int argc, char** argv) try {
                                    " drifts / " + std::to_string(cp->mine_plan_v3.base.blocks.size()) + " blocks",
                                0.96f, 0.78f, 0.48f);
             } else if (cp->has_settlement) {
-                deck.text_line(std::string("Settlement: ") +
-                                   (cp->settlement_district_role == 0u ? "Primary Hold (0,0,1)" : "East Annex (1,0,1)"),
+                deck.text_line(std::string("Settlement: ") + (cp->settlement_district_role == 0u   ? "hold"
+                                                              : cp->settlement_district_role == 1u ? "market"
+                                                                                                   : "town"),
                                0.92f, 0.88f, 0.56f);
             }
             if (cp->csg_graph && cp->csg_root != geometry::SdfGraph::kInvalidNode) {
@@ -414,25 +415,10 @@ int main(int argc, char** argv) try {
         } else {
             deck.text_line("4. WHAT IS SIMULATED HERE?", 0.96f, 0.85f, 0.45f);
             // Lookup active chunk oc across spatial gas, chambers, surges, Rho spans, Lambda & Xi (AP8-C3)
-            simulation::SafetyLampReading lamp{};
+            const auto lamp = simulation::air_at(w, oc, lx, 1u, lz).value_or(simulation::SafetyLampReading{});
             double ph_val = 7.0;
-            bool have_gas = false;
-            if (auto git = w.Hcal.gas_grids.find(oc); git != w.Hcal.gas_grids.end()) {
-                lamp = simulation::sample_spatial_gas_lamp(git->second, lx, 1u, lz);
-                have_gas = true;
-            }
-            for (const auto& ch : w.Hcal.chambers) {
-                if (ch.chunk == oc) {
-                    if (!have_gas) lamp = simulation::evaluate_safety_lamp(ch, 1u);
-                    ph_val = static_cast<double>(ch.pH_q8) / 256.0;
-                    have_gas = true;
-                    break;
-                }
-            }
-            if (!have_gas && !w.Hcal.chambers.empty()) {
-                lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], 1u);
-                ph_val = static_cast<double>(w.Hcal.chambers[0].pH_q8) / 256.0;
-            }
+            for (const auto& ch : w.Hcal.chambers)
+                if (ch.chunk == oc) ph_val = static_cast<double>(ch.pH_q8) / 256.0;
             char gbuf[128];
             std::snprintf(gbuf, sizeof(gbuf), "Gas Z1 O2=%d.%d%% CH4=%d.%d%% pH=%.2f | Conduits=%zu",
                           lamp.o2_permille / 10, lamp.o2_permille % 10, lamp.ch4_permille / 10, lamp.ch4_permille % 10,

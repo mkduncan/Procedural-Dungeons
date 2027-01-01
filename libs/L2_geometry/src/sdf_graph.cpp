@@ -997,12 +997,11 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     case SdfNodeKind::Warp: {
         Vec3Mm wp = p;
         if (warp_key && n.p0_mm > 0) {
-            const auto gx = math::grad_noise3_q16(*warp_key, n.salt + 11u, p, n.p1_mm);
-            const auto gy = math::grad_noise3_q16(*warp_key, n.salt + 23u, p, n.p1_mm);
-            const auto gz = math::grad_noise3_q16(*warp_key, n.salt + 37u, p, n.p1_mm);
-            wp.x += math::mul_q16(gx.value_q16, n.p0_mm);
-            wp.y += math::mul_q16(gy.value_q16, n.p0_mm);
-            wp.z += math::mul_q16(gz.value_q16, n.p0_mm);
+            const auto [gx, gy, gz] =
+                math::grad_noise3_values_q16(*warp_key, {n.salt + 11u, n.salt + 23u, n.salt + 37u}, p, n.p1_mm);
+            wp.x += math::mul_q16(gx, n.p0_mm);
+            wp.y += math::mul_q16(gy, n.p0_mm);
+            wp.z += math::mul_q16(gz, n.p0_mm);
         }
         if (n.warp_step_q16 == math::kOneQ16) {
             return eval_node(n.child_a, wp, upper_bound_mm, warp_key, pruned_count);
