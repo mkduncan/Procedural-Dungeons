@@ -239,7 +239,15 @@ void InfiniteWorldStreamer::build_render_scene(
                                                  (cy_mid - cam_ly) * (cy_mid - cam_ly) +
                                                  (cz_mid - cam_lz) * (cz_mid - cam_lz);
                                 if (r > 1 || d2 > 42.0f * 42.0f) {
-                                    if (use_static_gpu) out_of_view.push_back({dx, dy, dz, r, c, chosen, nullptr});
+                                    if (use_static_gpu)
+                                        out_of_view.push_back({.dx = dx,
+                                                               .dy = dy,
+                                                               .dz = dz,
+                                                               .r = r,
+                                                               .c = c,
+                                                               .mesh = chosen,
+                                                               .plan = nullptr,
+                                                               .in_view = false});
                                     continue;
                                 }
                             }

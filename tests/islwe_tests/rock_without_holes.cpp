@@ -755,22 +755,23 @@ void in_view_goes_up_first() {
     for (const bool starts : {true, false}) {
         p.card = {};
         p.starts = starts;
-        p.frame();
-        const auto first_ahead = count(p.card.has, true), first_behind = count(p.card.has, false);
-        int pictures = 1;
+        int pictures = 0, first_ahead = 0, too_many = 0, too_early = 0;
         for (; pictures < 100 && count(p.card.has, false) < behind; ++pictures) {
             p.frame();
-            if (p.card.uploads > kUploadsPerFrame + 1u) break;
+            const auto there = count(p.card.has, true);
+            if (pictures == 0) first_ahead = static_cast<int>(there);
+            too_many += (pictures > 0 || !starts) && p.card.uploads > kUploadsPerFrame;
+            too_early += there < ahead && count(p.card.has, false) > 0;
         }
-        std::cout << "[INFO] 5.22g " << (starts ? "at the start " : "later ") << first_ahead << " of " << ahead
-                  << " chunks ahead and " << first_behind << " of " << behind
-                  << " behind go up in the first picture, all after " << pictures << "\n";
-        CHECK_MSG(ahead >= 5 && behind >= 5 && first_ahead == (starts ? ahead : first_ahead) && first_behind == 0 &&
+        const std::string text = std::string(starts ? "at the start " : "later ") + std::to_string(first_ahead) +
+                                 " of " + std::to_string(ahead) + " chunks ahead go up in the first picture, all and " +
+                                 std::to_string(behind) + " behind in " + std::to_string(pictures) + "; in " +
+                                 std::to_string(too_many) + " pictures too many go up, in " +
+                                 std::to_string(too_early) + " one behind before all ahead";
+        std::cout << "[INFO] 5.22g " << text << "\n";
+        CHECK_MSG(ahead >= 5 && behind >= 5 && (!starts || first_ahead == ahead) && too_many == 0 && too_early == 0 &&
                       count(p.card.has, true) == ahead && count(p.card.has, false) == behind,
-                  "5.22g " + std::string(starts ? "at the start " : "later ") + std::to_string(first_ahead) + " of " +
-                      std::to_string(ahead) + " chunks ahead and " + std::to_string(first_behind) + " of " +
-                      std::to_string(behind) + " behind go up in the first picture, and after " +
-                      std::to_string(pictures) + " not all are there");
+                  "5.22g " + text);
     }
 }
 
