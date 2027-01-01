@@ -1,6 +1,6 @@
-# Part 02 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`)
+# Part 02 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.21`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`).
+> Requirements of [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.21`), one to a row. What the statuses mean stands in [`CONFORMANCE.md`](../CONFORMANCE.md#status-taxonomy).
 
 ## §2.1 Compiler, Floating-Point, and Sanitizer Discipline
 
