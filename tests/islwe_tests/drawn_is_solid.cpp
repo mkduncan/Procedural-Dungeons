@@ -132,7 +132,7 @@ struct Room {
         const auto mesh = st.build_chunk_mesh(c.x, c.y, c.z, 0u);
         parts = parts_of(mesh.vertices, mesh.indices, rock);
         float lx = plan->hub_lx, ly = plan->floor_ly + 1.9f, lz = plan->hub_lz;
-        st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, false);
+        st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true, true);
         MeshesElsewhere meshes;
         std::vector<render::StaticChunkDraw> draws;
         runtime::ScenePresentationOptions options{};
@@ -140,7 +140,8 @@ struct Room {
         options.static_chunk_draws_out = &draws;
         // What turns in a room comes into the scene with the mesh of the room.
         bool is_there = false;
-        for (int k = 0, waited = 0; k < 8; ++k) {
+        std::string what_was_there;
+        for (int k = 0; k < 8; ++k) {
             Vertices vertices;
             std::vector<std::uint32_t> indices;
             render::SceneLightsUbo lights{};
@@ -150,19 +151,18 @@ struct Room {
             is_there = std::ranges::any_of(draws, [](const render::StaticChunkDraw& d) {
                 return std::fabs(d.offset_m[0]) + std::fabs(d.offset_m[1]) + std::fabs(d.offset_m[2]) < 1.0f;
             });
-            if (!is_there && waited < 20) {
-                st.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, false);
-                st.flush_streaming();
-                k = -1, ++waited;
-                continue;
-            }
+            what_was_there = std::to_string(draws.size()) + " meshes and " + std::to_string(vertices.size()) +
+                             " points in the picture";
+            for (const auto& d : draws)
+                what_was_there += " (" + std::to_string(d.key.cx) + "," + std::to_string(d.key.cy) + "," +
+                                  std::to_string(d.key.cz) + " at " + std::to_string(d.offset_m[0]) + ")";
             moments.push_back(parts_of(vertices, indices, 0u));
             std::erase_if(moments.back(), [](const DrawnPart& p) {
                 return std::max(p.low[0], p.low[2]) > 32.768f || std::min(p.high[0], p.high[2]) < 0.0f ||
                        p.low[1] > 32.768f || p.high[1] < 0.0f;
             });
         }
-        CHECK_MSG(is_there, "4.71 the mesh of a room came into the scene");
+        CHECK_MSG(is_there, "4.71 the mesh of a room came into the scene: " + what_was_there);
         // What is longer than an arm and is not where it was 90 ms ago belongs to a wheel.
         for (const DrawnPart& p : moments[0]) {
             const bool rests =
@@ -421,10 +421,15 @@ void compare_drawn_and_solid(Room& room, const std::string& who, float cell, Cou
                 const float deep = -room.solid(x, y, z);
                 if (deep < 0.03f || deep > 0.16f || room.rock(x, y, z) < 0.2f) continue;
                 ++n.felt;
-                if (drawn_near(room.parts, {x, y, z}, 0.15f) ||
-                    std::ranges::any_of(room.wheels, [&](const Hull& h) { return h.near({x, y, z}, 0.15f); }) ||
-                    std::ranges::any_of(room.moments,
-                                        [&](const auto& seen) { return drawn_near(seen, {x, y, z}, 0.15f); }) ||
+                // A body is asked at three heights whether it stands free, so what is thin has a body that is thicker
+                // upwards and downwards.
+                const auto is_drawn = [&](Point p) {
+                    return drawn_near(room.parts, p, 0.15f) ||
+                           std::ranges::any_of(room.wheels, [&](const Hull& h) { return h.near(p, 0.15f); }) ||
+                           std::ranges::any_of(room.moments,
+                                               [&](const auto& seen) { return drawn_near(seen, p, 0.15f); });
+                };
+                if (is_drawn({x, y, z}) || is_drawn({x, y + 0.07f, z}) || is_drawn({x, y - 0.07f, z}) ||
                     room.in_somebody({x, y, z}))
                     continue;
                 ++n.unseen;
@@ -458,6 +463,11 @@ void compare_drawn_and_solid(Room& room, const std::string& who, float cell, Cou
             if (holds)
                 n.wrong += ", in the body at " + at(mid) + " of " + at(half) + " shape " +
                            std::to_string(static_cast<int>(c.shape));
+        }
+        for (const auto& e : room.st.snapshot_entities()) {
+            const Point feet = room.local(e.pos_mm);
+            if (e.active && std::hypot(u.low[0] - feet[0], u.low[2] - feet[2]) < 1.0f)
+                n.wrong += ", at " + e.name + " " + at(feet);
         }
     }
 }
@@ -558,7 +568,7 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
         const auto old_world =
             world::World::create(seed, *config::resolve_rule_stack("default", seed, config::WorldGenerator::V300));
         InfiniteWorldStreamer before(old_world, 1u, 0u, 1'024u);
-        InfiniteWorldStreamer st(seed, 1u, 0u, 1'024u);
+        InfiniteWorldStreamer st(seed, 1u, 64u, 1'024u);
         std::array<std::optional<ChunkCoord3D>, 5> places{};
         for (const ChunkCoord3D& c : near) {
             const auto plan = st.ensure_plan(c.x, c.y, c.z);

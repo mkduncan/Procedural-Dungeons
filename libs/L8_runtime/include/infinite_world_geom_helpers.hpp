@@ -530,6 +530,7 @@ struct DrawnParts {
     void mushrooms(float x, float floor_y, float z) { append_biolum_mushroom_cluster(verts, idx, x, floor_y, z); }
     void wheel(float, float, float, float) {
     } // It turns: append_undershot_waterwheel_dynamic() draws it in each picture.
+    void trip_hammer(float, float, float) {} // So does this.
 };
 
 template <class Parts>

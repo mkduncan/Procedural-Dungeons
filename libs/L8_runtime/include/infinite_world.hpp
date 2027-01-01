@@ -331,10 +331,11 @@ struct MineFrame {
     float height_m{0.0f};
 };
 
-// Rails or a gutter along z, as far as the floor below them is level
+// Rails or a gutter along z, as far as the floor below them is level, or rails on a bank this thick
 struct MineLane {
     float floor_ly{0.0f};
     float z0{0.0f}, z1{0.0f};
+    float bank_m{0.0f};
 };
 
 // A ready-made thing (kTpl...) that lies in a room, in metres in its chunk
@@ -397,16 +398,14 @@ struct ChunkPlan {
         0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::CityPlanV3 city_plan_v3{};
     // Worlds of 3.7.0 and later: which pieces of a settlement or a mine stand (infinite_world_places.hpp), and how far
-    // a building of the first settlement is moved, because its place is in a stair or a shaft
+    // a building of the first settlement, or the bridge of any, is moved, because its place is in a stair or a shaft
     std::uint16_t place_pieces{0};
     std::array<std::array<float, 2>, 7> hold_shift_m{};
     std::array<MineFrame, 4> mine_frames{};
     std::array<MineLane, 2> mine_lanes{};
     std::array<float, 2> brazier_ly{}; // The floor under the two braziers of a dungeon
     std::vector<LaidThing> laid_things;
-    // Worlds of 3.7.0 and later: what the roof needs besides its timber, and what nature gave it, in metres in the
-    // chunk
-    std::int32_t roof_support_mm{0};
+    // Worlds of 3.7.0 and later: what nature gave a roof that needs more than its timber, in metres in the chunk
     RoofCare roof_care{RoofCare::None};
     float roof_care_lx{0.0f}, roof_care_lz{0.0f}, roof_care_r{0.0f}, roof_care_roof_ly{0.0f};
     bool has_dungeon_plan{false};
@@ -842,6 +841,9 @@ public:
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
+    // The distance for a route search that takes the figure of one place for a whole block (§12.3). `collision_mm` is
+    // what eval_collision_sdf_mm() says there. It knows a dripstone only from 200 mm on; this one knows it from afar.
+    [[nodiscard]] std::int64_t route_distance_mm(Vec3Mm g_mm, std::int64_t collision_mm);
     // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
     [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
                                                  std::uint16_t* hit_mat_out = nullptr,
@@ -1294,6 +1296,9 @@ private:
     FallingPieces let_fall(const LooseRock& rock, WorldTime now);
     void lay_down(const LooseRock& rock, WorldTime now);
     void bring_down_roofs();
+    // History knows the rooms that a roof fell in or that were stormed, but not their floors. From edit `first` on its
+    // heaps come to lie in them, beside the ways (§6.3, §10.1.1).
+    void lay_heaps_down(world::World& w, ChunkCoord3D c, std::size_t first);
     // A piece that is still falling hurts whoever is under it, and the cloud of a fall settles.
     void fall_on_player(Vec3Mm player_mm, FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* out_events);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
@@ -1303,6 +1308,7 @@ private:
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
     WorldSource source_;
+    bool history_lies_{true}; // False from when a world is attached until its first room joins
     WorldKey world_key_{};
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;

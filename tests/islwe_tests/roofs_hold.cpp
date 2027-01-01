@@ -89,10 +89,17 @@ struct Rooms {
         return n;
     }
 
-    [[nodiscard]] std::size_t falls() const { // Of roofs and of walls
-        return static_cast<std::size_t>(std::ranges::count_if(w.Theta.events, [](const auto& e) {
-            return e.type == world::WorldEventType::RoofCollapse && e.timestamp.ticks >= 0;
-        }));
+    // Of roofs and of walls. What people found in a passage is written down under the same head, but with no roof.
+    [[nodiscard]] std::size_t falls(std::string& wrong) const {
+        std::size_t n = 0;
+        for (const auto& e : w.Theta.events) {
+            if (e.type != world::WorldEventType::RoofCollapse || e.timestamp.ticks < 0 ||
+                std::ranges::none_of(w.Rho.spans, [&](const auto& span) { return span.id == e.actor_id; }))
+                continue;
+            ++n;
+            if (wrong.size() < 4'000u) wrong += "\n  " + name_of(e.location_chunk) + " " + e.summary;
+        }
+        return n;
     }
 };
 
@@ -154,7 +161,9 @@ Counts rooms_join(std::uint64_t s, config::WorldGenerator generator, std::int64_
     simulation::step_world_tick(r.w, kEnvStepTicks20Hz);
     r.st->sync_world_edits_from_dcal(r.w, false);
     n.rooms = rooms.size();
-    n.fell = r.falls();
+    std::string fell;
+    n.fell = r.falls(fell);
+    if (generator >= config::WorldGenerator::V370 && !fell.empty()) n.wrong = "\n  seed " + std::to_string(s) + fell;
     const auto heaps = r.heaps(n.wrong);
     n.heaps = heaps[0], n.hanging = heaps[1];
     if (generator < config::WorldGenerator::V370) return n;
@@ -182,6 +191,7 @@ struct Fall {
     std::size_t hanging{0};
     int hits{0};
     float lost_hp{0.0f};
+    bool bitten{false}; // In the step of the hit, so nobody knows what the rock took
     float away_m{0.0f}; // How far from the player
     bool same_in_replay{false};
     std::string why;
@@ -222,7 +232,10 @@ Fall undermine(std::uint64_t s, ChunkCoord3D c, std::optional<Vec3Mm> under) {
         const float hp = p.fps_ctrl.health_hp;
         const auto done = game::step_play_creatures(r.w, *r.st, p, false, n, kStepS);
         f.heard = f.heard || done.events.roof_fell;
-        if (done.events.hit_by_rock) ++f.hits, f.lost_hp += hp - p.fps_ctrl.health_hp;
+        if (done.events.hit_by_rock) {
+            ++f.hits, f.lost_hp += hp - p.fps_ctrl.health_hp;
+            f.bitten = f.bitten || done.events.player_attacked;
+        }
         game::step_play_rooms(r.w, *r.st, p, false, true, true, n);
         f.flew = f.flew || r.st->active_fracture_shard_count() > 0u;
         const auto& edits = r.w.Dcal.sdf_edits[c];
@@ -318,8 +331,8 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
         if (!f.came_down) continue;
         ++falls;
         const Fall below = undermine(s, room, f.hole);
-        CHECK_MSG(below.came_down && below.hits == 1 && below.lost_hp >= 8.0f && below.lost_hp <= 24.0f &&
-                      below.same_in_replay,
+        CHECK_MSG(below.came_down && below.hits == 1 && below.lost_hp >= 8.0f &&
+                      (below.lost_hp <= 24.0f || below.bitten) && below.same_in_replay,
                   who + "below it " + std::to_string(below.hits) + " hits for " + std::to_string(below.lost_hp) +
                       " points, " + std::to_string(below.away_m) + " m away" + below.why);
         hits += static_cast<std::size_t>(below.hits);

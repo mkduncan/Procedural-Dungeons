@@ -2938,6 +2938,22 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
+    } else if (cmd.command_type == "lay_heap") {
+        // A heap that history left comes to lie at arg0, arg1, arg2 in its room, or was cleared away.
+        const auto room = w.Dcal.sdf_edits.find(cmd.chunk);
+        if (room == w.Dcal.sdf_edits.end() || cmd.arg3 < 0 ||
+            cmd.arg3 >= static_cast<std::int64_t>(room->second.size()))
+            return;
+        auto& heap = room->second[static_cast<std::size_t>(cmd.arg3)];
+        if (heap.kind != geometry::SdfEditKind::DepositTalus) return;
+        if (cmd.arg0 < 0) {
+            room->second.erase(room->second.begin() + static_cast<std::ptrdiff_t>(cmd.arg3));
+            return;
+        }
+        heap.local_center_mm = Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2};
+        heap.flags |= kHeapLies;
     } else if (cmd.command_type == "collapse_talus") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 1LL, 8000LL));
@@ -2966,6 +2982,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
     } else if (cmd.command_type == "collapse_pair") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));

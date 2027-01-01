@@ -381,6 +381,30 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
     return static_cast<std::int64_t>(std::llround(d_mm));
 }
 
+std::int64_t InfiniteWorldStreamer::route_distance_mm(Vec3Mm g_mm, std::int64_t collision_mm) {
+    constexpr std::int64_t kBoundsMm = 200; // A dripstone's bounds are this much wider than itself.
+    constexpr std::int64_t kFarMm = 4'096;  // More than the largest block needs on each side
+    if (generator() < config::WorldGenerator::V370 || collision_mm <= kBoundsMm) return collision_mm;
+    const AabbMm around = AabbMm{g_mm, g_mm}.expand(kFarMm);
+    double d_mm = static_cast<double>(collision_mm);
+    for (const auto& plan :
+         gather_neighbors_3x3x3_for_domain(floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
+                                           floor_div(g_mm.z, kChunkExtentMm), &around, false)) {
+        if (!plan) continue;
+        for (const SdfCapsule3f& sp : plan->solid_speleothems) {
+            const AabbMm b = ChunkEvalAccelerator::local_aabb_to_global_mm(plan->coord, sp.bounds);
+            const auto away = [](std::int64_t at, std::int64_t lo, std::int64_t hi) {
+                return static_cast<double>(std::max({lo - at, at - hi, std::int64_t{0}}));
+            };
+            const double dx = away(g_mm.x, b.min.x, b.max.x), dy = away(g_mm.y, b.min.y, b.max.y),
+                         dz = away(g_mm.z, b.min.z, b.max.z);
+            const double out_mm = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (out_mm > 0.0) d_mm = std::min(d_mm, out_mm + static_cast<double>(kBoundsMm));
+        }
+    }
+    return static_cast<std::int64_t>(d_mm);
+}
+
 float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, float lz_m, std::uint16_t* hit_mat_out,
                                                       bool* near_climbable_out, StableId ignore_entity) {
     const Vec3Mm g_mm = chunk_local_f_to_mm(origin_chunk_, lx_m, ly_m, lz_m);

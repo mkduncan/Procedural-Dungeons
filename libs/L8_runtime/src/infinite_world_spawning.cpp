@@ -132,6 +132,7 @@ void InfiniteWorldStreamer::set_attached_world(world::World* w) {
             const bool own_moves_in = attached_world_ == nullptr && w->E.population.empty();
             attached_world_ = w;
             w->Rho.rooms_take_falls = generator() >= config::WorldGenerator::V370;
+            history_lies_ = generator() < config::WorldGenerator::V370;
             if (own_moves_in) {
                 w->E.population = std::move(own_population_);
             } else {

@@ -66,6 +66,11 @@ struct SolidParts {
         const float z0 = std::min(z - 0.4f, forge_z), z1 = std::max(z + 0.4f, forge_z);
         add(ColliderShape::Box, x + kHalfWidth + 0.24f, axle_y, 0.5f * (z0 + z1), 0.09f, 0.09f, 0.5f * (z1 - z0), 3u);
     }
+    // The whole way of its beam and of its head
+    void trip_hammer(float x, float floor_y, float z) {
+        add(ColliderShape::Box, x, floor_y + 1.27f, z - 0.23f, 0.09f, 0.22f, 0.68f, 2u);
+        add(ColliderShape::Box, x, floor_y + 1.11f, z + 0.33f, 0.16f, 0.40f, 0.20f, 3u);
+    }
 };
 
 // A piece of floor, in metres in the chunk
@@ -189,6 +194,25 @@ std::optional<Ground> put(ChunkPlan& p, const Ways& ways, int piece) {
     return g;
 }
 
+// The bridge crosses the canal in the middle of the plaza, or at the next place along it that no shaft, no stair and
+// nothing in `taken` has. Returns its ground with the feet of both its ends.
+std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, const std::vector<Ground>& taken) {
+    auto& shift = p.hold_shift_m[kHoldBridge][0];
+    const Ground middle = ground_of(bodies_of(p, piece));
+    for (int i = 0; i < 41; ++i) {
+        const float dx = ((i % 2 == 0) ? 0.4f : -0.4f) * static_cast<float>((i + 1) / 2);
+        const Ground g{middle.x0 + dx, middle.z0, middle.x1 + dx, middle.z1};
+        const Ground with_feet{g.x0, g.z0 - 0.8f, g.x1, g.z1 + 0.8f};
+        if (on_a_way(ways, g) ||
+            std::ranges::any_of(taken, [&](const Ground& t) { return gap_m(with_feet, t) < 0.0f; }))
+            continue;
+        shift = dx;
+        set_stands(p, piece);
+        return with_feet;
+    }
+    return std::nullopt;
+}
+
 // What a foot passes over may lie on a way, but not over a shaft.
 void put_low(ChunkPlan& p, const Ways& ways, int piece, std::initializer_list<Ground> grounds) {
     for (const Ground& g : grounds)
@@ -198,19 +222,23 @@ void put_low(ChunkPlan& p, const Ways& ways, int piece, std::initializer_list<Gr
 
 void put_hold(ChunkPlan& p, const Ways& ways) {
     std::vector<Ground> taken;
-    if (p.city_plan_v3.hydraulics.has_arched_bridge) {
-        if (const auto g = put(p, ways, kHoldBridge)) taken.push_back({g->x0, g->z0 - 0.8f, g->x1, g->z1 + 0.8f});
-    }
+    const bool wheel = p.city_plan_v3.hydraulics.has_undershot_waterwheel;
+    std::optional<Ground> bridge;
+    if (p.city_plan_v3.hydraulics.has_arched_bridge)
+        bridge = put_bridge(p, ways, kHoldBridge, wheel ? std::vector{ground_of(bodies_of(p, kHoldWheel))} : taken);
+    if (bridge) taken.push_back(*bridge);
     if (p.city_plan_v3.hydraulics.has_inverted_u_siphon) set_stands(p, kHoldSiphon);
     std::vector<int> crowded;
     for (const int piece : {kHoldForge, kHoldHall, kHoldCistern, kHoldTerrace, kHoldBastion}) {
-        if (const auto g = put(p, ways, piece)) {
-            taken.push_back(*g);
-        } else {
+        const Ground g = ground_of(bodies_of(p, piece));
+        if (on_a_way(ways, g) || (bridge && gap_m(g, *bridge) < 0.0f)) {
             crowded.push_back(piece);
+        } else {
+            set_stands(p, piece);
+            taken.push_back(g);
         }
     }
-    if (p.city_plan_v3.hydraulics.has_undershot_waterwheel) {
+    if (wheel) {
         if (const auto g = put(p, ways, kHoldWheel)) taken.push_back(*g);
     }
     if (!stands(p, kHoldCistern)) p.place_pieces = static_cast<std::uint16_t>(p.place_pieces & ~(1u << kHoldSiphon));
@@ -227,12 +255,15 @@ void put_hold(ChunkPlan& p, const Ways& ways) {
 }
 
 void put_market(ChunkPlan& p, const Ways& ways) {
-    const bool bridge = p.city_plan_v3.hydraulics.has_arched_bridge;
+    const bool planned = p.city_plan_v3.hydraulics.has_arched_bridge;
+    const auto bridge = planned ? put_bridge(p, ways, kMarketBridge, {}) : std::nullopt;
+    const bool in_the_middle = p.hold_shift_m[kHoldBridge][0] == 0.0f;
     put_low(p, ways, kMarketPaving,
             {around(p.hub_lx, p.hub_lz - 3.6f, 6.2f, 1.6f), around(p.hub_lx, p.hub_lz + 3.6f, 6.2f, 1.6f)});
-    for (int piece = kMarketPillar; piece < (bridge ? kMarketBridge + 1 : kMarketBridge); ++piece) {
-        if (bridge && piece == kMarketPillar + 2)
-            continue; // In the middle, at the foot of the bridge between two stalls
+    for (int piece = kMarketPillar; piece < kMarketBridge; ++piece) {
+        // In the middle the bridge ends between two stalls, where a pillar would be at its foot.
+        if (planned && in_the_middle && piece == kMarketPillar + 2) continue;
+        if (bridge && !in_the_middle && gap_m(ground_of(bodies_of(p, piece)), *bridge) < 0.0f) continue;
         (void)put(p, ways, piece);
     }
 }
@@ -242,14 +273,14 @@ void put_market(ChunkPlan& p, const Ways& ways) {
 void put_town(ChunkPlan& p, const Ways& ways) {
     std::vector<Ground> taken;
     const auto& works = p.city_plan_v3.hydraulics;
-    if (works.has_arched_bridge) {
-        if (const auto g = put(p, ways, kTownBridge)) taken.push_back({g->x0, g->z0 - 0.8f, g->x1, g->z1 + 0.8f});
-    }
     if (works.has_undershot_waterwheel) {
         if (const auto g = put(p, ways, kTownWheel)) taken.push_back(*g);
     }
     if (works.has_sluice_gate) {
         if (const auto g = put(p, ways, kTownSluice)) taken.push_back(*g);
+    }
+    if (works.has_arched_bridge) {
+        if (const auto g = put_bridge(p, ways, kTownBridge, taken)) taken.push_back(*g);
     }
     auto& plots = p.city_plan_v3.districts;
     const Vec3Mm origin{
@@ -286,19 +317,6 @@ void put_town(ChunkPlan& p, const Ways& ways) {
     plots.resize(kept);
     for (std::size_t i = 0; i < plots.size() && kTownPlot + static_cast<int>(i) < kPlacePieces; ++i)
         set_stands(p, kTownPlot + static_cast<int>(i));
-}
-
-using RockMm = std::function<double(double, double, double)>;
-
-// Where the rock is above or below a place in the air
-std::optional<float> rock_from(const RockMm& rock_mm, float x, float y, float z, double to, double reach) {
-    for (double way = 0.0; way < reach;) {
-        const double free_m =
-            rock_mm(static_cast<double>(x), static_cast<double>(y) + to * way, static_cast<double>(z)) * 0.001;
-        if (free_m <= 0.005) return (way > 0.0) ? std::optional{y + static_cast<float>(to * way)} : std::nullopt;
-        way += std::clamp(free_m * 0.5, 0.01, 0.5);
-    }
-    return std::nullopt;
 }
 
 void put_dungeon(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
@@ -345,40 +363,54 @@ void put_mine(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     }
     if (p.has_mine_plan && mine.has_ventilation_brattices)
         stand(kMineBrattice, 3u, {p.hub_lx + 2.65f, p.hub_lz - 2.55f, p.hub_lx + 2.65f, p.hub_lz + 0.15f}, 2.5f);
-    // The longest stretch of floor along z where something lies level
-    const auto lie = [&](int piece, std::size_t lane, float x, float half_width) {
+    // The longest stretch of floor along z where something lies level, at least 4 m. Over a lake, and where no stretch
+    // is level, rails lie on a bank that fills the hollows.
+    const auto lie = [&](int piece, std::size_t lane, float x, float half_width, bool on_a_bank) {
         constexpr int kHalf = 6;
-        std::array<std::optional<float>, 2u * kHalf + 1u> floors{};
+        using Sides = std::array<float, 2>; // The lower and the higher one
+        std::array<std::optional<Sides>, 2u * kHalf + 1u> floors{};
         std::vector<float> known;
         for (int k = -kHalf; k <= kHalf; ++k) {
             const float z = p.hub_lz + static_cast<float>(k);
             const auto left = rock_at(x - half_width, p.floor_ly + 1.5f, z, -1.0, 3.0);
             const auto right = rock_at(x + half_width, p.floor_ly + 1.5f, z, -1.0, 3.0);
-            if (!left || !right || std::fabs(*left - *right) > 0.2f) continue;
+            if (!left || !right) continue;
             known.push_back(0.5f * (*left + *right));
-            floors[static_cast<std::size_t>(k + kHalf)] = known.back();
+            floors[static_cast<std::size_t>(k + kHalf)] = Sides{std::min(*left, *right), std::max(*left, *right)};
         }
         if (known.empty()) return;
         std::ranges::sort(known);
-        const float level = known[known.size() / 2u];
-        int from = 0, longest = 0, start = 0;
-        for (int k = 0; k <= 2 * kHalf + 1; ++k) {
-            const auto floor = (k <= 2 * kHalf) ? floors[static_cast<std::size_t>(k)] : std::nullopt;
-            if (floor && std::fabs(*floor - level) <= 0.15f) continue;
-            if (k - start > longest) {
-                longest = k - start;
-                from = start;
+        int from = 0, longest = 0;
+        const auto look = [&](const auto& fits) {
+            for (int k = 0, start = 0; k <= 2 * kHalf + 1; ++k) {
+                const auto sides = (k <= 2 * kHalf) ? floors[static_cast<std::size_t>(k)] : std::nullopt;
+                if (sides && fits(*sides)) continue;
+                if (k - start > longest) {
+                    longest = k - start;
+                    from = start;
+                }
+                start = k + 1;
             }
-            start = k + 1;
+        };
+        float level = known[known.size() / 2u], bank = 0.0f;
+        if (!on_a_bank || !p.has_water)
+            look([&](const Sides& f) {
+                return f[1] - f[0] <= 0.2f && std::fabs(0.5f * (f[0] + f[1]) - level) <= 0.15f;
+            });
+        if (longest < 4 && on_a_bank) {
+            level = p.has_water ? p.floor_ly : known[known.size() * 3u / 4u];
+            longest = 0;
+            look([&](const Sides& f) { return f[1] <= level + 0.15f && f[0] >= level - 1.5f; });
+            for (int k = from; k < from + longest; ++k)
+                bank = std::max(bank, level - (*floors[static_cast<std::size_t>(k)])[0] + 0.2f);
         }
         if (longest < 4) return;
         const float z0 = p.hub_lz + static_cast<float>(from - kHalf) - 0.3f;
-        p.mine_lanes[lane] = {level, z0, z0 + static_cast<float>(longest - 1) + 0.6f};
+        p.mine_lanes[lane] = {level, z0, z0 + static_cast<float>(longest - 1) + 0.6f, bank};
         put_low(p, ways, piece, {{x - half_width, z0, x + half_width, p.mine_lanes[lane].z1}});
     };
-    if (p.has_water) return; // The floor is a bowl with a lake.
-    if (!p.has_mine_plan || mine.has_minecart_rails) lie(kMineRails, 0u, mine_rail_x(p), 0.56f);
-    if (p.has_mine_plan && mine.has_gravity_sough) lie(kMineGutter, 1u, p.hub_lx - 1.45f, 0.18f);
+    if (!p.has_mine_plan || mine.has_minecart_rails) lie(kMineRails, 0u, mine_rail_x(p), 0.56f, true);
+    if (p.has_mine_plan && mine.has_gravity_sough) lie(kMineGutter, 1u, p.hub_lx - 1.45f, 0.18f, false);
 }
 
 // A light where something burns or glows
@@ -415,7 +447,17 @@ void light_place(ChunkPlan& p) {
 
 } // namespace
 
-void build_places(ChunkPlan& plan, const std::function<double(double, double, double)>& rock_mm) {
+std::optional<float> rock_from(const RockMm& rock_mm, float x, float y, float z, double to, double reach) {
+    for (double way = 0.0; way < reach;) {
+        const double free_m =
+            rock_mm(static_cast<double>(x), static_cast<double>(y) + to * way, static_cast<double>(z)) * 0.001;
+        if (free_m <= 0.005) return (way > 0.0) ? std::optional{y + static_cast<float>(to * way)} : std::nullopt;
+        way += std::clamp(free_m * 0.5, 0.01, 0.5);
+    }
+    return std::nullopt;
+}
+
+void build_places(ChunkPlan& plan, const RockMm& rock_mm) {
     const Ways ways = ways_of(plan);
     if (plan.archetype == ChunkArchetype::DelverMine) {
         put_mine(plan, ways, rock_mm);

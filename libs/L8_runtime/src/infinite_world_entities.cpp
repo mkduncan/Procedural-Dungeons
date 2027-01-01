@@ -1228,9 +1228,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const Vec3Mm from{e.pos_mm.x, swims ? std::min(e.pos_mm.y, water_mm - kRouteDepthMm) : e.pos_mm.y,
                                   e.pos_mm.z};
                 auto route = navigation::NavigationRuntime::find_local_path_3d(
-                    from, goal, caps, [&](Vec3Mm p) { return fast_collision_sdf_mm(p, e.id); }, water_mm,
-                    kMaxRouteCells, [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr, kSdfSteepness,
-                    [&](Vec3Mm p) { return fast_collision_sdf_mm_thresh(p, 0.11, e.id); });
+                    from, goal, caps, [&](Vec3Mm p) { return route_distance_mm(p, fast_collision_sdf_mm(p, e.id)); },
+                    water_mm, kMaxRouteCells, [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr,
+                    kSdfSteepness, [&](Vec3Mm p) { return fast_collision_sdf_mm_thresh(p, 0.11, e.id); });
                 if (route.found) {
                     e.nav_waypoints_mm = std::move(route.waypoints_mm);
                     e.nav_repath_timer_s = 9.0f;

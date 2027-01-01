@@ -2274,6 +2274,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
     }
 
+    plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
+    plan->expanded_bounds_mm =
+        AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
+               Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
+
     if (generator() >= config::WorldGenerator::V370) plan_roof_care(*plan);
 
     // =========================================================================
@@ -2430,26 +2435,26 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
     }
 
-    plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
-    plan->expanded_bounds_mm =
-        AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
-               Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
-
     if (places_as_drawn || (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon)) {
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
         only_this[13] = plan;
-        build_places(*plan, [&](double lx, double ly, double lz) {
+        const RockMm rock_mm = [&](double lx, double ly, double lz) {
             const auto mm = [](std::int64_t chunk, double m) {
                 return chunk * kChunkExtentMm + std::llround(m * 1000.0);
             };
             return ChunkEvalAccelerator::eval_plans_mm_d(
                 world_key_, macro_shift_, Vec3Mm{mm(cx, lx), mm(cy, ly), mm(cz, lz)}, only_this, nullptr, {}, false);
-        });
+        };
+        build_places(*plan, rock_mm);
         const float hx = plan->hub_lx, hz = plan->hub_lz;
         if (plan->archetype == ChunkArchetype::DelverMine && stands(*plan, kMineRails)) {
-            const float up = plan->mine_lanes[0].floor_ly - plan->floor_ly;
-            lay(kTplDamagedMetal, mine_rail_x(*plan) + 2.3f, up, hz - 3.3f, 0.0f, 1.0f, kPlateHalfM);
-            lay(kTplLampOil, mine_rail_x(*plan) - 2.1f, up, hz + 1.8f, 0.3f, 1.35f);
+            const auto lay_on_rock = [&](std::size_t tpl, float lx, float lz, float yaw, float scale,
+                                         std::array<float, 3> half = {}) {
+                const auto floor = rock_from(rock_mm, lx, plan->floor_ly + 1.5f, lz, -1.0, 3.0);
+                if (floor) lay(tpl, lx, *floor - plan->floor_ly, lz, yaw, scale, half);
+            };
+            lay_on_rock(kTplDamagedMetal, mine_rail_x(*plan) + 2.3f, hz - 3.3f, 0.0f, 1.0f, kPlateHalfM);
+            lay_on_rock(kTplLampOil, mine_rail_x(*plan) - 2.1f, hz + 1.8f, 0.3f, 1.35f);
         } else if (plan->has_settlement && plan->settlement_district_role == 0u) {
             const auto& hall = plan->hold_shift_m[kHoldHall];
             const auto& bastion = plan->hold_shift_m[kHoldBastion];
@@ -3234,6 +3239,18 @@ void InfiniteWorldStreamer::refresh_route_graph(world::World& w) {
 
 void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c) {
     const auto plan = ensure_plan(c.x, c.y, c.z);
+    if (!history_lies_) {
+        history_lies_ = true;
+        std::vector<ChunkCoord3D> rooms;
+        for (const auto& [room, edits] : w.Dcal.sdf_edits)
+            if (std::ranges::any_of(edits, [](const auto& e) {
+                    return e.kind == geometry::SdfEditKind::DepositTalus && e.tick < 0 &&
+                           (e.flags & simulation::kHeapLies) == 0u;
+                }))
+                rooms.push_back(room);
+        for (const ChunkCoord3D& room : rooms)
+            lay_heaps_down(w, room, 0u);
+    }
 
     // 1. Gcal — Geology & Crust Cache
     world::GeologySummaryEntry g{};
@@ -3705,6 +3722,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         scmd.arg3 = static_cast<std::int64_t>(flags);
         const std::size_t dcal_before = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
         dispatch_world_command(w, std::move(scmd));
+        lay_heaps_down(w, c, dcal_before);
         const std::size_t dcal_after = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
         if (dcal_after > dcal_before) {
             bool defer_dcal = false;

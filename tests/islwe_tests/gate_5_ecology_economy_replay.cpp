@@ -462,7 +462,7 @@ void live_creatures() {
         // whichever of four steps it listens
         std::size_t near_web = 0, felt = 0;
         std::array<std::size_t, 4> by_turn{};
-        for (std::size_t n = 0; n < std::min<std::size_t>(web_rooms.size(), 6u); ++n) {
+        for (std::size_t n = 0; n < std::min<std::size_t>(web_rooms.size(), 12u); ++n) {
             const ChunkCoord3D c = web_rooms[n];
             runtime::InfiniteWorldStreamer st_g(seed_g, 1u, 16u, 320u);
             float glx = 16.384f, gly = 12.4f, glz = 16.384f;
