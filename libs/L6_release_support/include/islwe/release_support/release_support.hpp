@@ -39,4 +39,8 @@ struct ManifestAuditReport {
 // Queries current process resident memory in bytes (PSAPI on Windows / /proc/self/statm on POSIX)
 [[nodiscard]] std::uint64_t process_working_set_bytes() noexcept;
 
+// Gives the system back what lies free between blocks of memory that stay. glibc keeps it and the process grows; other
+// libraries do it by themselves, and this does nothing.
+void give_free_memory_back() noexcept;
+
 } // namespace islwe::release_support
