@@ -1,0 +1,27 @@
+diff --git a/apps/islwe_game/main.cpp b/apps/islwe_game/main.cpp
+index 814ab0c..4cd5d7a 100644
+--- a/apps/islwe_game/main.cpp
++++ b/apps/islwe_game/main.cpp
+@@ -3076,16 +3076,14 @@ int run_play(const tools::CliArgs& args) {
+         streamer_ptr->sync_world_edits_from_dcal(w, false);
+     }
+     if (live) {
++        // The creatures ask for the rock of all rooms around in the first step. Those beside this one come first.
+         const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
+-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+-                    if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) <= 1) {
+-                        streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+-                    }
+-                }
++        for (std::int64_t away = 0; away <= 3; ++away)
++            for (std::int64_t i = 0; i < 27; ++i) {
++                const std::int64_t dx = i % 3 - 1, dy = (i / 3) % 3 - 1, dz = i / 9 - 1;
++                if (std::llabs(dx) + std::llabs(dy) + std::llabs(dz) == away)
++                    streamer_ptr->warm_terrain_accel_async(ChunkCoord3D{oc0.x + dx, oc0.y + dy, oc0.z + dz});
+             }
+-        }
+     }
+     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
+     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
