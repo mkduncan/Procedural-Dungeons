@@ -287,7 +287,7 @@ void a_pocket_burns_alone() {
               "4.73: a flare lit firedamp in its layer that it did not touch");
 }
 
-// The spark of a hammer on rock, and the open fire of a brazier
+// The spark of a hammer on rock, the player's lamp with and without its gauze, and the open fire of a brazier
 void sparks_and_braziers(std::uint64_t first_seed) {
     Play g(first_seed);
     const auto still = g.find([](const ChunkPlan& p) {
@@ -315,6 +315,13 @@ void sparks_and_braziers(std::uint64_t first_seed) {
                   blast && apart_m(*blast, {feet.x_mm, feet.y_mm, feet.z_mm}) < 1.0,
               "4.73: the spark of a hammer in firedamp: " + std::to_string(g.blasts() - none) + " explosions, harm " +
                   std::to_string(hp - g.p.fps_ctrl.health_hp));
+    g.fill(190, 90, everywhere);
+    g.p.fps_ctrl.lantern_lit = true;
+    g.creatures();
+    CHECK_MSG(g.blasts() == none + 1u, "4.73: the safety lamp lit firedamp through its gauze");
+    g.p.fps_ctrl.safety_lamp_intact = false;
+    g.creatures();
+    CHECK_MSG(g.blasts() == none + 2u, "4.73: a lamp without its gauze in firedamp lit nothing");
 
     std::size_t halls = 0u;
     for (std::uint64_t s = first_seed; s < first_seed + 6u; ++s) {

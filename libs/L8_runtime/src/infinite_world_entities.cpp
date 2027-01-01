@@ -2110,7 +2110,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         lcmd.arg1 = static_cast<std::int64_t>(std::max(0.0f, ctrl.lamp_oil) * 10.0f);
         lcmd.arg2 = ctrl.safety_lamp_intact ? 1LL : 0LL;
         lcmd.arg3 = (ctrl.lantern_lit && !ctrl.diving && ctrl.lamp_oil > 0.0f) ? 1LL : 0LL;
+        const bool open_flame = lcmd.arg3 != 0LL && !ctrl.safety_lamp_intact; // Without its gauze (§9.2.1)
         dispatch_world_command(*attached_world_, std::move(lcmd));
+        if (open_flame) (void)set_off_firedamp(chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz));
 
         // Once a second the player leaves its smell in the air of the room; water takes it
         if (senses_step_ % 20u == 0u && !ctrl.diving && !ctrl.is_dead && !ctrl.free_fly) {
