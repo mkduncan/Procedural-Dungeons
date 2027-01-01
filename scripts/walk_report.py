@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads the reports of `islwe_game --walk`.
+"""Reads the reports of `islwe_game --walk` and of `islwe_worldtool census`.
 
   walk_report.py table <walk.json>...         the figures side by side, as Markdown
   walk_report.py same <a.json> <b.json>       fails when two walks of one seed do not give the same figures
@@ -7,6 +7,7 @@
                                               fails when a fault that was put in on purpose does not show
   walk_report.py notes <walk.json> [<kind>]   what was noted, with its place
   walk_report.py png <folder>                 turns the pictures of a walk into PNG files
+  walk_report.py census <census.jsonl>...     what the worlds are like, over all seeds of each file, as Markdown
 """
 
 from __future__ import annotations
@@ -50,6 +51,23 @@ def rows(walk: dict) -> list[tuple[str, str]]:
     out.append(("way", f"{way['length_mm'] / 1000:.0f} m in {way['steps'] / 1200:.0f} min, {way['chunks']} chunks, "
                 f"{way['farthest_from_start_mm'] / 1000:.0f} m from the start, {way['digs']} digs, "
                 f"{way['goals_given_up']} of {way['goals'] + way['goals_given_up']} goals given up"))
+    if "met" in walk:
+        met = walk["met"]
+        out.append(("longest way without a hall 12 m wide", f"{way['longest_without_a_hall_mm'] / 1000:.0f} m; "
+                    f"{way['before_the_first_hall_mm'] / 1000:.0f} m before the first"))
+        out.append(("chunks entered, by kind", ", ".join(f"{k} {v}" for k, v in sorted(met.get("chunks", {}).items()))))
+        out.append(("persons met", f"{met['persons']}, with {met['names']} names and {met['sentences']} sentences; "
+                    f"at most {met['most_of_one_name_in_sight']} of one name in sight"))
+        spaces = []
+        for space, words in (("narrow", "under 4 m wide"), ("hall", "in halls"), ("between", "elsewhere")):
+            e = walk["echo"][space]
+            if e["looks"]:
+                spaces.append(f"{e['least_milli'] / 1000:.2f} to {e['most_milli'] / 1000:.2f} s {words} ({e['looks']} times)")
+        out.append(("echo", ", ".join(spaces)))
+        dark = walk["lamp_off"]
+        if dark["pictures"]:
+            out.append(("lamp off: the darkest of the pictures", f"mean {dark['least_mean_milli'] / 1000:.1f} of 255; at least "
+                        f"{dark['least_lit_share_milli'] / 10:.1f} % of the pixels not black ({dark['pictures']} pictures)"))
     for name in ("paced", "settled"):
         f = walk[name]
         if not f["steps"]:
@@ -75,6 +93,10 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         through = ", ".join(f"{k} {v}" for k, v in sorted(f["walked_through"].items())) or "none"
         out.append((f"{name}: places where one walks through something drawn", through))
         out.append((f"{name}: places where nothing drawn stops one", str(f["stopped_by_nothing_drawn"])))
+        if "looks_around" in f:
+            only_drawn = ", ".join(f"{k} {v}" for k, v in sorted(f["drawn_not_solid"].items())) or "none"
+            out.append((f"{name}: places solid within 6 m, where nothing is drawn", f"{f['solid_not_drawn']} ({f['looks_around']} looks)"))
+            out.append((f"{name}: places drawn within 6 m, where nothing is solid", only_drawn))
         out.append((f"{name}: deaths", str(f["deaths"])))
     out.append(("roofs that fell by themselves", f"{rock['fell_when_they_joined']} when they joined, {rock['fell_later_by_themselves']} later, "
                 f"of {rock['spans']}; {rock['fell_near_a_dig']} near a dig"))
@@ -109,7 +131,7 @@ def same(a: str, b: str) -> int:
     x, y = load(a), load(b)
     figures = []
     for walk in (x, y):
-        kept = {k: walk[k] for k in ("seed", "fault", "way", "rock", "settled")}
+        kept = {k: walk[k] for k in ("seed", "fault", "way", "rock", "settled", "met", "echo", "lamp_off") if k in walk}
         kept["paced"] = {"deaths": walk["paced"]["deaths"], "bodies": walk["paced"]["bodies"]}
         figures.append(flat(kept))
     wrong = [k for k in sorted(set(figures[0]) | set(figures[1])) if figures[0].get(k) != figures[1].get(k)]
@@ -160,6 +182,68 @@ def png(folder: str) -> int:
     return 0
 
 
+def spread(values: list[float], unit: str = "", digits: int = 0) -> str:
+    """The middle of the seeds, and the least and the most"""
+    v = sorted(values)
+    return f"{v[len(v) // 2]:.{digits}f}{unit} ({v[0]:.{digits}f} to {v[-1]:.{digits}f})" if v else "-"
+
+
+def census_rows(worlds: list[dict]) -> list[tuple[str, str]]:
+    def each(f) -> list[float]:  # type: ignore[no-untyped-def]
+        return [f(w) for w in worlds]
+
+    out = [("worlds", f"{len(worlds)}, {worlds[0]['blocks']} blocks around the start of each")]
+    blocks = sum(w["blocks"] for w in worlds)
+    solid = sum(w["solid_blocks"] for w in worlds)
+    out.append(("blocks that are solid rock", f"{solid} of {blocks} ({share(solid, blocks)})"))
+    out.append(("open share of the rock", spread(each(lambda w: w["open_share_milli"] / 10), " %", 1)))
+    out.append(("open space that is under water", spread(each(lambda w: w["under_water_share_milli"] / 10), " %", 1)))
+    out.append(("commonest height of a floor in its block", spread(each(lambda w: w["floors"]["commonest_height_mm"] / 1000), " m", 1)))
+    out.append(("floor within 0.75 m of that height", spread(each(lambda w: w["floors"]["share_there_milli"] / 10), " %")))
+    names = (("to_05", "to 5"), ("to_15", "to 15"), ("to_30", "to 30"), ("to_45", "to 45"), ("steeper", "steeper"))
+    out.append(("slopes of the floor, in degrees",
+                ", ".join(f"{words} {sum(w['slopes_milli'][k] for w in worlds) / len(worlds) / 10:.0f} %" for k, words in names)))
+    out.append(("longest way without a chamber 12 m wide", spread(each(lambda w: w["longest_way_without_chamber_mm"] / 1000), " m")))
+    out.append(("way from a floor to the nearest chamber, on average",
+                spread([w["way_to_a_chamber_mm"]["mean"] / 1000 for w in worlds if w["way_to_a_chamber_mm"]["mean"] >= 0], " m", 1)))
+    chambers = sum(w["blocks_with_chamber"] for w in worlds)
+    out.append(("blocks with a chamber", f"{chambers} of {blocks} ({share(chambers, blocks)})"))
+    kinds: dict[str, int] = {}
+    for w in worlds:
+        for k, n in w["kinds"].items():
+            kinds[k] = kinds.get(k, 0) + n
+    out.append(("kinds of blocks", ", ".join(f"{k} {share(n, blocks)}" for k, n in sorted(kinds.items(), key=lambda kn: -kn[1]))))
+    away = [w["nearest_great_cavern"] for w in worlds if "away_mm" in w["nearest_great_cavern"]]
+    out.append(("nearest great cavern", f"{spread([c['away_mm'] / 1000 for c in away], ' m')}, "
+                f"{spread([abs(c['up_mm']) / 1000 for c in away], ' m')} up or down; none within 27 regions in {len(worlds) - len(away)} worlds"))
+    for kind in ("dungeon", "mine", "settlement"):
+        places = [p for w in worlds for p in w["built_places"] if p["kind"] == kind]
+        if not places:
+            continue
+        largest = max(places, key=lambda p: max(p["east_mm"], p["south_mm"]))
+        one = max((p for p in places if p["blocks"] == 1), key=lambda p: max(p["east_mm"], p["south_mm"]), default=None)
+        size = lambda p: f"{p['east_mm'] / 1000:.0f} x {p['south_mm'] / 1000:.0f} m, {p['up_mm'] / 1000:.0f} m high"
+        out.append((f"{kind}s", f"{len(places) / len(worlds):.0f} in each world; in one block at most {size(one) if one else '-'}; "
+                    f"with its neighbours at most {size(largest)}, in {largest['blocks']} blocks"))
+    out.append(("persons", spread(each(lambda w: w["persons"]))))
+    out.append(("different names and sentences, in all worlds together",
+                f"{len({n for w in worlds for n in w['names']})} and {len({s for w in worlds for s in w['sentences']})}"))
+    return out
+
+
+def census(paths: list[str]) -> int:
+    columns = []
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            columns.append([json.loads(line) for line in f if line.strip()])
+    tables = [dict(census_rows(worlds)) for worlds in columns]
+    print("| What the worlds are like | " + " | ".join(w[0].get("version", "-") for w in columns) + " |")
+    print("|---|" + "---|" * len(columns))
+    for name in dict.fromkeys(name for t in tables for name in t):
+        print(f"| {name} | " + " | ".join(t.get(name, "-") for t in tables) + " |")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "table":
         return table(argv[2:])
@@ -171,6 +255,8 @@ def main(argv: list[str]) -> int:
         return notes(argv[2], argv[3] if len(argv) == 4 else None)
     if len(argv) == 3 and argv[1] == "png":
         return png(argv[2])
+    if len(argv) >= 3 and argv[1] == "census":
+        return census(argv[2:])
     print(__doc__, file=sys.stderr)
     return 2
 

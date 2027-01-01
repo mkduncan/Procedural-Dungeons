@@ -3512,7 +3512,7 @@ int run_play(const tools::CliArgs& args) {
             }
             std::uint64_t render_prep_us = 0u;
             if (walk) {
-                walk->after_step(w, *streamer_ptr, st);
+                walk->after_step(w, *streamer_ptr, st, mixer.current_rt60());
                 if (!walk->paced()) streamer_ptr->flush_streaming();
             }
             const Status rf_st =

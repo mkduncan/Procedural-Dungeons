@@ -79,7 +79,8 @@ public:
     void steer(platform::InputState& in, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
                const PlayState& st);
     // After the step, before it is drawn
-    void after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
+    // `echo_s`: how long the sound that the player hears takes to die away
+    void after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st, float echo_s);
     // One of the frames between two steps. `part` of the way to the step lies behind it.
     void frame(float part, render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
                const PlayState& st);
@@ -123,6 +124,9 @@ private:
         // The player against what is drawn
         std::map<std::string, std::int64_t> walked_through; // By what it was
         std::int64_t stopped_by_nothing{0};
+        std::int64_t looks_around{0};
+        std::map<std::string, std::int64_t> drawn_not_solid; // Places, by what is drawn there
+        std::int64_t solid_not_drawn{0};
         std::int64_t deaths{0};
     };
     [[nodiscard]] Figures& now() noexcept { return figures_[paced() ? 0u : 1u]; }
@@ -149,7 +153,14 @@ private:
     void note(const std::string& kind, Vec3Mm at, std::string what);
     void count_falls(const world::World& w, runtime::InfiniteWorldStreamer& streamer);
     void count_heaps(runtime::InfiniteWorldStreamer& streamer);
-    void count_things_in_air(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet);
+    void count_things_in_air(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye);
+    // Whether no rock lies between two places
+    [[nodiscard]] static bool in_sight(runtime::InfiniteWorldStreamer& streamer, Vec3Mm from, Vec3Mm to);
+    void count_people(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye);
+    void feel_space(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye, float echo_s);
+    void compare_solid_and_drawn(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+                                 const PlayState& st);
+    void count_light(const std::vector<std::uint8_t>& rgb, std::size_t width, std::size_t height);
     void count_loose_parts(runtime::InfiniteWorldStreamer& streamer);
     [[nodiscard]] std::array<float, 3> towards(float across, float up) const noexcept;
     void put_in_fault(render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
@@ -184,6 +195,29 @@ private:
     bool wants_forward_{false}, was_dead_{false};
     Vec3Mm stuck_from_{}, last_eye_{}, first_eye_{};
     double length_m_{0.0}, farthest_m_{0.0};
+
+    // What it met
+    std::map<std::string, std::int64_t> chunks_by_kind_;
+    std::set<std::pair<StableId, std::uint32_t>> persons_;
+    std::map<std::string, std::int64_t> names_;
+    std::set<std::string> sentences_;
+    std::int64_t most_of_one_name_{0};
+    struct Echo {
+        std::int64_t looks{0};
+        float least_s{1.0e9f}, most_s{0.0f};
+    };
+    std::array<Echo, 3> echo_{}; // In narrow places, in halls, and elsewhere
+    double since_hall_m_{0.0}, longest_without_hall_m_{0.0}, before_first_hall_m_{-1.0};
+
+    // With the lamp off
+    std::int64_t lamp_off_since_{-1};
+    struct Dark {
+        std::int64_t step{0};
+        Vec3Mm at{};
+        double mean{0.0};      // Of 255
+        double lit_share{0.0}; // Of the pixels that are not black
+    };
+    std::vector<Dark> dark_;
 
     // Rock and things
     struct SeenSpan {
@@ -231,6 +265,7 @@ private:
     std::optional<Vec3Mm> body_before_;
     std::set<std::pair<std::string, Cell>> places_walked_through_;
     std::set<Cell> places_stopped_;
+    std::set<std::pair<bool, Cell>> places_not_alike_; // Solid and not drawn, or the other way round
     int still_{0};
     std::optional<Vec3Mm> fault_at_;
     float fault_yaw_{0.0f};

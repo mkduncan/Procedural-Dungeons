@@ -29,6 +29,7 @@ constexpr int kRoomCells = 3;    // 1.5 m of room make a floor
 constexpr float kStepM = 0.80f;  // So much higher or lower can the next metre be
 constexpr int kChamberCells = 6; // A chamber has room for a circle of 12 m across
 constexpr float kBlockM = 32.768f;
+constexpr float kNever = -1.0f; // How long a way is that there is not
 
 struct Floor {
     int x{0}, z{0}, y{0}; // The first open cell above it
@@ -70,6 +71,8 @@ private:
     void find_floors();
     void find_chambers();
     template <typename F> void each_next(std::size_t floor, F&& f) const;
+    [[nodiscard]] std::vector<std::size_t> walk_from(const std::vector<std::size_t>& starts, bool through_chambers,
+                                                     std::vector<float>& way_to) const;
     [[nodiscard]] float longest_way_without_chamber() const;
 
     CensusPart part_;
@@ -131,11 +134,18 @@ void Part::find_chambers() {
     std::vector<std::size_t> middles;
     for (std::size_t i = 0; i < floors_.size(); ++i) {
         const auto& f = floors_[i];
-        bool all = true;
-        for (int dz = -kChamberCells; dz <= kChamberCells && all; ++dz)
-            for (int dx = -kChamberCells; dx <= kChamberCells && all; ++dx)
-                if (dx * dx + dz * dz <= kChamberCells * kChamberCells) all = is_open(f.x + dx, f.y + 2, f.z + dz);
-        if (all) middles.push_back(i);
+        int cells = 0, open = 0;
+        for (int dz = -kChamberCells; dz <= kChamberCells; ++dz)
+            for (int dx = -kChamberCells; dx <= kChamberCells; ++dx) {
+                if (dx * dx + dz * dz > kChamberCells * kChamberCells) continue;
+                ++cells;
+                // Between 1 m and 3 m above the middle, as its floor can rise to the sides
+                bool here = false;
+                for (int dy = 2; dy < 6 && !here; ++dy)
+                    here = is_open(f.x + dx, f.y + dy, f.z + dz);
+                open += here ? 1 : 0;
+            }
+        if (open * 10 >= cells * 9) middles.push_back(i); // A pillar does not make two passages of a hall
     }
     for (const std::size_t i : middles) {
         const Floor middle = floors_[i];
@@ -165,42 +175,48 @@ template <typename F> void Part::each_next(std::size_t floor, F&& f) const {
         }
 }
 
+// Walks from some floors to all that can be reached, and writes down how long each way is. Returns them, nearest first.
+std::vector<std::size_t> Part::walk_from(const std::vector<std::size_t>& starts, bool through_chambers,
+                                         std::vector<float>& way_to) const {
+    using Entry = std::pair<float, std::size_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
+    std::vector<std::size_t> reached;
+    for (const std::size_t s : starts) {
+        way_to[s] = 0.0f;
+        open.push({0.0f, s});
+    }
+    while (!open.empty()) {
+        const auto [way, at] = open.top();
+        open.pop();
+        if (way > way_to[at]) continue;
+        reached.push_back(at);
+        each_next(at, [&](std::size_t next, float step) {
+            if (!through_chambers && floors_[next].chamber) return;
+            if (way_to[next] >= 0.0f && way_to[next] <= way + step) return;
+            way_to[next] = way + step;
+            open.push({way + step, next});
+        });
+    }
+    return reached;
+}
+
 // Of the ways between places outside of chambers, each as short as it can be, the longest
 float Part::longest_way_without_chamber() const {
-    std::vector<float> far(floors_.size(), -1.0f);
+    std::vector<float> way_to(floors_.size(), kNever);
     std::vector<std::uint8_t> done(floors_.size(), 0u);
-    const auto farthest_from = [&](std::size_t start, std::vector<std::size_t>& reached) {
-        using Entry = std::pair<float, std::size_t>;
-        std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
-        reached.clear();
-        far[start] = 0.0f;
-        open.push({0.0f, start});
-        Entry last{0.0f, start};
-        while (!open.empty()) {
-            const auto [way, at] = open.top();
-            open.pop();
-            if (way > far[at]) continue;
-            reached.push_back(at);
-            last = std::max(last, Entry{way, at});
-            each_next(at, [&](std::size_t next, float step) {
-                if (floors_[next].chamber) return;
-                if (far[next] >= 0.0f && far[next] <= way + step) return;
-                far[next] = way + step;
-                open.push({way + step, next});
-            });
-        }
-        for (const std::size_t i : reached)
-            far[i] = -1.0f;
-        return last;
-    };
     float longest = 0.0f;
-    std::vector<std::size_t> reached;
     for (std::size_t i = 0; i < floors_.size(); ++i) {
         if (done[i] != 0u || floors_[i].chamber) continue;
-        const auto one_end = farthest_from(i, reached);
-        for (const std::size_t r : reached)
+        const auto around = walk_from({i}, false, way_to);
+        for (const std::size_t r : around) {
             done[r] = 1u;
-        if (reached.size() > 4u) longest = std::max(longest, farthest_from(one_end.second, reached).first);
+            way_to[r] = kNever;
+        }
+        if (around.size() < 5u) continue;
+        const auto again = walk_from({around.back()}, false, way_to);
+        longest = std::max(longest, way_to[again.back()]);
+        for (const std::size_t r : again)
+            way_to[r] = kNever;
     }
     return longest;
 }
@@ -253,6 +269,24 @@ JsonValue Part::report() const {
     for (std::size_t i = 0; i < slopes.size(); ++i)
         j["slopes_milli"][kSlopes[i]] = milli(static_cast<double>(slopes[i]) / floors);
     j["longest_way_without_chamber_mm"] = milli(static_cast<double>(longest_way_without_chamber()));
+    // How far one has to go to stand in a chamber
+    std::vector<std::size_t> chambers;
+    std::set<std::int64_t> with_chamber;
+    for (std::size_t i = 0; i < floors_.size(); ++i) {
+        if (!floors_[i].chamber) continue;
+        chambers.push_back(i);
+        with_chamber.insert(floors_[i].x / kAcross +
+                            part_.across * (floors_[i].z / kAcross + part_.across * (floors_[i].y / kUp)));
+    }
+    std::vector<float> way_to(floors_.size(), kNever);
+    const auto reached = walk_from(chambers, true, way_to);
+    double ways = 0.0;
+    for (const std::size_t r : reached)
+        ways += static_cast<double>(way_to[r]);
+    auto& to_chamber = j["way_to_a_chamber_mm"];
+    to_chamber["mean"] = reached.empty() ? std::int64_t{-1} : milli(ways / static_cast<double>(reached.size()));
+    to_chamber["farthest"] = reached.empty() ? std::int64_t{-1} : milli(static_cast<double>(way_to[reached.back()]));
+    j["blocks_with_chamber"] = static_cast<std::int64_t>(with_chamber.size());
     return j;
 }
 
@@ -360,6 +394,10 @@ JsonValue nearest_cavern(runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D 
     return nearest;
 }
 
+std::string name_of(ChunkCoord3D c) {
+    return std::to_string(c.x) + " " + std::to_string(c.y) + " " + std::to_string(c.z);
+}
+
 } // namespace
 
 JsonValue take_census(const Seed128& seed, const CensusPart& part) {
@@ -369,8 +407,10 @@ JsonValue take_census(const Seed128& seed, const CensusPart& part) {
                            part.middle.z - part.across / 2};
     JsonValue j = Part(*streamer, part).report();
     j["seed"] = hex_encode(seed);
+    j["version"] = std::string(kEngineVersion);
 
     std::map<std::string, std::int64_t> kinds, people;
+    std::map<std::string, std::pair<std::int64_t, ChunkCoord3D>> nearest; // A level up or down counts as four blocks
     std::set<std::string> sentences;
     JsonValue settlements = JsonValue::array();
     std::int64_t persons = 0;
@@ -378,7 +418,12 @@ JsonValue take_census(const Seed128& seed, const CensusPart& part) {
         const ChunkCoord3D c{low.x + i % part.across, low.y + i / (part.across * part.across),
                              low.z + i / part.across % part.across};
         const auto plan = streamer->ensure_plan(c.x, c.y, c.z);
-        ++kinds[runtime::chunk_archetype_name(plan->archetype)];
+        const std::string kind = runtime::chunk_archetype_name(plan->archetype);
+        ++kinds[kind];
+        const std::int64_t away =
+            std::llabs(c.x - part.middle.x) + std::llabs(c.y - part.middle.y) * 4 + std::llabs(c.z - part.middle.z);
+        const auto [first, is_new] = nearest.try_emplace(kind, away, c);
+        if (!is_new && away < first->second.first) first->second = {away, c};
         JsonValue names = JsonValue::array();
         for (const auto& e : streamer->planned_inhabitants(c)) {
             if (e.kind != runtime::InteractiveKind::NpcExplorer) continue;
@@ -389,12 +434,14 @@ JsonValue take_census(const Seed128& seed, const CensusPart& part) {
         }
         if (!plan->has_settlement) continue;
         JsonValue s = JsonValue::object();
-        s["chunk"] = std::to_string(c.x) + " " + std::to_string(c.y) + " " + std::to_string(c.z);
+        s["chunk"] = name_of(c);
         s["persons"] = std::move(names);
         settlements.mutable_array().push_back(std::move(s));
     }
     for (const auto& [kind, n] : kinds)
         j["kinds"][kind] = n;
+    for (const auto& [kind, where] : nearest)
+        j["nearest_of_kind"][kind] = name_of(where.second);
     j["persons"] = persons;
     JsonValue names = JsonValue::array();
     for (const auto& [name, n] : people)

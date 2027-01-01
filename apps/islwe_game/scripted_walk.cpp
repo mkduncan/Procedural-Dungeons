@@ -192,8 +192,12 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         goal_.reset();
         return;
     }
+    // For a few seconds in every two minutes it goes without light.
+    const bool dark = !paced() && step_ % 2'400 >= 1'200 && step_ % 2'400 < 1'300;
+    if (st.fps_ctrl.lantern_lit == dark && step_ % 10 == 0) press(bind.key_lantern);
     visited_.insert(cell_of(feet));
-    chunks_seen_.insert(chunk_at(feet));
+    if (const ChunkCoord3D c = chunk_at(feet); chunks_seen_.insert(c).second)
+        ++chunks_by_kind_[runtime::chunk_archetype_name(streamer.ensure_plan(c.x, c.y, c.z)->archetype)];
 
     // What comes too close is struck
     for (const auto& e : streamer.snapshot_entities()) {
