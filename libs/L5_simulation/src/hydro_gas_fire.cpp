@@ -3225,7 +3225,11 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         psi.blast_overpressure_Pa = 0;
     }
 
-    for (auto& fire : w.Rho.fires) {
+    // A flame that has just met firedamp, which is the last one, burns it before the fires that stand in the layer do.
+    const std::size_t n_fires = w.Rho.fires.size();
+    const std::size_t first = (n_fires > 0u && w.Rho.fires.back().met_firedamp_mm) ? n_fires - 1u : 0u;
+    for (std::size_t k = 0; k < n_fires; ++k) {
+        auto& fire = w.Rho.fires[(first + k) % n_fires];
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
         auto& ch = w.Hcal.chambers[fire.chamber_index];
         world::SpatialGasGrid* fg = find_active_gas_grid_for_chamber(w, fire.chamber_index);

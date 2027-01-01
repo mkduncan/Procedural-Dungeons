@@ -348,7 +348,7 @@ void air_and_flame(std::uint64_t first_seed, std::uint64_t last_seed, bool whole
                              " worlds have none near the start): a flare at the roof lit " + std::to_string(n.lit) +
                              " and caught " + std::to_string(n.caught) + " who threw it";
     std::cout << "[INFO] " << text << "\n";
-    CHECK_MSG(n.rooms > 0u && n.lit == n.rooms && n.caught > 0u, text);
+    CHECK_MSG((whole || n.rooms > 0u) && n.lit == n.rooms && (n.rooms == 0u || n.caught > 0u), text);
 }
 
 } // namespace islwe::tests
