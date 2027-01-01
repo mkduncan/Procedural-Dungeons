@@ -477,14 +477,12 @@ namespace {
 
 // What the distance of a voxel would be if distances grew evenly along all three axes
 std::uint16_t from_its_neighbours(const std::array<std::int16_t, kVoxelsPerBrick>& d, std::size_t i) noexcept {
-    const auto at = [&](int back_x, int back_y, int back_z) -> std::uint32_t {
-        const int x = static_cast<int>(i & 15u) - back_x, y = static_cast<int>((i >> 4u) & 15u) - back_y,
-                  z = static_cast<int>(i >> 8u) - back_z;
-        if (x < 0 || y < 0 || z < 0) return 0u;
-        return static_cast<std::uint16_t>(d[static_cast<std::size_t>(z * 256 + y * 16 + x)]);
+    const auto at = [&](std::size_t back_x, std::size_t back_y, std::size_t back_z) -> std::uint32_t {
+        if ((i & 15u) < back_x || ((i >> 4u) & 15u) < back_y || (i >> 8u) < back_z) return 0u;
+        return static_cast<std::uint16_t>(d[i - back_x - back_y * 16u - back_z * 256u]);
     };
-    return static_cast<std::uint16_t>(at(1, 0, 0) + at(0, 1, 0) + at(0, 0, 1) - at(1, 1, 0) - at(1, 0, 1) -
-                                      at(0, 1, 1) + at(1, 1, 1));
+    return static_cast<std::uint16_t>(at(1u, 0u, 0u) + at(0u, 1u, 0u) + at(0u, 0u, 1u) - at(1u, 1u, 0u) -
+                                      at(1u, 0u, 1u) - at(0u, 1u, 1u) + at(1u, 1u, 1u));
 }
 
 } // namespace
