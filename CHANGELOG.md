@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **People and animals look where they go.** Everyone was drawn in a mirror: who went north or south looked ahead, who went east or west walked backwards. Now the front of everybody who walks, swims or flies differs from the way by less than 10 degrees, and boxes turn with the body that they belong to.
+- **Bodies move as smoothly as you do.** People, animals, crates, lanterns, minecarts and thrown flares jumped from place to place 20 times a second. Now every picture shows them where they are at its time.
+- **Fish and salamanders swim with their tails.** Their spines turned about points at the wrong end, so that the tail swung around the head.
+
 ## [3.6.0] - 2027-01-01
 
 *(What you did to them stays done: creatures, crates, lanterns and heaps of rubble stay as you left them, when you walk away and when you save, and a loaded game goes on in the middle of a fight. A save of `3.5.0` opens in `3.6.0`: you stand where you stood, with what you carry and what you dug. Its creatures and things begin as their rooms make them, because `3.5.0` did not save what happened to them. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.20`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `12/121` parent units and `264/472` requirement lines `verified`, after `10/121` and `258/469` in `v3.5.0`; no row was set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*

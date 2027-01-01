@@ -158,9 +158,12 @@ void InfiniteWorldStreamer::init_subject_templates() {
             } else if (ri == kTplXpbdBanner) {
                 out.bone_pivots_m = {
                     {{0.0f, 1.85f, 0.0f}, {0.0f, 1.30f, 0.0f}, {0.0f, 0.72f, 0.0f}, {0.0f, 0.16f, 0.0f}}};
-            } else if (ri == kTplBlindCavefish || ri == kTplCaveSalamander) {
+            } else if (ri == kTplBlindCavefish) { // From the head to the tail: where a bone begins
                 out.bone_pivots_m = {
-                    {{0.0f, 0.06f, 0.08f}, {0.0f, 0.06f, 0.0f}, {0.0f, 0.06f, -0.10f}, {0.0f, 0.06f, -0.22f}}};
+                    {{0.0f, 0.0f, -0.10f}, {0.0f, 0.0f, -0.05f}, {0.0f, 0.0f, 0.06f}, {0.0f, 0.0f, 0.06f}}};
+            } else if (ri == kTplCaveSalamander) {
+                out.bone_pivots_m = {
+                    {{0.0f, 0.04f, -0.24f}, {0.0f, 0.04f, -0.15f}, {0.0f, 0.04f, 0.03f}, {0.0f, 0.04f, 0.20f}}};
             } else {
                 out.bone_pivots_m = {
                     {{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.50f, 0.0f}, {0.0f, 0.75f, 0.0f}}};
