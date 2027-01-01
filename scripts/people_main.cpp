@@ -35,7 +35,7 @@ int main(int, char** argv) {
     text::GlyphAtlas512 atlas;
     (void)vk.upload_glyph_atlas(atlas);
     int east = 0, west = 0;
-    for (std::uint64_t seed : {42ull, 777ull, 2026ull, 7ull}) {
+    for (std::uint64_t seed : {42ull, 777ull, 2026ull, 7ull, 11ull, 13ull, 17ull, 19ull}) {
         auto w = world::World::create(seed128_from_u64(0ull, seed), *config::resolve_rule_stack("default", seed128_from_u64(0ull, seed)));
         runtime::InfiniteWorldStreamer st(w.Omega.master_seed, 2u);
         st.set_attached_world(&w);
@@ -44,7 +44,7 @@ int main(int, char** argv) {
         float lx = 16.384f, ly = 12.0f, lz = 16.384f;
         st.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
         std::map<StableId, Vec3Mm> before;
-        for (int step = 0; step < 3000 && (east < 2 || west < 2); ++step) {
+        for (int step = 0; step < 1500 && (east < 2 || west < 2); ++step) {
             st.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, true);
             st.register_spawn_window();
             st.step_living_entities(lx, ly, lz, ctrl, 0.05f);
@@ -67,7 +67,7 @@ int main(int, char** argv) {
                 for (const auto& o : w.E.population.inhabitants) {
                     if (!o.active || o.id == e.id || o.level < world::RealizationTier::R3) continue;
                     const float ox = float(o.pos_mm.x) * 0.001f - px, oz = float(o.pos_mm.z) * 0.001f - pz;
-                    open = open && (std::abs(ox) > 2.6f || oz < -3.0f || oz > 4.0f);  // Nobody else in the picture
+                    open = open && (std::abs(ox) > 1.7f || oz < -1.2f || oz > 3.6f);  // Nobody else in the picture
                 }
                 if (!open) continue;
                 render::RenderFrameDesc fr{};
