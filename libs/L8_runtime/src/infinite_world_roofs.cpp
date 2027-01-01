@@ -95,8 +95,8 @@ std::array<float, 2> beside_roof_care(const ChunkPlan& plan, float lx, float lz,
                off_shaft(plan.portal_up, plan.up_shaft_lx, plan.up_shaft_lz, plan.up_shaft_r);
     };
     for (int turn = 0; turn < 24; ++turn) { // To its own side first, then further round on both
-        const float angle =
-            first + ((turn % 2 == 0) ? 1.0f : -1.0f) * static_cast<float>((turn + 1) / 2) * kPiF / 12.0f;
+        const int out = (turn + 1) / 2;
+        const float angle = first + ((turn % 2 == 0) ? 1.0f : -1.0f) * static_cast<float>(out) * kPiF / 12.0f;
         const float x = plan.roof_care_lx + det_cos_f(angle) * away, z = plan.roof_care_lz + det_sin_f(angle) * away;
         if (free(x, z)) return {x, z};
     }
