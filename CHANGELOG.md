@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A save from a later version is named as such.** If a world needs generators that this version does not have, the game says that another version made it, and leaves the file as it is. Until now such a save was called corrupt.
 
 ### Fixed
+- **Worlds that you saved with `3.0.0`, `3.1.0` or `3.2.0` open again.** Since `3.2.1` every version called such a save damaged as soon as you had walked through a few rooms, because it expected more about each roof than those versions had written. The file was never touched. Roofs of such a world bear what they bore before.
 - **The rock no longer blinks out where you dig.** The part of the cave that you dug into, or that a fall had changed, vanished until its new rock was ready: in a five minute walk for up to 82 pictures in a row. It now stays as it was until the new rock is there. The same holds for rock that you come nearer to, and that waits for its finer form.
 - **There is no gap between near and far rock.** Rock at 50 m ended half a metre short of the nearer rock on three of its six sides, and one could look through it into nothing.
 - **What you look at is there first.** The world loaded in the order of the map, so that rock behind you could come before the rock in front of you. Now what is in view comes first, and of that the nearest.
