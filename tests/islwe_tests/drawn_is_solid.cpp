@@ -214,8 +214,11 @@ bool drawn_near(const std::vector<DrawnPart>& parts, Point p, float within_m) {
     return false;
 }
 
-// Mushrooms give way, a ladder is climbed, and small things lie about; the rest is built
+// Mushrooms and the silk that hangs from a roof give way, a ladder is climbed, and small things lie about; the rest is
+// built.
 bool is_built(const Room& room, const DrawnPart& part) {
+    constexpr int kSilk = 10;
+    if (part.material == kSilk) return false;
     const float wide = std::min(part.high[0] - part.low[0], part.high[2] - part.low[2]);
     const float size = std::max({part.high[0] - part.low[0], part.high[1] - part.low[1], part.high[2] - part.low[2]});
     if (wide < 0.15f || size < 0.45f) return false;
@@ -328,25 +331,43 @@ void compare_drawn_and_solid(Room& room, const std::string& who, float cell, Cou
                            std::to_string(part.triangles.size());
         }
     }
-    std::optional<Point> first;
-    std::size_t unseen = 0u;
+    // Places that lie together, from where to where
+    struct Unseen {
+        Point low, high;
+        std::size_t places;
+    };
+    std::vector<Unseen> unseen;
     for (float x = room.plan->hub_lx - 12.4f; x < room.plan->hub_lx + 12.4f; x += cell)
         for (float z = room.plan->hub_lz - 12.4f; z < room.plan->hub_lz + 12.4f; z += cell)
             for (float y = floor + 0.55f; y < floor + 4.0f; y += cell) {
                 if (std::min(x, z) < 0.1f || std::max(x, z) > 32.6f) continue;
-                if (room.solid(x, y, z) > -0.03f || room.rock(x, y, z) < 0.2f) continue;
+                // In the skin of what is solid: nobody comes to the middle of a crate, or between the rims of a wheel.
+                const float deep = -room.solid(x, y, z);
+                if (deep < 0.03f || deep > 0.16f || room.rock(x, y, z) < 0.2f) continue;
                 ++n.felt;
                 if (drawn_near(room.parts, {x, y, z}, 0.15f) ||
                     std::ranges::any_of(room.moments,
                                         [&](const auto& seen) { return drawn_near(seen, {x, y, z}, 0.15f); }))
                     continue;
-                ++unseen;
-                if (!first) first = Point{x, y, z};
+                ++n.unseen;
+                const Point p{x, y, z};
+                Unseen here{p, p, 1u};
+                std::erase_if(unseen, [&](const Unseen& u) {
+                    for (std::size_t a = 0; a < 3u; ++a)
+                        if (p[a] < u.low[a] - 1.6f * cell || p[a] > u.high[a] + 1.6f * cell) return false;
+                    for (std::size_t a = 0; a < 3u; ++a) {
+                        here.low[a] = std::min(here.low[a], u.low[a]);
+                        here.high[a] = std::max(here.high[a], u.high[a]);
+                    }
+                    here.places += u.places;
+                    return true;
+                });
+                unseen.push_back(here);
             }
-    n.unseen += unseen;
-    if (first && n.wrong.size() < 6'000u)
-        n.wrong +=
-            "\n  " + who + " solid and not drawn: " + std::to_string(unseen) + " places, the first at " + at(*first);
+    for (const Unseen& u : unseen)
+        if (n.wrong.size() < 12'000u)
+            n.wrong += "\n  " + who + " solid and not drawn: " + std::to_string(u.places) + " places from " +
+                       at(u.low) + " to " + at(u.high);
 }
 
 struct Opening {
@@ -472,6 +493,7 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             if (every_part) compare_ways(room, before, who, n[kind]);
         }
     }
+    std::size_t samples = 0u, walks = 0u;
     for (std::size_t kind = 0; kind < n.size(); ++kind) {
         const Counts& k = n[kind];
         const std::string summary =
@@ -482,10 +504,14 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             std::to_string(k.reached) + " of " + std::to_string(k.openings) + " openings reached on foot, " +
             std::to_string(k.lost) + " fewer than in 3.6.0";
         std::cout << "[INFO] 4.71 seeds " << first_seed << " to " << last_seed << " " << summary << k.wrong << "\n";
-        CHECK_MSG(k.rooms > 0u && k.samples > 0u && k.soft == 0u && k.unseen == 0u && k.walks > 0u && k.through == 0u &&
-                      k.lost == 0u,
+        // A mine may have a floor and a roof on which no frame stands, so one room alone need not show a part.
+        CHECK_MSG(k.rooms > 0u && (!every_part || (k.samples > 0u && k.walks > 0u)) && k.soft == 0u && k.unseen == 0u &&
+                      k.through == 0u && k.lost == 0u,
                   "4.71 " + summary);
+        samples += k.samples;
+        walks += k.walks;
     }
+    CHECK_MSG(samples > 0u && walks > 0u, "4.71 parts were looked at and walked against");
 }
 
 } // namespace islwe::tests

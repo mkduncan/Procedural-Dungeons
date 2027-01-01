@@ -142,6 +142,18 @@ template <class Parts> void build_market_piece(Parts& out, const ChunkPlan& p, i
     }
 }
 
+// Closes the basin of build_city_district_structure() at its two open ends, and stands the pipe on its long walls.
+template <class Parts> void build_cistern_ends(Parts& out, const PlotGround& g, bool pipe, std::uint8_t lod) {
+    const float ux = std::clamp(g.hx * 0.72f, 1.1f, 2.4f), uz = std::clamp(g.hz * 0.72f, 1.1f, 2.4f);
+    for (float side : {-1.0f, 1.0f}) {
+        out.box(g.x + side * ux * 0.86f, g.y + 0.42f, g.z, 0.18f, 0.48f, uz * 0.8f, 1u, 0.58f, 0.55f, 0.49f, 0.48f,
+                lod);
+        if (pipe)
+            out.box(g.x, g.y + 1.70f, g.z + side * uz * 0.8f, 0.14f, 0.95f, 0.14f, 3u, 0.44f, 0.47f, 0.50f, 0.45f, lod);
+    }
+    if (pipe) out.box(g.x, g.y + 2.65f, g.z, 0.16f, 0.16f, uz * 0.8f + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
+}
+
 template <class Parts> void build_place_piece(Parts& out, const ChunkPlan& p, int piece, std::uint8_t lod) {
     const float cx = p.hub_lx, cz = p.hub_lz, fl = p.floor_ly;
     const auto& works = p.city_plan_v3.hydraulics;
@@ -170,7 +182,9 @@ template <class Parts> void build_place_piece(Parts& out, const ChunkPlan& p, in
     } else if (const auto i = static_cast<std::size_t>(piece - kTownPlot); i < p.city_plan_v3.districts.size()) {
         const auto& d = p.city_plan_v3.districts[i];
         const PlotGround g = plot_ground(p, d);
-        build_city_district_structure(out, d.kind, g.x, g.y, fl, g.z, g.hx, g.hz, works.has_inverted_u_siphon, lod);
+        const bool cistern = d.kind == generation::constructed::CityDistrictKind::CisternWaterworks;
+        build_city_district_structure(out, d.kind, g.x, g.y, fl, g.z, g.hx, g.hz, false, lod);
+        if (cistern) build_cistern_ends(out, g, works.has_inverted_u_siphon, lod);
     }
 }
 

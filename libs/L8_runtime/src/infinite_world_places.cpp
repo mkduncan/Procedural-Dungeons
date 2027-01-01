@@ -51,8 +51,9 @@ struct SolidParts {
     void mushrooms(float, float, float) {}
     void brazier(float x, float floor_y, float z) {
         add(ColliderShape::CylinderY, x, floor_y + 0.18f, z, 0.40f, 0.18f, 0.40f, 3u);
-        add(ColliderShape::CylinderY, x, floor_y + 0.73f, z, 0.17f, 0.39f, 0.17f, 3u);
-        add(ColliderShape::CylinderY, x, floor_y + 1.28f, z, 0.58f, 0.16f, 0.58f, 3u);
+        add(ColliderShape::CylinderY, x, floor_y + 0.64f, z, 0.17f, 0.30f, 0.17f, 3u);
+        // The bowl begins at 0.92 m, where a body is asked at its middle whether it stands free.
+        add(ColliderShape::CylinderY, x, floor_y + 1.17f, z, 0.50f, 0.25f, 0.50f, 3u);
     }
     // The disc that its rims and paddles pass through, its axle, and the shaft to the forge
     void wheel(float x, float axle_y, float z, float forge_z) {
