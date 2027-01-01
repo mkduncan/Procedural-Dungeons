@@ -1837,17 +1837,28 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
     pq.max_ahead_chunks = 6;
     pq.include_megachamber_lod1 = (max_shell >= 2);
 
+    // The openings of a room never change. Those around the player are remembered until they are in another room.
+    if (openings_around_ != cur_origin) {
+        openings_.clear();
+        openings_around_ = cur_origin;
+    }
     auto portal_fn = [&](ChunkCoord3D c) -> world::streaming::PortalConnectivityMask {
         const std::int64_t gcx = c.x + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
         const std::int64_t gcy = c.y + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
         const std::int64_t gcz = c.z + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis);
-        world::streaming::PortalConnectivityMask mask{
-            generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz, 0).open,
-            generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx + 1, gcy, gcz, 0).open,
-            generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz, 1).open,
-            generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy + 1, gcz, 1).open,
-            generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz, 2).open,
-            generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz + 1, 2).open};
+        auto known = openings_.find({gcx, gcy, gcz});
+        if (known == openings_.end()) {
+            const auto open = [&](std::int64_t x, std::int64_t y, std::int64_t z, int axis) {
+                return generation::speleogenesis::compute_shared_portal_3d(world_key_, x, y, z, axis).open;
+            };
+            known = openings_
+                        .emplace(ChunkCoord3D{gcx, gcy, gcz},
+                                 world::streaming::PortalConnectivityMask{
+                                     open(gcx, gcy, gcz, 0), open(gcx + 1, gcy, gcz, 0), open(gcx, gcy, gcz, 1),
+                                     open(gcx, gcy + 1, gcz, 1), open(gcx, gcy, gcz, 2), open(gcx, gcy, gcz + 1, 2)})
+                        .first;
+        }
+        world::streaming::PortalConnectivityMask mask = known->second;
         constexpr std::int64_t kRegionsPerMacro = kRegionsPerMacroAxis;
         constexpr std::int64_t kChunksPerRegion = kRegionExtentMm / kChunkExtentMm;
         const generation::speleogenesis::RegionCoord reg{
@@ -2966,7 +2977,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sp.pos_mm = shift_mm(sp.pos_mm);
     for (auto& pr : projectiles_)
         pr.pos_mm = shift_mm(pr.pos_mm);
-    for (auto& [id, body] : followed_) {
+    for (auto& body : followed_) {
         body.from.at_mm = shift_mm(body.from.at_mm);
         body.to.at_mm = shift_mm(body.to.at_mm);
     }

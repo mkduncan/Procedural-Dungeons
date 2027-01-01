@@ -20,6 +20,7 @@ set(ISLWE_TEST_SOURCES
     rooms_left_behind.cpp
     walk_tiles.cpp
     drawn_is_solid.cpp
+    near_bodies.cpp
     roofs_hold.cpp
     air_and_flame.cpp
     worlds_keep_their_generator.cpp
@@ -141,7 +142,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     # 1.5 times the slowest of five runs: 1,068.1 s and 858.2 s (WORLD-370t)
     set(_islwe_long_walks_timeout 1602)
     set(_islwe_long_games_timeout 1287)
-    set(_islwe_long_views_timeout 280) # As above: 186.5 s of five (PROBE-370aa)
+    set(_islwe_long_views_timeout 935) # As above, with three other tests beside it: 622.8 s (PROBE-370cc)
     set(_islwe_gate8_timeout 600)
 endif()
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")

@@ -175,6 +175,56 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
     return eval_collision_sdf_mm(g_mm, around, hit_mat_out, near_climbable_out, ignore_entity);
 }
 
+namespace {
+
+constexpr std::int64_t kNearMm = 3'000;       // A movement asks no farther from its first place
+constexpr std::int64_t kSolidsNearMm = 2'000; // All parts of rooms that are no farther from a place are known there
+constexpr std::int64_t kBodyReachMm = 3'500;  // From farther on over the ground no body is asked
+
+const SolidColliderMm& solid_of(const SolidColliderMm& solid) noexcept {
+    return solid;
+}
+const SolidColliderMm& solid_of(const SolidColliderMm* solid) noexcept {
+    return *solid;
+}
+
+Vec3Mm in_room(const ChunkPlan& plan, Vec3Mm g_mm) noexcept {
+    return {g_mm.x - plan.coord.x * kChunkExtentMm, g_mm.y - plan.coord.y * kChunkExtentMm,
+            g_mm.z - plan.coord.z * kChunkExtentMm};
+}
+
+} // namespace
+
+const WhatIsNear* InfiniteWorldStreamer::near_locked(CollisionSurroundings& around, Vec3Mm g_mm) const {
+    if (!around.for_one_movement || !around.serves_whole_chunk) return nullptr;
+    if (!around.near) {
+        auto& near = around.near.emplace();
+        near.middle_mm = g_mm;
+        for (const auto& plan : around.plans) {
+            if (!plan) continue;
+            const Vec3Mm rel_mm = in_room(*plan, g_mm);
+            if (!plan->expanded_bounds_mm.expand(kNearMm).contains(rel_mm)) continue;
+            WhatIsNear::Solids room{plan.get(), {}};
+            for (const auto& col : plan->prop_colliders)
+                if (beside_collider_mm(col, rel_mm) <= kNearMm + kSolidsNearMm) room.solids.push_back(&col);
+            near.rooms.push_back(std::move(room));
+        }
+        const auto is_near = [&](Vec3Mm at_mm) {
+            return std::max(std::llabs(at_mm.x - g_mm.x), std::llabs(at_mm.z - g_mm.z)) <= kNearMm + kBodyReachMm;
+        };
+        for (const auto& e : population().inhabitants)
+            if (e.active && is_near(e.pos_mm)) near.inhabitants.push_back(&e);
+        for (const auto& tm : population().heaps)
+            if (is_near(tm.pos_mm)) near.heaps.push_back(&tm);
+        for (const auto& pp : population().things)
+            if (pp.active && is_near(pp.body.pos_mm)) near.things.push_back(&pp);
+    }
+    const Vec3Mm& m = around.near->middle_mm;
+    const bool here =
+        std::max({std::llabs(g_mm.x - m.x), std::llabs(g_mm.y - m.y), std::llabs(g_mm.z - m.z)}) <= kNearMm;
+    return here ? &*around.near : nullptr;
+}
+
 std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, CollisionSurroundings& around,
                                                           std::uint16_t* hit_mat_out, bool* near_climbable_out,
                                                           StableId ignore_entity) {
@@ -187,6 +237,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         (around.chunk == ChunkCoord3D{cx, cy, cz}) && (around.serves_whole_chunk || (in_box && around.plans[13]));
     if (!cached_here) {
         around.chunk = ChunkCoord3D{cx, cy, cz};
+        around.near.reset();
         if (in_box) {
             constexpr std::int64_t kExpandMm = 10'500LL;
             around.plans.fill(nullptr);
@@ -270,18 +321,16 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
 
+        const WhatIsNear* const near = near_locked(around, g_mm);
+
         // Union solid 3D props, columns, timbers, closed gates & ladders in exact integer mm + binary64 (§2.1, AP1-B6)
-        for (const auto& plan_ptr : nb) {
-            if (!plan_ptr) continue;
-            const Vec3Mm rel_mm{g_mm.x - plan_ptr->coord.x * kChunkExtentMm,
-                                g_mm.y - plan_ptr->coord.y * kChunkExtentMm,
-                                g_mm.z - plan_ptr->coord.z * kChunkExtentMm};
-            if (!plan_ptr->expanded_bounds_mm.contains(rel_mm)) {
-                continue;
-            }
-            const std::int64_t gate_way_us = plan_ptr->has_portcullis_gate ? gate_way_us_locked(plan_ptr->coord) : 0LL;
+        const auto ask_solids_of = [&](const ChunkPlan& plan, const auto& solids) {
+            const Vec3Mm rel_mm = in_room(plan, g_mm);
+            if (!plan.expanded_bounds_mm.contains(rel_mm)) return;
+            const std::int64_t gate_way_us = plan.has_portcullis_gate ? gate_way_us_locked(plan.coord) : 0LL;
             constexpr double kClimbMm = 480.0;
-            for (const auto& col : plan_ptr->prop_colliders) {
+            for (const auto& solid : solids) {
+                const SolidColliderMm& col = solid_of(solid);
                 if (static_cast<double>(beside_collider_mm(col, rel_mm)) >= (col.climbable ? kClimbMm : d_mm)) continue;
                 std::optional<SolidColliderMm> lifted;
                 if (col.is_gate && gate_way_us > 0LL) {
@@ -298,18 +347,24 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
                     best_mat = col.mat_id;
                 }
             }
-        }
+        };
+        if (near != nullptr)
+            for (const auto& room : near->rooms)
+                ask_solids_of(*room.plan, room.solids);
+        if (near == nullptr || d_mm > static_cast<double>(kSolidsNearMm))
+            for (const auto& plan : nb)
+                if (plan) ask_solids_of(*plan, plan->prop_colliders);
 
         // Collide against solid dynamic entities using exact integer mm deltas + binary64 math (§2.1, AP1-B6)
-        for (const auto& e : population().inhabitants) {
-            if (!e.active) continue;
+        const auto ask_inhabitants = [&](const WorldInteractiveEntity& e) {
+            if (!e.active) return;
             if ((ignore_entity.hi != 0ull || ignore_entity.lo != 0ull) && e.id.hi == ignore_entity.hi &&
                 e.id.lo == ignore_entity.lo) {
-                continue;
+                return;
             }
             const std::int64_t dx_mm = g_mm.x - e.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - e.pos_mm.z;
-            if (std::llabs(dx_mm) > 3500LL || std::llabs(dz_mm) > 3500LL) continue;
+            if (std::llabs(dx_mm) > kBodyReachMm || std::llabs(dz_mm) > kBodyReachMm) return;
             const double dx = static_cast<double>(dx_mm);
             const double dy = static_cast<double>(g_mm.y - e.pos_mm.y);
             const double dz = static_cast<double>(dz_mm);
@@ -320,13 +375,13 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
                     d_mm = dh_mm;
                     best_mat = 3u;
                 }
-                continue;
+                return;
             }
             if (e.kind != InteractiveKind::Minecart && e.kind != InteractiveKind::SluiceWheel &&
                 e.kind != InteractiveKind::NpcExplorer && e.kind != InteractiveKind::HostilePredator) {
-                continue;
+                return;
             }
-            if (dx * dx + dz * dz > 9'000'000.0) continue;
+            if (dx * dx + dz * dz > 9'000'000.0) return;
             const double r_mm = static_cast<double>(e.radius_mm);
             const double hh_mm = static_cast<double>(e.half_h_mm);
             const double qh = std::sqrt(dx * dx + dz * dz) - r_mm;
@@ -342,23 +397,35 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
                                ? 9u
                                : ((e.kind == InteractiveKind::NpcExplorer) ? 2u : 3u);
             }
-        }
+        };
+        if (near != nullptr)
+            for (const auto* body : near->inhabitants)
+                ask_inhabitants(*body);
+        else
+            for (const auto& body : population().inhabitants)
+                ask_inhabitants(body);
 
         // Collide against conserved Hoek-Brown collapse talus rubble mounds (§9.3.1, §2.1)
-        for (const auto& tm : population().heaps) {
+        const auto ask_heaps = [&](const world::RubbleHeap& tm) {
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - tm.pos_mm.z;
-            if (std::llabs(dx_mm) > 3500LL || std::llabs(dz_mm) > 3500LL) continue;
+            if (std::llabs(dx_mm) > kBodyReachMm || std::llabs(dz_mm) > kBodyReachMm) return;
             const double dx = static_cast<double>(dx_mm);
             const double dy = static_cast<double>(g_mm.y - tm.pos_mm.y);
             const double dz = static_cast<double>(dz_mm);
-            if (dx * dx + dz * dz > 9'000'000.0) continue;
+            if (dx * dx + dz * dz > 9'000'000.0) return;
             const double dt_mm = std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_mm);
             if (dt_mm < d_mm) {
                 d_mm = dt_mm;
                 best_mat = 0u;
             }
-        }
+        };
+        if (near != nullptr)
+            for (const auto* body : near->heaps)
+                ask_heaps(*body);
+        else
+            for (const auto& body : population().heaps)
+                ask_heaps(body);
 
         // Collide against player-erected floor-to-ceiling Timber Shoring Posts (§9.3)
         for (const auto& sp : shoring_posts_) {
@@ -379,15 +446,15 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         }
 
         // Collide against live 3D Rigid-Body Supply Crates & Spall Boulders (§9.3.2)
-        for (const auto& pp : population().things) {
-            if (!pp.active || pp.kind == PhysicsPropKind::HangingLantern) continue;
+        const auto ask_things = [&](const LivePhysicsProp& pp) {
+            if (!pp.active || pp.kind == PhysicsPropKind::HangingLantern) return;
             const std::int64_t dx_mm = g_mm.x - pp.body.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - pp.body.pos_mm.z;
-            if (std::llabs(dx_mm) > 3000LL || std::llabs(dz_mm) > 3000LL) continue;
+            if (std::llabs(dx_mm) > 3000LL || std::llabs(dz_mm) > 3000LL) return;
             const double dx = static_cast<double>(dx_mm);
             const double dy = static_cast<double>(g_mm.y - pp.body.pos_mm.y);
             const double dz = static_cast<double>(dz_mm);
-            if (dx * dx + dz * dz > 6'250'000.0) continue;
+            if (dx * dx + dz * dz > 6'250'000.0) return;
             double dp_mm = 10'000.0;
             if (pp.body.shape == physics::RigidShapeKind::Sphere) {
                 dp_mm = std::sqrt(dx * dx + dy * dy + dz * dz) - static_cast<double>(pp.body.half_extents_mm.x);
@@ -400,7 +467,13 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
                 d_mm = dp_mm;
                 best_mat = (pp.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u;
             }
-        }
+        };
+        if (near != nullptr)
+            for (const auto* body : near->things)
+                ask_things(*body);
+        else
+            for (const auto& body : population().things)
+                ask_things(body);
     }
 
     if (hit_mat_out) *hit_mat_out = best_mat;

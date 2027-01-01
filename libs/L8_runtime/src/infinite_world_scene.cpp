@@ -36,36 +36,44 @@ float way_of(Vec3Mm from, Vec3Mm to) noexcept {
 
 void InfiniteWorldStreamer::follow_bodies_locked(float dt) {
     constexpr std::int64_t kFarMm = 1'500; // Farther in one step it was put there, and did not go
-    std::map<StableId, FollowedBody> now;
+    std::vector<FollowedBody> now;
+    now.reserve(followed_.size() + 16u);
     const auto follow = [&](StableId id, const BodyInPicture& at) {
-        FollowedBody body{at, at, 0.0f};
-        const auto before = followed_.find(id);
-        if (before != followed_.end()) {
-            const BodyInPicture& from = before->second.to;
+        FollowedBody body{id, at, at, 0.0f};
+        if (const FollowedBody* const before = followed_body_locked(id)) {
+            const BodyInPicture& from = before->to;
             const Vec3Mm by{at.at_mm.x - from.at_mm.x, at.at_mm.y - from.at_mm.y, at.at_mm.z - from.at_mm.z};
             if (std::max({std::llabs(by.x), std::llabs(by.y), std::llabs(by.z)}) <= kFarMm) {
                 body.from = from;
-                body.mps = det_hypot_f(static_cast<float>(by.x), static_cast<float>(by.z)) * 0.001f / dt;
-                const float way = way_of(from.at_mm, at.at_mm);
+                const bool goes = by.x != 0 || by.z != 0; // Most stand still
+                if (goes) body.mps = det_hypot_f(static_cast<float>(by.x), static_cast<float>(by.z)) * 0.001f / dt;
+                const float way = goes ? way_of(from.at_mm, at.at_mm) : 0.0f;
                 const float wish = body.mps >= kStirsMps && body.mps <= kRunsMps ? way : at.front;
                 const float turn =
                     std::clamp(wrap_angle_pi(wish - from.front), -kTurnsRadPerS * dt, kTurnsRadPerS * dt);
                 body.to.front = front_on_its_way(wrap_angle_pi(from.front + turn), way, body.mps);
             }
         }
-        now.emplace(id, body);
+        now.push_back(body);
     };
     for (const auto& e : population().inhabitants)
         if (e.active && e.level >= world::RealizationTier::R3) follow(e.id, {e.pos_mm, e.yaw, e.walk_cycle_phase});
     for (const auto& pp : population().things)
         if (pp.active && pp.level >= world::RealizationTier::R3) follow(picture_id(pp), {pp.body.pos_mm, 0.0f, 0.0f});
+    std::stable_sort(now.begin(), now.end(), [](const FollowedBody& a, const FollowedBody& b) { return a.id < b.id; });
     followed_ = std::move(now);
 }
 
+const InfiniteWorldStreamer::FollowedBody* InfiniteWorldStreamer::followed_body_locked(StableId id) const {
+    const auto it = std::lower_bound(followed_.begin(), followed_.end(), id,
+                                     [](const FollowedBody& body, StableId wanted) { return body.id < wanted; });
+    return it != followed_.end() && it->id == id ? &*it : nullptr;
+}
+
 std::optional<BodyInPicture> InfiniteWorldStreamer::body_in_picture_locked(StableId id, float between_steps) const {
-    const auto it = followed_.find(id);
-    if (it == followed_.end()) return std::nullopt;
-    const auto& [from, to, mps] = it->second;
+    const FollowedBody* const body = followed_body_locked(id);
+    if (body == nullptr) return std::nullopt;
+    const auto& [same_id, from, to, mps] = *body;
     const double part = std::clamp(between_steps, 0.0f, 1.0f);
     const auto mix = [&](std::int64_t a, std::int64_t b) {
         return a + std::llround(static_cast<double>(b - a) * part);

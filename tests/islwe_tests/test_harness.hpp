@@ -66,6 +66,7 @@ void walk_tiles();
 void walks_between_layers();
 void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool every_part);
 void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole);
+void near_bodies();
 void air_and_flame(std::uint64_t first_seed, std::uint64_t last_seed, bool whole);
 void walk_tile_of_the_world();
 void walkers(std::uint64_t first_seed, std::uint64_t last_seed);

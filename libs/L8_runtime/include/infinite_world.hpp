@@ -505,6 +505,19 @@ struct ChunkPlan {
     std::vector<WorldLightPoint> lights;
 };
 
+// What can stop a body near the first place that a movement asks for
+struct WhatIsNear {
+    struct Solids {
+        const ChunkPlan* plan{nullptr};
+        std::vector<const SolidColliderMm*> solids;
+    };
+    Vec3Mm middle_mm{};
+    std::vector<Solids> rooms;
+    std::vector<const world::Inhabitant*> inhabitants;
+    std::vector<const world::RubbleHeap*> heaps;
+    std::vector<const world::LooseThing*> things;
+};
+
 // How wide the roof over the middle of a room spans (§9.3)
 [[nodiscard]] std::int32_t room_span_mm(const ChunkPlan& plan) noexcept;
 
@@ -890,6 +903,8 @@ public:
         bool may_use_prepared{false};   // Only on the thread that moves the creatures: it fills itself on use
         bool has_box_domain{false};     // Optional caller-supplied box within chunk: gather once and reuse inside box
         AabbMm box_domain_mm{};
+        bool for_one_movement{false}; // Until the last question nothing moves, comes or goes: `near` may be used.
+        std::optional<WhatIsNear> near;
     };
 
     // Evaluates authoritative unified collision SDF in exact integer millimetres + binary64 math (§1.2, 1.6)
@@ -898,6 +913,8 @@ public:
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
+    // What `around` knows to be near this place, or null when all has to be asked
+    [[nodiscard]] const WhatIsNear* near_locked(CollisionSurroundings& around, Vec3Mm g_mm) const;
     // The distance for a route search that takes the figure of one place for a whole block (§12.3). `collision_mm` is
     // what eval_collision_sdf_mm() says there. It knows a dripstone only from 200 mm on; this one knows from afar all
     // that dripstones_around() has found once for the room in which the search goes on.
@@ -1418,6 +1435,8 @@ private:
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;
     world::streaming::StreamDirector director_;
+    std::map<ChunkCoord3D, world::streaming::PortalConnectivityMask> openings_; // By the place in the whole world
+    ChunkCoord3D openings_around_{};
 
     MacroCoord macro_shift_{};
     ChunkCoord3D origin_chunk_{0, 0, 0};
@@ -1606,11 +1625,13 @@ private:
     std::vector<ThrownProjectile> projectiles_;
     std::uint64_t blasts_felt_up_to_{0}; // The first event of the world that no step has looked at
     struct FollowedBody {
+        StableId id{};
         BodyInPicture from{}, to{};
         float mps{0.0f}; // Over the ground
     };
-    std::map<StableId, FollowedBody> followed_; // Of the last step, for the pictures until the next
+    std::vector<FollowedBody> followed_; // Of the last step, for the pictures until the next; by id
     void follow_bodies_locked(float dt);
+    [[nodiscard]] const FollowedBody* followed_body_locked(StableId id) const;
     [[nodiscard]] std::optional<BodyInPicture> body_in_picture_locked(StableId id, float between_steps) const;
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};

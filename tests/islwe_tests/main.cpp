@@ -186,6 +186,7 @@ int main(int argc, char** argv) try {
         walks_between_layers();
         drawn_is_solid(1u, 1u, false);
         roofs_hold(1u, 2u, false);
+        near_bodies();
         air_and_flame(9u, 9u, false); // Few worlds have firedamp near the start.
     });
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
