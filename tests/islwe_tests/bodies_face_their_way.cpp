@@ -106,6 +106,7 @@ void bodies_turn_as_the_camera_does() {
     body.pos_mm = {o.x * kChunkExtentMm + std::llround(at_x * 1000.0),
                    o.y * kChunkExtentMm + std::llround(at_y * 1000.0),
                    o.z * kChunkExtentMm + std::llround(at_z * 1000.0)};
+    body.id = {1u, 1u}; // Nobody whom the world has seen before
     body.active = true;
     body.level = RealizationTier::R4;
     const Picture empty = p.picture();
