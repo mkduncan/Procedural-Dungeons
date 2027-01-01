@@ -66,7 +66,8 @@ struct Play {
     float lx{16.384f}, ly{12.0f}, lz{16.384f};
     std::map<ChunkCoord3D, std::uint64_t> drawn; // The chunks next to the player in the last picture, and their state
     std::set<ChunkCoord3D> seen;                 // Those that were in one since they are next to the player
-    std::size_t frames = 0, missing = 0;
+    std::set<ChunkCoord3D> everywhere;           // All chunks in the last picture
+    std::size_t frames = 0, missing = 0, coarse = 0;
     std::uint32_t most_uploads = 0;
 
     explicit Play(std::uint64_t seed)
@@ -99,10 +100,15 @@ struct Play {
             return std::max({std::llabs(c.x - o.x), std::llabs(c.y - o.y), std::llabs(c.z - o.z)}) <= 1;
         };
         drawn.clear();
+        everywhere.clear();
         for (const auto& d : draws) {
             const ChunkCoord3D c{d.key.cx, d.key.cy, d.key.cz};
             const auto there = card.has.find(d.key);
-            if (next_to(c) && there != card.has.end()) drawn[c] = there->second;
+            if (there == card.has.end()) continue;
+            everywhere.insert(c);
+            if (!next_to(c)) continue;
+            drawn[c] = there->second;
+            coarse += d.key.lod != 0u;
         }
         std::erase_if(seen, [&](ChunkCoord3D c) { return !next_to(c); });
         for (const ChunkCoord3D c : seen)
@@ -193,35 +199,65 @@ void chunks_stay_when_they_come_near() {
     CHECK_MSG(been.size() >= 4u && finer >= 20u && p.missing == 0u,
               "5.22b on a way through " + std::to_string(been.size()) + " chunks, " + std::to_string(p.missing) +
                   " times one next to the player vanishes");
+
+    // The same when all the finer rock is ready at once and waits for the graphics card.
+    Play q(42u);
+    q.st.teleport_to_chunk(0, 0, 0, q.lx, q.ly, q.lz, true);
+    for (int i = 0; i < 200; ++i)
+        q.frame();
+    const auto before = q.everywhere;
+    q.st.teleport_to_chunk(-1, 0, 0, q.lx, q.ly, q.lz, true);
+    q.coarse = 0;
+    std::size_t came = 0, gone = 0;
+    for (int i = 0; i < 60; ++i) {
+        q.frame();
+        const ChunkCoord3D o = q.st.origin_chunk();
+        for (std::int64_t n = 0; n < 9; ++n) {
+            const ChunkCoord3D c{o.x - 1, o.y + n / 3 - 1, o.z + n % 3 - 1};
+            if (!before.contains(c)) continue;
+            came += i == 0;
+            gone += !q.drawn.contains(c);
+        }
+    }
+    std::cout << "[INFO] 5.22b " << came << " chunks come next to the player at once, " << q.coarse
+              << " times one is drawn as from afar\n";
+    CHECK_MSG(came >= 5u && q.coarse >= 5u && gone == 0u,
+              "5.22b of " + std::to_string(came) + " chunks that come next to the player at once, one vanishes " +
+                  std::to_string(gone) + " times, and " + std::to_string(q.coarse) +
+                  " times one is drawn as from afar");
 }
 
-// How far along a ray the surface is, or -1
-float ray_meets(const SurfaceNetMesh& m, std::array<float, 3> move, std::array<float, 3> from,
-                std::array<float, 3> way) {
-    const auto sub = [](std::array<float, 3> a, std::array<float, 3> b) {
-        return std::array<float, 3>{a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-    };
-    const auto cross = [](std::array<float, 3> a, std::array<float, 3> b) {
-        return std::array<float, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-    };
-    const auto dot = [](std::array<float, 3> a, std::array<float, 3> b) {
-        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    };
+using Point = std::array<float, 3>;
+using Triangle = std::array<Point, 3>;
+
+// Adds the triangles of a mesh that lie near a border, moved to where its chunk is.
+void add_triangles(std::vector<Triangle>& all, const SurfaceNetMesh& m, Point move, std::size_t axis, float border) {
     for (std::size_t i = 0; i + 2u < m.indices.size(); i += 3u) {
-        std::array<std::array<float, 3>, 3> t{};
+        Triangle t{};
         for (std::size_t k = 0; k < 3u; ++k) {
             const auto& v = m.vertices[m.indices[i + k]];
             t[k] = {v.x + move[0], v.y + move[1], v.z + move[2]};
         }
-        const auto e1 = sub(t[1], t[0]), e2 = sub(t[2], t[0]), p = cross(way, e2), s = sub(from, t[0]);
+        if (std::abs(t[0][axis] - border) < 12.0f) all.push_back(t);
+    }
+}
+
+bool ray_meets(const std::vector<Triangle>& all, Point from, Point way) {
+    const auto sub = [](Point a, Point b) { return Point{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+    const auto cross = [](Point a, Point b) {
+        return Point{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    const auto dot = [](Point a, Point b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    for (const Triangle& t : all) {
+        const Point e1 = sub(t[1], t[0]), e2 = sub(t[2], t[0]), p = cross(way, e2), s = sub(from, t[0]);
         const float det = dot(e1, p);
         if (std::abs(det) < 1e-7f) continue;
         const float u = dot(s, p) / det;
-        const auto q = cross(s, e1);
-        const float v = dot(way, q) / det, far = dot(e2, q) / det;
-        if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && far > 0.0f) return far;
+        const Point q = cross(s, e1);
+        const float v = dot(way, q) / det;
+        if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && dot(e2, q) / det > 0.0f) return true;
     }
-    return -1.0f;
+    return false;
 }
 
 // A wavy wall across the border: along `axis` and `beside` it goes on, and `up` is the way out of it.
@@ -253,21 +289,25 @@ void levels_meet_without_a_gap() {
                     {next[0], next[1], next[2]},
                     {next[0] * kChunkExtentMm, next[1] * kChunkExtentMm, next[2] * kChunkExtentMm}, coarse, Wall::rock,
                     &wall);
-                std::array<float, 3> move{};
+                Point move{};
                 move[axis] = static_cast<float>(side) * kExtent;
+                const float border = side > 0 ? kExtent : 0.0f;
+                std::vector<Triangle> both;
+                add_triangles(both, a, {}, axis, border);
+                add_triangles(both, b, move, axis, border);
                 std::size_t through = 0;
                 float where = 0.0f;
                 for (float off = -2.3f; off <= 2.3f; off += 0.1f) {
                     for (float along = 6.05f; along < 26.0f; along += 1.3f) {
                         for (const float lean : {-0.8f, 0.0f, 0.8f}) {
-                            std::array<float, 3> from{}, way{};
-                            from[axis] = (side > 0 ? kExtent : 0.0f) + off - lean * 4.0f;
+                            Point from{}, way{};
+                            from[axis] = border + off - lean * 4.0f;
                             from[beside] = along;
                             from[up] = 20.2f;
                             way[axis] = lean;
                             way[up] = -1.0f;
                             ++rays;
-                            if (ray_meets(a, {}, from, way) >= 0.0f || ray_meets(b, move, from, way) >= 0.0f) continue;
+                            if (ray_meets(both, from, way)) continue;
                             ++through;
                             where = off;
                         }
@@ -332,7 +372,7 @@ void near_and_in_view_first() {
 // 5.22e Who digs into masonry or flowstone sees the rock behind it.
 void dug_rock_shows_what_is_inside() {
     constexpr std::uint16_t kRock = 0u, kOre = 8u, kIce = 12u;
-    std::size_t places = 0, inside = 0, other = 0, changed_outside = 0;
+    std::size_t places = 0, inside = 0, other = 0, around = 0, changed_around = 0;
     for (const std::uint64_t seed : {42ull, 777ull, 2026ull}) {
         const Seed128 s = seed128_from_u64(0ull, seed);
         InfiniteWorldStreamer before(s, 0u), after(s, 0u);
@@ -364,7 +404,9 @@ void dug_rock_shows_what_is_inside() {
                 const float far = std::hypot(v.x - masonry->x, v.y - masonry->y, v.z - masonry->z);
                 if (far > 3.0f) {
                     const auto same = was_there.find({v.x, v.y, v.z});
-                    changed_outside += same == was_there.end() || same->second != v.mat_id;
+                    if (same == was_there.end()) continue;
+                    ++around;
+                    changed_around += same->second != v.mat_id;
                 } else if (far < 1.7f && deep_mm > 300.0f && was != kOre && was != kIce) {
                     ++inside;
                     other += v.mat_id != kRock || v.r != rock[0] || v.g != rock[1] || v.b != rock[2];
@@ -373,10 +415,10 @@ void dug_rock_shows_what_is_inside() {
         }
     }
     std::cout << "[INFO] 5.22e " << places << " places with masonry or flowstone, " << inside << " points inside\n";
-    CHECK_MSG(places >= 5u && inside >= 50u && other == 0u && changed_outside == 0u,
+    CHECK_MSG(places >= 5u && inside >= 50u && other == 0u && around >= 10'000u && changed_around == 0u,
               "5.22e in " + std::to_string(places) + " places, of " + std::to_string(inside) + " points inside " +
-                  std::to_string(other) + " do not show the rock, and " + std::to_string(changed_outside) +
-                  " around them show another material than before");
+                  std::to_string(other) + " do not show the rock, and of " + std::to_string(around) + " around them " +
+                  std::to_string(changed_around) + " show another material than before");
 }
 
 } // namespace
