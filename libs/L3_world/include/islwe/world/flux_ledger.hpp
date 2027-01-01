@@ -79,6 +79,7 @@ public:
     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
                                        std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
+    [[nodiscard]] std::size_t probe_bytes() const noexcept { return (before_.ids.slots.capacity() + latest_.ids.slots.capacity()) * sizeof(StableId) + kept_.capacity() * sizeof(FluxReceipt) + balances_.size() * 96u; }
     // Those that it still keeps whole, for a save and for whoever asks what moved. Each step of the world lets go of
     // those from before the last one.
     [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return kept_; }
