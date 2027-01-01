@@ -2561,9 +2561,13 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     return b;
 }
 
-Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
-                                                        const FileHeaderV2& hdr, std::span<const std::uint8_t> raw,
-                                                        bool allow_incompatible_generator) {
+// How WLD5 writes a structural span: 3.0.0 to 3.2.0 without its stress and without its natural pillars, and nothing
+// after the event queue; 3.2.1 and later with them and with the snapshot header at the end. The magic is the same.
+enum class Wld5Spans : std::uint8_t { WithStress, Of320 };
+
+Result<world::World> read_authoritative_channels(const Seed128& seed, WorldId expected_wid, const FileHeaderV2& hdr,
+                                                 std::span<const std::uint8_t> raw, bool allow_incompatible_generator,
+                                                 Wld5Spans wld5_spans) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
     if (!rd.read_u32(magic) ||
@@ -2579,6 +2583,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     const bool is_wld3 = (magic == kWld3Magic || magic == kWld4Magic || magic == kWld5Magic);
     const bool is_wld4 = (magic == kWld4Magic || magic == kWld5Magic);
     const bool is_wld5 = (magic == kWld5Magic);
+    const bool spans_with_stress = is_wld5 && wld5_spans == Wld5Spans::WithStress;
 
     auto fail = [](const char* msg = "invalid or truncated checkpoint payload") {
         return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", msg});
@@ -2631,6 +2636,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                   rules->identity.generator_epoch > static_cast<std::uint32_t>(config::kNewestGenerator))) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
                                      "generator_epoch of the checkpoint mismatches generator_bundle_hash"});
+    }
+    if (wld5_spans == Wld5Spans::Of320 && rules->identity.generator_epoch != 2u) {
+        return fail("only 3.0.0 to 3.2.0 wrote spans without their stress");
     }
     if (is_wld5) {
         if (step_val < 120u || step_val > 1'200'000u) {
@@ -3180,7 +3188,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     }
 
     // Rho
-    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 130u : (is_wld3 ? 106u : 53u))) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, spans_with_stress ? 130u : (is_wld3 ? 106u : 53u))) return fail();
     w.Rho.spans.resize(static_cast<std::size_t>(n));
     for (auto& sp : w.Rho.spans) {
         std::uint8_t fl = 0;
@@ -3195,7 +3203,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 return fail();
         }
         if (!rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(fl) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
-        if (is_wld5) {
+        if (spans_with_stress) {
             if (!rd.read_i32(sp.principal_stress_s1_q16) || !rd.read_i32(sp.principal_stress_s2_q16) ||
                 !rd.read_i32(sp.principal_stress_s3_q16) || !rd.read_i32(sp.principal_stress_azimuth_q16) ||
                 !rd.read_i32(sp.span_azimuth_q16) || !rd.read_i32(sp.column_support_mm)) {
@@ -3290,7 +3298,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             w.T.queue.insert(std::move(ev));
         }
 
-        if (rd.remaining() >= 40u) {
+        if (spans_with_stress && rd.remaining() >= 40u) {
             if (!rd.read_u64(w.Omega.snapshot.world_rev) || !rd.read_u64(w.Omega.snapshot.geom_rev) ||
                 !rd.read_u64(w.Omega.snapshot.phys_epoch) || !rd.read_u64(w.Omega.snapshot.env_epoch) ||
                 !rd.read_u64(w.next_flux_tx_ordinal)) {
@@ -3476,6 +3484,17 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     }
 
     return w;
+}
+
+Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
+                                                        const FileHeaderV2& hdr, std::span<const std::uint8_t> raw,
+                                                        bool allow_incompatible_generator) {
+    auto w =
+        read_authoritative_channels(seed, expected_wid, hdr, raw, allow_incompatible_generator, Wld5Spans::WithStress);
+    if (w || raw.size() < 4u || decode_u32_le(raw.data()) != kWld5Magic) return w;
+    auto of_320 =
+        read_authoritative_channels(seed, expected_wid, hdr, raw, allow_incompatible_generator, Wld5Spans::Of320);
+    return of_320 ? std::move(of_320) : std::move(w);
 }
 
 } // namespace
