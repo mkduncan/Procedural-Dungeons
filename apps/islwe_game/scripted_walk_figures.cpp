@@ -1186,6 +1186,54 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
         }
     }
 
+    if (clear > 0) {
+        std::map<std::string, int> ends;
+        for (std::size_t y = 0; y < height; y += clear < 500 ? 1u : 9u)
+            for (std::size_t x = 0; x < width; x += clear < 500 ? 1u : 9u) {
+                if (!is_clear(x, y)) continue;
+                const Vec3 d = towards(2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(width) - 1.0f,
+                                       1.0f - 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(height));
+                float t = 0.2f, open = 1.0f;
+                for (int k = 0; k < 3000 && t < 260.0f; ++k) {
+                    open = streamer.eval_world_sdf_global_mm(world_mm(along(eye_, d, t), origin));
+                    if (open < 0.0f) break;
+                    t += std::max(open * 0.9f, 0.05f);
+                }
+                const ChunkCoord3D c = chunk_at(world_mm(along(eye_, d, t), origin));
+                const auto r = std::max({std::llabs(c.x - origin.x), std::llabs(c.y - origin.y), std::llabs(c.z - origin.z)});
+                std::string end = open >= 0.0f ? "no rock in 260 m" : "rock " + std::to_string(static_cast<int>(t / 5.0f) * 5) + " m, shell " + std::to_string(r);
+                if (open < 0.0f && r <= 3) {
+                    std::string lods;
+                    for (std::uint8_t lod = 0; lod < 3u; ++lod)
+                        if (streamer.resident_mesh(c, lod)) lods += std::to_string(lod);
+                    end += lods.empty() ? ", no mesh" : ", lod " + lods;
+                    const auto drawn = [&](ChunkCoord3D at) {
+                        const int far = static_cast<int>(std::max({std::llabs(at.x - origin.x), std::llabs(at.y - origin.y), std::llabs(at.z - origin.z)}));
+                        const int wanted = std::clamp(far - 1, 0, 2);
+                        for (int lod = wanted; lod >= 0; --lod) if (streamer.resident_mesh(at, static_cast<std::uint8_t>(lod))) return lod;
+                        for (int lod = wanted + 1; lod <= 2; ++lod) if (streamer.resident_mesh(at, static_cast<std::uint8_t>(lod))) return lod;
+                        return 9;
+                    };
+                    if (!lods.empty()) {
+                        const Vec3Mm at = world_mm(along(eye_, d, t), origin);
+                        bool other = false, none = false;
+                        for (int a = 0; a < 3; ++a)
+                            for (const std::int64_t side : {-2'600LL, 2'600LL}) {
+                                Vec3Mm beside = at;
+                                (a == 0 ? beside.x : a == 1 ? beside.y : beside.z) += side;
+                                const int there = drawn(chunk_at(beside));
+                                none = none || there == 9;
+                                other = other || (there != 9 && there != drawn(c));
+                            }
+                        end += other ? ", at a border of levels" : none ? ", next to a chunk without a mesh" : ", inside";
+                    }
+                }
+                ++ends[end];
+            }
+        for (const auto& [end, n] : ends)
+            std::printf("CLEAR step %lld %s, %lld pixels: %d x %s\n", static_cast<long long>(step_), paced() ? "paced" : "settled", static_cast<long long>(clear), n, end.c_str());
+    }
+
     // Lines through the rock against how far away the picture is
     std::int64_t through = 0;
     constexpr int kAcross = kRaysAcross * 2, kDown = kRaysDown * 2;
