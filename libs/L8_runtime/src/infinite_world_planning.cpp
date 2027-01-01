@@ -847,6 +847,108 @@ void place_lock_plan_mm(ChunkPlan& plan, const std::vector<CarvedRoom>& rooms, R
 
 } // namespace
 
+generation::speleogenesis::RegionCoord InfiniteWorldStreamer::region_of(ChunkCoord3D c) const noexcept {
+    constexpr std::int64_t kChunksPerRegion = kRegionExtentMm / kChunkExtentMm;
+    return {macro_shift_.x * kRegionsPerMacroAxis + floor_div(c.x, kChunksPerRegion),
+            macro_shift_.y * kRegionsPerMacroAxis + floor_div(c.y, kChunksPerRegion),
+            macro_shift_.z * kRegionsPerMacroAxis + floor_div(c.z, kChunksPerRegion)};
+}
+
+std::uint32_t InfiniteWorldStreamer::profile_of_region(generation::speleogenesis::RegionCoord region) {
+    using generation::speleogenesis::CaveProcess;
+    constexpr std::int64_t kRegionsPerMacro = kRegionsPerMacroAxis;
+    constexpr std::int64_t kCellsPerRegion = kRegionExtentMm / kCellExtentMm;
+    std::uint32_t reg_profile = 0u;
+    {
+        std::lock_guard<std::mutex> lk(region_net_mtx_);
+        if (auto pit = region_profile_cache_.find(region); pit != region_profile_cache_.end()) {
+            reg_profile = pit->second.profile;
+            if (!detail::g_in_async_job_dispatch) pit->second.main_thread_visible = true;
+        }
+    }
+    if (reg_profile == 0u) {
+        const WorldPosition reg_base_wp{
+            MacroCoord{floor_div(region.x, kRegionsPerMacro), floor_div(region.y, kRegionsPerMacro),
+                       floor_div(region.z, kRegionsPerMacro)},
+            CellCoord{static_cast<std::int32_t>(floor_mod(region.x, kRegionsPerMacro) * kCellsPerRegion),
+                      static_cast<std::int32_t>(floor_mod(region.y, kRegionsPerMacro) * kCellsPerRegion),
+                      static_cast<std::int32_t>(floor_mod(region.z, kRegionsPerMacro) * kCellsPerRegion)},
+            LocalMillimeters{0, 0, 0}};
+        const auto reg_center_res = offset_world_position(
+            reg_base_wp, Vec3Mm{kRegionExtentMm / 2LL, kRegionExtentMm / 2LL, kRegionExtentMm / 2LL});
+        const WorldPosition reg_center_wp = reg_center_res ? *reg_center_res : reg_base_wp;
+        const auto rgeo = generation::geology::sample_geology(geo_ctx_, reg_center_wp, false);
+        const auto rcave = generation::speleogenesis::sample_cave(geo_ctx_, reg_center_wp, rgeo);
+        reg_profile = 2u;
+        if (rgeo.regime == generation::geology::DepthRegime::AbyssalUltramafic || rgeo.fault.in_damage_zone) {
+            reg_profile = 3u;
+        } else if (rcave.process == CaveProcess::HypogeneSulfuric || rcave.process == CaveProcess::EvaporiteGeode) {
+            reg_profile = 5u;
+        } else if (rgeo.rock_id == 3u || rgeo.rock_id == 4u || rgeo.rock_id == 5u) {
+            reg_profile = 1u;
+        } else if (rgeo.ore.present) {
+            reg_profile = 4u;
+        }
+        std::lock_guard<std::mutex> lk(region_net_mtx_);
+        if (region_profile_cache_.size() >= 64u) region_profile_cache_.clear();
+        auto [pit, ins] =
+            region_profile_cache_.emplace(region, RegionProfileEntry{reg_profile, !detail::g_in_async_job_dispatch});
+        if (!ins && !detail::g_in_async_job_dispatch) {
+            pit->second.main_thread_visible = true;
+        }
+    }
+    return reg_profile;
+}
+
+MegaCavernVaultSpec InfiniteWorldStreamer::great_cavern_at(const generation::speleogenesis::RegionCaveNetwork& net,
+                                                           ChunkCoord3D c) const noexcept {
+    const std::int64_t ch_x0 = c.x * kChunkExtentMm, ch_x1 = (c.x + 1) * kChunkExtentMm;
+    const std::int64_t ch_y0 = c.y * kChunkExtentMm, ch_y1 = (c.y + 1) * kChunkExtentMm;
+    const std::int64_t ch_z0 = c.z * kChunkExtentMm, ch_z1 = (c.z + 1) * kChunkExtentMm;
+    for (const auto& mc : net.mega_caverns) {
+        const std::int64_t rel_mx = mc.center.macro.x - macro_shift_.x;
+        const std::int64_t rel_my = mc.center.macro.y - macro_shift_.y;
+        const std::int64_t rel_mz = mc.center.macro.z - macro_shift_.z;
+        if (std::llabs(rel_mx) > 4LL || std::llabs(rel_my) > 4LL || std::llabs(rel_mz) > 4LL) continue;
+        const Vec3Mm mc_rel_mm{rel_mx * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.x) * kCellExtentMm +
+                                   mc.center.local_mm.x,
+                               rel_my * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.y) * kCellExtentMm +
+                                   mc.center.local_mm.y,
+                               rel_mz * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.z) * kCellExtentMm +
+                                   mc.center.local_mm.z};
+        const std::int64_t rx = mc.span_x_mm / 2LL;
+        const std::int64_t ry = mc.vault_height_mm / 2LL;
+        const std::int64_t rz = mc.span_z_mm / 2LL;
+        constexpr std::int64_t kMargin = 16'000LL;
+        if (mc_rel_mm.x + rx + kMargin >= ch_x0 && mc_rel_mm.x - rx - kMargin <= ch_x1 &&
+            mc_rel_mm.y + ry + kMargin >= ch_y0 && mc_rel_mm.y - ry - kMargin <= ch_y1 &&
+            mc_rel_mm.z + rz + kMargin >= ch_z0 && mc_rel_mm.z - rz - kMargin <= ch_z1) {
+            MegaCavernVaultSpec vault{};
+            vault.active = true;
+            vault.center_mm = mc_rel_mm;
+            vault.rx_mm = rx;
+            vault.ry_mm = ry;
+            vault.rz_mm = rz;
+            vault.floor_y_mm = mc_rel_mm.y - ry + 6'000LL;
+            vault.ceiling_y_mm = mc_rel_mm.y + ry;
+            std::int64_t shift_y_mm = 0;
+            vault.lake_level_mm = checked_mul(macro_shift_.y, kMacroExtentMm, &shift_y_mm)
+                                      ? (mc.lake_level_mm - shift_y_mm)
+                                      : (mc_rel_mm.y - ry + 4'500LL);
+            vault.waterfall_drop_mm = mc.waterfall_drop_mm;
+            vault.arch_safety_factor_q16 = mc.arch_safety_factor_q16;
+            vault.has_internal_watershed = mc.has_internal_watershed;
+            vault.arch_support_envelope_mm = mc.arch_support_envelope_mm;
+            vault.waterfall_origin_mm = mc.waterfall_origin_mm;
+            vault.watershed_discharge_mL_s = mc.watershed_discharge_mL_s;
+            vault.mist_layer_top_y_mm = mc.mist_layer_top_y_mm;
+            vault.mist_density_u16 = mc.mist_density_u16;
+            return vault;
+        }
+    }
+    return {};
+}
+
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int64_t cx, std::int64_t cy,
                                                                         std::int64_t cz, const AabbMm* speleo_domain_mm,
                                                                         bool size_gate) {
@@ -1170,51 +1272,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         plan->archetype != ChunkArchetype::SubterraneanSettlement) {
         using generation::speleogenesis::CaveProcess;
         using generation::speleogenesis::RegionCoord;
-        constexpr std::int64_t kRegionsPerMacro = kRegionsPerMacroAxis;
-        constexpr std::int64_t kCellsPerRegion = kRegionExtentMm / kCellExtentMm;
-        constexpr std::int64_t kChunksPerRegion = kRegionExtentMm / kChunkExtentMm;
-        const RegionCoord parent_region{macro_shift_.x * kRegionsPerMacro + floor_div(cx, kChunksPerRegion),
-                                        macro_shift_.y * kRegionsPerMacro + floor_div(cy, kChunksPerRegion),
-                                        macro_shift_.z * kRegionsPerMacro + floor_div(cz, kChunksPerRegion)};
-        std::uint32_t reg_profile = 0u;
-        {
-            std::lock_guard<std::mutex> lk(region_net_mtx_);
-            if (auto pit = region_profile_cache_.find(parent_region); pit != region_profile_cache_.end()) {
-                reg_profile = pit->second.profile;
-                if (!detail::g_in_async_job_dispatch) pit->second.main_thread_visible = true;
-            }
-        }
-        if (reg_profile == 0u) {
-            const WorldPosition reg_base_wp{
-                MacroCoord{floor_div(parent_region.x, kRegionsPerMacro), floor_div(parent_region.y, kRegionsPerMacro),
-                           floor_div(parent_region.z, kRegionsPerMacro)},
-                CellCoord{static_cast<std::int32_t>(floor_mod(parent_region.x, kRegionsPerMacro) * kCellsPerRegion),
-                          static_cast<std::int32_t>(floor_mod(parent_region.y, kRegionsPerMacro) * kCellsPerRegion),
-                          static_cast<std::int32_t>(floor_mod(parent_region.z, kRegionsPerMacro) * kCellsPerRegion)},
-                LocalMillimeters{0, 0, 0}};
-            const auto reg_center_res = offset_world_position(
-                reg_base_wp, Vec3Mm{kRegionExtentMm / 2LL, kRegionExtentMm / 2LL, kRegionExtentMm / 2LL});
-            const WorldPosition reg_center_wp = reg_center_res ? *reg_center_res : reg_base_wp;
-            const auto rgeo = generation::geology::sample_geology(geo_ctx_, reg_center_wp, false);
-            const auto rcave = generation::speleogenesis::sample_cave(geo_ctx_, reg_center_wp, rgeo);
-            reg_profile = 2u;
-            if (rgeo.regime == generation::geology::DepthRegime::AbyssalUltramafic || rgeo.fault.in_damage_zone) {
-                reg_profile = 3u;
-            } else if (rcave.process == CaveProcess::HypogeneSulfuric || rcave.process == CaveProcess::EvaporiteGeode) {
-                reg_profile = 5u;
-            } else if (rgeo.rock_id == 3u || rgeo.rock_id == 4u || rgeo.rock_id == 5u) {
-                reg_profile = 1u;
-            } else if (rgeo.ore.present) {
-                reg_profile = 4u;
-            }
-            std::lock_guard<std::mutex> lk(region_net_mtx_);
-            if (region_profile_cache_.size() >= 64u) region_profile_cache_.clear();
-            auto [pit, ins] = region_profile_cache_.emplace(
-                parent_region, RegionProfileEntry{reg_profile, !detail::g_in_async_job_dispatch});
-            if (!ins && !detail::g_in_async_job_dispatch) {
-                pit->second.main_thread_visible = true;
-            }
-        }
+        const RegionCoord parent_region = region_of({cx, cy, cz});
+        const std::uint32_t reg_profile = profile_of_region(parent_region);
         plan->region_profile_id = reg_profile;
         std::size_t gs_cnt = 0u, gg_cnt = 0u, gn_cnt = 0u;
         if (const auto reg_net =
@@ -1257,56 +1316,14 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                 plan->has_cave_skeleton = !plan->cave_skeleton.edges.empty();
             }
 
-            const std::int64_t ch_x0 = cx * kChunkExtentMm, ch_x1 = (cx + 1) * kChunkExtentMm;
+            plan->mega_vault = great_cavern_at(*reg_net, {cx, cy, cz});
+            plan->in_mega_cavern = plan->mega_vault.active;
             const std::int64_t ch_y0 = cy * kChunkExtentMm, ch_y1 = (cy + 1) * kChunkExtentMm;
-            const std::int64_t ch_z0 = cz * kChunkExtentMm, ch_z1 = (cz + 1) * kChunkExtentMm;
-            for (const auto& mc : reg_net->mega_caverns) {
-                const std::int64_t rel_mx = mc.center.macro.x - macro_shift_.x;
-                const std::int64_t rel_my = mc.center.macro.y - macro_shift_.y;
-                const std::int64_t rel_mz = mc.center.macro.z - macro_shift_.z;
-                if (std::llabs(rel_mx) > 4LL || std::llabs(rel_my) > 4LL || std::llabs(rel_mz) > 4LL) continue;
-                const Vec3Mm mc_rel_mm{
-                    rel_mx * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.x) * kCellExtentMm +
-                        mc.center.local_mm.x,
-                    rel_my * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.y) * kCellExtentMm +
-                        mc.center.local_mm.y,
-                    rel_mz * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.z) * kCellExtentMm +
-                        mc.center.local_mm.z};
-                const std::int64_t rx = mc.span_x_mm / 2LL;
-                const std::int64_t ry = mc.vault_height_mm / 2LL;
-                const std::int64_t rz = mc.span_z_mm / 2LL;
-                constexpr std::int64_t kMargin = 16'000LL;
-                if (mc_rel_mm.x + rx + kMargin >= ch_x0 && mc_rel_mm.x - rx - kMargin <= ch_x1 &&
-                    mc_rel_mm.y + ry + kMargin >= ch_y0 && mc_rel_mm.y - ry - kMargin <= ch_y1 &&
-                    mc_rel_mm.z + rz + kMargin >= ch_z0 && mc_rel_mm.z - rz - kMargin <= ch_z1) {
-                    plan->in_mega_cavern = true;
-                    plan->mega_vault.active = true;
-                    plan->mega_vault.center_mm = mc_rel_mm;
-                    plan->mega_vault.rx_mm = rx;
-                    plan->mega_vault.ry_mm = ry;
-                    plan->mega_vault.rz_mm = rz;
-                    plan->mega_vault.floor_y_mm = mc_rel_mm.y - ry + 6'000LL;
-                    plan->mega_vault.ceiling_y_mm = mc_rel_mm.y + ry;
-                    std::int64_t shift_y_mm = 0;
-                    plan->mega_vault.lake_level_mm = checked_mul(macro_shift_.y, kMacroExtentMm, &shift_y_mm)
-                                                         ? (mc.lake_level_mm - shift_y_mm)
-                                                         : (mc_rel_mm.y - ry + 4'500LL);
-                    plan->mega_vault.waterfall_drop_mm = mc.waterfall_drop_mm;
-                    plan->mega_vault.arch_safety_factor_q16 = mc.arch_safety_factor_q16;
-                    plan->mega_vault.has_internal_watershed = mc.has_internal_watershed;
-                    plan->mega_vault.arch_support_envelope_mm = mc.arch_support_envelope_mm;
-                    plan->mega_vault.waterfall_origin_mm = mc.waterfall_origin_mm;
-                    plan->mega_vault.watershed_discharge_mL_s = mc.watershed_discharge_mL_s;
-                    plan->mega_vault.mist_layer_top_y_mm = mc.mist_layer_top_y_mm;
-                    plan->mega_vault.mist_density_u16 = mc.mist_density_u16;
-                    if (mc.has_internal_watershed && plan->mega_vault.lake_level_mm >= ch_y0 - 4'000LL &&
-                        plan->mega_vault.lake_level_mm <= ch_y1) {
-                        plan->has_water = true;
-                        plan->water_ly = std::clamp(static_cast<float>(plan->mega_vault.lake_level_mm - ch_y0) * 0.001f,
-                                                    0.5f, 31.5f);
-                    }
-                    break;
-                }
+            if (plan->in_mega_cavern && plan->mega_vault.has_internal_watershed &&
+                plan->mega_vault.lake_level_mm >= ch_y0 - 4'000LL && plan->mega_vault.lake_level_mm <= ch_y1) {
+                plan->has_water = true;
+                plan->water_ly =
+                    std::clamp(static_cast<float>(plan->mega_vault.lake_level_mm - ch_y0) * 0.001f, 0.5f, 31.5f);
             }
             if (plan->archetype == ChunkArchetype::NaturalCavern && !plan->in_mega_cavern) {
                 const std::int64_t landmark_thresh =
@@ -2265,7 +2282,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
-    if (generator() >= config::WorldGenerator::V370) plan_roof_care(*plan);
+    if (generator() >= config::WorldGenerator::V370) {
+        MegaCavernVaultSpec vault = plan->mega_vault;
+        if (plan->archetype == ChunkArchetype::DelverMine) { // Its plan does not hold the great cavern that it is in.
+            const auto region = region_of({cx, cy, cz});
+            const ScopedAsyncJobFlag only_a_look; // The world does not learn of the region from it.
+            if (const auto net = ensure_region_network(region, profile_of_region(region)))
+                vault = great_cavern_at(*net, {cx, cy, cz});
+        }
+        plan_roof_care(*plan, vault);
+    }
 
     // =========================================================================
     // Register Solid Physical Colliders for All Props, Columns, Timbers & Gates.

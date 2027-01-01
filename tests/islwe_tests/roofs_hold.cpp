@@ -5,6 +5,7 @@
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/spatial.hpp"
+#include "islwe/generation/speleogenesis.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
@@ -108,11 +109,12 @@ struct Rooms {
 struct Counts {
     std::size_t rooms{0}, fell{0}, heaps{0}, hanging{0};
     std::size_t weak{0}, pillars{0}, old_falls{0}, bare{0}, blocks{0};
+    std::size_t bare_mines{0};
     std::size_t not_whole{0}; // Pillars with a gap, heaps without an open dome, and blocks that hang
     std::string wrong;
 };
 
-// What holds the roof of a weak room, by its rock
+// What holds the roof of a weak room, by the rock of this room and of all around it
 void look_at_care(const Rooms& r, const ChunkPlan& plan, std::uint64_t s, Counts& n) {
     const ChunkCoord3D c = plan.coord;
     const float x = plan.roof_care_lx, z = plan.roof_care_lz, fl = plan.floor_ly, roof = plan.roof_care_roof_ly;
@@ -122,25 +124,40 @@ void look_at_care(const Rooms& r, const ChunkPlan& plan, std::uint64_t s, Counts
     };
     if (plan.roof_care == RoofCare::None) {
         ++n.bare;
+        n.bare_mines += plan.archetype == ChunkArchetype::DelverMine ? 1u : 0u;
         return;
     }
-    if (plan.roof_care == RoofCare::Pillar) {
+    // Without dripstones, pillars and heaps: a pillar is not what it stands on.
+    const auto bare_rock = [&](float y) {
+        return r.st->eval_world_sdf_global_mm(in_world(c, x, y, z), nullptr, false) < 0.0f;
+    };
+    const auto first_rock = [&](float from, float to) {
+        const float step = to > from ? 0.1f : -0.1f;
+        while ((to - from) * step > 0.0f && !bare_rock(from))
+            from += step;
+        return from;
+    };
+    const auto gap = [&](float from, float to) {
+        while (from < to && r.rock(in_world(c, x, from, z)))
+            from += 0.1f;
+        return from < to;
+    };
+    const bool pillar = plan.roof_care == RoofCare::Pillar;
+    const float between = pillar ? roof - 0.5f : fl + 2.2f;
+    const float foot = first_rock(between, fl - 6.0f), head = first_rock(between, roof + 4.0f);
+    if (!bare_rock(foot))
+        say(pillar ? "has a pillar above no floor" : "has a heap above no floor");
+    else if (!bare_rock(head))
+        say(pillar ? "has a pillar below no roof" : "has a dome that is open to the top");
+    else if (gap(foot, pillar ? head : fl + 1.2f))
+        say(pillar ? "has a pillar with a gap" : "has no heap under its dome");
+    else if (!pillar && head < roof + 1.0f)
+        say("has no dome above its heap");
+    if (pillar) {
         ++n.pillars;
-        for (float y = fl - 0.3f; y < roof + 0.3f; y += 0.1f)
-            if (!r.rock(in_world(c, x, y, z))) {
-                say("has a pillar with a gap");
-                break;
-            }
         return;
     }
     ++n.old_falls;
-    bool stands = true, open = true;
-    for (float y = fl - 0.5f; y < fl + 1.2f; y += 0.1f)
-        stands = stands && r.rock(in_world(c, x, y, z));
-    for (float y = fl + 2.2f; y < roof + 1.0f; y += 0.1f) // Dripstones grow in it as anywhere else.
-        open = open && r.st->eval_world_sdf_global_mm(in_world(c, x, y, z), nullptr, false) > 0.0f;
-    if (!stands) say("has no heap under its dome");
-    if (!open) say("has no dome above its heap");
     for (const auto& thing : plan.laid_things) {
         const float bx = thing.lx, bz = thing.lz;
         if (std::hypot(bx - x, bz - z) > plan.roof_care_r + 1.0f) continue;
@@ -151,14 +168,43 @@ void look_at_care(const Rooms& r, const ChunkPlan& plan, std::uint64_t s, Counts
     }
 }
 
-Counts rooms_join(std::uint64_t s, config::WorldGenerator generator, std::int64_t reach) {
-    Counts n;
-    Rooms r(s, generator);
+std::vector<ChunkCoord3D> around_the_start(std::int64_t reach) {
     std::vector<ChunkCoord3D> rooms;
     for (std::int64_t y = -1; y <= 1; ++y)
         for (std::int64_t z = -reach; z <= reach; ++z)
             for (std::int64_t x = -reach; x <= reach; ++x)
                 rooms.push_back({x, y, z});
+    return rooms;
+}
+
+// From rim to rim of a great cavern in one of the eight regions that meet at the start
+std::vector<ChunkCoord3D> all_over_a_great_cavern(InfiniteWorldStreamer& st, std::int64_t reach) {
+    std::vector<ChunkCoord3D> rooms;
+    for (std::int64_t i = 0; i < 8 && rooms.empty(); ++i) {
+        const generation::speleogenesis::RegionCoord region{i % 2 - 1, i / 2 % 2 - 1, i / 4 - 1};
+        const auto net = st.ensure_region_network(region, st.profile_of_region(region));
+        if (!net || net->mega_caverns.empty()) continue;
+        const auto& cavern = net->mega_caverns.front();
+        const auto& at = cavern.center;
+        const auto room = [](std::int64_t macro, std::int64_t cell, std::int64_t local_mm, std::int64_t out_mm) {
+            return floor_div(macro * kMacroExtentMm + cell * kCellExtentMm + local_mm + out_mm, kChunkExtentMm);
+        };
+        for (std::int64_t y = -1; y <= 1; ++y)
+            for (std::int64_t z = -reach; z <= reach; ++z)
+                for (std::int64_t x = -reach; x <= reach; ++x)
+                    rooms.push_back(
+                        {room(at.macro.x, at.cell.x, at.local_mm.x, x * (cavern.span_x_mm / 2 + 16'000) / reach),
+                         room(at.macro.y, at.cell.y, at.local_mm.y, y * (cavern.vault_height_mm / 2 - 10'000)),
+                         room(at.macro.z, at.cell.z, at.local_mm.z, z * (cavern.span_z_mm / 2 + 16'000) / reach)});
+    }
+    return rooms;
+}
+
+Counts rooms_join(std::uint64_t s, config::WorldGenerator generator, std::int64_t reach, bool great_cavern = false) {
+    Counts n;
+    Rooms r(s, generator);
+    const std::vector<ChunkCoord3D> rooms =
+        great_cavern ? all_over_a_great_cavern(*r.st, reach) : around_the_start(reach);
     for (const ChunkCoord3D& c : rooms)
         r.st->sync_chunk_to_world(r.w, c);
     r.st->sync_world_edits_from_dcal(r.w, false);
@@ -354,33 +400,40 @@ Timber timber_after(std::uint64_t s, config::WorldGenerator generator, bool flar
 // room does not rust away while somebody is near; posts that somebody put up do, and the frames of mines and
 // settlements burn (§9.2).
 void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
-    Counts now, before;
+    Counts now, before, great;
     const auto add = [](Counts& sum, const Counts& n) {
         sum.rooms += n.rooms, sum.fell += n.fell, sum.heaps += n.heaps, sum.hanging += n.hanging;
         sum.weak += n.weak, sum.pillars += n.pillars, sum.old_falls += n.old_falls, sum.bare += n.bare;
-        sum.blocks += n.blocks, sum.not_whole += n.not_whole;
+        sum.blocks += n.blocks, sum.bare_mines += n.bare_mines, sum.not_whole += n.not_whole;
         if (sum.wrong.size() < 8'000u) sum.wrong += n.wrong;
     };
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
         add(now, rooms_join(s, config::WorldGenerator::V370, whole ? 4 : 2));
         // So that it shows when this test counts nothing
         if (s < first_seed + 3u) add(before, rooms_join(s, config::WorldGenerator::V300, whole ? 4 : 2));
+        if (s < first_seed + 3u) add(great, rooms_join(s, config::WorldGenerator::V370, whole ? 4 : 2, true));
     }
     const auto text = [](const Counts& n) {
         return std::to_string(n.rooms) + " rooms joined, " + std::to_string(n.fell) + " roofs or walls fell, " +
                std::to_string(n.hanging) + " of " + std::to_string(n.heaps) + " heaps hang in the air";
     };
     const std::string seeds = "4.72 seeds " + std::to_string(first_seed) + " to " + std::to_string(last_seed) + ": ";
-    const std::string care = std::to_string(now.weak) + " weak roofs: " + std::to_string(now.pillars) +
-                             " on pillars, " + std::to_string(now.old_falls) + " above old falls with " +
-                             std::to_string(now.blocks) + " blocks, " + std::to_string(now.bare) +
-                             " without room for either; " + std::to_string(now.not_whole) + " not whole";
+    const auto care_of = [](const Counts& n) {
+        return std::to_string(n.weak) + " weak roofs: " + std::to_string(n.pillars) + " on pillars, " +
+               std::to_string(n.old_falls) + " above old falls with " + std::to_string(n.blocks) + " blocks, " +
+               std::to_string(n.bare) + " without room for either; " + std::to_string(n.not_whole) + " not whole";
+    };
+    const std::string care = care_of(now);
+    const std::string vault = "4.72 in great caverns: " + text(great) + "; " + care_of(great) + "; " +
+                              std::to_string(great.bare_mines) + " mines are left as they are" + great.wrong;
     std::cout << "[INFO] " << seeds << text(now) << "; " << care << now.wrong
-              << "\n[INFO] 4.72 in worlds of 3.6.0: " << text(before) << "\n";
+              << "\n[INFO] 4.72 in worlds of 3.6.0: " << text(before) << "\n[INFO] " << vault << "\n";
     CHECK_MSG(now.fell == 0u && now.hanging == 0u, seeds + text(now) + now.wrong);
     CHECK_MSG(before.fell > 0u && before.hanging > 0u, "4.72 in worlds of 3.6.0: " + text(before));
     CHECK_MSG(now.pillars > 0u && now.old_falls > 0u && now.not_whole == 0u && now.bare * 50u <= now.weak,
               seeds + care + now.wrong);
+    // A great cavern has its own arch, and a mine that it cuts through has no floor for a pillar.
+    CHECK_MSG(great.fell == 0u && great.not_whole == 0u && great.bare_mines > 0u, vault);
 
     std::size_t falls = 0u, hits = 0u;
     for (std::uint64_t s = first_seed; s <= std::min(last_seed, first_seed + (whole ? 7u : 1u)); ++s) {

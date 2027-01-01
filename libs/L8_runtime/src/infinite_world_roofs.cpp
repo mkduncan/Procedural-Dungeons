@@ -119,7 +119,7 @@ std::int32_t room_span_mm(const ChunkPlan& plan) noexcept {
 // Nature has had long enough with the roof of a room that is too wide for its rock (§6.3, §9.3): a part of it fell and
 // left a dome that stands above its heap, or it rests on a pillar. Halls of masonry hold themselves, and a great
 // cavern has its own arch.
-void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
+void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan, const MegaCavernVaultSpec& vault) const {
     if (plan.archetype == ChunkArchetype::AncientDungeon || plan.archetype == ChunkArchetype::SubterraneanSettlement)
         return;
     const bool mine = plan.archetype == ChunkArchetype::DelverMine;
@@ -135,6 +135,7 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
         only_this[13] = std::shared_ptr<const ChunkPlan>(std::shared_ptr<void>{}, &plan);
         const Vec3Mm at = chunk_local_f_to_mm(c, x, y, z);
+        if (vault.active && ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(vault, at) > 0.0) return 1.0;
         return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, plan.macro_shift, at, only_this, nullptr, {}, false);
     };
     // On the floor or in the lake of this room, with its roof above it and not that of a shaft or a great cavern

@@ -49,6 +49,12 @@ inline constexpr std::uint64_t kNewTileSteps = 60;
 inline constexpr std::uint64_t kChangedTileSteps = 12;
 inline thread_local bool g_in_async_job_dispatch{false};
 
+struct ScopedAsyncJobFlag {
+    bool prev;
+    ScopedAsyncJobFlag() noexcept : prev(g_in_async_job_dispatch) { g_in_async_job_dispatch = true; }
+    ~ScopedAsyncJobFlag() noexcept { g_in_async_job_dispatch = prev; }
+};
+
 // The rooms around the player as one net for ALG-PERCEPTION-HEARING-v3, and the points of each room in it
 using SoundNet = ::islwe::runtime::SoundNet;
 

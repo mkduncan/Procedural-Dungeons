@@ -1209,6 +1209,11 @@ public:
                                       std::size_t& gamma_n_walk_edges_out);
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
     ensure_district_network(DistrictCoord3D district, const generation::speleogenesis::RegionCaveNetwork& region_net);
+    [[nodiscard]] generation::speleogenesis::RegionCoord region_of(ChunkCoord3D c) const noexcept;
+    [[nodiscard]] std::uint32_t profile_of_region(generation::speleogenesis::RegionCoord region);
+    // The one whose box comes within 16 m of the chunk
+    [[nodiscard]] MegaCavernVaultSpec great_cavern_at(const generation::speleogenesis::RegionCaveNetwork& net,
+                                                      ChunkCoord3D c) const noexcept;
 
 private:
     struct ExploredNavNode {
@@ -1347,7 +1352,8 @@ private:
                                                       bool register_pending_spawn = true);
     void maybe_delay_async_worker(ChunkCoord3D c) const noexcept;
     void populate_plan_speleothems(ChunkPlan& plan) const;
-    void plan_roof_care(ChunkPlan& plan) const;
+    // `vault` is the great cavern that cuts through the room, also where the plan does not hold it.
+    void plan_roof_care(ChunkPlan& plan, const MegaCavernVaultSpec& vault) const;
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3_for_domain(std::int64_t cx, std::int64_t cy,

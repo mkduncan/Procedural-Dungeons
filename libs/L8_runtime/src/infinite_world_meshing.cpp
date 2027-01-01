@@ -37,12 +37,6 @@ inline void remap_uv_to_atlas_tile_12(std::vector<render::GpuPresentationVertex>
     }
 }
 
-struct ScopedAsyncJobFlag {
-    bool prev;
-    ScopedAsyncJobFlag() noexcept : prev(detail::g_in_async_job_dispatch) { detail::g_in_async_job_dispatch = true; }
-    ~ScopedAsyncJobFlag() noexcept { detail::g_in_async_job_dispatch = prev; }
-};
-
 [[nodiscard]] world::streaming::StreamItemKey mesh_stream_key(ChunkCoord3D c, std::uint8_t lod) noexcept {
     const auto kind = (lod == 0u) ? world::streaming::StreamableKind::ChunkMeshLod0
                                   : ((lod == 1u) ? world::streaming::StreamableKind::ChunkMeshLod1
