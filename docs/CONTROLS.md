@@ -8,9 +8,9 @@
 - **Click** inside the game viewport (or press **`M`**) to capture the mouse for first-person look.
 - Press **`Esc`** while the mouse is captured to release the cursor. Press **`Esc`** again while uncaptured to open/close the **Pause & Settings Menu**:
   - **Resume / Continue Latest Save / Quick-Save / Quick-Load / Quit** (when saved games exist, an interactive launch opens the **Continue Expedition** screen with **`Continue`** pre-selected so one `Enter` press resumes the newest valid save; corrupt newest saves are automatically skipped with a message). Every expedition keeps its own saves; with more than one, **`Continue Another Expedition`** lists the ten played last. `Start New Expedition` never overwrites an older one. **`Esc`** on this screen asks before it starts a new expedition, and `Esc` again goes back. To remove an expedition, delete its folder (`expedition_0001`, …) from the saves folder: `%LOCALAPPDATA%\ProceduralDungeons\saves` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/saves` on Linux.
-  - **Graphics Quality Tier** (`Low` / `Medium` / `High` / `Ultra` — reconfigures shadow cubemap, PBR atlas, light cap, and dust scatter live with zero effect on `identity_hash` or `gameplay_hash`)
-  - **Audio Master Volume, FOV (`55°–105°`), Mouse Sensitivity, Invert Y, Fullscreen, VSync**
-  - **In-Game Key & Mouse/Gamepad Rebinding** — saved automatically to per-user JSON (`%LOCALAPPDATA%\ProceduralDungeons\settings.json` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/settings.json` on Linux).
+  - **Quality Tier** (`Low` / `Medium` / `High` / `Ultra`) — changes the shadow of the lamp (none in `Low`), the size of the textures, the number of lights and the dust in the air, and nothing in the world itself. Beside it stand **Resolution Scale**, **Graphics Device**, **VSync** and **Display Mode**
+  - **Field of View** (`60°–100°`; `settings.json` takes `55°–105°`), **four volumes** (master, music, effects, voice), **Mouse Sensitivity**, **Invert Look Y**, **UI Scale** (`1.00x`, `1.25x`, `1.50x`; `F2` also gives `1.75x`), **Frame Time Display** and **First Steps Guide**
+  - **Controls & Key Rebinding** changes 15 keys: the four of walking, jump, crouch, interact, hammer, dig, lamp, flare, chalk, waystone, beacon and the frame time display. All other keys, the mouse buttons and the gamepad buttons can be changed only in the file `settings.json` (`%LOCALAPPDATA%\ProceduralDungeons` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons` on Linux) or with `--bindings`.
 
 ### Movement, Gamepad & 6-Mode Traversal
 | Default Input | Action |
@@ -19,41 +19,41 @@
 | `Mouse` (click viewport or `M` toggles capture; `Esc` releases; hold `RMB` looks uncaptured) or `Right Stick` / `Arrow Keys` | First-person look (`Yaw` / `Pitch`, sensitivity & Y-inversion configurable in Pause Menu or `--bindings`) |
 | `Space` (Gamepad `A` / South) | Jump (when grounded), ascend ladder/rope (`Climb`), swim upward, or respawn when fallen |
 | `Left Shift` | Sprint (increases exertion and O2 consumption; supports `--toggle-sprint` / `F4`) |
-| `C` (Gamepad `B` / East) / `Left Ctrl` | Crouch (`1.20 m`) / Crawl (`0.68 m` clearance; safely crosses `35 mm` pressure plates) or dive underwater |
+| `C` (Gamepad `B` / East) / `Left Ctrl` | Crouch (`1.20 m`) / Crawl (`0.68 m`) or dive underwater. Who crouches or crawls does not set off a pressure plate |
 | `F` | Toggle developer Free-Fly inspection camera (`E` / `Q` ascend / descend) |
 
 ### Subterranean Equipment, Interaction & Navigation
 | Default Input | Action |
 | :--- | :--- |
 | `E` or `Middle Click` (Gamepad `X` / West) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
-| `L` (Gamepad `Y` / North or `LT`) | Toggle Davy safety-lamp flame on/off (prevents `CH4` firedamp ignition; non-color-solely HUD badge shows `LAMP:OK[*]`, `LAMP:HALO[^]`, `LAMP:LOW-O2[v]`, `LAMP:LEL[!!]`, `LAMP:OUT[X]`) |
+| `L` (Gamepad `Y` / North or `LT`) | Light or put out the safety lamp. Its badge says what the flame shows: `LAMP:OK[*]`, `LAMP:HALO[^]` and `LAMP:HISS[!!]` (methane), `LAMP:LEL[!!]` (explosive air), `LAMP:LOW-O2[v]`, `LAMP:OUT[X]` |
 | `H` or `Left Click` (Gamepad `RB` or `RT`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap (while captured; first uncaptured Left Click captures the mouse) |
 | `R` (Gamepad `LB`) | Excavate persistent `Dcal` rock spheres, breach concealed `0.85 m` `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability (`Right Click` defaults to hold-to-look) |
-| `G` | Throw ignited magnesium flare (illuminates shafts & dazzles photophobic lurkers; ignites `5%–15% CH4` pockets!) or acoustic echo stone |
-| `B` (`Shift+B` cycles 7 symbols) / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Anchor forged steel piton & `100 m` guideline cord / Inspect gyroscopic survey transit |
-| `P` | Open/close **Epistemic Parchment Map** viewer (authored from NPC $\mathcal{K}_a$ subjective beliefs & blazes) |
+| `G` | Throw a burning flare, which lights the place and dazzles rock lurkers, or a stone when there are no flares left |
+| `B` (`Shift+B` cycles 7 symbols) / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Drive a steel piton into the rock and pay out cord, `100 m` in all, drawn as a row of beads; beside a piton you can climb / Read the survey transit |
+| `P` | Says in one line how many rooms your newest parchment map covers, and its note. The map itself is not drawn |
 | `K` / `X` | Place **Checkpoint Breadcrumb Waystone** (respawn anchor) / Toggle **Explored-Only Return Path Beacon** |
-| `V` (`Shift+V`) | Synthesize spoken safety status using built-in deterministic `Q16.16` Klatt speech (`Shift+V` or `--natural-voice` toggles optional offline Windows SAPI5 voice) |
+| `V` (`Shift+V`) | Speaks a test sentence with the built-in voice (`Shift+V` or `--natural-voice` changes to a voice of Windows and back). It is the same sentence in good and in bad air: trust the lamp, not the voice |
 
 ### Field Crafting, Accessibility, Diagnostics & CLI Flags
 | Input / CLI Flag | Action |
 | :--- | :--- |
-| `1` / `2` / `3` / `4` | Gram-balanced field craft & engineering (`execute_recipe` in `w`): **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
+| `1` / `2` / `3` / `4` | Make things from the stock of the hold, which what you pick up goes into: **poultice** (`1`, `+35 HP`, from a ration, sulfur salt and a crystal shard), **lamp oil** (`2`, `+55%`, from two rations), **pitons and flares** (`3`, four pitons from a steel ingot, two flares from ore), **timber post** (`4`, costs a piton or timber; a roof with a post holds `0.60` more) |
 | `[` / `]` and `Tab` | Shift subterranean radar Z-slice (`dY = -2..+2`) / Toggle `5×5` vs. `7×7` radar zoom (with non-color-solely geometric icons: `+` shaft up, `-` shaft down, square Settlement keep, `!` gas) |
 | `F7` | Show or hide the frame time display: last frame, median, 99th percentile and maximum of the last 600 frames, and frames per second. The choice is saved; Settings has it as **Frame Time Display**, and Controls & Key Rebinding can give it another key |
-| `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x–1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
+| `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x`, `1.25x`, `1.50x`, `1.75x`) / Cycle the language (`en` / `ar` / `en-XA`), which changes the name of the place and one line; all other text stays English / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
 | `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD5` + `PLS4` dual-superblock commit in per-user save dir) / Quick-Load / Release mouse capture (or Pause & Settings Menu when uncaptured); interactive play also writes rotating atomic background autosaves (`autosave_0..2.islwe`) every 30 s. All of them go to the folder of the current expedition, and `F9` loads that expedition's quick-save |
 | `--continue` / `--autosave-interval-s <0\|5..600>` | Immediately resume the expedition played last from its newest valid save (skipping any corrupt newest save with a message) / Override background autosave interval in seconds (default `30`, `0` disables) |
 | `--world <file.islwe> [--new]` | Play the world in this file (`--new` creates it). `F5`, `F9` and quitting use the file, so the same command goes on where you stopped. Only the autosaves, from 30 s of play on, go to an expedition folder; it then gets the save on quitting too, so that **Continue** can go on from there as well |
 | `--seed <0xhex128\|u64>` | Full 128-bit hex seed (`0x`-prefixed or containing `a-f`, e.g. `0x0000000000000000000000000000002a`) or 64-bit decimal seed (`42`) across all 8 tools (ambiguous unprefixed 32-digit decimal strings are rejected) |
 | `--tier\|--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`; defaults to `low` on integrated GPUs, CPU devices, and software rasterizers) |
 | *Options for one start* | `--tier`, `--quality`, `--hardware-tier`, `--rules-toml`, `--bindings`, `--toggle-*`, `--ui-scale`, `--locale` and `--flicker-cap` apply to one start. `settings.json` keeps your own values, until you change the setting in the game |
-| `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |
+| `--mods-dir <path>` | Check and mount `.islwepak` packages. The game uses nothing of what is in them yet |
 | `--bindings <file.json>` | Load custom JSON keyboard, mouse-button, and gamepad remapping, sensitivity, deadzone, and hold/toggle preferences |
-| `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |
+| `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set UI scale, language (see `F3`), and how much light may flicker (`<= 8%`) |
 | `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V4` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
 | `--slice [--seed <s128>] [--chunk X Z \| --chunk3 X Y Z]` / `--inspect-presentation` | Emit canonical JSON `16×16` volumetric SDF cross-section or presentation/quality-tier diagnostic report |
-| `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce CPU tick, RAM, VRAM, `audio_underflows == 0`, and `0` main-thread mesh stalls |
+| `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce the limits of §16.3.1 for the simulation, memory, estimated video memory, sound (`audio_underflows == 0`) and stalls of the main thread (`0`) |
 
 ---
 

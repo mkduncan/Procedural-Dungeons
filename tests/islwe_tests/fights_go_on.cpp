@@ -124,7 +124,7 @@ public:
         const world::World copy = game::clone_world_for_async_save(w);
         const auto ps = game::build_player_state_snapshot(w, *st, p);
         auto moment = ps.write_moment();
-        auto sc = persistence::SaveContainer::create_new(file, copy.Omega.world_id, copy.Omega.master_seed);
+        auto sc = persistence::SaveContainer::create_new(file, copy);
         if (!sc || !sc->save_world_snapshot(copy, true, &ps, OperatingProfile::ULive)) return {};
         return moment;
     }
@@ -158,7 +158,7 @@ public:
 
 private:
     void attach() {
-        st = std::make_unique<InfiniteWorldStreamer>(w.Omega.master_seed, workers_, 0u, 256u);
+        st = std::make_unique<InfiniteWorldStreamer>(w, workers_, 0u, 256u);
         st->set_async_worker_delay_us(late_us_);
         st->set_walk_tiles(true);
         st->set_attached_world(&w);
@@ -823,6 +823,7 @@ void games_go_on() {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir, ec);
+    old_worlds_keep_what_they_have(dir);
     save_of_3_5_0_goes_on(dir);
     receipts_count_alike_after_loading();
     replay_goes_as_the_game_did();

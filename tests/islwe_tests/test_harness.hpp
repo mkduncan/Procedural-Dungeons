@@ -55,6 +55,8 @@ void rock_far_away();
 void save_of_3_5_0(const std::filesystem::path& dir);
 void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::filesystem::path& dir);
 void games_go_on();
+void worlds_keep_their_generator(const std::filesystem::path& dir);
+void old_worlds_keep_what_they_have(const std::filesystem::path& dir);
 void moment_in_saves(const std::filesystem::path& dir);
 void smell_on_the_wind();
 void walk_tiles();

@@ -325,7 +325,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
 
         JobSystem sim_jobs(threads);
         worker_cnt = static_cast<std::int64_t>(sim_jobs.worker_count());
-        runtime::InfiniteWorldStreamer streamer(seed, threads, rules->presentation.max_cached_chunk_meshes,
+        runtime::InfiniteWorldStreamer streamer(w, threads, rules->presentation.max_cached_chunk_meshes,
                                                 std::max<std::size_t>(rules->presentation.max_cached_chunk_plans,
                                                                       rules->presentation.max_cached_chunk_meshes));
         streamer.set_walk_tiles(true);
