@@ -616,17 +616,33 @@ void who_digs_stands_in_rock() {
                 settle();
                 settled.around(p);
             }
-            // Around its mouth, where the rock is as it was
+            // Before its mouth: in a brick that the digging did not touch, less than a metre from one that it did
             stand(mouth);
             const Point rim{p.lx, p.ly, p.lz};
-            for (int k = 0, looked = 0; k < 343 && looked < 5; ++k) {
-                const int at = k * 100 % 343;
-                const auto aside = [](int n) { return 0.5f * static_cast<float>(n % 7 - 3); };
-                const Point x{rim[0] + aside(at), rim[1] + aside(at / 7), rim[2] + aside(at / 49)};
-                if (std::min({x[0], x[1], x[2]}) < 0.5f || std::max({x[0], x[1], x[2]}) > 32.2f || was(x) < 0.35f)
-                    continue;
-                const float open = p.st.eval_local_sdf(x[0], x[1], x[2]);
-                if (open < 0.35f || open > 0.8f) continue;
+            const auto as_it_was = [&](Point x) { return p.st.eval_local_sdf(x[0], x[1], x[2]) == was(x); };
+            const auto in_untouched_brick = [&](Point x) {
+                constexpr float kBrickM = static_cast<float>(kBrickExtentMm) * 0.001f;
+                bool untouched_there = true;
+                for (int i = 0; i < 27 && untouched_there; ++i) {
+                    const auto in = [&](std::size_t axis, int n) {
+                        return (std::floor(x[axis] / kBrickM) + 0.25f * static_cast<float>(1 + n % 3)) * kBrickM;
+                    };
+                    untouched_there = as_it_was({in(0u, i), in(1u, i / 3), in(2u, i / 9)});
+                }
+                return untouched_there;
+            };
+            for (int k = 0, looked = 0; k < 1331 && looked < 5; ++k) {
+                const int at = k * 300 % 1331;
+                const auto aside = [](int n) { return 0.5f * static_cast<float>(n % 11 - 5); };
+                const Point x{rim[0] + aside(at), rim[1] + aside(at / 11), rim[2] + aside(at / 121)};
+                if (std::min({x[0], x[1], x[2]}) < 1.6f || std::max({x[0], x[1], x[2]}) > 31.1f) continue;
+                if (was(x) < 0.35f || was(x) > 0.8f || !in_untouched_brick(x)) continue;
+                bool changed = false;
+                for (int corner = 0; corner < 8; ++corner) {
+                    const auto by = [&](int bit) { return (corner & bit) != 0 ? 0.95f : -0.95f; };
+                    changed = changed || !as_it_was({x[0] + by(1), x[1] + by(2), x[2] + by(4)});
+                }
+                if (!changed) continue;
                 ++looked;
                 p.lx = x[0];
                 p.ly = x[1];
