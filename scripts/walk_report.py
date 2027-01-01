@@ -248,8 +248,9 @@ def census_rows(worlds: list[dict]) -> list[tuple[str, str]]:
             kinds[k] = kinds.get(k, 0) + n
     out.append(("kinds of blocks", ", ".join(f"{k} {share(n, blocks)}" for k, n in sorted(kinds.items(), key=lambda kn: -kn[1]))))
     away = [w["nearest_great_cavern"] for w in worlds if "away_mm" in w["nearest_great_cavern"]]
+    without = f"; none within 27 regions in {len(worlds) - len(away)} worlds" if len(away) < len(worlds) else ""
     out.append(("nearest great cavern", f"{spread([c['away_mm'] / 1000 for c in away], ' m')}, "
-                f"{spread([abs(c['up_mm']) / 1000 for c in away], ' m')} up or down; none within 27 regions in {len(worlds) - len(away)} worlds"))
+                f"{spread([abs(c['up_mm']) / 1000 for c in away], ' m')} up or down{without}"))
     for kind in ("dungeon", "mine", "settlement"):
         places = [p for w in worlds for p in w["built_places"] if p["kind"] == kind]
         if not places:

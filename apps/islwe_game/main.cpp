@@ -1894,7 +1894,7 @@ Status render_walk_step(game::ScriptedWalk& walk, render::VulkanRenderer& vk, co
         render::RenderFrameDesc frame{};
         prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
                                   jumps ? 1.0f : part, look_dx, look_dy, look_dz, {}, &vk, frame, 2u, &walk.bodies());
-        walk.frame(part, frame, streamer, st);
+        walk.frame(part, static_cast<float>(ropts.width) / static_cast<float>(ropts.height), frame, streamer, st);
         if (i < kFrames || (!walk.wants_picture() && st.frame_num > 0u)) continue;
         // Once as the player sees it, and once in the view of the depth, in which each pixel tells how far away it is
         vk.upload_glyph_atlas(atlas);

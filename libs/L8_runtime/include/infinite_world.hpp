@@ -1033,6 +1033,8 @@ public:
     // For measurements: what there is to draw of a chunk, and a body at rest at the origin that looks to -Z
     [[nodiscard]] MeshPresence mesh_presence(ChunkCoord3D c) const;
     [[nodiscard]] std::shared_ptr<const ChunkMeshEntry> resident_mesh(ChunkCoord3D c, std::uint8_t lod) const;
+    // Draws this instead of what there is to draw of its chunk: for a fault that is put in on purpose
+    void put_mesh(std::shared_ptr<ChunkMeshEntry> mesh);
     [[nodiscard]] std::vector<render::GpuPresentationVertex> body_at_rest(InteractiveKind kind, std::uint8_t subtype);
     [[nodiscard]] std::vector<world::RubbleHeap> snapshot_rubble_heaps() const;
     [[nodiscard]] RockCells rock_cells(ChunkCoord3D c);

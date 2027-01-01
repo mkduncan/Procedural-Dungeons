@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <queue>
 #include <set>
@@ -34,6 +35,7 @@ constexpr float kNever = -1.0f; // How long a way is that there is not
 struct Floor {
     int x{0}, z{0}, y{0}; // The first open cell above it
     float height_m{0.0f}; // From the lower edge of the part
+    float degrees{0.0f};  // How steep the rock is there; kNever where two blocks meet in it
     bool chamber{false};
 };
 
@@ -79,11 +81,14 @@ private:
     ChunkCoord3D low_{};
     int nx_{0}, ny_{0};
     std::vector<std::uint8_t> open_;
-    std::vector<float> surface_; // By cell of a column: how far up in the cell below an open one the rock ends
     std::int64_t open_cells_{0}, wet_cells_{0}, solid_blocks_{0}, blocks_{0};
     std::vector<Floor> floors_;
     std::vector<std::uint32_t> first_floor_; // By column, and the number of all
-    std::map<std::pair<std::size_t, int>, float> refined_;
+    struct Surface {
+        float up{0.0f}; // In cells, from the middle of the open one
+        float degrees{0.0f};
+    };
+    std::map<std::pair<std::size_t, int>, Surface> refined_; // Where rock ends below an open cell, by column and cell
 };
 
 void Part::take(runtime::InfiniteWorldStreamer& streamer, std::int64_t cx, std::int64_t cy, std::int64_t cz) {
@@ -101,8 +106,17 @@ void Part::take(runtime::InfiniteWorldStreamer& streamer, std::int64_t cx, std::
                 ++open_here;
                 wet_cells_ += wet ? 1 : 0;
                 if (y > 0 && rock.at(x, y - 1, z) < 0.0f) {
-                    const float below = rock.at(x, y - 1, z);
-                    refined_[{column(gx, gz), gy}] = -d / std::max(d - below, 1e-3f); // In cells, 0 = this middle
+                    const float below = rock.at(x, y - 1, z), up = std::max(d - below, 1e-3f);
+                    const int x0 = std::max(x - 1, 0), x1 = std::min(x + 1, kAcross - 1);
+                    const int z0 = std::max(z - 1, 0), z1 = std::min(z + 1, kAcross - 1);
+                    const float east =
+                        (rock.at(x1, y, z) - rock.at(x0, y, z) + rock.at(x1, y - 1, z) - rock.at(x0, y - 1, z)) /
+                        (2.0f * static_cast<float>(x1 - x0) * kCellM);
+                    const float south =
+                        (rock.at(x, y, z1) - rock.at(x, y, z0) + rock.at(x, y - 1, z1) - rock.at(x, y - 1, z0)) /
+                        (2.0f * static_cast<float>(z1 - z0) * kCellM);
+                    refined_[{column(gx, gz), gy}] = {-d / up,
+                                                      std::atan2(std::hypot(east, south), up / kCellUpM) * 57.29578f};
                 }
             }
     }
@@ -123,8 +137,9 @@ void Part::find_floors() {
                     ++room;
                 if (room < kRoomCells) continue;
                 const auto fine = refined_.find({column(x, z), y});
-                const float part_of_cell = fine == refined_.end() ? -0.5f : fine->second;
-                floors_.push_back({x, z, y, (static_cast<float>(y) + 0.5f + part_of_cell) * kCellUpM, false});
+                const Surface surface = fine == refined_.end() ? Surface{-0.5f, kNever} : fine->second;
+                floors_.push_back(
+                    {x, z, y, (static_cast<float>(y) + 0.5f + surface.up) * kCellUpM, surface.degrees, false});
             }
         }
     first_floor_.back() = static_cast<std::uint32_t>(floors_.size());
@@ -239,13 +254,9 @@ JsonValue Part::report() const {
         const float h = std::fmod(floors_[i].height_m, kBlockM);
         ++heights[std::min(static_cast<std::size_t>(h * 4.0f), kQuarters - 1u)];
         in_chambers += floors_[i].chamber ? 1 : 0;
-        float steepest = 0.0f;
-        each_next(i, [&](std::size_t next, float way) {
-            steepest = std::max(steepest, std::fabs(floors_[next].height_m - floors_[i].height_m) / way);
-        });
-        const float degrees = std::asin(std::min(steepest, 1.0f)) * 57.29578f;
+        if (floors_[i].degrees < 0.0f) continue;
         constexpr std::array<float, 4> kTo{5.0f, 15.0f, 30.0f, 45.0f};
-        ++slopes[static_cast<std::size_t>(std::ranges::lower_bound(kTo, degrees) - kTo.begin())];
+        ++slopes[static_cast<std::size_t>(std::ranges::lower_bound(kTo, floors_[i].degrees) - kTo.begin())];
     }
     // The metre and a half that holds more floor than any other
     std::int64_t most = 0;
@@ -266,8 +277,10 @@ JsonValue Part::report() const {
     j["floors"]["share_there_milli"] = milli(static_cast<double>(most) / floors);
     j["floors"]["share_in_chambers_milli"] = milli(static_cast<double>(in_chambers) / floors);
     constexpr std::array<const char*, 5> kSlopes{"to_05", "to_15", "to_30", "to_45", "steeper"};
+    const auto with_slope =
+        static_cast<double>(std::max<std::int64_t>(std::accumulate(slopes.begin(), slopes.end(), std::int64_t{0}), 1));
     for (std::size_t i = 0; i < slopes.size(); ++i)
-        j["slopes_milli"][kSlopes[i]] = milli(static_cast<double>(slopes[i]) / floors);
+        j["slopes_milli"][kSlopes[i]] = milli(static_cast<double>(slopes[i]) / with_slope);
     j["longest_way_without_chamber_mm"] = milli(static_cast<double>(longest_way_without_chamber()));
     // How far one has to go to stand in a chamber
     std::vector<std::size_t> chambers;

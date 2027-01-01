@@ -315,6 +315,8 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
         }
     }
 
+    if (options_.fault == WalkFault::UndrawnWall) leave_walls_out(streamer, st);
+
     for (const auto& e : streamer.snapshot_entities()) {
         if (!walks(e.kind)) continue;
         auto& b = known_bodies_[{e.id, e.twin}];
@@ -550,7 +552,7 @@ void ScriptedWalk::look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkC
              .second)
         return;
     ++rock_in_air_;
-    small_rock_in_air_ += std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) < 2.8f ? 1 : 0;
+    small_rock_in_air_ += std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) < 3.1f ? 1 : 0;
     char what[96];
     std::snprintf(what, sizeof(what), "a piece of %.1f x %.1f x %.1f m that touches nothing",
                   static_cast<double>(high[0] - low[0]), static_cast<double>(high[1] - low[1]),
@@ -643,15 +645,15 @@ void ScriptedWalk::count_loose_parts(runtime::InfiniteWorldStreamer& streamer) {
 
 // ---------------------------------------------------------------------------------------------- Frames
 
-void ScriptedWalk::frame(float part, render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
-                         const PlayState& st) {
+void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& frame,
+                         runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
     eye_ = {frame.push.camera_pos_mode[0], frame.push.camera_pos_mode[1], frame.push.camera_pos_mode[2]};
     const float cp = std::cos(st.pitch);
     look_ = {std::sin(st.yaw) * cp, std::sin(st.pitch), -std::cos(st.yaw) * cp};
     right_ = {std::cos(st.yaw), 0.0f, std::sin(st.yaw)};
     up_ = cross(right_, look_);
     tan_y_ = std::tan(std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (std::numbers::pi_v<float> / 360.0f));
-    tan_x_ = tan_y_ * 16.0f / 9.0f;
+    tan_x_ = tan_y_ * aspect;
 
     put_in_fault(frame, streamer, st);
     ++now().frames;
@@ -668,6 +670,37 @@ Vec3 ScriptedWalk::towards(float across, float up) const noexcept {
     const Vec3 d = along(along(look_, right_, across * tan_x_), up_, up * tan_y_);
     const float n = 1.0f / std::sqrt(dot(d, d));
     return {d[0] * n, d[1] * n, d[2] * n};
+}
+
+// For two seconds of each minute the mesh around the player has no walls up to 8 m away. It is drawn and measured so.
+void ScriptedWalk::leave_walls_out(runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    const std::int64_t second = step_ / 20 % 60;
+    if ((second == 40 || second == 41) && !whole_mesh_) {
+        const ChunkCoord3D c = streamer.origin_chunk();
+        whole_mesh_ = streamer.resident_mesh(c, 0u);
+        if (!whole_mesh_) return;
+        auto cut = std::make_shared<runtime::ChunkMeshEntry>(*whole_mesh_);
+        cut->edit_epoch += 1ull << 40u; // Another one for the graphics card
+        cut->indices.clear();
+        const Vec3Mm eye = player_mm(streamer, st);
+        const Vec3 feet = local_m(feet_of(eye, st), c);
+        const auto& v = whole_mesh_->vertices;
+        const auto& idx = whole_mesh_->indices;
+        for (std::size_t i = 0; i + 2u < idx.size(); i += 3u) {
+            const auto &p = v[idx[i]], &q = v[idx[i + 1u]], &r = v[idx[i + 2u]];
+            const float x = (p.x + q.x + r.x) / 3.0f - feet[0], y = (p.y + q.y + r.y) / 3.0f - feet[1],
+                        z = (p.z + q.z + r.z) / 3.0f - feet[2];
+            if (y > 0.3f && y < 2.5f && std::hypot(x, z) < 8.0f) continue;
+            cut->indices.insert(cut->indices.end(), {idx[i], idx[i + 1u], idx[i + 2u]});
+        }
+        cut_mesh_ = cut;
+        streamer.put_mesh(std::move(cut));
+    } else if (second > 41 && whole_mesh_) {
+        if (cut_mesh_ && streamer.resident_mesh(whole_mesh_->coord, 0u) == cut_mesh_)
+            streamer.put_mesh(std::make_shared<runtime::ChunkMeshEntry>(*whole_mesh_));
+        whole_mesh_.reset();
+        cut_mesh_.reset();
+    }
 }
 
 void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
@@ -964,7 +997,6 @@ void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime
         for (const float side : {-0.34f, -0.17f, 0.0f, 0.17f, 0.34f}) {
             const Vec3 from{middle[0] + side * c, lowest + height * tall / 1.68f, middle[2] + side * s};
             const Vec3 to{from[0] + reach * s, from[1], from[2] - reach * c};
-            if (options_.fault == WalkFault::UndrawnWall) continue;
             if (const auto mesh = mesh_hit(streamer, from, to); mesh.at || !mesh.known) return;
             if (first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to)) return;
         }
@@ -998,7 +1030,6 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
     const float lowest = static_cast<float>(feet_of(eye, st).y - origin.y * kChunkExtentMm) * 0.001f;
     constexpr int kWays = 24;
     constexpr float kReachM = 6.0f, kUnlikeM = 0.6f;
-    const bool blind = options_.fault == WalkFault::UndrawnWall && step_ / 20 % 60 == 40;
     for (int i = 0; i < kWays * 2; ++i) {
         const float a = static_cast<float>(i % kWays) * 2.0f * std::numbers::pi_v<float> / kWays;
         const Vec3 d{std::cos(a), 0.0f, std::sin(a)};
@@ -1014,19 +1045,16 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
             solid += std::max(open * 0.9f, 0.04f);
         }
         solid = std::min(solid, kReachM);
-        float drawn = kReachM;
-        if (!blind) {
-            drawn = mesh.at.value_or(1.0f) * kReachM;
-            if (const auto m = first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to))
-                drawn = std::min(drawn, m->first * kReachM);
-        }
+        float drawn = mesh.at.value_or(1.0f) * kReachM;
+        if (const auto m = first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to))
+            drawn = std::min(drawn, m->first * kReachM);
         if (std::fabs(solid - drawn) < kUnlikeM) continue;
         const bool only_solid = solid < drawn;
         const Vec3 where = along(from, d, std::min(solid, drawn));
         const Vec3Mm at = world_mm(where, origin);
         if (only_solid) {
             bool near_drawn = false;
-            for (int k = 0; k < 27 && !near_drawn && !blind; ++k) {
+            for (int k = 0; k < 27 && !near_drawn; ++k) {
                 const std::array<int, 3> o{k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1};
                 const Vec3 end{where[0] + static_cast<float>(o[0]) * 0.45f, where[1] + static_cast<float>(o[1]) * 0.45f,
                                where[2] + static_cast<float>(o[2]) * 0.45f};

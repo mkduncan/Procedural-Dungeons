@@ -8,9 +8,10 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
-// What a measuring walk asks about the picture, and a census about the rock. Nothing here changes what is drawn.
+// What a measuring walk asks about the picture, and a census about the rock. Only put_mesh() changes what is drawn.
 namespace islwe::runtime {
 
 using namespace detail;
@@ -30,6 +31,12 @@ std::shared_ptr<const ChunkMeshEntry> InfiniteWorldStreamer::resident_mesh(Chunk
     std::lock_guard<std::mutex> lk(cache_mtx_);
     const auto it = meshes_.find(MeshKey{c, lod});
     return it == meshes_.end() ? nullptr : it->second;
+}
+
+void InfiniteWorldStreamer::put_mesh(std::shared_ptr<ChunkMeshEntry> mesh) {
+    const MeshKey key{mesh->coord, mesh->lod};
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    meshes_[key] = std::move(mesh);
 }
 
 std::vector<world::RubbleHeap> InfiniteWorldStreamer::snapshot_rubble_heaps() const {

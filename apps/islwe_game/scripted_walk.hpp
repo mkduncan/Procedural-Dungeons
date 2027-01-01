@@ -33,7 +33,7 @@ enum class WalkFault : std::uint8_t {
     WeakRoofs,     // Every roof that joins the world is too weak for its own weight.
     StoneInAir,    // A stone hangs in the air above the player, twice in a minute.
     PaperWall,     // A wall is drawn across the way, and is not there, once in a minute.
-    UndrawnWall,   // What stops the player is not drawn.
+    UndrawnWall,   // The walls around the player are not drawn, for two seconds of each minute.
     JumpingBodies, // Bodies are drawn where they are at the last step, not between two steps.
 };
 [[nodiscard]] std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept;
@@ -86,7 +86,8 @@ public:
     // `echo_s`: how long the sound that the player hears takes to die away
     void after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st, float echo_s);
     // One of the frames between two steps. `part` of the way to the step lies behind it.
-    void frame(float part, render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+    // `aspect`: how much wider than high the picture is
+    void frame(float part, float aspect, render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
                const PlayState& st);
     [[nodiscard]] std::vector<runtime::DrawnBody>& bodies() noexcept { return bodies_; }
     [[nodiscard]] bool wants_picture() const noexcept;
@@ -174,6 +175,7 @@ private:
     void count_light(const std::vector<std::uint8_t>& rgb, std::size_t width, std::size_t height);
     void count_loose_parts(runtime::InfiniteWorldStreamer& streamer);
     [[nodiscard]] std::array<float, 3> towards(float across, float up) const noexcept;
+    void leave_walls_out(runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
     void put_in_fault(render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
     void count_bodies(float part, const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer);
     void look_for_chunks(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
@@ -294,6 +296,7 @@ private:
     std::set<std::pair<bool, Cell>> places_not_alike_; // Solid and not drawn, or the other way round
     int still_{0};
     std::optional<Vec3Mm> fault_at_;
+    std::shared_ptr<const runtime::ChunkMeshEntry> whole_mesh_, cut_mesh_; // Of the chunk whose walls are left out
     float fault_yaw_{0.0f};
 
     // The camera of the last frame
