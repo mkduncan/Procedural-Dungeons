@@ -39,6 +39,7 @@
 #include <memory>
 #include <queue>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -4320,9 +4321,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // 7.2-R6: Outward CCW winding facing D > 0 void on +X, +Y, and +Z planar slabs
             auto check_outward_ccw = [](const geometry::SurfaceNetMesh& m, float ax, float ay, float az,
-                                        const char* label) {
-                CHECK(!m.indices.empty());
+                                        const char* label, std::size_t flange_indices = 0u) {
+                CHECK(m.indices.size() > flange_indices);
+                const std::size_t surface_indices = m.indices.size() - flange_indices;
                 std::size_t bad = 0u;
+                std::size_t leaning = 0u; // Triangles of the flange, which comes last, that do not stand upright
                 for (std::size_t t = 0u; t + 2u < m.indices.size(); t += 3u) {
                     const auto& a = m.vertices[m.indices[t + 0u]];
                     const auto& b = m.vertices[m.indices[t + 1u]];
@@ -4332,8 +4335,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     const float nx = e1y * e2z - e1z * e2y;
                     const float ny = e1z * e2x - e1x * e2z;
                     const float nz = e1x * e2y - e1y * e2x;
-                    if (nx * ax + ny * ay + nz * az <= 0.0f) ++bad;
+                    const float outward = nx * ax + ny * ay + nz * az;
+                    if (t < surface_indices ? outward <= 0.0f : std::fabs(outward) > 1e-4f) {
+                        ++(t < surface_indices ? bad : leaning);
+                    }
                 }
+                CHECK_MSG(leaning == 0u, std::string("7.2-R6: ") + std::to_string(leaning) +
+                                             " triangles of the flange lean on " + label + " slab");
                 CHECK_MSG(bad == 0u, std::string("7.2-R6: non-outward CCW triangle winding on ") + label +
                                          " slab (bad=" + std::to_string(bad) + ")");
             };
@@ -4344,7 +4352,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 4, 1024LL, 0u,
                 [](Vec3Mm p) noexcept -> float { return static_cast<float>(p.z - 2'000LL) * 0.001f; });
             check_outward_ccw(slab_x, 1.0f, 0.0f, 0.0f, "+X");
-            check_outward_ccw(lod1_box, 0.0f, 1.0f, 0.0f, "+Y");
+            check_outward_ccw(lod1_box, 0.0f, 1.0f, 0.0f, "+Y", 4u * 16u * 6u);
             check_outward_ccw(slab_z, 0.0f, 0.0f, 1.0f, "+Z");
         }
     }
@@ -4530,6 +4538,26 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const std::uint64_t uz = std::bit_cast<std::uint32_t>(z);
                 return (ux * 0x9E3779B97F4A7C15ull) ^ (uy * 0xBF58476D1CE4E5B9ull) ^ (uz * 0x94D049BB133111EBull);
             };
+            // How many vertices come before the flange, which is sunk into the rock and has no partner next door
+            auto surface_vertices = [](const geometry::SurfaceNetMesh& m) -> std::size_t {
+                if (m.lod == 0u) return m.vertices.size();
+                const float sunk_m = 1.05f * ((m.lod == 1u) ? 2.048f : 4.096f);
+                std::map<std::array<std::uint32_t, 3>, std::vector<const geometry::SurfaceNetVertex*>> by_normal;
+                std::size_t n = 0u;
+                for (std::size_t i = 0u; i < m.vertices.size(); ++i) {
+                    const auto& v = m.vertices[i];
+                    auto& same = by_normal[{std::bit_cast<std::uint32_t>(v.nx), std::bit_cast<std::uint32_t>(v.ny),
+                                            std::bit_cast<std::uint32_t>(v.nz)}];
+                    const bool sunk = std::any_of(same.begin(), same.end(), [&](const auto* of) {
+                        return std::fabs(of->x - v.nx * sunk_m - v.x) < 1e-4f &&
+                               std::fabs(of->y - v.ny * sunk_m - v.y) < 1e-4f &&
+                               std::fabs(of->z - v.nz * sunk_m - v.z) < 1e-4f;
+                    });
+                    if (!sunk) n = i + 1u;
+                    same.push_back(&v);
+                }
+                return n;
+            };
             auto verify_exact_seam = [&](const geometry::SurfaceNetMesh& ma, const geometry::SurfaceNetMesh& mb,
                                          int axis, double shift_m, std::uint64_t& bit_exact_transverse,
                                          std::uint64_t& bit_exact_norm_ao) {
@@ -4540,7 +4568,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const double cell_m = (ma.lod == 0u) ? 1.024 : ((ma.lod == 1u) ? 2.048 : 4.096);
                 std::vector<const geometry::SurfaceNetVertex*> b_pts;
                 b_pts.reserve(mb.vertices.size() / 4u + 16u);
-                for (const auto& vb : mb.vertices) {
+                for (const auto& vb : std::span(mb.vertices).first(surface_vertices(mb))) {
                     const float coords[3] = {vb.x, vb.y, vb.z};
                     const double c = static_cast<double>(coords[axis]) + shift_m;
                     const bool near = (shift_m > 0.0) ? (c >= kChunkM - (cell_m + 1.1) && c <= kChunkM + 1.1)
@@ -4548,7 +4576,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (near) b_pts.push_back(&vb);
                 }
                 double worst_err = 0.0;
-                for (const auto& va : ma.vertices) {
+                for (const auto& va : std::span(ma.vertices).first(surface_vertices(ma))) {
                     const float ca_f[3] = {va.x, va.y, va.z};
                     const double coord = static_cast<double>(ca_f[axis]);
                     const bool on_seam = (shift_m > 0.0)
@@ -4671,6 +4699,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     runtime::InfiniteWorldStreamer st_i(s_i, 1u, 16u, 64u);
                     for (const std::uint8_t lod : {std::uint8_t{0u}, std::uint8_t{1u}}) {
                         const auto m_center = st_i.extract_chunk_raw_surface(ChunkCoord3D{0, 0, 0}, lod);
+                        CHECK(!m_center.vertices.empty() &&
+                              (surface_vertices(m_center) < m_center.vertices.size()) == (lod == 1u));
                         for (const auto& [off, ax_sh] : kDirs6) {
                             const auto m_nb = st_i.extract_chunk_raw_surface(off, lod);
                             worst_20seed_err_m = std::max(worst_20seed_err_m,
