@@ -310,7 +310,7 @@ bool is_built(const Room& room, const DrawnPart& part) {
 
 struct Counts {
     std::size_t rooms{0}, parts{0}, low_parts{0}, walks{0}, through{0}, soft{0}, samples{0}, felt{0}, unseen{0};
-    std::size_t openings{0}, reached{0}, lost{0};
+    std::size_t ways{0}, open{0}, lost{0};
     std::string wrong;
 };
 
@@ -480,50 +480,75 @@ struct Opening {
     const char* name;
 };
 
-// Whether one comes from the middle of the room on foot to each of its openings
-std::array<bool, 6> openings_on_foot(Room& room, const std::array<Opening, 6>& openings) {
+using Ways = std::array<std::array<bool, 6>, 4>;
+
+// To which openings of a room one comes on foot from each of its sides
+Ways ways_on_foot(Room& room, const std::array<Opening, 6>& openings) {
     constexpr float kCell = 0.25f;
     constexpr int kCells = 131;
-    const ChunkPlan& plan = *room.plan;
-    std::map<std::tuple<int, int, int>, bool> seen;
-    std::vector<std::tuple<int, int, float>> queue;
-    const auto enter = [&](int ix, int iz, float y) {
-        if (seen.try_emplace({ix, iz, static_cast<int>(std::floor(y / 0.5f))}, true).second)
-            queue.emplace_back(ix, iz, y);
+    struct Place {
+        int ix, iz;
+        float y;
+        std::vector<std::size_t> next;
     };
-    // From the floor in the middle, and not from the parapet of a bridge or the bed of a canal, where there is one
-    for (const float beside_m : {0.3f, 3.0f})
-        for (int ring = 0; ring < 24 && queue.empty(); ++ring)
-            for (int i = -ring; i <= ring && queue.empty(); ++i)
-                for (int k = -ring; k <= ring && queue.empty(); ++k) {
-                    if (std::max(std::abs(i), std::abs(k)) != ring) continue;
-                    const int ix = static_cast<int>(plan.hub_lx / kCell) + i,
-                              iz = static_cast<int>(plan.hub_lz / kCell) + k;
-                    const auto y = floor_under(room, static_cast<float>(ix) * kCell, plan.floor_ly + 1.2f,
-                                               static_cast<float>(iz) * kCell, 2.4f);
-                    if (y && std::fabs(*y - plan.floor_ly) <= beside_m) enter(ix, iz, *y);
-                }
-    std::array<bool, 6> reached{};
-    for (std::size_t q = 0; q < queue.size(); ++q) {
-        const auto [ix, iz, y] = queue[q];
-        const float x = static_cast<float>(ix) * kCell, z = static_cast<float>(iz) * kCell;
-        for (std::size_t o = 0; o < openings.size(); ++o) {
-            const float across = (openings[o].axis == 0) ? x : ((openings[o].axis == 1) ? y : z);
-            const float along = (openings[o].axis == 0) ? z : ((openings[o].axis == 1) ? 0.0f : x);
-            if (std::fabs(across - openings[o].face) < ((openings[o].axis == 1) ? 3.0f : 0.6f) &&
-                std::fabs(along - openings[o].u) < 4.0f)
-                reached[o] = true;
+    std::map<std::tuple<int, int, int>, std::size_t> known;
+    std::vector<Place> places;
+    const auto enter = [&](int ix, int iz, float y) {
+        const auto [it, fresh] = known.try_emplace({ix, iz, static_cast<int>(std::floor(y / 0.5f))}, places.size());
+        if (fresh) places.push_back({ix, iz, y, {}});
+        return it->second;
+    };
+    const auto is_at = [&](const Place& p, const Opening& o, float beside_m) {
+        const float x = static_cast<float>(p.ix) * kCell, z = static_cast<float>(p.iz) * kCell;
+        const float across = (o.axis == 0) ? x : ((o.axis == 1) ? p.y : z);
+        const float along = (o.axis == 0) ? z : ((o.axis == 1) ? o.u : x);
+        return std::fabs(across - o.face) < ((o.axis == 1) ? 3.0f : 0.6f) && std::fabs(along - o.u) < beside_m;
+    };
+    std::array<std::vector<std::size_t>, 4> first;
+    for (std::size_t side = 0; side < first.size(); ++side) {
+        const Opening& o = openings[side];
+        for (int i = kCells; o.open && i < kCells * kCells; ++i) {
+            const Place here{i % kCells, i / kCells, 0.0f, {}};
+            if (here.ix == 0 || !is_at(here, o, 1.0f)) continue;
+            for (const float up_m : {3.0f, 1.5f, 0.0f})
+                if (const auto y = floor_under(room, static_cast<float>(here.ix) * kCell, room.plan->floor_ly + up_m,
+                                               static_cast<float>(here.iz) * kCell, 1.6f))
+                    first[side].push_back(enter(here.ix, here.iz, *y));
         }
+    }
+    for (std::size_t q = 0; q < places.size(); ++q) {
+        const int ix = places[q].ix, iz = places[q].iz;
+        const float y = places[q].y;
+        if (y > 32.3f || y < 0.3f) continue;
         for (const auto& [dx, dz] : std::array<std::array<int, 2>, 4>{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}}) {
             const int jx = ix + dx, jz = iz + dz;
             if (jx < 1 || jz < 1 || jx >= kCells || jz >= kCells) continue;
-            const float nx = static_cast<float>(jx) * kCell, nz = static_cast<float>(jz) * kCell;
-            if (y > 32.3f || y < 0.3f) continue;
-            if (const auto ny = floor_under(room, nx, std::min(y + 0.45f, 32.76f), nz, std::min(2.0f, y + 0.4f)))
-                enter(jx, jz, *ny);
+            const auto ny = floor_under(room, static_cast<float>(jx) * kCell, std::min(y + 0.45f, 32.76f),
+                                        static_cast<float>(jz) * kCell, std::min(2.0f, y + 0.4f));
+            if (!ny) continue;
+            const std::size_t next = enter(jx, jz, *ny);
+            places[q].next.push_back(next);
         }
     }
-    return reached;
+    Ways ways{};
+    for (std::size_t side = 0; side < first.size(); ++side) {
+        std::vector<bool> seen(places.size(), false);
+        std::vector<std::size_t> queue;
+        const auto go = [&](std::size_t place) {
+            if (!seen[place]) queue.push_back(place);
+            seen[place] = true;
+        };
+        for (const std::size_t place : first[side])
+            go(place);
+        for (std::size_t q = 0; q < queue.size(); ++q) {
+            const Place& here = places[queue[q]];
+            for (std::size_t o = 0; o < openings.size(); ++o)
+                if (is_at(here, openings[o], 4.0f)) ways[side][o] = true;
+            for (const std::size_t place : here.next)
+                go(place);
+        }
+    }
+    return ways;
 }
 
 std::array<Opening, 6> openings_of(const ChunkPlan& plan) {
@@ -538,18 +563,21 @@ std::array<Opening, 6> openings_of(const ChunkPlan& plan) {
 // No building stands in a way that was free in the same room of 3.6.0.
 void compare_ways(Room& room, InfiniteWorldStreamer& before, const std::string& who, Counts& n) {
     const auto openings = openings_of(*room.plan);
-    const auto now = openings_on_foot(room, openings);
+    const auto now = ways_on_foot(room, openings);
     Room old(before, room.chunk);
     (void)old.solid(16.384f, 16.384f, 16.384f);
-    const auto then = openings_on_foot(old, openings);
-    for (std::size_t o = 0; o < openings.size(); ++o) {
-        if (!openings[o].open) continue;
-        ++n.openings;
-        if (now[o]) ++n.reached;
-        if (now[o] || !then[o]) continue;
-        ++n.lost;
-        if (n.wrong.size() < 6'000u) n.wrong += "\n  " + who + " no way on foot any more to the " + openings[o].name;
-    }
+    const auto then = ways_on_foot(old, openings);
+    for (std::size_t from = 0; from < now.size(); ++from)
+        for (std::size_t to = 0; to < openings.size(); ++to) {
+            if (from == to || !openings[from].open || !openings[to].open) continue;
+            ++n.ways;
+            if (now[from][to]) ++n.open;
+            if (now[from][to] || !then[from][to]) continue;
+            ++n.lost;
+            if (n.wrong.size() < 6'000u)
+                n.wrong +=
+                    "\n  " + who + " no way on foot any more from " + openings[from].name + " to " + openings[to].name;
+        }
 }
 
 } // namespace
@@ -607,7 +635,7 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             std::to_string(k.samples) + " drawn parts have no body; " + std::to_string(k.unseen) + " of " +
             std::to_string(k.felt) + " places that stop a body show nothing; " + std::to_string(k.through) + " of " +
             std::to_string(k.walks) + " walks against " + std::to_string(k.parts) + " parts go through; " +
-            std::to_string(k.reached) + " of " + std::to_string(k.openings) + " openings reached on foot, " +
+            std::to_string(k.open) + " of " + std::to_string(k.ways) + " ways from a side to another opening, " +
             std::to_string(k.lost) + " fewer than in 3.6.0";
         std::cout << "[INFO] 4.71 seeds " << first_seed << " to " << last_seed << " " << summary << k.wrong << "\n";
         // A mine may have a floor and a roof on which no frame stands, so one room alone need not show a part.
