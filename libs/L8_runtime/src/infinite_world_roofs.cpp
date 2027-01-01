@@ -13,6 +13,7 @@ namespace {
 
 constexpr float kHeapFootM = 2.2f; // How wide a heap is in the floor
 constexpr float kPillarFootM = 1.25f;
+constexpr float kCrownM = 8.0f;   // No dome of an old fall goes higher above the roof.
 constexpr float kFreeWayM = 1.3f; // Between a pillar or a heap and the middle of a way
 constexpr float kBesideStairM = 0.5f;
 constexpr float kInsideM = 4.5f; // From the edge of the chunk, where the passages of its neighbours come in
@@ -131,11 +132,15 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan, const MegaCavernVaul
     const ChunkCoord3D c = plan.coord;
     const auto dice = [&](std::uint32_t salt) { return keyed_unit(world_key_, plan.macro_shift, c.x, c.y, c.z, salt); };
     const auto lobes = plan.secondary_lobes;
+    const auto in_vault = [&](float x, float y, float z) {
+        return vault.active &&
+               ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(vault, chunk_local_f_to_mm(c, x, y, z)) > 0.0;
+    };
     const auto rock_at = [&](float x, float y, float z) { // More than 0 is air.
+        if (in_vault(x, y, z)) return 1.0;
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
         only_this[13] = std::shared_ptr<const ChunkPlan>(std::shared_ptr<void>{}, &plan);
         const Vec3Mm at = chunk_local_f_to_mm(c, x, y, z);
-        if (vault.active && ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(vault, at) > 0.0) return 1.0;
         return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, plan.macro_shift, at, only_this, nullptr, {}, false);
     };
     // On the floor or in the lake of this room, with its roof above it and not that of a shaft or a great cavern
@@ -143,9 +148,13 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan, const MegaCavernVaul
         constexpr float kStepM = 0.2f;
         const float bed = eval_chamber_floor_ly(plan, x, z);
         if (rock_at(x, bed - 0.5f, z) > 0.0 || rock_at(x, bed + 0.5f, z) <= 0.0) return 0.0f;
-        for (float y = plan.floor_ly + 1.0f; y < kChunkM - 4.0f; y += kStepM)
-            if (rock_at(x, y, z) <= 0.0) return (y - plan.floor_ly > 2.6f) ? y : 0.0f;
-        return 0.0f;
+        float y = plan.floor_ly + 1.0f;
+        while (y < kChunkM - 4.0f && rock_at(x, y, z) > 0.0)
+            y += kStepM;
+        if (y >= kChunkM - 4.0f || y - plan.floor_ly <= 2.6f) return 0.0f;
+        for (float up = 1.0f; up <= kCrownM; up += 1.0f) // A dome must not open into a great cavern above.
+            if (in_vault(x, y + up, z)) return 0.0f;
+        return y;
     };
     // A pillar parts a span in two, so it cannot give much more than half of it. A mine is a room with pillars.
     const bool heap_first = !mine && (need_mm > span_mm / 2 + 700 || dice(871u) < 0.5f);
