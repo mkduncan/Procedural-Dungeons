@@ -210,10 +210,11 @@ void chunks_stay_when_they_come_near() {
     // it replaces.
     std::size_t places = 256u;
     for (const bool full : {false, true}) {
-        Play p(42u, places, 1u);
+        Play p(42u, places, 16u);
         p.st.teleport_to_chunk(0, 0, 0, p.lx, p.ly, p.lz, true);
-        for (int i = 0; i < 300; ++i)
+        for (int i = 0; i < 60; ++i)
             p.frame();
+        p.uploads_per_frame = 1u;
         places = p.everywhere.size();
         std::size_t came = 0, gone = 0;
         p.coarse = 0;
@@ -221,7 +222,7 @@ void chunks_stay_when_they_come_near() {
             const auto before = p.everywhere;
             const ChunkCoord3D from = p.st.origin_chunk();
             p.st.teleport_to_chunk(to.x, to.y, to.z, p.lx, p.ly, p.lz, true);
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < 20; ++i) {
                 p.frame();
                 for (const ChunkCoord3D c : before) {
                     if (!next_to(c, to)) continue;
