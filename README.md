@@ -162,8 +162,8 @@ All eight say their version, `3.6.0`, with `--version`, explain themselves with 
 | `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `653` | `124,638` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,246` | `117,685` |
 | `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `456` | `1,333` |
-| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `710` | `1,986` |
-| `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `657` | `1,946` |
+| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `711` | `1,991` |
+| `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `656` | `1,941` |
 | `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `188` | `423` |
 | **Gates 1 to 7** | Without a graphics card | **`4,186`** | **`249,434`** |
 | **All** | | **`4,374`** | **`249,857`** |
