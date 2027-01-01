@@ -715,22 +715,25 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
     for (const int later : {-1, 0, 10}) {
         const bool by_itself = later < 0;
         Game a(by_itself ? 42ull : 63ull, 1u, 0u); // In both the roof of the first room holds until then.
-        for (auto& roof : a.w.Rho.spans) {
-            if (!by_itself || roof.chunk != ChunkCoord3D{}) continue;
-            roof.span_mm = 32'000;
-            roof.arch_thickness_mm = 350;
-            roof.gsi = 15;
+        if (by_itself) {
+            for (auto& roof : a.w.Rho.spans) {
+                if (roof.chunk != ChunkCoord3D{}) continue;
+                roof.span_mm = 32'000;
+                roof.arch_thickness_mm = 350;
+                roof.gsi = 15;
+            }
+            a.step({});
+        } else {
+            for (int i = 0; i < 12; ++i) {
+                const float turn = static_cast<float>(i) * 0.785f;
+                const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f * std::cos(turn), -0.82f,
+                                                            0.55f * std::sin(turn), true, a.p.fps_ctrl);
+                if (hit.triggered_collapse) break;
+            }
         }
-        if (by_itself) a.step({});
         CHECK_MSG(a.w.Rho.falls.empty() != by_itself, "6.AN " + std::to_string(a.w.Rho.falls.size()) +
                                                           " roofs that gave way wait for the room, " +
                                                           std::to_string(later));
-        for (int i = 0; i < 12 && !by_itself; ++i) {
-            const float turn = static_cast<float>(i) * 0.785f;
-            const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f * std::cos(turn), -0.82f,
-                                                        0.55f * std::sin(turn), true, a.p.fps_ctrl);
-            if (hit.triggered_collapse) break;
-        }
         for (int i = 0; i < later; ++i)
             a.step({});
         const auto file = dir / "fall_of_rock.islwe";
