@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`verified` means more than it did.** A rule counts as `verified` only when it is implemented as the specification says, when a player meets it in a normal game, and when a test fails as soon as it breaks. Until now it was enough that the code ran and that its numbers were right, even when nothing of it reached the rock, the picture or the sound. `61` of `472` requirement lines and `8` of `121` units went back to `open`: `203` lines and `4` units are `verified`, after `264` and `12` in `v3.6.0`. Nothing was taken out of the game.
 - **The README, `docs/STATUS.md` and `docs/CONTROLS.md` say what a player meets today,** and no longer list what is computed and never shown. In short: one room to each part of the world of 32.768 m, and much of geology, water, history, trade and ecology only as numbers.
 
+### Fixed
+- **The game can run all evening.** It kept a receipt for every drop of water, gas, heat and food that ever moved, and so grew by about 38 MB for each minute. Now it keeps the receipts of the last one to two seconds of the world. A receipt that comes again is still refused: by its id in that time, and by its tick after it and after loading.
 
 ## [3.6.0] - 2027-01-01
 
