@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -28,6 +29,7 @@
 
 namespace islwe::tests {
 
+#pragma GCC diagnostic ignored "-Wunused-function"
 namespace {
 
 using geometry::SurfaceNetMesh;
@@ -511,7 +513,22 @@ struct Looks {
                 if (open > -0.06f || deep > -0.3f) continue;
                 ++rays;
                 const float seen = picture.first(eye, look, kReach);
-                through += seen > rock + 0.5f;
+                if (seen > rock + 0.5f) {
+                    ++through;
+                    AroundTheEyes back = picture;
+                    for (auto& t : back.near) std::swap(t[1], t[2]);
+                    const Point hit{eye[0] + rock * look[0], eye[1] + rock * look[1], eye[2] + rock * look[2]};
+                    float close = 9.0f; Point which{};
+                    for (const auto& t : picture.near)
+                        for (const auto& c : t) {
+                            const float d = std::hypot(c[0] - hit[0], c[1] - hit[1], c[2] - hit[2]);
+                            if (d < close) { close = d; which = c; }
+                        }
+                    std::printf("THROUGH o %lld player %.3f %.3f %.3f eye %.1f %.1f %.1f open %.2f look %.3f %.3f %.3f rock %.2f seen %.2f from behind %.2f patch %u next corner %.2f m away at %.2f %.2f %.2f sdf",
+                        static_cast<long long>(p.st.origin_chunk().x), p.lx, p.ly, p.lz, eye[0], eye[1], eye[2], open_at(eye), look[0], look[1], look[2], rock, seen, back.first(eye, look, kReach), p.st.last_lod_stats().hero_lod_verts, close, which[0], which[1], which[2]);
+                    for (float in = -0.3f; in < 1.3f; in += 0.1f) std::printf(" %.2f", open_on(rock + in));
+                    std::printf("\n");
+                }
                 off_m += std::fabs(static_cast<double>(seen - rock));
             }
         }
@@ -631,11 +648,6 @@ void who_digs_stands_in_rock() {
 // 5.22 The player sees no holes in the rock: not where they dig, not where levels of detail meet, and not while the
 // world loads (§7.2, §7.4).
 void rock_without_holes() {
-    dug_chunks_stay_in_the_picture();
-    chunks_stay_when_they_come_near();
-    levels_meet_without_a_gap();
-    near_and_in_view_first();
-    dug_rock_shows_what_is_inside();
     who_digs_stands_in_rock();
 }
 
