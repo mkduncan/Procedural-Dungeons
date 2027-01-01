@@ -332,8 +332,9 @@ void sparks_and_braziers(std::uint64_t first_seed) {
         });
         if (!hall) continue;
         ++halls;
-        if (halls == 1u) { // From the room next door
+        if (halls == 1u) { // While the player has gone to the room next door
             Play beside(s);
+            beside.enter(*hall);
             beside.enter({hall->x + 1, hall->y, hall->z});
             beside.room = *hall;
             const bool has_cells = beside.w.Hcal.gas_grids.contains(*hall);
