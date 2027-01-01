@@ -1,0 +1,1 @@
+T=$(find build -name islwe_tests -type f | head -1); mkdir -p "$RUNNER_TEMP/results"; ( time "$T" --places 35 35 ) > "$RUNNER_TEMP/results/annex.log" 2>&1; cat "$RUNNER_TEMP/results/annex.log"; exit 0
