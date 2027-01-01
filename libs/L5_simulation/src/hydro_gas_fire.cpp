@@ -3471,6 +3471,8 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             w.Theta.append_event(w.Omega.now, world::WorldEventType::FiredampBlast, fire.id, ch.id, ch.chunk, blast_pos,
                                  "Stoichiometric CH4 firedamp deflagration");
             ++rep.firedamp_deflagrations;
+            // A flame that met firedamp is over with its blast. What goes on burning there asks the air again itself.
+            if (fire.met_firedamp_mm) fire.active = false;
             continue;
         }
 

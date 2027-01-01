@@ -277,6 +277,13 @@ void a_pocket_burns_alone() {
             }
     CHECK_MSG(burnt == 9u && touched == 0u, "4.73: " + std::to_string(burnt) + " of 9 cells of the pocket burnt, and " +
                                                 std::to_string(touched) + " others");
+    // Firedamp elsewhere in this layer, enough for the mean of the layer to explode, has no flame near it.
+    const auto elsewhere = [](int x, int y, int) { return y == 2 && x >= 8; };
+    g.fill(190, 120, elsewhere);
+    for (int i = 0; i < 4; ++i)
+        (void)simulation::step_fire_and_deflagration(g.w, 50);
+    CHECK_MSG(g.permille(2, GasSpecies::CH4) >= 50 && g.blasts() == none + 1u,
+              "4.73: a flare that had burnt one pocket lit another one that it did not touch");
 }
 
 // The spark of a hammer on rock, and the open fire of a brazier
