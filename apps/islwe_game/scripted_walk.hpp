@@ -31,7 +31,7 @@ enum class WalkFault : std::uint8_t {
     TurnedBodies,  // People and animals are drawn a quarter turn from where they look.
     MissingChunk,  // The chunk around the player is not drawn for a second in every minute.
     WeakRoofs,     // Every roof that joins the world is too weak for its own weight.
-    StoneInAir,    // Rock hangs in the air before the player, once in a minute.
+    StoneInAir,    // A stone hangs in the air above the player, twice in a minute.
     PaperWall,     // A wall is drawn across the way, and is not there, once in a minute.
     UndrawnWall,   // What stops the player is not drawn.
     JumpingBodies, // Bodies are drawn where they are at the last step, not between two steps.

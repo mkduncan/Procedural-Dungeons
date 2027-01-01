@@ -301,15 +301,15 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
         for (auto& s : w.Rho.spans)
             if (!spans_.contains(s.id)) s.sigma_ci_mpa = 1;
     }
-    if (options_.fault == WalkFault::StoneInAir && step_ - last_stone_step_ >= 1'200 && step_ % 20 == 0) {
-        for (std::int64_t up = 800; up <= 6'000; up += 200) {
+    if (options_.fault == WalkFault::StoneInAir && step_ - last_stone_step_ >= 600 && step_ % 20 == 0) {
+        for (std::int64_t up = 1'400; up <= 6'000; up += 200) {
             const Vec3Mm at{eye.x, eye.y + up, eye.z};
             const ChunkCoord3D c = chunk_at(at);
-            if (c != streamer.origin_chunk() || streamer.eval_world_sdf_global_mm(at) < 1.6f) continue;
+            if (c != streamer.origin_chunk() || streamer.eval_world_sdf_global_mm(at) < 2.0f) continue;
             w.Dcal.sdf_edits[c].push_back(geometry::SdfEditDelta{
                 geometry::SdfEditKind::DepositTalus,
                 Vec3Mm{at.x - c.x * kChunkExtentMm, at.y - c.y * kChunkExtentMm, at.z - c.z * kChunkExtentMm}, Vec3Mm{},
-                700, 0u, 0u, w.Omega.now.ticks});
+                1'200, 0u, 0u, w.Omega.now.ticks});
             last_stone_step_ = step_;
             break;
         }
@@ -535,14 +535,14 @@ void ScriptedWalk::look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkC
     std::size_t at_rock = 0, looked_at = 0;
     for (std::size_t i = 0; i < corners.size(); i += std::max<std::size_t>(1u, corners.size() / 40u)) {
         ++looked_at;
-        at_rock += std::fabs(rock(corners[i])) < 0.3f ? 1u : 0u; // The mesh is coarser than the rock
+        at_rock += std::fabs(rock(corners[i])) < 0.5f ? 1u : 0u; // The mesh has cells of a metre
     }
     if (at_rock * 10u < looked_at * 9u) return;
     for (std::size_t k = 0; k < 3; ++k) {
         Vec3 before = *std::ranges::min_element(corners, {}, [k](const Vec3& p) { return p[k]; });
         Vec3 behind = *std::ranges::max_element(corners, {}, [k](const Vec3& p) { return p[k]; });
-        before[k] -= 0.4f;
-        behind[k] += 0.4f;
+        before[k] -= 0.7f;
+        behind[k] += 0.7f;
         if (rock(before) < 0.05f || rock(behind) < 0.05f) return;
     }
     const Vec3Mm at = world_mm(middle, c);
@@ -550,7 +550,7 @@ void ScriptedWalk::look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkC
              .second)
         return;
     ++rock_in_air_;
-    small_rock_in_air_ += std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) < 2.2f ? 1 : 0;
+    small_rock_in_air_ += std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) < 2.8f ? 1 : 0;
     char what[96];
     std::snprintf(what, sizeof(what), "a piece of %.1f x %.1f x %.1f m that touches nothing",
                   static_cast<double>(high[0] - low[0]), static_cast<double>(high[1] - low[1]),

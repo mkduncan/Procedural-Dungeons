@@ -137,11 +137,12 @@ def table(paths: list[str]) -> int:
 
 
 def same(a: str, b: str) -> int:
-    """All but what follows the speed of the machine: how soon a mesh is there in the part at the pace of the clock."""
+    """All but what follows the clock: how soon a mesh is there in the part at its pace, and how bright a lamp flickers."""
     x, y = load(a), load(b)
     figures = []
     for walk in (x, y):
         kept = {k: walk[k] for k in ("seed", "fault", "way", "rock", "settled", "met", "echo", "lamp_off") if k in walk}
+        kept["lamp_off"] = {k: v for k, v in walk.get("lamp_off", {}).items() if k != "least_mean_milli"}
         kept["paced"] = {"deaths": walk["paced"]["deaths"], "bodies": walk["paced"]["bodies"]}
         figures.append(flat(kept))
     wrong = [k for k in sorted(set(figures[0]) | set(figures[1])) if figures[0].get(k) != figures[1].get(k)]
