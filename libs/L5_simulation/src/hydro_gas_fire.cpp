@@ -15,10 +15,10 @@ namespace islwe::simulation {
 
 namespace {
 
-// What has held up a room for ages neither rusts away nor burns in the minutes that somebody is near. In new worlds
-// only posts that came on top of the timber of a room do (§9.3).
-std::int32_t lasting_timber_mm(const world::World& w) noexcept {
-    return w.generator() >= config::WorldGenerator::V370 ? structure::timber_of_room_mm(true) : 0;
+// What has held up a room for ages does not go in the minutes that somebody is near. In new worlds only posts rust that
+// came on top of the timber of a room (§9.3). Fire also takes the frames of a mine, of which a cave has none (§9.2).
+std::int32_t lasting_timber_mm(const world::World& w, bool in_fire) noexcept {
+    return w.generator() >= config::WorldGenerator::V370 ? structure::timber_of_room_mm(!in_fire) : 0;
 }
 
 // Molar masses (g/mol * 100) for buoyancy sorting against standard air (28.97 g/mol = 2897) (§9.1, 3.0.7)
@@ -2366,7 +2366,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
     const std::int32_t base_corr =
         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
-    const std::int32_t lasts_mm = lasting_timber_mm(w);
+    const std::int32_t lasts_mm = lasting_timber_mm(w, false);
     for (std::size_t i = 0; i < n; ++i) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
         if (marks[i].ch_o2_debit > 0) {
@@ -3529,7 +3529,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         if (is_uncontrolled_blaze) {
             const std::int32_t burn_shoring_mm =
                 static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
-            const std::int32_t lasts_mm = lasting_timber_mm(w);
+            const std::int32_t lasts_mm = lasting_timber_mm(w, true);
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > lasts_mm) {
                     sp.shoring_support_mm = std::max(lasts_mm, sp.shoring_support_mm - burn_shoring_mm);
