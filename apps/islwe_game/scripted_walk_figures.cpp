@@ -900,6 +900,9 @@ void ScriptedWalk::count_bodies(float part, const render::RenderFrameDesc& frame
             ++f.body_frames;
             // A third of a step lies between two frames. Half as much again is for a change of its speed.
             if (std::hypot(x - body.drawn_x, z - body.drawn_z) > way_m * 0.5 + 0.01) ++f.body_jumps;
+            if (std::hypot(x - body.drawn_x, z - body.drawn_z) > way_m * 0.5 + 0.01)
+                std::printf("JUMP step %lld part %.2f %s %llx way %.3f m in the step, drawn %.3f m on, %.1f m away\n", static_cast<long long>(step_), static_cast<double>(part), kind_name(b.kind, b.subtype).c_str(),
+                            static_cast<unsigned long long>(b.id.lo), way_m, std::hypot(x - body.drawn_x, z - body.drawn_z), std::hypot(mx - static_cast<double>(eye_[0]), mz - static_cast<double>(eye_[2])));
         }
         body.drawn_x = x;
         body.drawn_z = z;
@@ -1187,6 +1190,8 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
     }
 
     if (clear > 0) {
+        std::printf("EYE step %lld ", static_cast<long long>(step_));
+        streamer.probe_eye(eye_[0], eye_[1], eye_[2]);
         std::map<std::string, int> ends;
         for (std::size_t y = 0; y < height; y += clear < 500 ? 1u : 9u)
             for (std::size_t x = 0; x < width; x += clear < 500 ? 1u : 9u) {
@@ -1456,3 +1461,28 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
 }
 
 } // namespace islwe::game
+
+namespace islwe::runtime {
+void InfiniteWorldStreamer::probe_eye(float x, float y, float z) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    std::int64_t d = 0;
+    const auto edits = edits_of_locked(origin_chunk_);
+    const Vec3Mm eye{std::llround(x * 1000.0f), std::llround(y * 1000.0f), std::llround(z * 1000.0f)};
+    const bool own = edits && edits->try_sample_override_mm(eye, d);
+    int near_by = 0;
+    for (const std::int64_t a : {-1024, 1024})
+        for (const std::int64_t b : {-1024, 1024})
+            for (const std::int64_t e : {-1024, 1024}) {
+                const Vec3Mm at{eye.x + a, eye.y + b, eye.z + e};
+                const ChunkCoord3D c{floor_div(at.x, kChunkExtentMm), floor_div(at.y, kChunkExtentMm), floor_div(at.z, kChunkExtentMm)};
+                const auto there = edits_of_locked({origin_chunk_.x + c.x, origin_chunk_.y + c.y, origin_chunk_.z + c.z});
+                std::int64_t n = 0;
+                near_by += there && there->try_sample_override_mm({at.x - c.x * kChunkExtentMm, at.y - c.y * kChunkExtentMm, at.z - c.z * kChunkExtentMm}, n);
+            }
+    std::printf("eye (%.2f, %.2f, %.2f), the rock there has changed %d, by %lld mm open, at %d of 8 corners a metre away; wanted around %d, fine patch %d of %zu, around %d",
+        static_cast<double>(x), static_cast<double>(y), static_cast<double>(z), own, static_cast<long long>(d), near_by, changed_around_mm_.has_value(), has_fine_patch_locked(),
+        hero_lod_mesh_ ? hero_lod_mesh_->indices.size() / 3u : 0u, hero_lod_mesh_ && hero_lod_mesh_->changed_around_mm.has_value());
+    if (changed_around_mm_) std::printf(" (%.2f, %.2f, %.2f)", static_cast<double>(changed_around_mm_->x) * 0.001, static_cast<double>(changed_around_mm_->y) * 0.001, static_cast<double>(changed_around_mm_->z) * 0.001);
+    std::printf("\n");
+}
+} // namespace islwe::runtime

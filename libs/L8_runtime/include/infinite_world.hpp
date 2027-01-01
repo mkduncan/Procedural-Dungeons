@@ -1059,6 +1059,7 @@ public:
         return prefetch_gamma_g_hits_.load(std::memory_order_relaxed);
     }
     [[nodiscard]] LodRenderStats last_lod_stats() const noexcept { return last_lod_stats_; }
+    void probe_eye(float x, float y, float z) const;
     [[nodiscard]] std::size_t cached_mesh_count() const;
     // For measurements: what there is to draw of a chunk, and a body at rest at the origin that looks to -Z
     [[nodiscard]] MeshPresence mesh_presence(ChunkCoord3D c) const;
