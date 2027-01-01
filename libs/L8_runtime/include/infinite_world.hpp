@@ -327,10 +327,11 @@ struct MineFrame {
     float height_m{0.0f};
 };
 
-// Rails or a gutter along z, as far as the floor below them is level
+// Rails or a gutter along z, as far as the floor below them is level, or rails on a bank this thick
 struct MineLane {
     float floor_ly{0.0f};
     float z0{0.0f}, z1{0.0f};
+    float bank_m{0.0f};
 };
 
 // A ready-made thing (kTpl...) that lies in a room, in metres in its chunk
@@ -393,7 +394,7 @@ struct ChunkPlan {
         0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::CityPlanV3 city_plan_v3{};
     // Worlds of 3.7.0 and later: which pieces of a settlement or a mine stand (infinite_world_places.hpp), and how far
-    // a building of the first settlement is moved, because its place is in a stair or a shaft
+    // a building of the first settlement, or the bridge of any, is moved, because its place is in a stair or a shaft
     std::uint16_t place_pieces{0};
     std::array<std::array<float, 2>, 7> hold_shift_m{};
     std::array<MineFrame, 4> mine_frames{};
@@ -836,6 +837,9 @@ public:
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
+    // The distance for a route search that takes the figure of one place for a whole block (§12.3). `collision_mm` is
+    // what eval_collision_sdf_mm() says there. It knows a dripstone only from 200 mm on; this one knows it from afar.
+    [[nodiscard]] std::int64_t route_distance_mm(Vec3Mm g_mm, std::int64_t collision_mm);
     // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
     [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
                                                  std::uint16_t* hit_mat_out = nullptr,

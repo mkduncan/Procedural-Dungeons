@@ -101,6 +101,9 @@ template <class Parts> void build_mine_piece(Parts& out, const ChunkPlan& p, int
     } else if (piece == kMineRails) {
         const MineLane& lane = p.mine_lanes[0];
         const float rail_x = mine_rail_x(p), fl = lane.floor_ly, half = 0.5f * (lane.z1 - lane.z0);
+        if (lane.bank_m > 0.0f)
+            out.box(rail_x, fl - 0.5f * lane.bank_m, lane.z0 + half, 1.0f, 0.5f * lane.bank_m, half, 1u, 0.50f, 0.46f,
+                    0.40f, 0.26f, lod);
         for (float side : {-0.49f, 0.49f}) // As far apart as the wheels of a cart
             out.underfoot(rail_x + side, fl + 0.22f, lane.z0 + half, 0.045f, 0.065f, half, 3u, 0.58f, 0.61f, 0.66f,
                           0.14f, lod);
@@ -146,7 +149,7 @@ template <class Parts> void build_market_piece(Parts& out, const ChunkPlan& p, i
         const float side = (piece == kMarketBrazier) ? -1.0f : 1.0f;
         if (lod == 0) out.brazier(cx + side * 3.6f, fl, cz + side * 2.4f);
     } else if (piece == kMarketBridge) {
-        build_parabolic_arched_bridge(out, cx, fl, cz, 3.55f, 1.70f, 0.56f, lod);
+        build_parabolic_arched_bridge(out, cx + p.hold_shift_m[kHoldBridge][0], fl, cz, 3.55f, 1.70f, 0.56f, lod);
     }
 }
 
@@ -178,11 +181,13 @@ template <class Parts> void build_place_piece(Parts& out, const ChunkPlan& p, in
                                    1u << piece);
     } else if (p.settlement_district_role == 0u && piece == kHoldWheel) {
         build_wheel_piers(out, cx + kWheelX, fl, cz + kWheelZ, lod);
-        out.wheel(cx + kWheelX, fl + kWheelAxleM, cz + kWheelZ, cz + (wheel_drives_hammer(p) ? kForgeZ : kWheelZ));
+        const bool hammer = wheel_drives_hammer(p);
+        out.wheel(cx + kWheelX, fl + kWheelAxleM, cz + kWheelZ, cz + (hammer ? kForgeZ : kWheelZ));
+        if (hammer) out.trip_hammer(cx + kWheelX, fl, cz + kForgeZ);
     } else if (p.settlement_district_role != 2u) {
         return;
     } else if (piece == kTownBridge) {
-        build_parabolic_arched_bridge(out, cx, fl, cz, 3.55f, 1.70f, 0.56f, lod);
+        build_parabolic_arched_bridge(out, cx + p.hold_shift_m[kHoldBridge][0], fl, cz, 3.55f, 1.70f, 0.56f, lod);
     } else if (piece == kTownWheel) {
         build_wheel_piers(out, cx + kWheelX, fl, cz + kWheelZ, lod);
         out.wheel(cx + kWheelX, fl + kWheelAxleM, cz + kWheelZ, cz + kWheelZ);
@@ -212,9 +217,14 @@ template <class Parts> void build_place(Parts& out, const ChunkPlan& p, std::uin
             (p.settlement_district_role == 2u && stands(p, kTownWheel)));
 }
 
-// Decides what stands, moves buildings off the ways, and gives all of it a body and its light. `rock_mm` is the
-// distance to the rock at a place in the chunk, in metres; more than 0 is air.
-void build_places(ChunkPlan& plan, const std::function<double(double, double, double)>& rock_mm);
+// The distance to the rock in millimetres, more than 0 in the air, at a place in metres in the chunk
+using RockMm = std::function<double(double, double, double)>;
+
+// Where the rock is above (`to` 1) or below (-1) a place in the air, if it is no farther than `reach` metres
+[[nodiscard]] std::optional<float> rock_from(const RockMm& rock_mm, float x, float y, float z, double to, double reach);
+
+// Decides what stands, moves buildings off the ways, and gives all of it a body and its light.
+void build_places(ChunkPlan& plan, const RockMm& rock_mm);
 
 // The next place to `at` (millimetres in the chunk) where a person or a thing stands on the floor of a settlement, or
 // on a plinth that is no higher than a step, with `clear_mm` free around it. Nothing when there is none within 8 m.
