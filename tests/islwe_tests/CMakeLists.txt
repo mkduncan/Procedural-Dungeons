@@ -13,7 +13,10 @@ set(ISLWE_TEST_SOURCES
     moment_in_saves.cpp
     population_in_play.cpp
     levels_by_distance.cpp
+    receipts_come_once.cpp
+    rock_far_away.cpp
     walk_tiles.cpp
+    worlds_keep_their_generator.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp
     ../../apps/islwe_game/play_core.cpp

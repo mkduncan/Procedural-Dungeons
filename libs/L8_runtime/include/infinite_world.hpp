@@ -696,13 +696,24 @@ struct HammerStrikeResult {
 
 struct PlayMoment;
 
+// The world that a streamer makes: its seed, and the generators that it was made with (§7.4, §16.1.3). A seed alone is
+// a new world.
+struct WorldSource {
+    Seed128 seed{};
+    config::WorldGenerator generator{config::kNewestGenerator};
+
+    WorldSource(const Seed128& new_world) : seed(new_world) {}
+    WorldSource(const world::World& w) : seed(w.Omega.master_seed), generator(w.generator()) {}
+    bool operator==(const WorldSource&) const noexcept = default;
+};
+
 // Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
     static constexpr std::size_t kDefaultInteractiveMeshCache = 448u;
     static constexpr std::size_t kDefaultInteractivePlanCache = 1024u;
 
-    explicit InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads = 0u,
+    explicit InfiniteWorldStreamer(const WorldSource& source, std::uint32_t worker_threads = 0u,
                                    std::size_t max_cached_meshes = kDefaultInteractiveMeshCache,
                                    std::size_t max_cached_plans = kDefaultInteractivePlanCache);
     ~InfiniteWorldStreamer();
@@ -990,6 +1001,11 @@ public:
 
     // Appends persistent SDF edit delta into Dcal sparse bricks for a chunk and invalidates its meshes
     void apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta);
+    struct EditMemory {
+        std::size_t chunks{0}, bytes{0};               // With all their voxels
+        std::size_t packed_chunks{0}, packed_bytes{0}; // Far from the player
+    };
+    [[nodiscard]] EditMemory edit_memory() const;
     void reset_chunk_edits(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits);
 
     // Gathers frustum-culled 3x3x3 LOD0 + 5x5x5 LOD1 + 7x7x7 LOD2 meshes, frontier caps, live 3D NPCs/fauna,
@@ -1071,7 +1087,10 @@ public:
     [[nodiscard]] std::uint32_t last_scene_template_mask() const noexcept { return last_scene_template_mask_; }
     void reset_template_instance_counts() noexcept;
 
-    [[nodiscard]] const Seed128& master_seed() const noexcept { return master_seed_; }
+    [[nodiscard]] const Seed128& master_seed() const noexcept { return source_.seed; }
+    // Everything that is different in new worlds asks here which generators made this one.
+    [[nodiscard]] config::WorldGenerator generator() const noexcept { return source_.generator; }
+    [[nodiscard]] bool makes(const world::World& w) const noexcept { return source_ == WorldSource(w); }
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
     ensure_region_network(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id = 2u);
@@ -1191,6 +1210,15 @@ private:
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
+    struct PackedEdits {
+        std::vector<std::uint8_t> bytes;
+        std::size_t raw_size{0};
+    };
+    [[nodiscard]] std::shared_ptr<const geometry::SparseChunkVolume> edits_of_locked(ChunkCoord3D c) const;
+    void put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits);
+    void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
+    [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
+    void pack_far_edits();
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1240,7 +1268,7 @@ private:
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
-    Seed128 master_seed_{};
+    WorldSource source_;
     WorldKey world_key_{};
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;
@@ -1388,7 +1416,7 @@ private:
     navigation::WalkMesh walk_mesh_;
     std::map<ChunkCoord3D, WalkResident> walk_residents_;
     std::set<ChunkCoord3D> walk_wanted_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
     WalkTileNumbers walk_numbers_;
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
@@ -1450,7 +1478,11 @@ private:
     std::set<ChunkCoord3D> in_flight_dcal_prebakes_;
     std::map<ChunkCoord3D, std::uint64_t> dcal_due_tick_;
     std::map<ChunkCoord3D, PrebakedDcalBatch> prebaked_dcal_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    // Where the rock has changed. Unpacked that takes 16 KB for each 2 m, so far from the player it lies packed. Only
+    // edits_of_locked() and put_edits_locked() know of it.
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_;
+    bool packs_edits_{false}; // A worker does, for one chunk
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;

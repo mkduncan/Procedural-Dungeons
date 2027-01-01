@@ -3230,6 +3230,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
     population_in_play(tmp_dir);
     save_of_3_5_0(tmp_dir);
     moment_in_saves(tmp_dir);
+    worlds_keep_their_generator(tmp_dir);
 
     std::filesystem::remove_all(tmp_dir, ec);
 }

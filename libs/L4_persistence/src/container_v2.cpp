@@ -36,10 +36,16 @@ Blake3Hash default_content_manifest_hash() noexcept {
     return kHash;
 }
 
-Blake3Hash default_generator_bundle_hash() noexcept {
-    static const Blake3Hash kHash =
+Blake3Hash generator_bundle_hash(config::WorldGenerator generator) noexcept {
+    static const Blake3Hash kV300 =
         blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.0.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
-    return kHash;
+    static const Blake3Hash kV370 =
+        blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.7.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
+    return generator == config::WorldGenerator::V300 ? kV300 : kV370;
+}
+
+Blake3Hash default_generator_bundle_hash() noexcept {
+    return generator_bundle_hash(config::kNewestGenerator);
 }
 
 namespace {
@@ -99,6 +105,27 @@ inline bool is_all_zero_hash(const std::uint8_t* p) noexcept {
 
 inline bool is_all_zero_hash(const Blake3Hash& h) noexcept {
     return is_all_zero_hash(h.data());
+}
+
+// The generators that a save names, if this program has them
+std::optional<config::WorldGenerator> generator_named_by(const FileHeaderV2& h) noexcept {
+    const auto names = [&h](const Blake3Hash& bundle) {
+        return std::memcmp(h.generator_bundle_hash, bundle.data(), 32u) == 0;
+    };
+    for (const auto g : {config::WorldGenerator::V370, config::WorldGenerator::V300}) {
+        if (names(generator_bundle_hash(g))) return g;
+    }
+    // A save that was converted from V2 names the generators of V2.
+    if ((h.flags & kFileFlagMigratedFromV2) != 0u && names(frozen_v2_generator_bundle_hash())) {
+        return config::WorldGenerator::V300;
+    }
+    return std::nullopt;
+}
+
+Error unknown_generator() {
+    return Error{FailureKind::SchemaMismatch, std::string(kUnknownGenerator),
+                 "another version of the game made this world, with generators that this version does not have; the "
+                 "file is left as it is"};
 }
 
 inline bool is_known_segment(std::uint32_t type) noexcept {
@@ -951,6 +978,11 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
     return sc;
 }
 
+Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& path, const world::World& w) {
+    return create_new(path, w.Omega.world_id, w.Omega.master_seed, {},
+                      persistence::generator_bundle_hash(w.generator()));
+}
+
 Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits,
                                                      RecoveryReport* report_out) {
     if (static_cast<std::uint64_t>(bytes.size()) > limits.max_file_bytes) {
@@ -1143,7 +1175,6 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         if (!rep.legacy_zero_hashes) {
             const Blake3Hash def_cmh = default_content_manifest_hash();
             const Blake3Hash v2_cmh = frozen_v2_content_manifest_hash();
-            const Blake3Hash def_gbh = default_generator_bundle_hash();
             const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
             const bool is_v2_baseline = (sc.header_.container_version == kContainerVersionV2) ||
                                         ((sc.header_.flags & kFileFlagMigratedFromV2) != 0u);
@@ -1151,7 +1182,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                 (std::memcmp(sc.header_.content_manifest_hash, def_cmh.data(), 32u) != 0) &&
                 !(is_v2_baseline && std::memcmp(sc.header_.content_manifest_hash, v2_cmh.data(), 32u) == 0);
             rep.generator_hash_mismatch =
-                (std::memcmp(sc.header_.generator_bundle_hash, def_gbh.data(), 32u) != 0) &&
+                !generator_named_by(sc.header_) &&
                 !(is_v2_baseline && std::memcmp(sc.header_.generator_bundle_hash, v2_gbh.data(), 32u) == 0);
         }
     }
@@ -2530,9 +2561,13 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     return b;
 }
 
-Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
-                                                        const FileHeaderV2& hdr, std::span<const std::uint8_t> raw,
-                                                        bool allow_incompatible_generator) {
+// How WLD5 writes a structural span: 3.0.0 to 3.2.0 without its stress and without its natural pillars, and nothing
+// after the event queue; 3.2.1 and later with them and with the snapshot header at the end. The magic is the same.
+enum class Wld5Spans : std::uint8_t { WithStress, Of320 };
+
+Result<world::World> read_authoritative_channels(const Seed128& seed, WorldId expected_wid, const FileHeaderV2& hdr,
+                                                 std::span<const std::uint8_t> raw, bool allow_incompatible_generator,
+                                                 Wld5Spans wld5_spans) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
     if (!rd.read_u32(magic) ||
@@ -2548,6 +2583,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     const bool is_wld3 = (magic == kWld3Magic || magic == kWld4Magic || magic == kWld5Magic);
     const bool is_wld4 = (magic == kWld4Magic || magic == kWld5Magic);
     const bool is_wld5 = (magic == kWld5Magic);
+    const bool spans_with_stress = is_wld5 && wld5_spans == Wld5Spans::WithStress;
 
     auto fail = [](const char* msg = "invalid or truncated checkpoint payload") {
         return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", msg});
@@ -2594,6 +2630,15 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         !rd.read_u16(rules->gameplay.gas_emission_scale_u16) || !rd.read_u16(rules->gameplay.seismic_rate_u16) ||
         !rd.read_u8(b0) || !rd.read_u8(b1) || !rd.read_u8(b2)) {
         return fail("truncated rules");
+    }
+    if (const auto named = generator_named_by(hdr);
+        named && (*named != config::generator_of(rules->identity) ||
+                  rules->identity.generator_epoch > static_cast<std::uint32_t>(config::kNewestGenerator))) {
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
+                                     "generator_epoch of the checkpoint mismatches generator_bundle_hash"});
+    }
+    if (wld5_spans == Wld5Spans::Of320 && rules->identity.generator_epoch != 2u) {
+        return fail("only 3.0.0 to 3.2.0 wrote spans without their stress");
     }
     if (is_wld5) {
         if (step_val < 120u || step_val > 1'200'000u) {
@@ -3143,7 +3188,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     }
 
     // Rho
-    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 130u : (is_wld3 ? 106u : 53u))) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, spans_with_stress ? 130u : (is_wld3 ? 106u : 53u))) return fail();
     w.Rho.spans.resize(static_cast<std::size_t>(n));
     for (auto& sp : w.Rho.spans) {
         std::uint8_t fl = 0;
@@ -3158,7 +3203,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 return fail();
         }
         if (!rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(fl) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
-        if (is_wld5) {
+        if (spans_with_stress) {
             if (!rd.read_i32(sp.principal_stress_s1_q16) || !rd.read_i32(sp.principal_stress_s2_q16) ||
                 !rd.read_i32(sp.principal_stress_s3_q16) || !rd.read_i32(sp.principal_stress_azimuth_q16) ||
                 !rd.read_i32(sp.span_azimuth_q16) || !rd.read_i32(sp.column_support_mm)) {
@@ -3253,7 +3298,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             w.T.queue.insert(std::move(ev));
         }
 
-        if (rd.remaining() >= 40u) {
+        if (spans_with_stress && rd.remaining() >= 40u) {
             if (!rd.read_u64(w.Omega.snapshot.world_rev) || !rd.read_u64(w.Omega.snapshot.geom_rev) ||
                 !rd.read_u64(w.Omega.snapshot.phys_epoch) || !rd.read_u64(w.Omega.snapshot.env_epoch) ||
                 !rd.read_u64(w.next_flux_tx_ordinal)) {
@@ -3441,6 +3486,17 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     return w;
 }
 
+Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
+                                                        const FileHeaderV2& hdr, std::span<const std::uint8_t> raw,
+                                                        bool allow_incompatible_generator) {
+    auto w =
+        read_authoritative_channels(seed, expected_wid, hdr, raw, allow_incompatible_generator, Wld5Spans::WithStress);
+    if (w || raw.size() < 4u || decode_u32_le(raw.data()) != kWld5Magic) return w;
+    auto of_320 =
+        read_authoritative_channels(seed, expected_wid, hdr, raw, allow_incompatible_generator, Wld5Spans::Of320);
+    return of_320 ? std::move(of_320) : std::move(w);
+}
+
 } // namespace
 
 Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::World& w, bool include_derivable_cache,
@@ -3449,6 +3505,12 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
     if (profile == OperatingProfile::ULab) {
         return std::unexpected(Error{FailureKind::InputValidation, "PolicyDenied",
                                      "U-LAB operating profile cannot write U-LIVE saves (§1.3)"});
+    }
+    const auto named = generator_named_by(header_);
+    if (!named && active_superblock().generation > 0u) return std::unexpected(unknown_generator());
+    if (named && *named != w.generator()) {
+        return std::unexpected(Error{FailureKind::InputValidation, "container_v2",
+                                     "the save holds a world that other generators made; nothing was written"});
     }
     std::vector<SegmentWriteSpec> segs;
     const std::uint64_t lseq = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
@@ -3510,14 +3572,14 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
     }
 
     // 3c. FluxLedgerArchive when latest UPGX batch is present (§4.2, §16.1.3 #3, record_type = 8 / segment_type = 11)
-    if (!w.last_upgx_batch.empty() && header_.container_version == kContainerVersionV3) {
+    if (auto upgx = w.upgx_batch_for_save(); !upgx.empty() && header_.container_version == kContainerVersionV3) {
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::FluxLedgerArchive;
         s.scope_id = w.Omega.world_id;
         s.logical_sequence = lseq;
         s.state_class = world::StateClass::Irreversible;
         s.codec = CodecIdV2::ZstdFrame;
-        s.raw_payload = w.last_upgx_batch;
+        s.raw_payload = std::move(upgx);
         segs.push_back(std::move(s));
     }
 
@@ -3653,24 +3715,15 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
                                      "world identity unrecoverable from torn header; cannot load snapshot"});
     }
-    // 1.3 (Delegated Decision 7) + §16.1.3 #5: Refuse saves with all-zero v2.2.0 or mismatched generator hashes
-    // unless MigratedFromV2 pins the frozen V2 generator bundle hash (or allow_incompatible_generator == true).
+    // 1.3 (Delegated Decision 7) + §16.1.3 #5: Refuse saves with all-zero v2.2.0 or unknown generator hashes
+    // (unless allow_incompatible_generator == true).
     if (!allow_incompatible_generator) {
-        const Blake3Hash expected_gbh = default_generator_bundle_hash();
-        const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
-        const bool is_migrated_v2 = ((header_.flags & kFileFlagMigratedFromV2) != 0u) &&
-                                    (std::memcmp(header_.generator_bundle_hash, v2_gbh.data(), 32u) == 0);
         if (is_all_zero_hash(header_.generator_bundle_hash)) {
             return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2",
                                          "incompatible legacy save (all-zero generator_bundle_hash from v2.2.0 or "
                                          "earlier): refusing to load into mismatched terrain"});
         }
-        if (!is_migrated_v2 && std::memcmp(header_.generator_bundle_hash, expected_gbh.data(), 32u) != 0) {
-            return std::unexpected(
-                Error{FailureKind::SchemaMismatch, "container_v2",
-                      "incompatible save generator_bundle_hash (created by a different terrain/"
-                      "simulation generator version): refusing to load to prevent silent corruption"});
-        }
+        if (!generator_named_by(header_)) return std::unexpected(unknown_generator());
     }
     const WorldId wid = decode_stable_id_le(header_.world_id);
     auto ck_res = read_segment(SegmentTypeV2::Checkpoint, wid);
@@ -3830,10 +3883,19 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
             w_res->E.population = std::move(*population);
         }
     }
+    w_res->flux_gate.restore_committed_ledger({}, 0u, w_res->Omega.now.ticks);
     if (has_flux_seg) {
         auto fl_res = read_flux_ledger_batch(wid);
         if (!fl_res) return std::unexpected(fl_res.error());
-        w_res->flux_gate.restore_committed_ledger(std::move(*fl_res), 1u);
+        // Animals that changed their level since the last step are booked anew, in receipts with ids of their own: the
+        // revision is part of the id. They alone move biomass between two steps, and are no events in the world.
+        const std::int64_t now = w_res->Omega.now.ticks;
+        const auto since_last_step = std::ranges::count(*fl_res, now, &tx::FluxReceipt::tick);
+        const bool only_levels = now == 0 && std::ranges::all_of(*fl_res, [](const tx::FluxReceipt& r) {
+                                     return r.quantity == tx::ConservedQuantity::BiomassMg;
+                                 });
+        w_res->flux_gate.restore_committed_ledger(*fl_res, 1u + static_cast<std::uint64_t>(since_last_step), now);
+        if (only_levels) w_res->level_bookings = w_res->flux_gate.revision();
         if (auto upgx = tx::serialize_upgx_batch(w_res->flux_gate.committed_receipts())) {
             w_res->last_upgx_batch = std::move(*upgx);
         }
