@@ -285,6 +285,8 @@ private:
     std::set<ChunkCoord3D> drawn_before_;
     std::map<ChunkCoord3D, std::int64_t> missing_since_;
     std::int64_t complete_after_frames_{-1};
+    void probe(const char* what) const;
+    int probe_resident_{0}, probe_work_{0}, probe_nobody_{0};
     double complete_after_s_{-1.0};
 
     // What is drawn around the player
