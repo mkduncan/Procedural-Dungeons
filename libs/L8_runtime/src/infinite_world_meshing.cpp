@@ -1397,7 +1397,6 @@ void InfiniteWorldStreamer::pack_far_edits() {
     });
 }
 
-
 // The rock of a chunk has changed. What is there of it is drawn until workers have built it anew.
 void InfiniteWorldStreamer::outdate_meshes_locked(ChunkCoord3D c) {
     ++chunk_edit_epoch_[c];
