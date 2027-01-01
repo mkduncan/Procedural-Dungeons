@@ -24,6 +24,25 @@
 | 99999 | `simulate_200_hash` | `1921b2b71b5e6e070f401f9d2d7cb198c7ad480223fc20dec7b7e71010c1760f` | `1947473d6fe09152176384003516c41f6178c6b13b37710cc582e4d2828d8d9d` |
 | 99999 | `simulate_heavy_80_hash` | `fb946a6eecbd032253a1c115bcf5b941b54ff22ae42bd0951a0b0a5f2dfcd444` | `f40f707b1ddc11eab59ee469c3e307077ff23b65c195355c648d751c296b4ab2` |
 
+## Live play
+
+From `verify_live_play_determinism.py` at the head of this change (run `53139124369`): a scripted walk, and a scripted fight for five seeds, 600 world steps each. CI compares them between the targets; they are not pinned.
+
+| Script | Hash | Before | After |
+|---|---|---|---|
+| `LIVE_PLAY_SEED_42` | `world_hash` | `fb46b3f4f16f0b1a8cb6e0e1ec54eefa816e0505bcc208215d64e84798f861da` | `00431f4ce8446c8bc174c48a352865614b0fcbf240016df8eb7e613b41ebb14e` |
+| `LIVE_PLAY_SEED_42` | `state_digest` | `433dd18e1540a6234a1a7ee0604d8cd95a8de1212fb4131c8fb90495a226fadd` | `e8a839daa05bfc85682d83b8d3c48d739b84a989a166ef94c0f4ef923732d18a` |
+| `LIVE_FIGHT_SEED_42` | `world_hash` | - | `def694474b38c936c9428557dc03df23932a81ade48b9045891a5e631edf7c36` |
+| `LIVE_FIGHT_SEED_42` | `state_digest` | - | `53ed53391b7c4f8fb2ebb8a80e99d516c8186da266f21993c316abda4b7b4bdb` |
+| `LIVE_FIGHT_SEED_108` | `world_hash` | `54a5850fd339bac2fa5931dc177f892599805080e99d0f62d5aed0ef8dcfee3d` | `24497719b1cd3a510614f62cbc58a76693ea33ef0340640d9555ed2cd1e86ccc` |
+| `LIVE_FIGHT_SEED_108` | `state_digest` | `73b86a8c64b412527c8ff3886067abcad9e8bba0ea8251126f626850ae66ca17` | `e05d86e8349682a695862012c2e814c64b01746b85ef7a41373ee6f842e188d8` |
+| `LIVE_FIGHT_SEED_777` | `world_hash` | `dc29beedd2269424016ecb5be2fdc9c848939f5575ef1b696a6a8fb5c5835d1c` | `47c387efaa1ceb63fa2619f9f546c3d7ae3decba5e71f60be058d289eb591a35` |
+| `LIVE_FIGHT_SEED_777` | `state_digest` | `10134b2f51a3fac561a8a6e2882444c0545129119605753cd31867fa80202f88` | `1c77635069cba3c56d5446f4e290f2db6aaa1719aa197261047b8c3d10b36807` |
+| `LIVE_FIGHT_SEED_2026` | `world_hash` | `28ed90cb11907efe14305d6dc165d8fa7ff00c75fee3910e797c61d6319e694c` | `5ec77beb1ece34c2e044ae7917940a0bdfb0bcb43bd1653b5fa60f68dfa2798e` |
+| `LIVE_FIGHT_SEED_2026` | `state_digest` | `23d5fe409fbcf6a8ef580eeae89bf778caadb9ccfb3db367e1b5d28fab73bb5f` | `dc99507fc5f1362cb859ae34d44fd617709fe9f51617b9028b3e34019ff2a54b` |
+| `LIVE_FIGHT_SEED_99999` | `world_hash` | `9bf014911b9a6ada282613a14c2506cc4d23fd6384d6b879ce0ce54f9934d65d` | `954e2fe4925107e33819e4e4f11f4bfa20e5ae09894c6951c053f10bb2afa8fc` |
+| `LIVE_FIGHT_SEED_99999` | `state_digest` | `09c43102f958f31c655c062cfbf4a682a70f5012d7cda3e229f5a23a648c2b11` | `06ab9de888545c060c9e56ac6539c018267c7049010af3dcb5aeee0eb6ad9e39` |
+
 ## Other values
 
 - The pinned state of a gate halfway up in seed 3 (check 4.45): `750015 us, creatures 1296692300, props 1903576917` does not move.

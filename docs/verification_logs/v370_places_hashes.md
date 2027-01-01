@@ -23,10 +23,12 @@
 
 ## Live play
 
-From `verify_live_play_determinism.py`: a scripted walk, and a scripted fight for five seeds, 600 world steps each. CI compares them between the targets; they are not pinned.
+From `verify_live_play_determinism.py` at the head of this change (run `53139124369`): a scripted walk, and a scripted fight for five seeds, 600 world steps each. CI compares them between the targets; they are not pinned. The fight of seed 42 is not listed: with the places alone its player does not leave the room within these steps, which the check asks for, and with the roofs it does.
 
 | Script | Hash | After |
 |---|---|---|
+| `LIVE_PLAY_SEED_42` | `world_hash` | `fb46b3f4f16f0b1a8cb6e0e1ec54eefa816e0505bcc208215d64e84798f861da` |
+| `LIVE_PLAY_SEED_42` | `state_digest` | `433dd18e1540a6234a1a7ee0604d8cd95a8de1212fb4131c8fb90495a226fadd` |
 | `LIVE_FIGHT_SEED_108` | `world_hash` | `54a5850fd339bac2fa5931dc177f892599805080e99d0f62d5aed0ef8dcfee3d` |
 | `LIVE_FIGHT_SEED_108` | `state_digest` | `73b86a8c64b412527c8ff3886067abcad9e8bba0ea8251126f626850ae66ca17` |
 | `LIVE_FIGHT_SEED_777` | `world_hash` | `dc29beedd2269424016ecb5be2fdc9c848939f5575ef1b696a6a8fb5c5835d1c` |
