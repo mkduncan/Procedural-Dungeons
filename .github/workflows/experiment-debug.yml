@@ -1,0 +1,88 @@
+name: 'Experiment: debug'
+'on':
+  push:
+    branches:
+    - experiment/3.7.0-debug
+permissions:
+  contents: read
+concurrency:
+  group: exp-debug
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: 42 108 777 2026 99999
+  VULKAN_SDK_VERSION: 1.4.363.1
+  VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+  MESA_LAVAPIPE_VERSION: 26.3.2
+  MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+  GLSLANG_VERSION: 16.7.0
+jobs:
+  debug:
+    name: debug ${{ matrix.turn }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: d9dc2a07a735d3e46210dca1ae66b293c97b1670
+        fetch-depth: 0
+    - name: Cache apt archives (cross-config-determinism)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-determinism-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-determinism-
+
+          '
+    - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \\\n  libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev \\\n  python3\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Restore ccache (cross-config-determinism)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-cross-config-
+
+          '
+    - name: Build and test the debug preset, four tests at once
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 250M
+        CCACHE_COMPRESS: '1'
+      run: 'sed -i ''s/set(_islwe_long_views_timeout 280)/set(_islwe_long_views_timeout 2000)/'' tests/islwe_tests/CMakeLists.txt
+
+        cmake --preset debug -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+
+        cmake --build --preset debug --target islwe_tests
+
+        grep -m1 ''model name'' /proc/cpuinfo; nproc
+
+        ctest --preset debug --parallel 4 --verbose 2>&1 | while IFS= read -r l; do printf ''%s %s
+
+        '' "$(date -u +%H:%M:%S)" "$l"; done | tee out.txt | grep -E ''Test +#|5\.2[1-9]|FAIL|Total Test''
+
+        ! grep -qE ''FAIL|Failed|Timeout'' out.txt
+
+        '
+    strategy:
+      fail-fast: false
+      matrix:
+        turn:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
