@@ -20,7 +20,12 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     out.o2_pct = 20.8f;
     out.ch4_pct = 0.0f;
     out.co2_pct = 0.05f;
-    if (const auto air = air_at(cur_origin, cam_lx, cam_ly, cam_lz, ctrl.crawling)) {
+    auto air = air_at(cur_origin, cam_lx, cam_ly, cam_lz, ctrl.crawling);
+    if (!air && attached_world_ != nullptr) {
+        sync_chunk_to_world(*attached_world_, cur_origin);
+        air = air_at(cur_origin, cam_lx, cam_ly, cam_lz, ctrl.crawling);
+    }
+    if (air) {
         out.air = *air;
         out.o2_pct = static_cast<float>(air->o2_permille) * 0.1f;
         out.ch4_pct = static_cast<float>(air->ch4_permille) * 0.1f;

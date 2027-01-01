@@ -2120,8 +2120,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     for (auto& pr : projs_copy) {
         pr.life_s -= dt;
         if (pr.life_s <= 0.0f) continue;
-        if (pr.is_flare && !pr.in_water && set_off_firedamp(pr.pos_mm)) {
-            pr.life_s = 0.25f;
+        constexpr float kSpentS = 0.25f; // What is left of a flare that an explosion has blown out
+        if (pr.is_flare && !pr.in_water && pr.life_s > kSpentS && set_off_firedamp(pr.pos_mm)) {
+            pr.life_s = kSpentS;
             pr.settled = true;
         }
         if (pr.settled) continue;
