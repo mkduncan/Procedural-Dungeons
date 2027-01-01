@@ -69,7 +69,7 @@ These are the gaps that you notice first. The complete list is in [`docs/CONFORM
 3. **Water:** it stands in pools. No river flows through the rooms, and no passage lies under water.
 4. **Life:** nobody trades, works, sleeps or remembers you. A second model beside the rooms computes three holds with their stocks, caravans, history and wildlife, but only in numbers. You meet it mostly where crafting takes from the stock of one hold.
 5. **Sound:** outside mines every room has the same echo. Rivers, wheels and forges have no sound of their own. Voices come from a simple formant synthesizer with a lexicon of 744 words (provenance unconfirmed); on Windows, `Shift+V` takes the voice of the system instead.
-6. **Comfort:** the menu cannot make another world, there is no map that you can unfold, and no inventory. The menu changes 15 keys; the other keys, the mouse buttons and the gamepad buttons can be changed only in a file. The language setting changes the name of the place and one line; all other text stays English.
+6. **Comfort:** there is no map that you can unfold, and no inventory. The menu changes 15 keys; the other keys, the mouse buttons and the gamepad buttons can be changed only in a file. The language setting changes the name of the place and one line; all other text stays English.
 7. **Speed on real graphics cards is not measured in CI.** All automatic runs draw on a software renderer. The 60 frames per second that the specification asks of a desktop graphics card are not verified.
 8. **Not judged by people yet:** playing on a Linux desktop with real loudspeakers and a USB gamepad, and the panels of testers of §16.4.
 
