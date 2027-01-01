@@ -43,7 +43,7 @@ struct ExpeditionEntry {
 [[nodiscard]] std::string expedition_label(const std::filesystem::path& expedition_dir);
 [[nodiscard]] std::string format_save_age(std::int64_t seconds);
 
-struct StartupContinuePromptInput {
+struct MainMenuInput {
     bool offscreen{false};
     bool no_gpu{false};
     bool has_world_arg{false};
@@ -53,10 +53,10 @@ struct StartupContinuePromptInput {
     bool has_frames_arg{false};
     bool has_screenshot_arg{false};
     bool has_record_replay_arg{false};
-    bool has_save_candidate{false};
 };
 
-[[nodiscard]] bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noexcept;
+// The game begins with the main menu, unless the command line says what is to be played.
+[[nodiscard]] bool should_open_main_menu(const MainMenuInput& in) noexcept;
 
 struct QuitSavePolicyInput {
     bool offscreen{false};
@@ -65,7 +65,6 @@ struct QuitSavePolicyInput {
     double autosave_interval_s{static_cast<double>(kDefaultAutosaveIntervalSeconds)};
     bool has_frames_arg{false};
     bool has_screenshot_arg{false};
-    bool startup_continue_prompt_active{false};
     std::uint64_t frames_rendered{0u};
 };
 
@@ -97,6 +96,7 @@ struct SkippedCorruptSave {
     std::filesystem::path path;
     std::string filename;
     std::string reason;
+    bool other_version{false}; // Not damaged: another version of the game made the world
 };
 
 struct ContinueSaveResolution {

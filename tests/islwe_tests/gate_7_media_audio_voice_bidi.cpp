@@ -2609,19 +2609,6 @@ void gate_7_media_audio_klatt_bidi() {
                         const auto a_main = game::evaluate_mouse_capture_and_pause(inp_main);
                         CHECK(a_main.close_pause_menu && !a_main.return_to_pause_main_page);
                     }
-                    // 5b. On the start screen, Esc asks before a new expedition starts, and Esc again goes back
-                    {
-                        game::MouseCapturePauseInput inp{};
-                        inp.pause_key_pressed = true;
-                        inp.pause_menu_open = true;
-                        inp.startup_prompt = true;
-                        const auto a = game::evaluate_mouse_capture_and_pause(inp);
-                        CHECK(a.ask_new_expedition && !a.close_pause_menu);
-                        inp.pause_menu_page = game::PauseMenuState::kNewExpeditionPage;
-                        const auto a_back = game::evaluate_mouse_capture_and_pause(inp);
-                        CHECK(a_back.return_to_pause_main_page && !a_back.ask_new_expedition &&
-                              !a_back.close_pause_menu);
-                    }
                     // 6. Open pause menu LMB does not capture
                     {
                         game::MouseCapturePauseInput inp{};
@@ -2667,36 +2654,39 @@ void gate_7_media_audio_klatt_bidi() {
                         CHECK(game::advance_controls_hint(hs_hi, 0.005f, false));
                         CHECK(!hs_hi.active && hs_hi.shown_frames == 480u);
                     }
-                    // Startup Continue prompt: parked mouse cursor must not hijack Row 0 ("Continue")
+                    // Main menu: a mouse that only lies there must not take the highlight from "Continue"
                     {
                         game::PauseMenuState pm{};
-                        pm.open = true;
-                        pm.startup_prompt = true;
-                        pm.page = 0;
-                        pm.cursor = 0;
+                        pm.open = pm.main_menu = true;
+                        pm.expeditions = {{"saves/expedition_0001", "Expedition 1", "just now"}};
                         render::HudCanvas menu_hud(1280u, 720u, nullptr);
                         platform::InputState min_park{};
                         min_park.mouse_x = 640.0f;
                         min_park.mouse_y = 320.0f; // Over Row 3 when stationary
                         game::UserSettings ms{};
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_park, ms, pm, s_path);
-                        CHECK(pm.cursor == 0 && pm.open && pm.startup_prompt && !pm.trigger_continue);
+                        CHECK(pm.cursor == 0 && pm.open && !pm.trigger_continue);
                         platform::InputState min_enter = min_park;
                         min_enter.keys_pressed[platform::Platform::kKeyEnter] = true;
                         game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, min_enter, ms, pm, s_path);
-                        CHECK(pm.trigger_continue && !pm.open && !pm.startup_prompt);
+                        CHECK(pm.trigger_continue && !pm.open && !pm.trigger_new_expedition);
                         CHECK(pm.continue_dir.empty());
                     }
                     // Every row of the menu can be reached with the mouse, also in a low window with large text
                     for (const auto& [mw, mh, m_sc] :
                          {std::tuple{1280u, 720u, 1.0f}, std::tuple{1280u, 720u, 1.5f}, std::tuple{800u, 600u, 1.0f},
                           std::tuple{800u, 600u, 1.25f}, std::tuple{1024u, 600u, 1.5f}}) {
-                        for (const auto& [m_page, m_rows] : {std::pair{0, 7}, std::pair{1, 17}, std::pair{2, 18},
-                                                             std::pair{game::PauseMenuState::kNewExpeditionPage, 2}}) {
+                        for (const auto& [m_page, m_rows, in_main_menu] :
+                             {std::tuple{0, 7, false}, std::tuple{1, 17, false}, std::tuple{2, 18, false},
+                              std::tuple{0, 6, true}, std::tuple{1, 17, true}, std::tuple{2, 18, true},
+                              std::tuple{3, 3, true}, std::tuple{game::PauseMenuState::kNewExpeditionPage, 4, true}}) {
                             render::HudCanvas menu_hud(mw, mh, nullptr);
                             game::UserSettings ms{};
                             game::PauseMenuState pm{};
                             pm.open = true;
+                            pm.main_menu = in_main_menu;
+                            pm.expeditions = {{"saves/expedition_0002", "Expedition 2", "just now"},
+                                              {"saves/expedition_0001", "Expedition 1", "2 days ago"}};
                             pm.page = m_page;
                             std::set<int> pointed_at;
                             float last_row_y = 0.0f;
@@ -2719,53 +2709,98 @@ void gate_7_media_audio_klatt_bidi() {
                             CHECK(pm.page == 0 && pm.open);
                         }
                     }
-                    // Start screen: another expedition can be chosen when there are several
-                    {
+                    // The main menu, by the keyboard and by the stick of a gamepad: every row does what it says
+                    for (const bool gamepad : {false, true}) {
                         render::HudCanvas menu_hud(1280u, 720u, nullptr);
                         game::UserSettings ms{};
-                        const auto press = [&](game::PauseMenuState& pm, std::initializer_list<int> keys) {
-                            for (const int key : keys) {
-                                platform::InputState in{};
-                                in.keys_pressed[static_cast<std::size_t>(key)] = true;
-                                game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
-                            }
+                        const auto step = [&](game::PauseMenuState& pm, const platform::InputState& in) {
+                            game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, in, ms, pm, s_path);
                         };
-                        constexpr int kDown = 0x28;
-                        constexpr int kEnter = platform::Platform::kKeyEnter;
-                        game::PauseMenuState two{};
-                        two.open = two.startup_prompt = true;
-                        two.expeditions = {{"saves/expedition_0002", "Expedition 2", "just now"},
-                                           {"saves/expedition_0001", "Expedition 1", "2 days ago"}};
-                        press(two, {kDown, kDown, kEnter});
-                        CHECK(two.open && two.page == 3 && two.cursor == 0 && !two.trigger_continue);
-                        press(two, {kDown, kEnter});
-                        CHECK(two.trigger_continue && !two.open && !two.startup_prompt && two.page == 0);
-                        CHECK(two.continue_dir == std::filesystem::path("saves/expedition_0001"));
+                        const auto key = [&](game::PauseMenuState& pm, int vk) {
+                            platform::InputState in{};
+                            in.keys_pressed[static_cast<std::size_t>(vk)] = true;
+                            step(pm, in);
+                        };
+                        // Down `rows` times and select. A stick that is held counts once.
+                        const auto choose = [&](game::PauseMenuState& pm, int rows) {
+                            for (int i = 0; i < rows; ++i) {
+                                platform::InputState push{};
+                                push.pad_ly = -0.9f;
+                                gamepad ? step(pm, push) : key(pm, 0x28);
+                                if (gamepad) step(pm, push);
+                                step(pm, platform::InputState{});
+                            }
+                            key(pm, gamepad ? int{ms.bindings.pad_btn_south} : int{platform::Platform::kKeyEnter});
+                        };
+                        game::PauseMenuState saved{};
+                        saved.open = saved.main_menu = true;
+                        saved.expeditions = {{"saves/expedition_0002", "Expedition 2", "just now"},
+                                             {"saves/expedition_0001", "Expedition 1", "2 days ago"}};
+                        auto pm = saved;
+                        choose(pm, 0);
+                        CHECK(pm.trigger_continue && pm.continue_dir.empty() && !pm.open);
+                        pm = saved;
+                        choose(pm, 2);
+                        CHECK(pm.open && pm.page == 3 && pm.cursor == 0 && !pm.trigger_continue);
+                        choose(pm, 1);
+                        CHECK(pm.trigger_continue && !pm.open && pm.page == 0);
+                        CHECK(pm.continue_dir == std::filesystem::path("saves/expedition_0001"));
+                        pm = saved;
+                        choose(pm, 2);
+                        choose(pm, 2); // "Back" leads to the row that it came from
+                        CHECK(pm.open && pm.page == 0 && pm.cursor == 2 && !pm.trigger_continue);
+                        for (const auto& [row, page] : {std::pair{3, 1}, std::pair{4, 2}}) {
+                            pm = saved;
+                            choose(pm, row);
+                            CHECK(pm.open && pm.page == page);
+                            pm.cursor = page == 1 ? 16 : 17;
+                            choose(pm, 0);
+                            CHECK(pm.page == 0 && pm.cursor == row);
+                        }
+                        pm = saved;
+                        choose(pm, 5);
+                        CHECK(pm.quit_requested);
 
-                        game::PauseMenuState one = {};
-                        one.open = one.startup_prompt = true;
-                        one.expeditions = {{"saves/expedition_0001", "Expedition 1", "just now"}};
-                        press(one, {kDown, kDown, kEnter});
-                        CHECK(one.page == 1); // Settings follows directly
-
-                        // "Back" is the last row of the list, and leads back to the row it came from
-                        game::PauseMenuState back{};
-                        back.open = back.startup_prompt = true;
-                        back.expeditions = two.expeditions;
-                        press(back, {kDown, kDown, kEnter, kDown, kDown, kEnter});
-                        CHECK(back.open && back.page == 0 && back.cursor == 2 && !back.trigger_continue);
-
-                        // The question before a new expedition: only its first row starts one
-                        game::PauseMenuState ask{};
-                        ask.open = ask.startup_prompt = true;
-                        ask.page = game::PauseMenuState::kNewExpeditionPage;
-                        ask.cursor = 1;
-                        press(ask, {kEnter});
-                        CHECK(ask.open && ask.startup_prompt && ask.page == 0);
-                        ask.page = game::PauseMenuState::kNewExpeditionPage;
-                        ask.cursor = 1;
-                        press(ask, {kDown, kEnter});
-                        CHECK(!ask.open && !ask.startup_prompt && !ask.trigger_continue);
+                        // Without a save the first row is a new expedition, and there is nothing to continue
+                        game::PauseMenuState empty{};
+                        empty.open = empty.main_menu = true;
+                        pm = empty;
+                        choose(pm, 0);
+                        CHECK(pm.open && pm.page == game::PauseMenuState::kNewExpeditionPage && pm.new_seed != 0u);
+                        const std::uint64_t first_seed = pm.new_seed;
+                        choose(pm, 2);
+                        CHECK(pm.open && pm.new_seed != first_seed && pm.new_seed < 1'000'000'000'000u);
+                        choose(pm, 1); // "Back"
+                        CHECK(pm.page == 0 && pm.cursor == 0 && !pm.trigger_new_expedition);
+                        choose(pm, 0);
+                        for (const int digit : {'2', '0', '2', '9'})
+                            key(pm, digit);
+                        key(pm, 0x08);
+                        key(pm, 0x66); // 6 on the number pad
+                        CHECK(pm.new_seed == 2026u);
+                        choose(pm, 0);
+                        CHECK(pm.trigger_new_expedition && pm.new_seed == 2026u && !pm.open && !pm.trigger_continue);
+                        pm = empty;
+                        choose(pm, 3);
+                        CHECK(pm.quit_requested);
+                    }
+                    // A seed is shown as `--seed` takes it, and a typed one never runs over
+                    {
+                        CHECK(game::format_seed(seed128_from_u64(0x1517E2026ull, 482'913'004'117ull)) ==
+                              "482913004117");
+                        Seed128 other{};
+                        other[0] = 0xABu;
+                        CHECK(game::format_seed(other) == "0xab000000000000000000000000000000");
+                        render::HudCanvas menu_hud(1280u, 720u, nullptr);
+                        game::UserSettings ms{};
+                        game::PauseMenuState pm{};
+                        pm.open = pm.main_menu = true;
+                        pm.page = game::PauseMenuState::kNewExpeditionPage;
+                        platform::InputState nine{};
+                        nine.keys_pressed['9'] = true;
+                        for (int i = 0; i < 30; ++i)
+                            game::step_and_draw_pause_menu(menu_hud, 1280u, 720u, 1.0f, nine, ms, pm, s_path);
+                        CHECK(pm.new_seed == 9'999'999'999'999'999'999u);
                     }
                     // What the command line sets for one start is not saved, unless the player changes it in the game
                     {
@@ -2981,41 +3016,19 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(game::list_expeditions(saves_dir).empty());
             CHECK(game::choose_next_autosave_slot(saves_dir) == 0u);
 
-            // Startup Continue-menu policy predicate truth table
+            // The game begins with the main menu, unless the command line says what is to be played
             {
-                game::StartupContinuePromptInput base{};
-                base.has_save_candidate = true;
-                CHECK(game::should_open_startup_continue_menu(base));
-                auto t = base;
-                t.has_save_candidate = false;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.offscreen = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.no_gpu = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_world_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_new_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_continue_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_seed_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_frames_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_screenshot_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
-                t = base;
-                t.has_record_replay_arg = true;
-                CHECK(!game::should_open_startup_continue_menu(t));
+                CHECK(game::should_open_main_menu({}));
+                for (bool game::MainMenuInput::*const option :
+                     {&game::MainMenuInput::offscreen, &game::MainMenuInput::no_gpu,
+                      &game::MainMenuInput::has_world_arg, &game::MainMenuInput::has_new_arg,
+                      &game::MainMenuInput::has_continue_arg, &game::MainMenuInput::has_seed_arg,
+                      &game::MainMenuInput::has_frames_arg, &game::MainMenuInput::has_screenshot_arg,
+                      &game::MainMenuInput::has_record_replay_arg}) {
+                    game::MainMenuInput start{};
+                    start.*option = true;
+                    CHECK(!game::should_open_main_menu(start));
+                }
             }
 
             const Seed128 seed = seed128_from_u64(0x1517E2026ull, 42ull);
@@ -3254,11 +3267,6 @@ void gate_7_media_audio_klatt_bidi() {
                     {
                         auto t = qbase;
                         t.has_screenshot_arg = true;
-                        CHECK(!game::should_save_on_normal_exit(t));
-                    }
-                    {
-                        auto t = qbase;
-                        t.startup_continue_prompt_active = true;
                         CHECK(!game::should_save_on_normal_exit(t));
                     }
                     {

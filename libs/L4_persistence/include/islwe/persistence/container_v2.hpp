@@ -31,6 +31,8 @@ inline constexpr std::uint32_t kFileFlagForkedBranch = 1u << 1;   // §16.1.1 bi
 
 // Deterministic non-zero default V3 & frozen V2 manifest / generator bundle hashes (§16.1.1, §16.1.3)
 [[nodiscard]] Blake3Hash default_content_manifest_hash() noexcept;
+// The name that a save gives to the generators of its world. The default is that of a new world.
+[[nodiscard]] Blake3Hash generator_bundle_hash(config::WorldGenerator generator) noexcept;
 [[nodiscard]] Blake3Hash default_generator_bundle_hash() noexcept;
 [[nodiscard]] Blake3Hash frozen_v2_content_manifest_hash() noexcept;
 [[nodiscard]] Blake3Hash frozen_v2_generator_bundle_hash() noexcept;
@@ -173,6 +175,9 @@ struct LoadedSegment {
     std::vector<std::uint8_t> raw_payload;
 };
 
+// The Error::code of a save whose world was made by generators that this program does not have
+inline constexpr std::string_view kUnknownGenerator = "E_UNKNOWN_GENERATOR";
+
 struct RecoveryReport {
     bool recovered_via_reverse_scan{false};
     bool identity_recovered{true};
@@ -238,6 +243,8 @@ public:
     static Result<SaveContainer> create_new(const std::filesystem::path& path, WorldId world_id,
                                             const Seed128& master_seed, const Blake3Hash& content_manifest_hash = {},
                                             const Blake3Hash& generator_bundle_hash = {});
+    // An empty save for this world, which names the generators that made it
+    static Result<SaveContainer> create_new(const std::filesystem::path& path, const world::World& w);
 
     static Result<SaveContainer> open_existing(const std::filesystem::path& path, const ParserLimits& limits = {},
                                                RecoveryReport* report_out = nullptr);
@@ -281,7 +288,9 @@ public:
 
     // Convenience: serialize/deserialize core World snapshot (WLD5 native V3; backward-compatible read of WLD3/WLD4
     // V2 saves with MigratedFromV2 flag; refuses incompatible generator_bundle_hash / legacy WLD2 unless
-    // allow_incompatible_generator=true, 1.3; rejects U-LAB save writes with PolicyDenied)
+    // allow_incompatible_generator=true, 1.3; rejects U-LAB save writes with PolicyDenied). A save that names
+    // generators which this program does not have is refused with the code kUnknownGenerator, and nothing is ever
+    // added to it, nor to one whose generators are not those of the world.
     Result<SuperblockPayloadV2> save_world_snapshot(const world::World& w, bool include_derivable_cache = true,
                                                     const PlayerStateSnapshot* player_state = nullptr,
                                                     OperatingProfile profile = OperatingProfile::ULive);

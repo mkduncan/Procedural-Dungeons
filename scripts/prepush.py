@@ -50,6 +50,7 @@ SCRIPT_CHECKS = (
     "verify_packaged_autosave_continue.py --self-test",
     "verify_packaged_quit_save.py --self-test",
     "verify_packaged_expeditions.py --self-test",
+    "verify_packaged_main_menu.py --self-test",
     "verify_packaged_graphics_settings.py --self-test",
     "verify_packaged_first_steps.py --self-test",
     "verify_packaged_start_options.py --self-test",

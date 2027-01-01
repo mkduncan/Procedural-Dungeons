@@ -57,11 +57,12 @@ std::optional<std::uint32_t> parse_autosave_slot_index(std::string_view filename
     return std::nullopt;
 }
 
-std::string join_skipped_filenames(const std::vector<SkippedCorruptSave>& skipped) {
+std::string join_skipped_filenames(const std::vector<SkippedCorruptSave>& skipped, bool other_version = false) {
     std::string out;
-    for (std::size_t i = 0; i < skipped.size(); ++i) {
-        if (i > 0u) out += ", ";
-        out += skipped[i].filename;
+    for (const auto& save : skipped) {
+        if (save.other_version != other_version) continue;
+        if (!out.empty()) out += ", ";
+        out += save.filename;
     }
     return out;
 }
@@ -228,16 +229,14 @@ Result<std::filesystem::path> create_expedition_dir(const std::filesystem::path&
                                  "failed to create a folder for the expedition: " + ec.message()});
 }
 
-bool should_open_startup_continue_menu(const StartupContinuePromptInput& in) noexcept {
+bool should_open_main_menu(const MainMenuInput& in) noexcept {
     return !in.offscreen && !in.no_gpu && !in.has_world_arg && !in.has_new_arg && !in.has_continue_arg &&
-           !in.has_seed_arg && !in.has_frames_arg && !in.has_screenshot_arg && !in.has_record_replay_arg &&
-           in.has_save_candidate;
+           !in.has_seed_arg && !in.has_frames_arg && !in.has_screenshot_arg && !in.has_record_replay_arg;
 }
 
 bool should_save_on_normal_exit(const QuitSavePolicyInput& in) noexcept {
     return !in.offscreen && !in.recording_replay && in.operating_profile != OperatingProfile::ULab &&
-           in.autosave_interval_s > 0.0 && !in.has_frames_arg && !in.has_screenshot_arg &&
-           !in.startup_continue_prompt_active && in.frames_rendered > 0u;
+           in.autosave_interval_s > 0.0 && !in.has_frames_arg && !in.has_screenshot_arg && in.frames_rendered > 0u;
 }
 
 std::string quit_save_message(const QuitSaveOutcome& outcome) {
@@ -339,7 +338,7 @@ write_world_snapshot_atomic(const std::filesystem::path& target_path, const worl
     std::error_code rm_ec;
     std::filesystem::remove(tmp_path, rm_ec);
 
-    auto sc = persistence::SaveContainer::create_new(tmp_path, world_snap.Omega.world_id, world_snap.Omega.master_seed);
+    auto sc = persistence::SaveContainer::create_new(tmp_path, world_snap);
     if (!sc) {
         std::filesystem::remove(tmp_path, rm_ec);
         return std::unexpected(sc.error());
@@ -372,7 +371,8 @@ void load_newest_intact_save(const std::filesystem::path& expedition_dir, Contin
         }
         auto loaded = sc->load_world_snapshot();
         if (!loaded) {
-            res.skipped_corrupt.push_back(SkippedCorruptSave{entry.path, entry.filename, loaded.error().message});
+            res.skipped_corrupt.push_back(SkippedCorruptSave{entry.path, entry.filename, loaded.error().message,
+                                                             loaded.error().code == persistence::kUnknownGenerator});
             continue;
         }
         bool has_ps_segment = false;
@@ -403,7 +403,12 @@ void describe_continue_result(ContinueSaveResolution& res) {
     const std::string source = res.found_valid ? res.chosen_path.filename().string() + " (" +
                                                      expedition_label(res.chosen_path.parent_path()) + ")"
                                                : std::string{};
-    if (!res.skipped_corrupt.empty() && res.found_valid) {
+    const std::string of_other_versions = join_skipped_filenames(res.skipped_corrupt, true);
+    if (!of_other_versions.empty()) {
+        res.user_message = "[CONTINUE] Another version of the game made the world of " + of_other_versions +
+                           ", and this one cannot open it; the save was left as it is; " +
+                           (res.found_valid ? "continued from " + source : "starting new expedition");
+    } else if (!res.skipped_corrupt.empty() && res.found_valid) {
         res.user_message = "[CONTINUE] Skipped corrupt save " + join_skipped_filenames(res.skipped_corrupt) +
                            "; continued from " + source;
     } else if (res.found_valid) {

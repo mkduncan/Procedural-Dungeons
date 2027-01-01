@@ -431,7 +431,7 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
     rep["tick"] = ctx.world->Omega.now.ticks;
     rep["paused"] = *ctx.paused || ctx.menu_open;
     rep["menu_open"] = ctx.menu_open;
-    rep["startup_continue_prompt"] = ctx.startup_continue_prompt;
+    rep["main_menu"] = false;
     rep["autosave_count"] = static_cast<std::int64_t>(ctx.autosave_count);
     rep["last_caption"] = ctx.last_caption;
     rep["continue_message"] = ctx.continue_message;

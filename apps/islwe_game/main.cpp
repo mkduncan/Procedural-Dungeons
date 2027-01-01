@@ -5,6 +5,7 @@
 #include "hit_marks.hpp"
 #include "infinite_world.hpp"
 #include "loopback_server.hpp"
+#include "main_menu.hpp"
 #include "play_core.hpp"
 #include "scripted_walk.hpp"
 
@@ -686,6 +687,7 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
             }
             auto loaded = sc->load_world_snapshot();
             if (!loaded) {
+                open_error_out = "failed to open world: " + loaded.error().message;
                 (void)game::emit_game_cli_error("failed to load world snapshot: " + loaded.error().message);
                 return false;
             }
@@ -706,7 +708,7 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
                 std::filesystem::create_directories(parent, ec);
             }
             simulation::run_world_genesis(w, rules.identity.history_years);
-            auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, w.Omega.master_seed);
+            auto sc = persistence::SaveContainer::create_new(world_path, w);
             if (!sc || !sc->save_world_snapshot(w, true, nullptr, profile)) {
                 (void)game::emit_game_cli_error("failed to save new world snapshot: " + world_path);
                 return false;
@@ -797,9 +799,8 @@ Result<SaveFileWrite> write_save_file(world::World& w, runtime::InfiniteWorldStr
     }
 
     const bool file_exists = std::filesystem::exists(st.save_file_path);
-    auto sc = file_exists
-                  ? persistence::SaveContainer::open_existing(st.save_file_path)
-                  : persistence::SaveContainer::create_new(st.save_file_path, w.Omega.world_id, w.Omega.master_seed);
+    auto sc = file_exists ? persistence::SaveContainer::open_existing(st.save_file_path)
+                          : persistence::SaveContainer::create_new(st.save_file_path, w);
     if (!sc) return std::unexpected(sc.error());
     if (file_exists) {
         StableId file_world_id{};
@@ -859,19 +860,17 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
                                    std::uint32_t last_pbr_size, world::World& w, PlayState& st) {
     const auto saved_pres = w.Omega.rules.presentation;
     const Blake3Hash saved_pres_hash = w.Omega.rules.presentation_hash;
-    const bool seed_changed = (loaded_world.Omega.master_seed != w.Omega.master_seed);
     const bool world_key_changed = (loaded_world.Omega.world_key != w.Omega.world_key);
 
     w = std::move(loaded_world);
     w.Omega.rules.presentation = saved_pres;
     w.Omega.rules.presentation_hash = saved_pres_hash;
 
-    if (seed_changed || !streamer_ptr) {
+    if (!streamer_ptr || !streamer_ptr->makes(w)) {
         const std::size_t mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
         const std::size_t plan_cap = std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, mesh_cap);
         streamer_ptr.reset();
-        streamer_ptr =
-            std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads, mesh_cap, plan_cap);
+        streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w, sim_threads, mesh_cap, plan_cap);
         streamer_ptr->set_walk_tiles(true);
         streamer_ptr->set_attached_world(&w);
         if (recording_replay) {
@@ -2167,7 +2166,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
+    runtime::InfiniteWorldStreamer streamer(w, sim_threads, init_mesh_cap, init_plan_cap);
     streamer.set_walk_tiles(true);
     streamer.set_attached_world(&w);
     streamer.set_async_worker_delay_us(worker_delay_us);
@@ -2436,6 +2435,21 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     return ok ? 0 : 1;
 }
 
+// A file that the test server may write a picture to
+std::optional<std::filesystem::path> qa_screenshot_path(const std::string& raw_path) {
+    if (raw_path.empty()) return std::nullopt;
+    std::filesystem::path candidate(raw_path);
+    for (const auto& part : candidate) {
+        if (part == "..") return std::nullopt;
+    }
+    const std::string ext = candidate.extension().string();
+    if (ext.size() != 4u || ext[0] != '.' || (ext[1] != 'b' && ext[1] != 'B') || (ext[2] != 'm' && ext[2] != 'M') ||
+        (ext[3] != 'p' && ext[3] != 'P')) {
+        return std::nullopt;
+    }
+    return candidate;
+}
+
 int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     g_play_quit_signal = 0;
@@ -2456,7 +2470,7 @@ int run_play(const tools::CliArgs& args) {
 
     const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
     if (!seed_res) return game::emit_game_cli_error(seed_res.error().message);
-    const Seed128 seed = *seed_res;
+    Seed128 seed = *seed_res;
 
     const bool no_gpu = args.has("no-gpu");
     const bool walking = args.has("walk");
@@ -2799,6 +2813,115 @@ int run_play(const tools::CliArgs& args) {
         startup_log.finalize(0, 0u, "quit_during_loading", &raw_tel, st.max_look_delta_rad);
         return 0;
     };
+    runtime::LoopbackQaServer qa_srv;
+    if (args.has("input-listen")) {
+        const std::string raw_port = args.get("input-listen", "19777");
+        std::int64_t port_i64 = 19777;
+        if (raw_port != "true") {
+            std::from_chars_result pr = std::from_chars(raw_port.data(), raw_port.data() + raw_port.size(), port_i64);
+            if (pr.ec != std::errc{} || pr.ptr != raw_port.data() + raw_port.size() || port_i64 < 1 ||
+                port_i64 > 65535) {
+                std::cerr << "[islwe_game] Invalid --input-listen port (must be 1..65535): " << raw_port << "\n";
+                if (!no_gpu) vk.shutdown();
+                plat.shutdown();
+                startup_log.finalize(2, 0u, "invalid --input-listen port");
+                return 2;
+            }
+        }
+        if (!qa_srv.start(static_cast<std::uint16_t>(port_i64))) {
+            std::cerr << "[islwe_game] Failed to start loopback QA server on 127.0.0.1:" << port_i64 << " ("
+                      << qa_srv.last_error() << ")\n";
+            if (!no_gpu) vk.shutdown();
+            plat.shutdown();
+            startup_log.finalize(2, 0u, "failed to start loopback QA server");
+            return 2;
+        }
+    }
+
+    std::uint64_t menu_frames = 0; // For the QA server the frames of the menu and of play are one row
+    std::optional<game::ContinueSaveResolution> chosen_save;
+    {
+        game::MainMenuInput menu_in{};
+        menu_in.offscreen = offscreen;
+        menu_in.no_gpu = no_gpu;
+        menu_in.has_world_arg = args.has("world");
+        menu_in.has_new_arg = args.has("new");
+        menu_in.has_continue_arg = args.has("continue");
+        menu_in.has_seed_arg = args.has("seed");
+        menu_in.has_frames_arg = args.has("frames");
+        menu_in.has_screenshot_arg = args.has("screenshot");
+        menu_in.has_record_replay_arg = args.has("record-replay");
+        if (game::should_open_main_menu(menu_in)) {
+            const auto now = std::filesystem::file_time_type::clock::now();
+            for (auto& expedition : game::list_expeditions(st.saves_dir)) {
+                const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - expedition.last_saved).count();
+                st.pause_menu.expeditions.push_back(game::ExpeditionChoice{
+                    std::move(expedition.dir), std::move(expedition.label), game::format_save_age(age)});
+            }
+            auto& menu = st.pause_menu;
+            menu.status_banner = st.gpu_message;
+            std::filesystem::path menu_picture;
+            const game::MainMenuHost host{
+                plat,
+                vk,
+                ropts,
+                atlas,
+                *rules_res,
+                st.user_settings,
+                st.settings_file_path,
+                menu_picture,
+                [&](std::uint64_t frame) {
+                    if (frame == 1u)
+                        startup_log.log_phase("main_menu", "ok",
+                                              "expeditions=" + std::to_string(menu.expeditions.size()));
+                    qa_srv.poll([&](const JsonValue& cmd) {
+                        JsonValue rep = JsonValue::object();
+                        rep["ok"] = true;
+                        if (const auto& of_cmd = cmd.as_object();
+                            of_cmd.count("path") && of_cmd.at("path").is_string()) {
+                            const auto path = qa_screenshot_path(of_cmd.at("path").as_string());
+                            rep["ok"] = path.has_value();
+                            if (path) menu_picture = *path;
+                        }
+                        rep["main_menu"] = rep["menu_open"] = rep["paused"] = true;
+                        rep["menu_page"] = menu.page;
+                        rep["menu_row"] = menu.cursor;
+                        rep["expeditions"] = static_cast<std::int64_t>(menu.expeditions.size());
+                        rep["new_seed"] = std::to_string(menu.new_seed);
+                        rep["gpu_message"] = st.gpu_message;
+                        rep["frame"] = static_cast<std::int64_t>(frame);
+                        return rep;
+                    });
+                    return g_play_quit_signal == 0;
+                }};
+            while (!menu.trigger_new_expedition && !(chosen_save && chosen_save->found_valid)) {
+                menu_frames = game::run_main_menu(host, menu, menu_frames);
+                if (menu.quit_requested) {
+                    const auto raw_tel = plat.raw_mouse_telemetry();
+                    qa_srv.stop();
+                    vk.shutdown();
+                    plat.shutdown();
+                    startup_log.finalize(0, 0u, "quit_in_main_menu", &raw_tel, st.max_look_delta_rad);
+                    return 0;
+                }
+                if (menu.trigger_new_expedition) break;
+                chosen_save = menu.continue_dir.empty() ? game::resolve_continue_latest(st.saves_dir)
+                                                        : game::resolve_continue_save(menu.continue_dir);
+                menu.status_banner = chosen_save->user_message;
+            }
+            if (menu.trigger_new_expedition) {
+                seed = seed128_from_u64(0x1517E2026ull, menu.new_seed);
+                rules_res->master_seed = seed;
+                config::recompute_hashes(*rules_res);
+                startup_log.log_phase("new_expedition", "ok", "seed=" + game::format_seed(seed));
+                chosen_save.reset();
+            }
+            menu.trigger_new_expedition = menu.trigger_continue = false;
+            menu.status_banner.clear();
+        } else if (args.has("continue")) {
+            chosen_save = game::resolve_continue_latest(st.saves_dir);
+        }
+    }
     if (!emit_loading_progress("world_genesis", "Loading world genesis...", 15)) {
         return quit_during_loading();
     }
@@ -2809,8 +2932,8 @@ int run_play(const tools::CliArgs& args) {
     bool loaded_player_state = false;
     persistence::PlayerStateSnapshot init_player_state{};
     std::string startup_continue_msg;
-    if (args.has("continue")) {
-        game::ContinueSaveResolution cres = game::resolve_continue_latest(st.saves_dir);
+    if (chosen_save) {
+        game::ContinueSaveResolution& cres = *chosen_save;
         log_continue_resolution(startup_log, cres);
         startup_continue_msg = cres.user_message;
         st.continue_message = cres.user_message;
@@ -2888,8 +3011,8 @@ int run_play(const tools::CliArgs& args) {
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, stream_threads,
-                                                                         init_mesh_cap, init_plan_cap);
+    auto streamer_ptr =
+        std::make_unique<runtime::InfiniteWorldStreamer>(w, stream_threads, init_mesh_cap, init_plan_cap);
     streamer_ptr->set_walk_tiles(true);
     streamer_ptr->set_attached_world(&w);
     if (recording_replay) {
@@ -2962,35 +3085,6 @@ int run_play(const tools::CliArgs& args) {
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
         if (loaded_existing_world) log_place(startup_log, w, *streamer_ptr, st);
     }
-    {
-        const auto now = std::filesystem::file_time_type::clock::now();
-        for (auto& expedition : game::list_expeditions(st.saves_dir)) {
-            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - expedition.last_saved).count();
-            st.pause_menu.expeditions.push_back(game::ExpeditionChoice{
-                std::move(expedition.dir), std::move(expedition.label), game::format_save_age(age)});
-        }
-        game::StartupContinuePromptInput prompt_in{};
-        prompt_in.offscreen = offscreen;
-        prompt_in.no_gpu = no_gpu;
-        prompt_in.has_world_arg = args.has("world");
-        prompt_in.has_new_arg = args.has("new");
-        prompt_in.has_continue_arg = args.has("continue");
-        prompt_in.has_seed_arg = args.has("seed");
-        prompt_in.has_frames_arg = args.has("frames");
-        prompt_in.has_screenshot_arg = args.has("screenshot");
-        prompt_in.has_record_replay_arg = recording_replay;
-        prompt_in.has_save_candidate = !st.pause_menu.expeditions.empty();
-        if (game::should_open_startup_continue_menu(prompt_in)) {
-            st.pause_menu.open = true;
-            st.pause_menu.startup_prompt = true;
-            st.pause_menu.page = 0;
-            st.pause_menu.cursor = 0;
-            st.pause_menu.mouse_pos_initialized = false;
-            startup_log.log_phase("continue_prompt", "ok",
-                                  "expeditions=" + std::to_string(st.pause_menu.expeditions.size()));
-        }
-    }
-
     if (!emit_loading_progress("pbr_atlas", "Uploading PBR material atlas...", 85)) {
         return quit_during_loading();
     }
@@ -3032,35 +3126,6 @@ int run_play(const tools::CliArgs& args) {
             std::clamp(640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)), 6.2f, 8.6f);
         music_composer.request(w.Omega.world_key, cult, w.Omega.now, st.music_section++, 24000 + danger_i / 2, danger_i,
                                next_t);
-    }
-
-    runtime::LoopbackQaServer qa_srv;
-    if (args.has("input-listen")) {
-        const std::string raw_port = args.get("input-listen", "19777");
-        std::int64_t port_i64 = 19777;
-        if (raw_port != "true") {
-            std::from_chars_result pr = std::from_chars(raw_port.data(), raw_port.data() + raw_port.size(), port_i64);
-            if (pr.ec != std::errc{} || pr.ptr != raw_port.data() + raw_port.size() || port_i64 < 1 ||
-                port_i64 > 65535) {
-                std::cerr << "[islwe_game] Invalid --input-listen port (must be 1..65535): " << raw_port << "\n";
-                audio_dev.stop();
-                qa_srv.stop();
-                if (!no_gpu) vk.shutdown();
-                plat.shutdown();
-                startup_log.finalize(2, 0u, "invalid --input-listen port");
-                return 2;
-            }
-        }
-        if (!qa_srv.start(static_cast<std::uint16_t>(port_i64))) {
-            std::cerr << "[islwe_game] Failed to start loopback QA server on 127.0.0.1:" << port_i64 << " ("
-                      << qa_srv.last_error() << ")\n";
-            audio_dev.stop();
-            qa_srv.stop();
-            if (!no_gpu) vk.shutdown();
-            plat.shutdown();
-            startup_log.finalize(2, 0u, "failed to start loopback QA server");
-            return 2;
-        }
     }
 
     simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
@@ -3142,16 +3207,13 @@ int run_play(const tools::CliArgs& args) {
         auto& bind = pres.bindings;
 
         // Click-to-capture, Esc release/pause, and M capture toggle (Work Item 11, Part A §10)
-        const game::MouseCapturePauseAction input_act = game::evaluate_mouse_capture_and_pause(
-            game::MouseCapturePauseInput{in.keys_pressed[bind.key_pause], in.keys_pressed[bind.key_mouse_capture],
-                                         in.lmb_pressed, offscreen, in.mouse_captured, st.pause_menu.open,
-                                         st.pause_menu.page, st.pause_menu.rebind_slot, st.pause_menu.startup_prompt});
+        const game::MouseCapturePauseAction input_act =
+            game::evaluate_mouse_capture_and_pause(game::MouseCapturePauseInput{
+                in.keys_pressed[bind.key_pause], in.keys_pressed[bind.key_mouse_capture], in.lmb_pressed, offscreen,
+                in.mouse_captured, st.pause_menu.open, st.pause_menu.page, st.pause_menu.rebind_slot});
         if (input_act.return_to_pause_main_page) {
             st.pause_menu.page = 0;
             st.pause_menu.cursor = 0;
-        } else if (input_act.ask_new_expedition) {
-            st.pause_menu.page = game::PauseMenuState::kNewExpeditionPage;
-            st.pause_menu.cursor = 1; // Back
         } else if (input_act.close_pause_menu) {
             st.pause_menu.open = false;
         } else if (input_act.open_pause_menu) {
@@ -3159,6 +3221,7 @@ int run_play(const tools::CliArgs& args) {
             st.pause_menu.page = 0;
             st.pause_menu.cursor = 0;
             st.pause_menu.rebind_slot = -1;
+            st.pause_menu.seed_text = game::format_seed(w.Omega.master_seed);
         }
         if (input_act.set_capture) {
             plat.set_mouse_capture(input_act.capture_value);
@@ -3302,8 +3365,7 @@ int run_play(const tools::CliArgs& args) {
             qctx.look_dz = &look_dz;
             qctx.paused = &st.paused;
             qctx.menu_open = st.pause_menu.open;
-            qctx.startup_continue_prompt = st.pause_menu.startup_prompt;
-            qctx.frame_num = st.frame_num;
+            qctx.frame_num = menu_frames + st.frame_num;
             qctx.autosave_count = st.autosave_count;
             qctx.mouse_captured = in.mouse_captured;
             qctx.controls_hint_visible = st.controls_hint.active && !st.pause_menu.open;
@@ -3341,17 +3403,9 @@ int run_play(const tools::CliArgs& args) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.82f, 0.0f, lp_cut);
             };
             qctx.on_request_screenshot = [&](const std::string& raw_path) -> bool {
-                if (raw_path.empty()) return false;
-                std::filesystem::path candidate(raw_path);
-                for (const auto& part : candidate) {
-                    if (part == "..") return false;
-                }
-                const std::string ext = candidate.extension().string();
-                if (ext.size() != 4u || ext[0] != '.' || (ext[1] != 'b' && ext[1] != 'B') ||
-                    (ext[2] != 'm' && ext[2] != 'M') || (ext[3] != 'p' && ext[3] != 'P')) {
-                    return false;
-                }
-                pending_qa_screenshot_path = std::move(candidate);
+                auto path = qa_screenshot_path(raw_path);
+                if (!path) return false;
+                pending_qa_screenshot_path = std::move(*path);
                 return true;
             };
             return runtime::dispatch_qa_command(cmd, qctx);
@@ -3645,8 +3699,8 @@ int run_play(const tools::CliArgs& args) {
         }
     }
     const game::QuitSavePolicyInput quit_save_in{
-        offscreen,          recording_replay,       st.operating_profile,         st.autosave_interval_s,
-        args.has("frames"), args.has("screenshot"), st.pause_menu.startup_prompt, st.frame_num,
+        offscreen,          recording_replay,       st.operating_profile, st.autosave_interval_s,
+        args.has("frames"), args.has("screenshot"), st.frame_num,
     };
     const auto save_to_expedition = [&]() -> std::string {
         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();

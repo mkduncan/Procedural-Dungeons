@@ -33,7 +33,7 @@ Get the archive for **Windows x64** or **Linux x64** from the [releases](https:/
 - **Windows 10 or 11, x64:** You need a graphics driver with Vulkan 1.2 or 1.3, and nothing else. Unpack the `.zip` and start `play_game.cmd`. If the game cannot start, a message box says why, and `%LOCALAPPDATA%\ProceduralDungeons\startup.log` says more.
 - **Linux, x64:** You need glibc 2.39 or newer (Ubuntu 24.04), `libvulkan1` with a driver, `libwayland-client0` or `libxcb1`, and `libasound2`. Unpack the `.tar.gz` and start `./play_game.sh`.
 
-The first steps are shown in the game. A new expedition begins in the same world each time; `play_game.cmd --seed 7` makes another. The game saves by itself every 30 seconds and when you quit, and offers **Continue** at the next start. Each expedition has saves of its own.
+The game begins with a menu: **Continue**, if there is a save, and **New Expedition**, which makes a world of its own each time. The seed of that world stands in the menu, where you can also type one, and later in the pause menu; the same seed makes the same world. The first steps are shown in the game. It saves by itself every 30 seconds and when you quit. Each expedition has saves of its own.
 
 ### What You Can Do
 
@@ -69,7 +69,7 @@ These are the gaps that you notice first. The complete list is in [`docs/CONFORM
 3. **Water:** it stands in pools. No river flows through the rooms, and no passage lies under water.
 4. **Life:** nobody trades, works, sleeps or remembers you. A second model beside the rooms computes three holds with their stocks, caravans, history and wildlife, but only in numbers. You meet it mostly where crafting takes from the stock of one hold.
 5. **Sound:** outside mines every room has the same echo. Rivers, wheels and forges have no sound of their own. Voices come from a simple formant synthesizer with a lexicon of 744 words (provenance unconfirmed); on Windows, `Shift+V` takes the voice of the system instead.
-6. **Comfort:** the menu cannot make another world, there is no map that you can unfold, and no inventory. The menu changes 15 keys; the other keys, the mouse buttons and the gamepad buttons can be changed only in a file. The language setting changes the name of the place and one line; all other text stays English.
+6. **Comfort:** there is no map that you can unfold, and no inventory. The menu changes 15 keys; the other keys, the mouse buttons and the gamepad buttons can be changed only in a file. The language setting changes the name of the place and one line; all other text stays English.
 7. **Speed on real graphics cards is not measured in CI.** All automatic runs draw on a software renderer. The 60 frames per second that the specification asks of a desktop graphics card are not verified.
 8. **Not judged by people yet:** playing on a Linux desktop with real loudspeakers and a USB gamepad, and the panels of testers of §16.4.
 
@@ -162,11 +162,11 @@ All eight say their version, `3.6.0`, with `--version`, explain themselves with 
 | `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `651` | `124,595` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,218` | `117,756` |
 | `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `412` | `921` |
-| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `687` | `934` |
-| `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `658` | `1,882` |
+| `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `710` | `1,984` |
+| `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `656` | `1,941` |
 | `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `188` | `423` |
-| **Gates 1 to 7** | Without a graphics card | **`4,090`** | **`247,934`** |
-| **All** | | **`4,278`** | **`248,357`** |
+| **Gates 1 to 7** | Without a graphics card | **`4,111`** | **`249,043`** |
+| **All** | | **`4,299`** | **`249,466`** |
 
 CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A full run has 15 jobs. Besides the gates they run ten fuzz targets, the address, leak, undefined-behaviour and thread sanitizers, static analysis and coverage, compare the hashes of all four builds, go through every gate of 200 worlds from both sides, and start and play the packaged game in a window. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists the runs.
 
