@@ -596,7 +596,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
 
     // Drowning hypoxia when pulmonary O2 reaches 0 during SubmergedDive
     if (ctrl.diving && auth_char_body_.pulmonary_o2_ticks <= 0) {
-        apply_player_damage(ctrl, 18.0f * dt, "Submerged siphon drowning");
+        apply_player_damage(ctrl, 18.0f * dt, "Drowning");
     }
 
     // Couple silt-out plume into authoritative Hcal chamber & M surface channel via RecordedCommand (AP5-A1, 2.20)

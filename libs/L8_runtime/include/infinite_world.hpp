@@ -996,7 +996,7 @@ public:
     // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§12.3).
     [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz, float yaw, float pitch);
 
-    // Context-sensitive interaction (NPC speech/trade, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
+    // Context-sensitive interaction (speech, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
     [[nodiscard]] std::string peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                       float dir_y, float dir_z);
     InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,

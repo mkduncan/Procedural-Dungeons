@@ -628,7 +628,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                                              v.r, v.g, v.b, v.a});
     }
 
-    // Build 6 Frontier Bulkhead Caps (rendered ONLY when an outer chunk's neighbor is not yet resident -> ZERO holes)
+    // Caps for the six openings, drawn while the neighbour behind them is not there yet
     if (self_plan->portal_w)
         build_portal_bulkhead(out.frontier_caps[0], 0.45f, self_plan->portal_w_v, self_plan->portal_w_u, 0.55f,
                               self_plan->portal_w_r + 1.4f, self_plan->portal_w_r + 1.4f, self_plan->rock_r,

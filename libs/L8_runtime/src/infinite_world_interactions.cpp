@@ -94,7 +94,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
         }
     }
 
-    // Ambient cavern temperature derived directly from GeologySample::temperature_mK (§5.1, AP3-D7)
+    // The temperature of the air and of the water. The body of the player does not feel them yet.
     const float geo_temp_c = std::clamp(static_cast<float>(cp->geo.temperature_mK - 273'150) * 0.001f, -5.0f, 120.0f);
     out.ambient_temp_c = geo_temp_c;
     const bool hydrothermal =

@@ -88,7 +88,7 @@ std::optional<BodyInPicture> InfiniteWorldStreamer::body_in_picture(StableId id,
 //   - Two-pass ordering: [0 . shadow_index_count) = near shadow casters (r <= 1 + entities)
 //                        [shadow_index_count . end) = frustum-culled distant LOD1/LOD2 + water + viewmodel.
 //   - Cuts 6-face shadow cubemap triangle load by 6x-10x and main pass by 2.5x.
-//   - Automatically seals any outer-frontier portal whose neighbor mesh isn't resident yet.
+//   - Closes each opening to a neighbour whose mesh is not there yet. Nothing else of such a seam is closed.
 // =============================================================================
 void InfiniteWorldStreamer::build_render_scene(
     float time_s, float cam_lx, float cam_ly, float cam_lz, float ch4_halo, float piezo_flash, float silt_turbidity,
@@ -560,8 +560,7 @@ void InfiniteWorldStreamer::build_render_scene(
                 }
             }
         }
-        // Hanging XPBD Expedition Cloth Banners skinned via 4-bone screened-Poisson weights in real cave draft
-        // (AP6-D30)
+        // Banners that hang in halls
         const auto& tpl_banner = subject_templates_[kTplXpbdBanner];
         const bool as_drawn = generator() >= config::WorldGenerator::V370;
         const bool banner_hangs = !as_drawn || plan->archetype != ChunkArchetype::SubterraneanSettlement ||
@@ -751,7 +750,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                         ftpl.bone_pivots_m, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
                                         {0.0f, flap, -flap, 0.0f}, lx, ly, lz, -e.yaw, 0.0f, f_scale);
             } else if (sub == 0u || sub == 1u) {
-                // Real 4-bone axial swimming undulation for Blind Cavefish & Cave Salamander (AP6-D30)
+                // Fish and salamanders bend their bodies as they swim
                 const float wag1 = std::sin(time_s * 7.5f + phase_id) * 0.22f;
                 const float wag2 = std::sin(time_s * 7.5f + phase_id - 1.0f) * 0.38f;
                 const float wag3 = std::sin(time_s * 7.5f + phase_id - 2.0f) * 0.52f;

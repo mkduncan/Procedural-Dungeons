@@ -1029,7 +1029,7 @@ void gate_1_crypto_math_config() {
             }
             CHECK(!config::parse_hardware_tier("A9").has_value());
 
-            const SpecAmbiguity amb{"ISLWE-MONO-SPEC-3.0 (version 3.0.6)",
+            const SpecAmbiguity amb{"ISLWE-MONO-SPEC-3.0 (version 3.0.21)",
                                     "§1.1",
                                     "Test decision",
                                     {"Option A", "Option B"},
@@ -1037,7 +1037,7 @@ void gate_1_crypto_math_config() {
             const Error amb_err = make_spec_ambiguity_error(amb);
             CHECK(amb_err.kind == FailureKind::SpecAmbiguity);
             const std::string amb_json = spec_ambiguity_to_json(amb).to_canonical_json();
-            CHECK(amb_json.find("\"spec_id\":\"ISLWE-MONO-SPEC-3.0 (version 3.0.6)\"") != std::string::npos);
+            CHECK(amb_json.find("\"spec_id\":\"ISLWE-MONO-SPEC-3.0 (version 3.0.21)\"") != std::string::npos);
             CHECK(amb_json.find("\"section_anchor\":\"§1.1\"") != std::string::npos);
             CHECK(amb_json.find("\"unresolved_decision\":\"Test decision\"") != std::string::npos);
             CHECK(amb_json.find("\"candidate_interpretations\":[\"Option A\",\"Option B\"]") != std::string::npos);
@@ -1056,7 +1056,7 @@ void gate_1_crypto_math_config() {
                     std::ifstream ifs(*sb_res, std::ios::binary);
                     std::string body((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
                     CHECK(body.find("\"maturity_stage\":\"SpecificationClosed\"") != std::string::npos);
-                    CHECK(body.find("\"spec_version\":\"3.0.6\"") != std::string::npos);
+                    CHECK(body.find("\"spec_version\":\"3.0.21\"") != std::string::npos);
                     CHECK(release_support::audit_manifest_integrity(*sb_res).ok);
                 }
                 std::filesystem::remove_all(sb_dir);
