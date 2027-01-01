@@ -158,8 +158,11 @@ int main(int argc, char** argv) try {
     });
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();
+        if (other_tests) receipts_come_once();
         if (!long_tests) return;
         levels_by_distance();
+        rock_far_away();
+        bodies_face_their_way();
         rock_without_holes();
     });
     run_gate(6, "persistence_crash_recovery_sandbox", [&] {

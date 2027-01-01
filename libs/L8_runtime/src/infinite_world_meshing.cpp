@@ -1,11 +1,14 @@
 #include "infinite_world_geom_helpers.hpp"
 
+#include "islwe/persistence/zstd_codec.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace islwe::runtime {
 
@@ -203,14 +206,14 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     float water_delta = 0.0f;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (!sparse_edits_.empty()) {
+        if (!sparse_edits_.empty() || !packed_edits_.empty()) {
             int ei = 0;
             for (std::int64_t dz = -1; dz <= 1; ++dz) {
                 for (std::int64_t dy = -1; dy <= 1; ++dy) {
                     for (std::int64_t dx = -1; dx <= 1; ++dx) {
                         const ChunkCoord3D nc{cx + dx, cy + dy, cz + dz};
-                        if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                            nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                        if (auto edits = edits_of_locked(nc)) {
+                            nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
                             any_edits = true;
                         }
                         ++ei;
@@ -1283,6 +1286,118 @@ void InfiniteWorldStreamer::release_in_flight_mesh_locked(const MeshKey& mk) {
     }
 }
 
+std::shared_ptr<const geometry::SparseChunkVolume> InfiniteWorldStreamer::unpack_edits(const PackedEdits& packed) {
+    ParserLimits any_size;
+    any_size.max_record_raw_bytes = packed.raw_size;
+    any_size.max_record_payload_bytes = packed.bytes.size();
+    any_size.max_decompression_ratio = std::numeric_limits<std::uint32_t>::max();
+    const auto raw = persistence::zstd_decompress(packed.bytes, packed.raw_size, any_size);
+    if (!raw) std::abort(); // Only broken memory gets here, and the rock of the world would be another one.
+    return geometry::SparseChunkVolume::unpack(*raw);
+}
+
+// Who walks over the ground is not told: nothing of it has changed.
+void InfiniteWorldStreamer::unpacked_locked(ChunkCoord3D c,
+                                            std::shared_ptr<const geometry::SparseChunkVolume> edits) const {
+    if (walk_tiles_on_) walk_edits_seen_[c] = edits;
+    sparse_edits_[c] = std::move(edits);
+    packed_edits_.erase(c);
+}
+
+std::shared_ptr<const geometry::SparseChunkVolume> InfiniteWorldStreamer::edits_of_locked(ChunkCoord3D c) const {
+    if (const auto it = sparse_edits_.find(c); it != sparse_edits_.end()) return it->second;
+    const auto packed = packed_edits_.find(c);
+    if (packed == packed_edits_.end()) return nullptr;
+    auto edits = unpack_edits(*packed->second);
+    unpacked_locked(c, edits);
+    return edits;
+}
+
+void InfiniteWorldStreamer::put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) {
+    sparse_edits_[c] = std::move(edits);
+    packed_edits_.erase(c);
+}
+
+InfiniteWorldStreamer::EditMemory InfiniteWorldStreamer::edit_memory() const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    EditMemory m{.chunks = sparse_edits_.size(), .packed_chunks = packed_edits_.size()};
+    for (const auto& [c, edits] : sparse_edits_)
+        m.bytes += edits ? edits->materialized_brick_count() * sizeof(geometry::VoxelBrick) : 0u;
+    for (const auto& [c, packed] : packed_edits_)
+        m.packed_bytes += packed->bytes.size();
+    return m;
+}
+
+// Packs the changed rock of a chunk that is far away, or unpacks that of one to which the player comes. Workers do it
+// for one chunk at a time. Whoever needs one that is packed unpacks it at once, so that nothing depends on when.
+void InfiniteWorldStreamer::pack_far_edits() {
+    constexpr std::int64_t kPackedFrom = 7, kUnpackedFrom = 5;
+    ChunkCoord3D c{};
+    std::shared_ptr<const geometry::SparseChunkVolume> edits;
+    std::shared_ptr<const PackedEdits> packed;
+    std::shared_ptr<CancellationToken> tok;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (packs_edits_) return;
+        const auto away = [&](ChunkCoord3D at) {
+            return std::max({std::llabs(at.x - origin_chunk_.x), std::llabs(at.y - origin_chunk_.y),
+                             std::llabs(at.z - origin_chunk_.z)});
+        };
+        for (const auto& [at, small] : packed_edits_) {
+            if (away(at) > kUnpackedFrom) continue;
+            c = at;
+            packed = small;
+            break;
+        }
+        for (const auto& [at, whole] : sparse_edits_) {
+            if (packed || edits) break;
+            if (!whole || away(at) < kPackedFrom) continue;
+            if (walk_tiles_on_) {
+                const auto seen = walk_edits_seen_.find(at);
+                if (seen == walk_edits_seen_.end() || seen->second != whole) continue;
+            }
+            c = at;
+            edits = whole;
+        }
+        if (!packed && !edits) return;
+        packs_edits_ = true;
+        tok = cancel_token_;
+    }
+    jobs_.enqueue([this, c, edits = std::move(edits), packed = std::move(packed), tok]() mutable {
+        ScopedAsyncJobFlag async_guard;
+        std::shared_ptr<const geometry::SparseChunkVolume> whole;
+        auto small = std::make_shared<PackedEdits>();
+        if (!(tok && tok->stop_requested())) {
+            if (packed) {
+                whole = unpack_edits(*packed);
+            } else {
+                const auto raw = edits->pack();
+                small->raw_size = raw.size();
+                if (auto bytes = persistence::zstd_compress(raw, 3)) {
+                    small->bytes = std::move(*bytes);
+                    small->bytes.shrink_to_fit();
+                }
+            }
+        }
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        packs_edits_ = false;
+        if (whole) {
+            const auto it = packed_edits_.find(c);
+            if (it != packed_edits_.end() && it->second == packed) unpacked_locked(c, std::move(whole));
+        } else if (!small->bytes.empty()) {
+            const auto it = sparse_edits_.find(c);
+            if (it == sparse_edits_.end() || it->second != edits) return;
+            if (const auto seen = walk_edits_seen_.find(c); seen != walk_edits_seen_.end()) {
+                if (seen->second != edits) return;
+                walk_edits_seen_.erase(seen);
+            }
+            packed_edits_[c] = std::move(small);
+            sparse_edits_.erase(it);
+        }
+    });
+}
+
+
 // The rock of a chunk has changed. What is there of it is drawn until workers have built it anew.
 void InfiniteWorldStreamer::outdate_meshes_locked(ChunkCoord3D c) {
     ++chunk_edit_epoch_[c];
@@ -1457,6 +1572,12 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
         plans_.erase(victim);
         plan_state_epoch_.fetch_add(1u, std::memory_order_release);
     }
+
+    // Which bricks of a chunk are all rock or all air comes again with its next mesh.
+    std::erase_if(certified_volumes_, [&](const auto& kv) {
+        return std::max({std::llabs(kv.first.x - origin_chunk_.x), std::llabs(kv.first.y - origin_chunk_.y),
+                         std::llabs(kv.first.z - origin_chunk_.z)}) > 2;
+    });
 }
 
 void InfiniteWorldStreamer::enqueue_chunk_mesh_rebuild(ChunkCoord3D c, std::uint8_t lod) {
@@ -2207,6 +2328,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         std::lock_guard<std::mutex> lk(cache_mtx_);
         evict_lru_locked(&retired_meshes, &retired_plans);
     }
+    pack_far_edits();
 
     return reb.rebased;
 }
@@ -2645,6 +2767,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         has_cached_sound_net_ = false;
         cached_sound_net_key_.clear();
         sparse_edits_.clear();
+        packed_edits_.clear();
         certified_volumes_.clear();
         gate_open_states_.clear();
         gates_moving_.clear();
@@ -2731,6 +2854,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     shift_chunk_map(chunk_shoring_count_);
     shift_chunk_map(chunk_collapsed_);
     shift_chunk_map(sparse_edits_);
+    shift_chunk_map(packed_edits_);
     shift_chunk_map(certified_volumes_);
     shift_chunk_map(chunk_edit_epoch_);
     shift_chunk_map(sound_rooms_);
@@ -2793,6 +2917,10 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sp.pos_mm = shift_mm(sp.pos_mm);
     for (auto& pr : projectiles_)
         pr.pos_mm = shift_mm(pr.pos_mm);
+    for (auto& [id, body] : followed_) {
+        body.from.at_mm = shift_mm(body.from.at_mm);
+        body.to.at_mm = shift_mm(body.to.at_mm);
+    }
     for (auto& bl : chalk_blazes_)
         bl.chunk = shift_c(bl.chunk);
     for (auto& ga : guideline_anchors_)
@@ -2860,9 +2988,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                 std::shared_ptr<const geometry::SparseChunkVolume> prev_vol;
                 {
                     std::lock_guard<std::mutex> lk(cache_mtx_);
-                    if (auto it = sparse_edits_.find(ec); it != sparse_edits_.end()) {
-                        prev_vol = it->second;
-                    }
+                    prev_vol = edits_of_locked(ec);
                 }
                 auto next_vol = prev_vol ? prev_vol->clone() : std::make_shared<geometry::SparseChunkVolume>();
                 ChunkEvalAccelerator edit_accel;
@@ -2901,9 +3027,8 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
     const std::int64_t iz1 = floor_div(g_center.z + (ez + kHaloPadMm), kChunkExtentMm);
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    for (auto& [ec, vol] : staged_edits) {
-        sparse_edits_[ec] = std::move(vol);
-    }
+    for (auto& [ec, vol] : staged_edits)
+        put_edits_locked(ec, std::move(vol));
     for (std::int64_t icz = iz0; icz <= iz1; ++icz) {
         for (std::int64_t icy = iy0; icy <= iy1; ++icy) {
             for (std::int64_t icx = ix0; icx <= ix1; ++icx) {
@@ -2917,6 +3042,7 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         sparse_edits_.erase(c);
+        packed_edits_.erase(c);
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
@@ -3169,7 +3295,10 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 (void)vol;
                 cleared.push_back(cc);
             }
+            for (const auto& [cc, packed] : packed_edits_)
+                cleared.push_back(cc);
             sparse_edits_.clear();
+            packed_edits_.clear();
             for (const auto& [vcc, vvol] : w.V.chunks) {
                 if (vvol && vvol->compaction_count() > 0u) {
                     sparse_edits_[vcc] = vvol->clone();
@@ -3387,7 +3516,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     if (live_async) {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto it = dcal_due_tick_.begin(); it != dcal_due_tick_.end();) {
-            if (cheb_dist(it->first, cur_oc) > 1 && sparse_edits_.count(it->first) == 0u) {
+            if (cheb_dist(it->first, cur_oc) > 1 && !sparse_edits_.contains(it->first) &&
+                !packed_edits_.contains(it->first)) {
                 prebaked_dcal_.erase(it->first);
                 it = dcal_due_tick_.erase(it);
             } else {
@@ -3408,7 +3538,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 already = it->second;
             }
             if (live_async && !far_too && cheb_dist(cc, cur_oc) > 1) {
-                near_or_resident = (sparse_edits_.count(cc) > 0u);
+                near_or_resident = sparse_edits_.contains(cc) || packed_edits_.contains(cc);
             }
         }
         if (live_async && !near_or_resident) continue;
@@ -3462,10 +3592,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                             }
                         }
                         base_vols.reserve(touched_ec.size());
-                        for (const auto& ec : touched_ec) {
-                            const auto sit = sparse_edits_.find(ec);
-                            base_vols.emplace_back(ec, (sit != sparse_edits_.end()) ? sit->second : nullptr);
-                        }
+                        for (const auto& ec : touched_ec)
+                            base_vols.emplace_back(ec, edits_of_locked(ec));
                         in_flight_dcal_prebakes_.insert(cc);
                         tok = cancel_token_;
                         should_launch_prebake = true;
@@ -3518,19 +3646,15 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                               batch.target_count == edits.size());
                 if (valid) {
                     for (const auto& [ec, expected_ptr] : batch.base_vols) {
-                        const auto sit = sparse_edits_.find(ec);
-                        const std::shared_ptr<const geometry::SparseChunkVolume> cur_ptr =
-                            (sit != sparse_edits_.end()) ? sit->second : nullptr;
-                        if (cur_ptr != expected_ptr) {
+                        if (edits_of_locked(ec) != expected_ptr) {
                             valid = false;
                             break;
                         }
                     }
                 }
                 if (valid) {
-                    for (auto& [ec, vol] : batch.staged_vols) {
-                        sparse_edits_[ec] = std::move(vol);
-                    }
+                    for (auto& [ec, vol] : batch.staged_vols)
+                        put_edits_locked(ec, std::move(vol));
                     for (const auto& ic : batch.halo_chunks)
                         outdate_meshes_locked(ic);
                     for (std::size_t i = already; i < edits.size(); ++i) {
@@ -3752,8 +3876,8 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkC
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
                     const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
-                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                    if (auto edits = edits_of_locked(nc)) {
+                        nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
                         any_edits = true;
                     }
                     ++ei;
@@ -3875,8 +3999,8 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoo
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
                     const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
-                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                    if (auto edits = edits_of_locked(nc)) {
+                        nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
                         any_edits = true;
                     }
                     ++ei;
@@ -3961,8 +4085,8 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto ait = applied_dcal_counts_.find(c); ait != applied_dcal_counts_.end() && ait->second > 0u) {
-            if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
-                vol = sit->second->clone();
+            if (const auto edits = edits_of_locked(c)) {
+                vol = edits->clone();
                 start_idx = std::min(ait->second, it->second.size());
             }
         }
@@ -3992,7 +4116,7 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
     w.V.chunks[c] = vol->clone();
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        sparse_edits_[c] = std::move(vol);
+        put_edits_locked(c, std::move(vol));
         applied_dcal_counts_[c] = 0u;
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {

@@ -215,6 +215,14 @@ struct ScenePresentationOptions {
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
+    float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
+};
+
+// Where a picture shows a body, and which way it looks there, as a yaw. No part of the world.
+struct BodyInPicture {
+    Vec3Mm at_mm{};
+    float front{0.0f};
+    float walk_phase{0.0f};
 };
 
 struct LivingWorldAudioEvents {
@@ -279,6 +287,8 @@ struct SoundNet {
     simulation::SoundField field;
     std::map<ChunkCoord3D, std::vector<int>> points;
 };
+
+inline constexpr float kFlareLifeS = 28.0f;
 
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
@@ -975,6 +985,11 @@ public:
 
     // Appends persistent SDF edit delta into Dcal sparse bricks for a chunk and invalidates its meshes
     void apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta);
+    struct EditMemory {
+        std::size_t chunks{0}, bytes{0};               // With all their voxels
+        std::size_t packed_chunks{0}, packed_bytes{0}; // Far from the player
+    };
+    [[nodiscard]] EditMemory edit_memory() const;
     void reset_chunk_edits(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits);
 
     // Gathers frustum-culled 3x3x3 LOD0 + 5x5x5 LOD1 + 7x7x7 LOD2 meshes, frontier caps, live 3D NPCs/fauna,
@@ -1026,6 +1041,8 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    // As ScenePresentationOptions::between_steps. None: nothing moved this body since it appeared.
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture(StableId id, float between_steps) const;
     [[nodiscard]] const PerceptionStats& last_perception() const noexcept { return last_perception_; }
     [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
@@ -1175,6 +1192,15 @@ private:
     void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
     [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
     [[nodiscard]] std::shared_ptr<ChunkMeshEntry> mesh_to_draw_locked(ChunkCoord3D c, int shell) const;
+    struct PackedEdits {
+        std::vector<std::uint8_t> bytes;
+        std::size_t raw_size{0};
+    };
+    [[nodiscard]] std::shared_ptr<const geometry::SparseChunkVolume> edits_of_locked(ChunkCoord3D c) const;
+    void put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits);
+    void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
+    [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
+    void pack_far_edits();
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1372,7 +1398,7 @@ private:
     navigation::WalkMesh walk_mesh_;
     std::map<ChunkCoord3D, WalkResident> walk_residents_;
     std::set<ChunkCoord3D> walk_wanted_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
     WalkTileNumbers walk_numbers_;
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
@@ -1405,6 +1431,13 @@ private:
     std::vector<SparkBurstParticle> spark_particles_;
     std::uint32_t next_phys_prop_id_{1};
     std::vector<ThrownProjectile> projectiles_;
+    struct FollowedBody {
+        BodyInPicture from{}, to{};
+        float mps{0.0f}; // Over the ground
+    };
+    std::map<StableId, FollowedBody> followed_; // Of the last step, for the pictures until the next
+    void follow_bodies_locked(float dt);
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture_locked(StableId id, float between_steps) const;
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};
     std::vector<GuidelineAnchor> guideline_anchors_;
@@ -1437,7 +1470,11 @@ private:
     std::set<ChunkCoord3D> in_flight_dcal_prebakes_;
     std::map<ChunkCoord3D, std::uint64_t> dcal_due_tick_;
     std::map<ChunkCoord3D, PrebakedDcalBatch> prebaked_dcal_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    // Where the rock has changed. Unpacked that takes 16 KB for each 2 m, so far from the player it lies packed. Only
+    // edits_of_locked() and put_edits_locked() know of it.
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_;
+    bool packs_edits_{false}; // A worker does, for one chunk
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;

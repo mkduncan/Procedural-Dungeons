@@ -1822,6 +1822,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.static_gpu_renderer = gpu_sink;
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
+    sopts.between_steps = a;
 
     const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);

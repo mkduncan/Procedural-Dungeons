@@ -2440,6 +2440,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             sp.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(sp.vz * dt) * 1000.0));
             ++si;
         }
+        follow_bodies_locked(dt);
     }
 }
 

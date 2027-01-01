@@ -1,0 +1,133 @@
+#include "test_harness.hpp"
+
+#include "infinite_world.hpp"
+
+#include "islwe/core/spatial.hpp"
+#include "islwe/geometry/sparse_volume.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace islwe::tests {
+
+namespace {
+
+using geometry::SdfEditDelta;
+using geometry::SdfEditKind;
+using geometry::SparseChunkVolume;
+using runtime::InfiniteWorldStreamer;
+
+bool same_edit(const SdfEditDelta& a, const SdfEditDelta& b) {
+    return a.kind == b.kind && a.local_center_mm == b.local_center_mm && a.half_extents_mm == b.half_extents_mm &&
+           a.radius_mm == b.radius_mm && a.mat_id == b.mat_id && a.flags == b.flags && a.tick == b.tick;
+}
+
+// 5.23a What is packed comes back to the last bit, distances out of range and the edits that made it among it.
+void a_packed_volume_comes_back() {
+    std::mt19937_64 draw(20270101u);
+    const auto within = [&](std::int64_t from, std::int64_t to) {
+        return from + static_cast<std::int64_t>(draw() % static_cast<std::uint64_t>(to - from + 1));
+    };
+    for (int round = 0; round < 6; ++round) {
+        const std::int64_t wild = round == 5 ? 400 : 1; // At the end a field that no voxel can hold
+        const auto base = [&](Vec3Mm p) {
+            const double x = static_cast<double>(p.x) * 0.001, z = static_cast<double>(p.z) * 0.001;
+            return wild * (p.y - 12'000 + std::llround(900.0 * std::sin(x) + 700.0 * std::cos(1.3 * z)));
+        };
+        SparseChunkVolume volume;
+        for (int i = 0; i < (round == 4 ? 70 : 8); ++i) {
+            SdfEditDelta e{};
+            e.kind = static_cast<SdfEditKind>(i % 5);
+            e.local_center_mm = {within(0, kChunkExtentMm - 1), within(9'000, 15'000), within(0, kChunkExtentMm - 1)};
+            e.half_extents_mm = {within(300, 2'000), within(300, 1'500), within(300, 2'000)};
+            e.radius_mm = static_cast<std::int32_t>(within(300, 2'000));
+            e.mat_id = static_cast<std::uint16_t>(e.kind == SdfEditKind::CarveSphere ? 0 : within(0, 900));
+            e.flags = static_cast<std::uint32_t>(within(0, 0xFFFFFFFFLL));
+            e.tick = within(-5, 1'000'000'000'000LL);
+            volume.apply_edit(e, base);
+        }
+        const auto again = SparseChunkVolume::unpack(volume.pack());
+        const auto& edits = volume.edit_log();
+        CHECK_MSG(
+            again->serialize_compacted_bricks({}) == volume.serialize_compacted_bricks({}) &&
+                again->materialized_brick_count() == volume.materialized_brick_count() &&
+                std::equal(edits.begin(), edits.end(), again->edit_log().begin(), again->edit_log().end(), same_edit),
+            "5.23a a packed volume comes back as another one in round " + std::to_string(round));
+    }
+}
+
+// 5.23b The player digs, goes away and comes back. Far away the changed rock takes a fraction of its memory, and it is
+// the same for whoever asks for it there, and when the player is back.
+void dug_rock_lies_packed_far_away() {
+    InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 2u, 0u, 256u);
+    st.set_walk_tiles(true);
+    runtime::FpsControllerState ctrl{};
+    ctrl.free_fly = true;
+    float lx = 16.384f, ly = 12.0f, lz = 16.384f;
+    st.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+    for (int i = 0; i < 8; ++i) {
+        SdfEditDelta dig{};
+        dig.kind = i % 3 == 2 ? SdfEditKind::DepositTalus : SdfEditKind::CarveSphere;
+        dig.local_center_mm = {2'000 + 4'300 * i, 10'500,
+                               14'000 + 500 * i}; // The last one reaches into the next chunk.
+        dig.radius_mm = 1'500;
+        dig.mat_id = dig.kind == SdfEditKind::DepositTalus ? std::uint16_t{1} : std::uint16_t{0};
+        st.apply_chunk_edit({0, 0, 0}, dig);
+    }
+    const auto rock = [&] {
+        std::vector<float> all;
+        for (std::int64_t x = 200; x < 36'000; x += 700)
+            for (std::int64_t y = 8'000; y < 14'000; y += 500)
+                for (std::int64_t z = 11'000; z < 21'000; z += 700)
+                    all.push_back(st.eval_world_sdf_global_mm({x, y, z}));
+        return all;
+    };
+    const auto go_until = [&](ChunkCoord3D c, bool packed) {
+        st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true, true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (std::chrono::steady_clock::now() < until) {
+            st.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, true, true);
+            st.step_living_entities(lx, ly, lz, ctrl, 0.05f);
+            const auto m = st.edit_memory();
+            if (packed ? m.chunks == 0u : m.packed_chunks == 0u) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    const std::vector<float> dug = rock();
+    const auto here = st.edit_memory();
+    const bool goes = go_until({9, 0, 0}, true);
+    const auto away = st.edit_memory();
+    const bool comes = go_until({4, 0, 0}, false);
+    const bool same_near = rock() == dug;
+    const bool goes_again = go_until({9, 0, 0}, true);
+    const bool same_from_afar = rock() == dug;
+    std::cout << "[INFO] 5.23b changed rock of " << here.chunks << " chunks takes " << here.bytes / 1024u
+              << " KiB, and far away " << away.packed_bytes / 1024u << "\n";
+    CHECK_MSG(here.chunks == 2u && here.packed_chunks == 0u && goes && away.packed_chunks == 2u &&
+                  away.packed_bytes * 4u < here.bytes,
+              "5.23b changed rock of " + std::to_string(here.chunks) + " chunks takes " + std::to_string(here.bytes) +
+                  " bytes, and far away " + std::to_string(away.packed_bytes) + " for " +
+                  std::to_string(away.packed_chunks));
+    CHECK_MSG(comes && same_near && goes_again && same_from_afar,
+              "5.23b dug rock is another one after the player was away: unpacked " + std::to_string(comes) +
+                  ", the same near by " + std::to_string(same_near) + ", packed again " + std::to_string(goes_again) +
+                  ", the same from afar " + std::to_string(same_from_afar));
+}
+
+} // namespace
+
+// 5.23 What the player changed in the rock does not fill the memory of a long game, and stays as it is (§1.3, §7.1).
+void rock_far_away() {
+    a_packed_volume_comes_back();
+    dug_rock_lies_packed_far_away();
+}
+
+} // namespace islwe::tests

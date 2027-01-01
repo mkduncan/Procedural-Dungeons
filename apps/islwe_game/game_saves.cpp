@@ -260,7 +260,7 @@ std::string quit_save_message(const QuitSaveOutcome& outcome) {
 
 world::World clone_world_for_async_save(const world::World& src) {
     // Copy only channels read by SaveContainer::save_world_snapshot(w, true, &ps, profile);
-    // intentionally omit unbounded unserialized flux_gate.ledger_, Phi/Gamma/L/N/Psi/id_registry,
+    // intentionally omit unserialized flux_gate, Phi/Gamma/L/N/Psi/id_registry,
     // and uncompacted V.chunks (compaction_count() == 0u).
     world::World snap{};
     snap.Omega = src.Omega;
@@ -285,7 +285,7 @@ world::World clone_world_for_async_save(const world::World& src) {
     snap.S = src.S;
     snap.Rcal = src.Rcal;
     snap.T = src.T;
-    snap.last_upgx_batch = src.last_upgx_batch;
+    snap.last_upgx_batch = src.upgx_batch_for_save();
     snap.next_flux_tx_ordinal = src.next_flux_tx_ordinal;
     return snap;
 }
