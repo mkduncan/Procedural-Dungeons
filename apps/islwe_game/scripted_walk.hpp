@@ -108,7 +108,7 @@ private:
         std::int64_t missing_waiting{0};   // Ready, and waits for its upload
         std::int64_t missing_in_work{0};   // A worker builds it
         std::int64_t missing_not_asked{0}; // Nobody does
-        std::int64_t missing_around_player{0};
+        std::int64_t missing_around_player{0}, missing_west{0}, missing_east{0};
         std::int64_t vanished{0}; // It was there in the frame before
         std::int64_t longest_gap_frames{0};
         // Pictures
@@ -179,6 +179,13 @@ private:
     void count_obstacles(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
                          const PlayState& st);
     [[nodiscard]] const TriangleGrid* grid_of(const runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D c);
+    // Where a line meets what is drawn of the rock and of what belongs to it, in all chunks along the line
+    struct MeshHit {
+        bool known{true}; // Each of these chunks has its finest mesh
+        std::optional<float> at;
+    };
+    [[nodiscard]] MeshHit mesh_hit(const runtime::InfiniteWorldStreamer& streamer, const std::array<float, 3>& from,
+                                   const std::array<float, 3>& to);
 
     WalkOptions options_;
     std::array<Figures, 2> figures_{};
@@ -247,7 +254,7 @@ private:
     std::set<ChunkCoord3D> parts_looked_at_;
     std::shared_ptr<const runtime::ChunkMeshEntry> parts_of_; // The mesh whose parts were looked at last
     std::set<std::pair<bool, Cell>> parts_in_air_;            // Rock, or something else that is drawn
-    std::int64_t rock_in_air_{0}, last_stone_step_{-1'200};
+    std::int64_t rock_in_air_{0}, small_rock_in_air_{0}, last_stone_step_{-1'200};
 
     // Bodies
     struct Body {

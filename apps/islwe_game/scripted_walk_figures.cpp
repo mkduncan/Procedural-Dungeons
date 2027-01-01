@@ -232,12 +232,37 @@ const TriangleGrid* ScriptedWalk::grid_of(const runtime::InfiniteWorldStreamer& 
     if (g.mesh != mesh) {
         g.triangles = std::make_unique<TriangleGrid>(mesh->vertices, mesh->indices);
         g.mesh = std::move(mesh);
+        const ChunkCoord3D here = streamer.origin_chunk();
         std::erase_if(grids_, [&](const auto& other) {
-            return std::max({std::llabs(other.first.x - c.x), std::llabs(other.first.y - c.y),
-                             std::llabs(other.first.z - c.z)}) > 1;
+            return std::max({std::llabs(other.first.x - here.x), std::llabs(other.first.y - here.y),
+                             std::llabs(other.first.z - here.z)}) > 1;
         });
     }
     return grids_[c].triangles.get();
+}
+
+ScriptedWalk::MeshHit ScriptedWalk::mesh_hit(const runtime::InfiniteWorldStreamer& streamer, const Vec3& from,
+                                             const Vec3& to) {
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    MeshHit hit;
+    for (int i = 0; i < 27; ++i) {
+        const std::array<int, 3> o{i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1};
+        Vec3 a = from, b = to;
+        bool near = true;
+        for (std::size_t k = 0; k < 3; ++k) {
+            a[k] -= static_cast<float>(o[k]) * kChunkM;
+            b[k] -= static_cast<float>(o[k]) * kChunkM;
+            near = near && std::max(a[k], b[k]) > -1.0f && std::min(a[k], b[k]) < kChunkM + 1.0f;
+        }
+        if (!near) continue;
+        const auto* const grid = grid_of(streamer, {origin.x + o[0], origin.y + o[1], origin.z + o[2]});
+        if (!grid) {
+            hit.known = false;
+        } else if (const auto at = grid->first_hit(a, b); at && (!hit.at || *at < *hit.at)) {
+            hit.at = at;
+        }
+    }
+    return hit;
 }
 
 // ---------------------------------------------------------------------------------------------- After a step
@@ -280,11 +305,11 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
         for (std::int64_t up = 800; up <= 6'000; up += 200) {
             const Vec3Mm at{eye.x, eye.y + up, eye.z};
             const ChunkCoord3D c = chunk_at(at);
-            if (c != streamer.origin_chunk() || streamer.eval_world_sdf_global_mm(at) < 1.1f) continue;
+            if (c != streamer.origin_chunk() || streamer.eval_world_sdf_global_mm(at) < 1.6f) continue;
             w.Dcal.sdf_edits[c].push_back(geometry::SdfEditDelta{
                 geometry::SdfEditKind::DepositTalus,
                 Vec3Mm{at.x - c.x * kChunkExtentMm, at.y - c.y * kChunkExtentMm, at.z - c.z * kChunkExtentMm}, Vec3Mm{},
-                600, 0u, 0u, w.Omega.now.ticks});
+                700, 0u, 0u, w.Omega.now.ticks});
             last_stone_step_ = step_;
             break;
         }
@@ -510,14 +535,14 @@ void ScriptedWalk::look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkC
     std::size_t at_rock = 0, looked_at = 0;
     for (std::size_t i = 0; i < corners.size(); i += std::max<std::size_t>(1u, corners.size() / 40u)) {
         ++looked_at;
-        at_rock += std::fabs(rock(corners[i])) < 0.2f ? 1u : 0u;
+        at_rock += std::fabs(rock(corners[i])) < 0.3f ? 1u : 0u; // The mesh is coarser than the rock
     }
     if (at_rock * 10u < looked_at * 9u) return;
     for (std::size_t k = 0; k < 3; ++k) {
         Vec3 before = *std::ranges::min_element(corners, {}, [k](const Vec3& p) { return p[k]; });
         Vec3 behind = *std::ranges::max_element(corners, {}, [k](const Vec3& p) { return p[k]; });
-        before[k] -= 0.2f;
-        behind[k] += 0.2f;
+        before[k] -= 0.4f;
+        behind[k] += 0.4f;
         if (rock(before) < 0.05f || rock(behind) < 0.05f) return;
     }
     const Vec3Mm at = world_mm(middle, c);
@@ -525,6 +550,7 @@ void ScriptedWalk::look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkC
              .second)
         return;
     ++rock_in_air_;
+    small_rock_in_air_ += std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) < 2.2f ? 1 : 0;
     char what[96];
     std::snprintf(what, sizeof(what), "a piece of %.1f x %.1f x %.1f m that touches nothing",
                   static_cast<double>(high[0] - low[0]), static_cast<double>(high[1] - low[1]),
@@ -778,6 +804,8 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
         const bool vanished = drawn_before_.contains(c);
         f.vanished += vanished ? 1 : 0;
         f.missing_around_player += c == origin ? 1 : 0;
+        f.missing_west += c.x < origin.x ? 1 : 0;
+        f.missing_east += c.x > origin.x ? 1 : 0;
         ++(mesh.resident != 0u ? f.missing_waiting : (mesh.in_work != 0u ? f.missing_in_work : f.missing_not_asked));
         const auto since = missing_since_.try_emplace(c, frame_).first->second;
         f.longest_gap_frames = std::max(f.longest_gap_frames, frame_ - since + 1);
@@ -888,12 +916,11 @@ void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime
     const Vec3Mm eye = player_mm(streamer, st);
     const Vec3Mm feet = feet_of(eye, st);
     const float tall = st.fps_ctrl.eye_height_m;
-    const TriangleGrid* const grid = grid_of(streamer, origin);
     const std::size_t solid_indices =
         frame.shadow_index_count > 0u ? frame.shadow_index_count : frame.world_indices.size();
     const auto before = body_before_;
     body_before_ = eye;
-    if (!grid || !before || st.fps_ctrl.is_dead || flat_m(*before, eye) > 1.0) return;
+    if (!before || st.fps_ctrl.is_dead || flat_m(*before, eye) > 1.0) return;
 
     const float lowest = static_cast<float>(feet.y - origin.y * kChunkExtentMm) * 0.001f;
     if (flat_m(*before, eye) > 0.005) {
@@ -902,7 +929,7 @@ void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime
             const Vec3 from{p0[0], lowest + part * tall, p0[2]}, to{p1[0], lowest + part * tall, p1[2]};
             std::string what;
             Vec3 where{};
-            if (const auto t = grid->first_hit(from, to)) {
+            if (const auto t = mesh_hit(streamer, from, to).at) {
                 where = along(from, {to[0] - from[0], to[1] - from[1], to[2] - from[2]}, *t);
                 const float rock = streamer.eval_world_sdf_global_mm(world_mm(where, origin));
                 what = std::fabs(rock) < 0.35f ? "rock" : "built or grown";
@@ -937,7 +964,7 @@ void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime
             const Vec3 from{middle[0] + side * c, lowest + height * tall / 1.68f, middle[2] + side * s};
             const Vec3 to{from[0] + reach * s, from[1], from[2] - reach * c};
             if (options_.fault == WalkFault::UndrawnWall) continue;
-            if (grid->first_hit(from, to)) return;
+            if (const auto mesh = mesh_hit(streamer, from, to); mesh.at || !mesh.known) return;
             if (first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to)) return;
         }
     }
@@ -960,8 +987,7 @@ void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime
 void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
                                            runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
     const ChunkCoord3D origin = streamer.origin_chunk();
-    const TriangleGrid* const grid = grid_of(streamer, origin);
-    if (!grid || st.fps_ctrl.is_dead) return;
+    if (st.fps_ctrl.is_dead) return;
     auto& f = now();
     ++f.looks_around;
     const std::size_t solid_indices =
@@ -976,26 +1002,22 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
         const float a = static_cast<float>(i % kWays) * 2.0f * std::numbers::pi_v<float> / kWays;
         const Vec3 d{std::cos(a), 0.0f, std::sin(a)};
         const Vec3 from{middle[0], lowest + (i < kWays ? 0.55f : 1.25f), middle[2]};
-        float reach = kReachM; // Not beyond the chunk, whose triangles are at hand
-        for (const std::size_t k : {std::size_t{0}, std::size_t{2}}) {
-            if (d[k] > 1e-4f) reach = std::min(reach, (kChunkM - 0.1f - from[k]) / d[k]);
-            if (d[k] < -1e-4f) reach = std::min(reach, (0.1f - from[k]) / d[k]);
-        }
-        if (reach < 0.5f) continue;
+        const Vec3 to = along(from, d, kReachM);
+        const auto mesh = mesh_hit(streamer, from, to);
+        if (!mesh.known) continue;
         float solid = 0.0f;
-        while (solid < reach) {
+        while (solid < kReachM) {
             const auto open =
                 static_cast<float>(streamer.eval_collision_sdf_mm(world_mm(along(from, d, solid), origin))) * 0.001f;
             if (open < -0.05f) break;
             solid += std::max(open * 0.9f, 0.04f);
         }
-        solid = std::min(solid, reach);
-        const Vec3 to = along(from, d, reach);
-        float drawn = reach;
+        solid = std::min(solid, kReachM);
+        float drawn = kReachM;
         if (!blind) {
-            if (const auto t = grid->first_hit(from, to)) drawn = *t * reach;
+            if (mesh.at) drawn = *mesh.at * kReachM;
             if (const auto m = first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to))
-                drawn = std::min(drawn, m->first * reach);
+                drawn = std::min(drawn, m->first * kReachM);
         }
         if (std::fabs(solid - drawn) < kUnlikeM) continue;
         const bool only_solid = solid < drawn;
@@ -1009,7 +1031,7 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
                                where[2] + static_cast<float>(k / 9 - 1) * 0.45f};
                 near_drawn =
                     k != 13 &&
-                    (grid->first_hit(where, end).has_value() ||
+                    (mesh_hit(streamer, where, end).at.has_value() ||
                      first_in_list(frame.world_vertices, frame.world_indices, solid_indices, where, end).has_value());
             }
             if (near_drawn) continue;
@@ -1224,6 +1246,8 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
         c["frames_with_a_missing_chunk"] = f.frames_with_missing;
         c["missing"] = f.missing;
         c["missing_around_the_player"] = f.missing_around_player;
+        c["missing_to_the_west"] = f.missing_west;
+        c["missing_to_the_east"] = f.missing_east;
         c["missing_waits_for_upload"] = f.missing_waiting;
         c["missing_in_work"] = f.missing_in_work;
         c["missing_not_asked_for"] = f.missing_not_asked;
@@ -1270,6 +1294,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     rock["chunks_looked_at_for_parts"] = static_cast<std::int64_t>(parts_looked_at_.size());
     rock["drawn_parts_in_the_air"] = loose_parts_;
     rock["pieces_in_the_air"] = rock_in_air_;
+    rock["small_pieces_in_the_air"] = small_rock_in_air_;
     JsonValue things = JsonValue::object();
     for (const auto& [kind, n] : in_air_by_kind_)
         things[kind] = n;

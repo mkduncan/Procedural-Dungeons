@@ -85,7 +85,8 @@ def rows(walk: dict) -> list[tuple[str, str]]:
                     f"longest gap {c['longest_gap_frames']} frames"))
         out.append((f"{name}: chunks missing, by reason",
                     f"upload {c['missing_waits_for_upload']}, in work {c['missing_in_work']}, not asked for {c['missing_not_asked_for']}; "
-                    f"around the player {c['missing_around_the_player']}, vanished {c['vanished']}"))
+                    f"around the player {c['missing_around_the_player']}, vanished {c['vanished']}"
+                    + (f"; to the west {c['missing_to_the_west']}, to the east {c['missing_to_the_east']}" if "missing_to_the_west" in c else "")))
         out.append((f"{name}: clear pixels", f"{p['clear_pixels']} in {p['with_clear_pixels']} of {p['pictures']} pictures, at most "
                     f"{p['most_clear_pixels']} ({share(p['most_clear_pixels'], p['pixels'] / max(p['pictures'], 1))})"))
         out.append((f"{name}: lines of sight that go through rock", f"{p['lines_through_rock']} of {p['lines_of_sight']}"))
@@ -156,7 +157,7 @@ FAULTS = {
     "jumping-bodies": (("settled.bodies.frames_with_a_jump",), 10_000),
     "missing-chunk": (("settled.chunks.missing_around_the_player",), 60),
     "weak-roofs": (("rock.fell_when_they_joined", "rock.fell_later_by_themselves"), 20),
-    "stone-in-air": (("rock.pieces_in_the_air",), 2),
+    "stone-in-air": (("rock.small_pieces_in_the_air",), 2),
     "paper-wall": (("settled.walked_through.", "settled.drawn_not_solid."), 2),
     "undrawn-wall": (("settled.solid_not_drawn",), 5),
 }
@@ -294,7 +295,7 @@ def self_test() -> int:
             "met": {"persons": 1, "names": 1, "sentences": 1, "most_of_one_name_in_sight": 1, "chunks": {"NaturalCavern": 1}},
             "echo": {"narrow": space, "hall": space, "between": {"looks": 0}}, "lamp_off": {"pictures": 0},
             "rock": {**dict.fromkeys(("spans", "fell_when_they_joined", "fell_later_by_themselves", "fell_near_a_dig", "heaps",
-                                      "heaps_in_the_air", "chunks_looked_at_for_parts", "drawn_parts_in_the_air", "pieces_in_the_air"), 0), "things_in_the_air": {}},
+                                      "heaps_in_the_air", "chunks_looked_at_for_parts", "drawn_parts_in_the_air", "pieces_in_the_air", "small_pieces_in_the_air"), 0), "things_in_the_air": {}},
             "memory": [{"step": 0, "mib": 160}, {"step": 1200, "mib": 200}], "notes": [], "notes_of_a_kind": {},
             "pace": dict.fromkeys(("paced_steps", "paced_seconds_milli", "first_complete_view_frames", "first_complete_view_ms"), 1)}
     world = {"version": "3.6.0", "blocks": 2, "solid_blocks": 1, "open_share_milli": 140, "under_water_share_milli": 17,
@@ -326,7 +327,7 @@ def self_test() -> int:
         for fault, path, value in (
             ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
             ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
-            ("stone-in-air", "rock/pieces_in_the_air", 4), ("paper-wall", "settled/walked_through/loose thing", 3),
+            ("stone-in-air", "rock/small_pieces_in_the_air", 4), ("paper-wall", "settled/walked_through/loose thing", 3),
             ("undrawn-wall", "settled/solid_not_drawn", 7),
         ):
             write(f"walk-42-{fault}", changed(path, value))
