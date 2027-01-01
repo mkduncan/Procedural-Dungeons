@@ -4,6 +4,7 @@ add_executable(islwe_game
     main.cpp
     game_saves.cpp
     game_settings.cpp
+    main_menu.cpp
     game_hud.cpp
     frame_time_overlay.cpp
     air_words.cpp
@@ -11,6 +12,8 @@ add_executable(islwe_game
     first_session_guide.cpp
     game_cli_modes.cpp
     play_core.cpp
+    scripted_walk.cpp
+    scripted_walk_figures.cpp
 )
 target_link_libraries(islwe_game PRIVATE
     ISLWE::core
