@@ -201,7 +201,7 @@ std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, cons
     auto& shift = p.hold_shift_m[kHoldBridge][0];
     const Ground middle = ground_of(bodies_of(p, piece));
     const auto ends_on_the_floor = [&](const Ground& g) {
-        for (const float z : {g.z0 - 0.5f, g.z1 + 0.5f})
+        for (const float z : {g.z0 - 0.8f, g.z0 - 0.4f, g.z1 + 0.4f, g.z1 + 0.8f})
             for (const float side : {-0.5f, 0.5f}) {
                 const auto floor = rock_from(rock_mm, 0.5f * (g.x0 + g.x1) + side, p.floor_ly + 1.5f, z, -1.0, 3.0);
                 if (!floor || std::fabs(*floor - p.floor_ly) > 0.3f) return false;
@@ -209,15 +209,16 @@ std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, cons
         return true;
     };
     constexpr int kPlaces = 41;
-    for (int k = 0; k < 2 * kPlaces; ++k) { // At first only where both its feet stand on the level floor
+    for (int k = 0; k < 2 * kPlaces; ++k) {
+        // At first where both its feet stand on the level floor, beside a stair too, then where no stair is near
+        const bool on_the_floor = k < kPlaces;
         const int i = k % kPlaces;
         const float dx = ((i % 2 == 0) ? 0.4f : -0.4f) * static_cast<float>((i + 1) / 2);
         const Ground g{middle.x0 + dx, middle.z0, middle.x1 + dx, middle.z1};
         const Ground with_feet{g.x0, g.z0 - 0.8f, g.x1, g.z1 + 0.8f};
         const auto in_reach = [&](const auto& other) { return gap_m(with_feet, other) < 0.0f; };
-        if (on_a_way(ways, g) || std::ranges::any_of(ways.shafts, in_reach) ||
-            std::ranges::any_of(ways.stairs, in_reach) || std::ranges::any_of(taken, in_reach) ||
-            (k < kPlaces && !ends_on_the_floor(g)))
+        if (on_a_way(ways, g) || std::ranges::any_of(ways.shafts, in_reach) || std::ranges::any_of(taken, in_reach) ||
+            (on_the_floor ? !ends_on_the_floor(g) : std::ranges::any_of(ways.stairs, in_reach)))
             continue;
         shift = dx;
         set_stands(p, piece);
