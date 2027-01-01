@@ -3717,6 +3717,9 @@ ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
     out.expected_final_hash = session.expected_final_hash;
 
     auto rules = config::resolve_rule_stack(session.preset_id, session.master_seed);
+    if (rules && rules->identity_hash != session.identity_hash) { // Recorded in a world from before 3.7.0
+        rules = config::resolve_rule_stack(session.preset_id, session.master_seed, config::WorldGenerator::V300);
+    }
     if (!rules) {
         out.error = rules.error().message;
         return out;

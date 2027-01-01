@@ -90,7 +90,7 @@ int main(int argc, char** argv) try {
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, static_cast<std::uint32_t>(*years_res));
         if (!world_path.empty()) {
-            auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
+            auto sc = persistence::SaveContainer::create_new(world_path, w);
             if (!sc || !sc->save_world_snapshot(w, true)) {
                 JsonValue err = JsonValue::object();
                 err["ok"] = false;
@@ -138,7 +138,7 @@ int main(int argc, char** argv) try {
                 simulation::step_world_tick(w, static_cast<std::int64_t>(rules->gameplay.fixed_step_ticks), sim_pool);
         }
         if (!world_path.empty()) {
-            auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
+            auto sc = persistence::SaveContainer::create_new(world_path, w);
             if (!sc || !sc->save_world_snapshot(w, true)) {
                 JsonValue err = JsonValue::object();
                 err["ok"] = false;
