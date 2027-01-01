@@ -614,7 +614,7 @@ void who_digs_stands_in_rock() {
                 p.ly = x[1];
                 p.lz = x[2];
                 settle();
-                beside.around(p, 300, Looks::only_the_eyes());
+                beside.around(p, 500, Looks::only_the_eyes());
             }
             stand(deep);
             settle();
