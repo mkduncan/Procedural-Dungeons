@@ -213,8 +213,7 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
         return {};
     }
 
-    // Validate receipt fields & detect duplicates (against committed_tx_ids_ and within batch) without tree/heap
-    // allocs.
+    // Validate receipt fields & detect duplicates (against the known ids and within batch) without tree/heap allocs.
     constexpr std::size_t kFlatCap = 128u;
     const bool use_flat = receipts.size() <= kFlatCap;
     std::array<StableId, kFlatCap> flat_tx_buf;
@@ -232,7 +231,11 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields"});
         }
-        if (committed_tx_ids_.contains(r.transaction_id)) {
+        if (r.tick < before_.from_tick) {
+            return std::unexpected(Error{FailureKind::InputValidation, "E_GATE_OLD_TX",
+                                         "FluxReceipt is older than the receipts that the gate knows"});
+        }
+        if (latest_.ids.contains(r.transaction_id) || before_.ids.contains(r.transaction_id)) {
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
         }
@@ -397,29 +400,58 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             balances_[k] = vals.second;
         }
     }
-    committed_tx_ids_.reserve_for(committed_tx_ids_.count + n_receipts);
-    for (std::size_t i = 0; i < n_receipts; ++i) {
-        committed_tx_ids_.insert_unchecked(tx_ptr[i]);
+    const std::int64_t tick = std::ranges::max_element(receipts, {}, &FluxReceipt::tick)->tick;
+    if (latest_.receipts.empty()) {
+        latest_.from_tick = tick;
+    } else if (tick - latest_.from_tick >= kReceiptKnownTicks) {
+        std::swap(before_, latest_);
+        latest_.clear();
+        latest_.from_tick = tick;
     }
-    ledger_.insert(ledger_.end(), receipts.begin(), receipts.end());
+    for (const FluxReceipt& r : receipts)
+        latest_.add(r);
     ++revision_;
     return {};
 }
 
-void ConservationGate::restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev) {
-    committed_tx_ids_.clear();
-    committed_tx_ids_.reserve_for(receipts.size());
+void ConservationGate::Known::add(const FluxReceipt& r) {
+    ids.reserve_for(ids.count + 1u);
+    ids.insert_unchecked(r.transaction_id);
+    receipts.push_back(r);
+}
+
+void ConservationGate::Known::clear() noexcept {
+    ids.clear();
+    receipts.clear();
+}
+
+std::vector<FluxReceipt> ConservationGate::committed_receipts() const {
+    auto all = before_.receipts;
+    all.insert(all.end(), latest_.receipts.begin(), latest_.receipts.end());
+    return all;
+}
+
+std::vector<FluxReceipt> ConservationGate::committed_receipts_of(std::int64_t tick) const {
+    auto all = committed_receipts();
+    std::erase_if(all, [&](const FluxReceipt& r) { return r.tick != tick; });
+    return all;
+}
+
+void ConservationGate::restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev,
+                                                std::int64_t now_tick) {
+    before_.clear();
+    latest_.clear();
     for (const auto& r : receipts) {
-        if (!r.transaction_id.is_null()) committed_tx_ids_.insert_unchecked(r.transaction_id);
+        if (!r.transaction_id.is_null()) latest_.add(r);
     }
-    ledger_ = std::move(receipts);
+    before_.from_tick = latest_.from_tick = now_tick;
     revision_ = rev;
 }
 
 void ConservationGate::clear() noexcept {
     balances_.clear();
-    committed_tx_ids_.clear();
-    ledger_.clear();
+    before_ = {};
+    latest_ = {};
     revision_ = 0u;
 }
 

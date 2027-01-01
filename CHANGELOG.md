@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **The game can run all evening.** It kept a receipt for every drop of water, gas, heat and food that ever moved, and so grew by about 38 MB for each minute. Now it keeps the receipts of the last one to two seconds of the world. A receipt that comes again is still refused: by its id in that time, and by its tick after it and after loading.
+
 ## [3.6.0] - 2027-01-01
 
 *(What you did to them stays done: creatures, crates, lanterns and heaps of rubble stay as you left them, when you walk away and when you save, and a loaded game goes on in the middle of a fight. A save of `3.5.0` opens in `3.6.0`: you stand where you stood, with what you carry and what you dug. Its creatures and things begin as their rooms make them, because `3.5.0` did not save what happened to them. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.20`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `12/121` parent units and `264/472` requirement lines `verified`, after `10/121` and `258/469` in `v3.5.0`; no row was set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
