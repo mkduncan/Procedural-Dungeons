@@ -84,6 +84,9 @@ public:
     [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return kept_; }
     [[nodiscard]] std::vector<FluxReceipt> committed_receipts_of(std::int64_t tick) const;
     void keep_receipts_from(std::int64_t tick);
+    [[nodiscard]] bool knows(StableId transaction_id) const noexcept {
+        return latest_.ids.contains(transaction_id) || before_.ids.contains(transaction_id);
+    }
     // How many it knows by their ids: those of the last one to two kReceiptKnownTicks
     [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.ids.count + latest_.ids.count; }
     [[nodiscard]] std::size_t room_for_ids() const noexcept {
