@@ -926,6 +926,8 @@ struct World {
     // How many of its revisions book the levels of creatures (§11.4 item 3). They are no events in the world.
     std::uint64_t level_bookings{0};
     std::vector<std::uint8_t> last_upgx_batch{};
+    // The batch for a save: with the receipts since the last step, which the loaded world must not take a second time
+    [[nodiscard]] std::vector<std::uint8_t> upgx_batch_for_save() const;
     std::uint64_t next_flux_tx_ordinal{1};
 
     static World create(const Seed128& seed, const config::RuleStack& rules);
