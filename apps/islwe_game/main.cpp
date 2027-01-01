@@ -3110,6 +3110,8 @@ int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp_post_init;
 
     AsyncMusicComposer music_composer;
+    JobSystem memory_job{2u, true}; // One worker, which gives free memory back while the game goes on
+    double since_memory_went_back_s = 0.0;
     game::AsyncAutosaver autosaver(st.expedition_dir, game::choose_next_autosave_slot(st.expedition_dir));
     const bool autosave_enabled = !offscreen && !recording_replay && st.operating_profile != OperatingProfile::ULab &&
                                   st.autosave_interval_s > 0.0;
@@ -3473,6 +3475,11 @@ int run_play(const tools::CliArgs& args) {
             f_sim_audio_us += cb_audio_us;
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
+            since_memory_went_back_s += static_cast<double>(frame_dt_s);
+            if (since_memory_went_back_s >= 60.0) {
+                since_memory_went_back_s = 0.0;
+                memory_job.enqueue([] { release_support::give_free_memory_back(); });
+            }
             if (autosave_enabled) {
                 st.autosave_timer_s += static_cast<double>(frame_dt_s);
                 if (st.autosave_timer_s >= st.autosave_interval_s && !autosaver.busy()) {
