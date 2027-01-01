@@ -1,0 +1,330 @@
+#include "test_harness.hpp"
+
+#include "infinite_world.hpp"
+#include "play_core.hpp"
+
+#include "islwe/config/config.hpp"
+#include "islwe/core/spatial.hpp"
+#include "islwe/simulation/living_world.hpp"
+#include "islwe/world/channels.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace islwe::tests {
+
+namespace {
+
+using runtime::ChunkArchetype;
+using runtime::ChunkPlan;
+using runtime::InfiniteWorldStreamer;
+using runtime::RoofCare;
+
+Vec3Mm in_world(ChunkCoord3D c, Vec3Mm local) {
+    return {c.x * kChunkExtentMm + local.x, c.y * kChunkExtentMm + local.y, c.z * kChunkExtentMm + local.z};
+}
+
+Vec3Mm in_world(ChunkCoord3D c, float x, float y, float z) {
+    const auto mm = [](float m) { return std::llround(static_cast<double>(m) * 1000.0); };
+    return in_world(c, Vec3Mm{mm(x), mm(y), mm(z)});
+}
+
+std::string name_of(ChunkCoord3D c) {
+    return "(" + std::to_string(c.x) + "," + std::to_string(c.y) + "," + std::to_string(c.z) + ")";
+}
+
+// A world with its rooms, as the game has them
+struct Rooms {
+    world::World w;
+    std::unique_ptr<InfiniteWorldStreamer> st;
+
+    Rooms(std::uint64_t s, config::WorldGenerator generator) {
+        const Seed128 seed = seed128_from_u64(0x1517E2026ull, s); // As `--seed s` in the game
+        w = world::World::create(seed, *config::resolve_rule_stack("default", seed, generator));
+        simulation::run_world_genesis(w, 50u);
+        st = std::make_unique<InfiniteWorldStreamer>(w, 1u, 0u, 1'024u);
+        st->set_attached_world(&w);
+    }
+
+    [[nodiscard]] bool rock(Vec3Mm p) const { return st->eval_world_sdf_global_mm(p) < 0.0f; }
+
+    // A heap hangs when there is a gap below each part of it.
+    [[nodiscard]] bool hangs(Vec3Mm middle, std::int64_t radius_mm) const {
+        int columns = 0, over_air = 0;
+        for (int i = 0; i < 25; ++i) {
+            Vec3Mm p{middle.x + (i % 5 - 2) * radius_mm * 2 / 5, middle.y, middle.z + (i / 5 - 2) * radius_mm * 2 / 5};
+            if (!rock(p)) continue;
+            ++columns;
+            while (p.y > middle.y - 4'000LL && rock(p))
+                p.y -= 100LL;
+            bool air = true;
+            for (const std::int64_t below : {0LL, 100LL, 200LL, 300LL})
+                air = air && !rock({p.x, p.y - below, p.z});
+            over_air += air ? 1 : 0;
+        }
+        return columns > 0 && over_air == columns;
+    }
+
+    // What lies in the rooms, and how much of it hangs in the air
+    std::array<std::size_t, 2> heaps(std::string& wrong) const {
+        std::array<std::size_t, 2> n{};
+        for (const auto& [c, edits] : w.Dcal.sdf_edits) {
+            for (const auto& e : edits) {
+                const bool heap = e.kind == geometry::SdfEditKind::DepositTalus;
+                if (!heap && e.kind != geometry::SdfEditKind::PlaceMasonry) continue;
+                ++n[0];
+                if (!hangs(in_world(c, e.local_center_mm), heap ? e.radius_mm : e.half_extents_mm.x)) continue;
+                ++n[1];
+                if (wrong.size() < 4'000u)
+                    wrong += "\n  " + name_of(c) + " hangs in the air at y " + std::to_string(e.local_center_mm.y);
+            }
+        }
+        return n;
+    }
+
+    [[nodiscard]] std::size_t falls() const { // Of roofs and of walls
+        return static_cast<std::size_t>(std::ranges::count_if(w.Theta.events, [](const auto& e) {
+            return e.type == world::WorldEventType::RoofCollapse && e.timestamp.ticks >= 0;
+        }));
+    }
+};
+
+struct Counts {
+    std::size_t rooms{0}, fell{0}, heaps{0}, hanging{0};
+    std::size_t weak{0}, pillars{0}, old_falls{0}, bare{0}, blocks{0};
+    std::size_t not_whole{0}; // Pillars with a gap, heaps without an open dome, and blocks that hang
+    std::string wrong;
+};
+
+// What holds the roof of a weak room, by its rock
+void look_at_care(const Rooms& r, const ChunkPlan& plan, std::uint64_t s, Counts& n) {
+    const ChunkCoord3D c = plan.coord;
+    const float x = plan.roof_care_lx, z = plan.roof_care_lz, fl = plan.floor_ly, roof = plan.roof_care_roof_ly;
+    const auto say = [&](const char* what) {
+        ++n.not_whole;
+        if (n.wrong.size() < 4'000u) n.wrong += "\n  seed " + std::to_string(s) + " " + name_of(c) + " " + what;
+    };
+    if (plan.roof_care == RoofCare::None) {
+        ++n.bare;
+        return;
+    }
+    if (plan.roof_care == RoofCare::Pillar) {
+        ++n.pillars;
+        for (float y = fl - 0.3f; y < roof + 0.3f; y += 0.1f)
+            if (!r.rock(in_world(c, x, y, z))) {
+                say("has a pillar with a gap");
+                break;
+            }
+        return;
+    }
+    ++n.old_falls;
+    bool stands = true, open = true;
+    for (float y = fl - 0.5f; y < fl + 1.2f; y += 0.1f)
+        stands = stands && r.rock(in_world(c, x, y, z));
+    for (float y = fl + 2.2f; y < roof + 1.4f; y += 0.1f)
+        open = open && !r.rock(in_world(c, x, y, z));
+    if (!stands) say("has no heap under its dome");
+    if (!open) say("has no dome above its heap");
+    for (const auto& thing : plan.laid_things) {
+        const float bx = thing.lx, bz = thing.lz;
+        if (std::hypot(bx - x, bz - z) > plan.roof_care_r + 1.0f) continue;
+        ++n.blocks;
+        if (!r.rock(in_world(c, bx, thing.ly - 0.10f, bz))) say("has a block that lies on nothing");
+    }
+}
+
+Counts rooms_join(std::uint64_t s, config::WorldGenerator generator, std::int64_t reach) {
+    Counts n;
+    Rooms r(s, generator);
+    std::vector<ChunkCoord3D> rooms;
+    for (std::int64_t y = -1; y <= 1; ++y)
+        for (std::int64_t z = -reach; z <= reach; ++z)
+            for (std::int64_t x = -reach; x <= reach; ++x)
+                rooms.push_back({x, y, z});
+    for (const ChunkCoord3D& c : rooms)
+        r.st->sync_chunk_to_world(r.w, c);
+    r.st->sync_world_edits_from_dcal(r.w, false);
+    simulation::step_world_tick(r.w, kEnvStepTicks20Hz);
+    r.st->sync_world_edits_from_dcal(r.w, false);
+    n.rooms = rooms.size();
+    n.fell = r.falls();
+    const auto heaps = r.heaps(n.wrong);
+    n.heaps = heaps[0], n.hanging = heaps[1];
+    if (generator < config::WorldGenerator::V370) return n;
+    for (const ChunkCoord3D& c : rooms) {
+        const auto plan = r.st->ensure_plan(c.x, c.y, c.z);
+        const bool held = std::ranges::any_of(r.w.Rho.spans, [&](const auto& span) {
+            return span.chunk == c && span.column_support_mm > 0 && plan->archetype != ChunkArchetype::AncientDungeon &&
+                   plan->archetype != ChunkArchetype::SubterraneanSettlement;
+        });
+        if (!held) continue;
+        ++n.weak;
+        look_at_care(r, *plan, s, n);
+    }
+    return n;
+}
+
+constexpr float kStepS = 0.05f;
+
+struct Fall {
+    bool came_down{false}; // The roof has a hole where rock was,
+    Vec3Mm hole{};
+    bool flew{false}; // pieces fell,
+    bool heard{false};
+    bool lies{false}; // and lie as a heap.
+    std::size_t hanging{0};
+    int hits{0};
+    float lost_hp{0.0f};
+    float away_m{0.0f}; // How far from the player
+    bool same_in_replay{false};
+    std::string why;
+};
+
+// Somebody digs in a room until its roof comes down. The player stands in the room, or at `under`.
+Fall undermine(std::uint64_t s, ChunkCoord3D c, std::optional<Vec3Mm> under) {
+    Fall f;
+    Rooms r(s, config::WorldGenerator::V370);
+    simulation::ReplaySession log;
+    r.st->set_world_command_sink([&log](const auto& command) { log.commands.push_back(command); });
+    game::PlayCore p;
+    r.st->sync_chunk_to_world(r.w, c);
+    r.st->sync_world_edits_from_dcal(r.w, false);
+    r.st->teleport_to_chunk(c.x, c.y, c.z, p.lx, p.ly, p.lz, true, true);
+    if (under) {
+        p.lx = static_cast<float>(under->x - c.x * kChunkExtentMm) * 0.001f;
+        p.lz = static_cast<float>(under->z - c.z * kChunkExtentMm) * 0.001f;
+        Vec3Mm feet{under->x, r.st->authoritative_character_body().pos.y_mm + 1'000LL, under->z};
+        for (int i = 0; i < 400 && !r.rock(feet); ++i)
+            feet.y -= 10LL;
+        p.ly = static_cast<float>(feet.y - c.y * kChunkExtentMm) * 0.001f + 1.72f;
+        r.st->sync_authoritative_body_from_local(p.lx, p.ly, p.lz, p.fps_ctrl);
+    }
+    const std::uint64_t first_edit = r.w.Dcal.sdf_edits[c].size();
+    for (std::uint64_t n = 0; n < 400u; ++n) {
+        if (n >= 20u && n < 60u && n % 4u == 0u && !f.came_down) {
+            simulation::RecordedCommand dig{};
+            dig.at_tick = r.w.Omega.now;
+            dig.command_type = "excavate";
+            dig.chunk = c;
+            dig.arg0 = 3'000LL, dig.arg1 = 3'000LL, dig.arg2 = 3'000LL, dig.arg3 = 1'500LL; // In the rock below
+            simulation::apply_recorded_command(r.w, dig);
+            log.commands.push_back(dig);
+        }
+        for (int i = 0; i < 3; ++i)
+            game::step_play_fixed_movement({}, r.w, *r.st, p, kStepS / 3.0f);
+        const float hp = p.fps_ctrl.health_hp;
+        const auto done = game::step_play_creatures(r.w, *r.st, p, false, n, kStepS);
+        f.heard = f.heard || done.events.roof_fell;
+        if (done.events.hit_by_rock) ++f.hits, f.lost_hp += hp - p.fps_ctrl.health_hp;
+        game::step_play_rooms(r.w, *r.st, p, false, true, true, n);
+        f.flew = f.flew || r.st->active_fracture_shard_count() > 0u;
+        const auto& edits = r.w.Dcal.sdf_edits[c];
+        for (std::size_t i = first_edit; i < edits.size() && !f.came_down; ++i)
+            if (edits[i].kind == geometry::SdfEditKind::CarveSphere && edits[i].local_center_mm.y > 6'000LL) {
+                f.came_down = true;
+                f.hole = in_world(c, edits[i].local_center_mm);
+                const auto& at = r.st->authoritative_character_body().pos;
+                f.away_m = static_cast<float>(
+                    std::hypot(static_cast<double>(at.x_mm - f.hole.x), static_cast<double>(at.z_mm - f.hole.z)) *
+                    0.001);
+            }
+        simulation::step_world_tick(r.w, kEnvStepTicks20Hz);
+    }
+    r.st->sync_world_edits_from_dcal(r.w, false);
+    const auto& edits = r.w.Dcal.sdf_edits[c];
+    for (std::size_t i = first_edit; i < edits.size(); ++i)
+        f.lies = f.lies || edits[i].kind == geometry::SdfEditKind::DepositTalus;
+    f.lies = f.lies && r.st->active_fracture_shard_count() == 0u;
+    f.came_down = f.came_down && !r.rock(f.hole);
+    f.hanging = r.heaps(f.why)[1];
+
+    log.master_seed = r.w.Omega.master_seed;
+    log.history_years = 50u;
+    log.identity_hash = r.w.Omega.rules.identity_hash;
+    log.gameplay_hash = r.w.Omega.rules.gameplay_hash;
+    log.end_tick = r.w.Omega.now;
+    log.expected_final_hash = r.w.compute_authoritative_hash(world::World::HashScope::WithoutPopulation);
+    const auto again = simulation::run_verified_replay(log);
+    f.same_in_replay = again.ok;
+    if (!again.ok) f.why += " " + again.error;
+    return f;
+}
+
+} // namespace
+
+// 4.72 No roof falls and no wall bursts because a room joins the world: a weak roof rests on a pillar, or a part of it
+// fell long ago and left an open dome above its heap. Nothing hangs in the air. A roof that somebody undermines comes
+// down in pieces, is heard, hits whoever stands below, and lies still on the floor (§6.3, §9.3).
+void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
+    Counts now, before;
+    const auto add = [](Counts& sum, const Counts& n) {
+        sum.rooms += n.rooms, sum.fell += n.fell, sum.heaps += n.heaps, sum.hanging += n.hanging;
+        sum.weak += n.weak, sum.pillars += n.pillars, sum.old_falls += n.old_falls, sum.bare += n.bare;
+        sum.blocks += n.blocks, sum.not_whole += n.not_whole;
+        if (sum.wrong.size() < 8'000u) sum.wrong += n.wrong;
+    };
+    for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
+        add(now, rooms_join(s, config::WorldGenerator::V370, whole ? 4 : 2));
+        // So that it shows when this test counts nothing
+        if (s < first_seed + 3u) add(before, rooms_join(s, config::WorldGenerator::V300, whole ? 4 : 2));
+    }
+    const auto text = [](const Counts& n) {
+        return std::to_string(n.rooms) + " rooms joined, " + std::to_string(n.fell) + " roofs or walls fell, " +
+               std::to_string(n.hanging) + " of " + std::to_string(n.heaps) + " heaps hang in the air";
+    };
+    const std::string seeds = "4.72 seeds " + std::to_string(first_seed) + " to " + std::to_string(last_seed) + ": ";
+    const std::string care = std::to_string(now.weak) + " weak roofs: " + std::to_string(now.pillars) +
+                             " on pillars, " + std::to_string(now.old_falls) + " above old falls with " +
+                             std::to_string(now.blocks) + " blocks, " + std::to_string(now.bare) +
+                             " without room for either; " + std::to_string(now.not_whole) + " not whole";
+    std::cout << "[INFO] " << seeds << text(now) << "; " << care << now.wrong
+              << "\n[INFO] 4.72 in worlds of 3.6.0: " << text(before) << "\n";
+    CHECK_MSG(now.fell == 0u && now.hanging == 0u, seeds + text(now) + now.wrong);
+    CHECK_MSG(before.fell > 0u && before.hanging > 0u, "4.72 in worlds of 3.6.0: " + text(before));
+    CHECK_MSG(now.pillars > 0u && now.old_falls > 0u && now.not_whole == 0u && now.bare * 50u <= now.weak,
+              seeds + care + now.wrong);
+
+    std::size_t falls = 0u, hits = 0u;
+    for (std::uint64_t s = first_seed; s <= std::min(last_seed, first_seed + (whole ? 7u : 1u)); ++s) {
+        // A natural room or a mine, with a roof that is neither a great cavern's nor full of shafts
+        std::optional<ChunkCoord3D> room;
+        {
+            const Rooms r(s, config::WorldGenerator::V370);
+            for (std::int64_t i = 0; i < 25 && !room; ++i) {
+                const ChunkCoord3D c{i % 5 - 2, -1, i / 5 - 2};
+                const auto plan = r.st->ensure_plan(c.x, c.y, c.z);
+                if (plan->archetype != ChunkArchetype::AncientDungeon &&
+                    plan->archetype != ChunkArchetype::SubterraneanSettlement && !plan->portal_up && !plan->portal_down)
+                    room = c;
+            }
+        }
+        if (!room) continue;
+        const std::string who = "4.72 seed " + std::to_string(s) + " room " + name_of(*room) + ": ";
+        const Fall f = undermine(s, *room, std::nullopt);
+        CHECK_MSG(f.came_down && f.flew && f.heard && f.lies && f.hanging == 0u && f.same_in_replay &&
+                      (f.hits == 0 || f.away_m < 2.5f),
+                  who + "came down " + std::to_string(f.came_down) + " flew " + std::to_string(f.flew) + " heard " +
+                      std::to_string(f.heard) + " lies " + std::to_string(f.lies) + " hanging " +
+                      std::to_string(f.hanging) + " as in its replay " + std::to_string(f.same_in_replay) + ", " +
+                      std::to_string(f.hits) + " hits " + std::to_string(f.away_m) + " m away" + f.why);
+        if (!f.came_down) continue;
+        ++falls;
+        const Fall below = undermine(s, *room, f.hole);
+        CHECK_MSG(below.came_down && below.hits == 1 && below.lost_hp >= 8.0f && below.lost_hp <= 24.0f &&
+                      below.same_in_replay,
+                  who + "below it " + std::to_string(below.hits) + " hits for " + std::to_string(below.lost_hp) +
+                      " points, " + std::to_string(below.away_m) + " m away" + below.why);
+        hits += static_cast<std::size_t>(below.hits);
+    }
+    std::cout << "[INFO] 4.72 " << falls << " undermined roofs came down, " << hits << " hit who stood below\n";
+    CHECK_MSG(falls > 0u && hits > 0u, "4.72 undermined roofs came down");
+}
+
+} // namespace islwe::tests
