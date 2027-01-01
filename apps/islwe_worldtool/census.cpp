@@ -183,7 +183,7 @@ std::vector<std::size_t> Part::walk_from(const std::vector<std::size_t>& starts,
     std::vector<std::size_t> reached;
     for (const std::size_t s : starts) {
         way_to[s] = 0.0f;
-        open.push({0.0f, s});
+        open.emplace(0.0f, s);
     }
     while (!open.empty()) {
         const auto [way, at] = open.top();
@@ -194,7 +194,7 @@ std::vector<std::size_t> Part::walk_from(const std::vector<std::size_t>& starts,
             if (!through_chambers && floors_[next].chamber) return;
             if (way_to[next] >= 0.0f && way_to[next] <= way + step) return;
             way_to[next] = way + step;
-            open.push({way + step, next});
+            open.emplace(way + step, next);
         });
     }
     return reached;
@@ -307,6 +307,7 @@ JsonValue built_places(runtime::InfiniteWorldStreamer& streamer, const CensusPar
             what = Built::Mine;
         }
         if (!what) continue;
+        const Built built = *what;
         constexpr std::int64_t kFar = std::numeric_limits<std::int64_t>::max() / 4;
         AabbMm box{{kFar, kFar, kFar}, {-kFar, -kFar, -kFar}};
         const auto hold = [&box](Vec3Mm a, Vec3Mm b) {
@@ -319,7 +320,7 @@ JsonValue built_places(runtime::InfiniteWorldStreamer& streamer, const CensusPar
             const Vec3Mm h = s.half_extents_mm;
             hold({m.x - h.x, m.y - h.y, m.z - h.z}, {m.x + h.x, m.y + h.y, m.z + h.z});
         }
-        if (box.min.x <= box.max.x) blocks[{*what, c}] = box;
+        if (box.min.x <= box.max.x) blocks[{built, c}] = box;
     }
     JsonValue places = JsonValue::array();
     while (!blocks.empty()) {
@@ -432,7 +433,7 @@ JsonValue take_census(const Seed128& seed, const CensusPart& part) {
             ++persons;
             ++people[e.name];
             sentences.insert(e.speech_or_lore);
-            names.mutable_array().push_back(JsonValue(e.name + ": " + e.speech_or_lore));
+            names.mutable_array().emplace_back(e.name + ": " + e.speech_or_lore);
         }
         if (!plan->has_settlement) continue;
         JsonValue s = JsonValue::object();
@@ -447,11 +448,11 @@ JsonValue take_census(const Seed128& seed, const CensusPart& part) {
     j["persons"] = persons;
     JsonValue names = JsonValue::array();
     for (const auto& [name, n] : people)
-        names.mutable_array().push_back(JsonValue(name));
+        names.mutable_array().emplace_back(name);
     j["names"] = std::move(names);
     JsonValue said = JsonValue::array();
     for (const auto& s : sentences)
-        said.mutable_array().push_back(JsonValue(s));
+        said.mutable_array().emplace_back(s);
     j["sentences"] = std::move(said);
     j["settlements"] = std::move(settlements);
     j["built_places"] = built_places(*streamer, part, low);

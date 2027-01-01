@@ -72,7 +72,7 @@ RockCells InfiniteWorldStreamer::rock_cells(ChunkCoord3D c) {
     accel.build(world_key_, macro_shift_, plans, domain);
     ReliefAxisMemo memo;
     RockCells rock;
-    rock.open_m.resize(static_cast<std::size_t>(RockCells::kAcross * RockCells::kAcross * RockCells::kUp));
+    rock.open_m.resize(std::size_t{RockCells::kAcross} * RockCells::kAcross * RockCells::kUp);
     for (std::int64_t z = 0; z < RockCells::kAcross; ++z)
         for (std::int64_t x = 0; x < RockCells::kAcross; ++x)
             for (std::int64_t y = 0; y < RockCells::kUp; ++y) {

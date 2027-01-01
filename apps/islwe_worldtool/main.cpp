@@ -108,7 +108,7 @@ int main(int argc, char** argv) try {
         std::vector<std::string> lines(count);
         std::mutex turn;
         std::size_t next = 0, written = 0;
-        std::vector<std::jthread> threads;
+        std::vector<std::thread> threads;
         for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t)
             threads.emplace_back([&] {
                 ScopedDeterministicFp each_thread;
@@ -124,7 +124,8 @@ int main(int argc, char** argv) try {
                         std::cout << lines[written] << std::endl;
                 }
             });
-        threads.clear();
+        for (auto& t : threads)
+            t.join();
         return 0;
     } else if (cmd == "conformance") {
         out = tools::run_conformance_audit();

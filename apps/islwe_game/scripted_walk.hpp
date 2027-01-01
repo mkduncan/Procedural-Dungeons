@@ -61,6 +61,10 @@ private:
     static constexpr float kCellM = 0.5f;
     static constexpr float kAroundM = 1.0f;
     [[nodiscard]] static int cell_of(float v) noexcept;
+    [[nodiscard]] static constexpr std::size_t cell(int x, int y, int z) noexcept {
+        return (static_cast<std::size_t>(x) * kCells + static_cast<std::size_t>(y)) * kCells +
+               static_cast<std::size_t>(z);
+    }
     std::vector<std::array<std::array<float, 3>, 3>> triangles_;
     std::vector<std::uint32_t> first_; // By cell, and the number of all
     std::vector<std::uint32_t> ids_;

@@ -193,7 +193,7 @@ TriangleGrid::TriangleGrid(const std::vector<render::GpuPresentationVertex>& ver
         for (int x = r[0][0]; x <= r[0][1]; ++x)
             for (int y = r[1][0]; y <= r[1][1]; ++y)
                 for (int z = r[2][0]; z <= r[2][1]; ++z)
-                    f(static_cast<std::size_t>((x * kCells + y) * kCells + z));
+                    f(cell(x, y, z));
     };
     first_.assign(static_cast<std::size_t>(kCells) * kCells * kCells + 1u, 0u);
     for (std::size_t id = 0; id < triangles_.size(); ++id)
@@ -215,7 +215,7 @@ std::optional<float> TriangleGrid::first_hit(const Vec3& from, const Vec3& to) c
     for (int x = r[0][0]; x <= r[0][1]; ++x)
         for (int y = r[1][0]; y <= r[1][1]; ++y)
             for (int z = r[2][0]; z <= r[2][1]; ++z) {
-                const auto c = static_cast<std::size_t>((x * kCells + y) * kCells + z);
+                const std::size_t c = cell(x, y, z);
                 for (std::uint32_t i = first_[c]; i < first_[c + 1u]; ++i) {
                     const auto& t = triangles_[ids_[i]];
                     const auto at = hit(from, d, t[0], t[1], t[2]);
@@ -344,7 +344,7 @@ void ScriptedWalk::end_step(const world::World& w, runtime::InfiniteWorldStreame
                       hex_encode(w.compute_authoritative_hash()).c_str(), live.creatures, live.props, live.edits,
                       static_cast<long long>(eye.x), static_cast<long long>(eye.y), static_cast<long long>(eye.z));
         states_.emplace_back(step_ + 1, buf);
-        std::printf("walk: %lld steps, %.0f m, %zu chunks, %s\n", static_cast<long long>(step_ + 1), length_m_,
+        std::printf("walk: %lld steps, %.0f m, %zu chunks, %s\n", static_cast<long long>(step_) + 1, length_m_,
                     chunks_seen_.size(), buf);
         std::fflush(stdout);
     }
@@ -744,8 +744,9 @@ void ScriptedWalk::look_for_chunks(const render::RenderFrameDesc& frame, runtime
                       origin.z + std::lround(d.offset_m[2] / kChunkM)});
     in_view_.clear();
     for (int i = 0; i < kRaysAcross * kRaysDown; ++i) {
-        const Vec3 d = towards(2.0f * (static_cast<float>(i % kRaysAcross) + 0.5f) / kRaysAcross - 1.0f,
-                               2.0f * (static_cast<float>(i / kRaysAcross) + 0.5f) / kRaysDown - 1.0f);
+        const int across = i % kRaysAcross, down = i / kRaysAcross;
+        const Vec3 d = towards(2.0f * (static_cast<float>(across) + 0.5f) / kRaysAcross - 1.0f,
+                               2.0f * (static_cast<float>(down) + 0.5f) / kRaysDown - 1.0f);
         ChunkCoord3D c = origin;
         bool ends = false;
         float t = 0.2f;
@@ -1015,7 +1016,7 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
         solid = std::min(solid, kReachM);
         float drawn = kReachM;
         if (!blind) {
-            if (mesh.at) drawn = *mesh.at * kReachM;
+            drawn = mesh.at.value_or(1.0f) * kReachM;
             if (const auto m = first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to))
                 drawn = std::min(drawn, m->first * kReachM);
         }
@@ -1026,9 +1027,9 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
         if (only_solid) {
             bool near_drawn = false;
             for (int k = 0; k < 27 && !near_drawn && !blind; ++k) {
-                const Vec3 end{where[0] + static_cast<float>(k % 3 - 1) * 0.45f,
-                               where[1] + static_cast<float>(k / 3 % 3 - 1) * 0.45f,
-                               where[2] + static_cast<float>(k / 9 - 1) * 0.45f};
+                const std::array<int, 3> o{k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1};
+                const Vec3 end{where[0] + static_cast<float>(o[0]) * 0.45f, where[1] + static_cast<float>(o[1]) * 0.45f,
+                               where[2] + static_cast<float>(o[2]) * 0.45f};
                 near_drawn =
                     k != 13 &&
                     (mesh_hit(streamer, where, end).at.has_value() ||
@@ -1151,8 +1152,9 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
     std::int64_t through = 0;
     constexpr int kAcross = kRaysAcross * 2, kDown = kRaysDown * 2;
     for (int i = 0; i < kAcross * kDown; ++i) {
-        const float u = (2.0f * (static_cast<float>(i % kAcross) + 0.5f) / kAcross - 1.0f);
-        const float v = (1.0f - 2.0f * (static_cast<float>(i / kAcross) + 0.5f) / kDown);
+        const int across = i % kAcross, down = i / kAcross;
+        const float u = (2.0f * (static_cast<float>(across) + 0.5f) / kAcross - 1.0f);
+        const float v = (1.0f - 2.0f * (static_cast<float>(down) + 0.5f) / kDown);
         const auto x = static_cast<std::size_t>((u + 1.0f) * 0.5f * static_cast<float>(width));
         const auto y = static_cast<std::size_t>((1.0f - v) * 0.5f * static_cast<float>(height));
         const float shown = is_clear(x, y) ? kVeiledM : std::min(metres_of(grey(x, y)), kVeiledM);

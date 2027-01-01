@@ -312,7 +312,7 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
             levers_tried_.insert(*lever_);
             press(bind.key_interact);
             given_up_.clear(); // What lies behind the gate
-        } else {
+        } else if (goal_) {
             visited_.insert(cell_of(*goal_));
             ++goals_;
             if (goals_ % 3 == 1) look_left_ = 40;
@@ -349,7 +349,7 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         stuck_from_ = eye;
         since_looked_back_ = 0;
     }
-    if (stuck_ >= 5) {
+    if (stuck_ >= 5 && goal_) {
         given_up_.insert(cell_of(*goal_));
         ++goals_given_up_;
         note("gave up", eye, "on the way to a place " + std::to_string(std::llround(flat_m(*goal_, eye))) + " m off");
