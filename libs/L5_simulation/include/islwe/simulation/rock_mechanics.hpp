@@ -22,7 +22,8 @@ namespace islwe::simulation::structure {
 [[nodiscard]] world::StructuralSpan span_of_room(const generation::geology::GeologySample& geo, std::int32_t span_mm,
                                                  std::int32_t shoring_mm, std::int32_t depth_m) noexcept;
 
-// The roof over a room that joins the world: how wide it spans, and how much of that its timber carries.
+// The roof over a room that joins the world: how wide it spans, and how much of that its timber carries. In new worlds
+// that timber does not rust away while somebody is near.
 [[nodiscard]] constexpr std::int32_t timber_of_room_mm(bool is_mine) noexcept {
     return is_mine ? 1'200 : 600;
 }

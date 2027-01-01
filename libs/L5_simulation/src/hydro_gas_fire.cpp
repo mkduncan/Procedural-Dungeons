@@ -2360,6 +2360,10 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
     const std::int32_t base_corr =
         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
+    // What has held up a room for ages does not rust away in the minutes that somebody is near: only posts that came
+    // on top of a room's own timber do (§9.3).
+    const std::int32_t own_timber_mm =
+        w.generator() >= config::WorldGenerator::V370 ? structure::timber_of_room_mm(true) : 0;
     for (std::size_t i = 0; i < n; ++i) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
         if (marks[i].ch_o2_debit > 0) {
@@ -2445,8 +2449,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
                             w.Dcal.door_states[ent.id] = false;
                         }
                     }
-                    if (!sp.collapsed && sp.shoring_support_mm > 0 && bolt_decay > 0) {
-                        sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - bolt_decay);
+                    if (!sp.collapsed && sp.shoring_support_mm > own_timber_mm && bolt_decay > 0) {
+                        sp.shoring_support_mm = std::max(own_timber_mm, sp.shoring_support_mm - bolt_decay);
                     }
                 }
             }

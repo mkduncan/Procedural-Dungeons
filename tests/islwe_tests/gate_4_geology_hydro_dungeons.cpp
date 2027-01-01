@@ -3313,7 +3313,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     sp.arch_thickness_mm = 1200;
                     sp.gsi = 65;
                     sp.sigma_ci_mpa = 80;
-                    sp.shoring_support_mm = 1200;
+                    sp.shoring_support_mm = 3200;   // More than the timber that a room has of its own (4.72)
                     sp.iron_corrosion_u16 = 50'000; // >= 49152 triggers corroded bolt decay
                     w.Rho.spans.push_back(sp);
                 };
@@ -3340,7 +3340,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                               std::to_string(w_small.M.chunks[c_test].yellowboy_ochre_u16) +
                               " vs 1x1000ms=" + std::to_string(w_large.M.chunks[c_test].yellowboy_ochre_u16));
                 CHECK_MSG(w_small.Rho.spans[0].shoring_support_mm == w_large.Rho.spans[0].shoring_support_mm &&
-                              w_small.Rho.spans[0].shoring_support_mm == 1160,
+                              w_small.Rho.spans[0].shoring_support_mm == 3160,
                           "2.19 corroded bolt shoring decay not dt-invariant: 20x50ms=" +
                               std::to_string(w_small.Rho.spans[0].shoring_support_mm) +
                               " vs 1x1000ms=" + std::to_string(w_large.Rho.spans[0].shoring_support_mm));

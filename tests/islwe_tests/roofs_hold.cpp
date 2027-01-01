@@ -5,6 +5,7 @@
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/spatial.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
@@ -278,11 +279,58 @@ Fall undermine(std::uint64_t s, ChunkCoord3D c, std::optional<Vec3Mm> under) {
     return f;
 }
 
+// Three minutes of rust in acid water, where the iron of each room is rusted through already, as it is seven minutes
+// after somebody came near: how many roofs are left that do not stand any more, and what is left of two posts of a
+// player
+struct Rusted {
+    std::size_t roofs{0}, weaker{0}, fallen{0};
+    std::int32_t with_posts_mm{0}, posts_left_mm{0};
+};
+
+Rusted rust(std::uint64_t s, config::WorldGenerator generator) {
+    Rusted n;
+    Rooms r(s, generator);
+    for (std::int64_t i = 0; i < 27; ++i)
+        r.st->sync_chunk_to_world(r.w, {i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1});
+    r.st->sync_world_edits_from_dcal(r.w, false);
+    simulation::step_world_tick(r.w, kEnvStepTicks20Hz);
+    constexpr ChunkCoord3D kPropped{0, 0, 0};
+    const auto propped = [&]() -> const world::StructuralSpan& {
+        return *std::ranges::find(r.w.Rho.spans, kPropped, &world::StructuralSpan::chunk);
+    };
+    for (int i = 0; i < 2; ++i) {
+        simulation::RecordedCommand post{};
+        post.at_tick = r.w.Omega.now;
+        post.command_type = "place_shoring";
+        post.chunk = kPropped;
+        post.arg0 = 15'000LL + i * 1'000LL, post.arg1 = 9'000LL, post.arg2 = 15'000LL, post.arg3 = 1'200LL;
+        simulation::apply_recorded_command(r.w, post);
+    }
+    n.with_posts_mm = propped().shoring_support_mm;
+    for (auto& ch : r.w.Hcal.chambers)
+        ch.water_mL = std::max<std::int64_t>(ch.water_mL, 1'000'000LL), ch.pH_q8 = 900;
+    for (auto& span : r.w.Rho.spans)
+        span.iron_corrosion_u16 = 49'152;
+    const auto before = r.w.Rho.spans;
+    for (int second = 0; second < 180; ++second)
+        simulation::step_acid_mine_drainage(r.w, static_cast<std::int32_t>(kWorldTicksPerSecond));
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const auto& span = r.w.Rho.spans[i];
+        if (before[i].collapsed || before[i].chunk == kPropped) continue;
+        ++n.roofs;
+        n.weaker += span.shoring_support_mm < before[i].shoring_support_mm ? 1u : 0u;
+        n.fallen += simulation::structure::compute_hoek_brown_sf_q16(span) < 65'536LL ? 1u : 0u;
+    }
+    n.posts_left_mm = propped().shoring_support_mm;
+    return n;
+}
+
 } // namespace
 
 // 4.72 No roof falls and no wall bursts because a room joins the world: a weak roof rests on a pillar, or a part of it
 // fell long ago and left an open dome above its heap. Nothing hangs in the air. A roof that somebody undermines comes
-// down in pieces, is heard, hits whoever stands below, and lies still on the floor (§6.3, §9.3).
+// down in pieces, is heard, hits whoever stands below, and lies still on the floor (§6.3, §9.3). The timber that a room
+// always had does not rust away while somebody is near.
 void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
     Counts now, before;
     const auto add = [](Counts& sum, const Counts& n) {
@@ -347,6 +395,19 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
     }
     std::cout << "[INFO] 4.72 " << falls << " undermined roofs came down, " << hits << " hit who stood below\n";
     CHECK_MSG(falls > 0u && hits * 2u >= falls, "4.72 undermined roofs came down");
+
+    const Rusted stays = rust(first_seed, config::WorldGenerator::V370);
+    const Rusted gone = rust(first_seed, config::WorldGenerator::V300);
+    const auto rusted = [](const Rusted& n) {
+        return std::to_string(n.roofs) + " roofs in acid water, " + std::to_string(n.weaker) + " with less timber, " +
+               std::to_string(n.fallen) + " too weak to stand; a room with two posts has " +
+               std::to_string(n.posts_left_mm) + " of " + std::to_string(n.with_posts_mm) + " mm left";
+    };
+    const std::string rust_text =
+        "4.72 after three minutes of rust " + rusted(stays) + "; in worlds of 3.6.0 " + rusted(gone);
+    std::cout << "[INFO] " << rust_text << "\n";
+    CHECK_MSG(stays.roofs >= 20u && stays.weaker == 0u && stays.fallen == 0u && gone.weaker == gone.roofs, rust_text);
+    CHECK_MSG(stays.with_posts_mm > 1'200 && stays.posts_left_mm == 1'200 && gone.posts_left_mm < 1'200, rust_text);
 }
 
 } // namespace islwe::tests
