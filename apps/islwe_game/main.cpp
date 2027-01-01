@@ -1862,17 +1862,23 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
 }
 
+// How many meshes may go to the graphics card in a picture of a game. In the first half second all that are ready do,
+// because the player waits for the world, and later two, so that no picture takes long.
+std::uint32_t uploads_of_picture(std::uint64_t picture) noexcept {
+    return picture < 30u ? 0u : 2u;
+}
+
+// `frame` is one for all pictures of a game, so that its vectors keep their room, which is megabytes.
 Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
                          runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                          const runtime::LocalEnvironmentSample& env, PlayState& st, const platform::InputState& in,
                          text::GlyphAtlas512& atlas, float time_s, float interp_alpha, float look_dx, float look_dy,
                          float look_dz, const std::filesystem::path& capture_screenshot_bmp_path,
-                         std::uint64_t* prep_us_out = nullptr) {
+                         render::RenderFrameDesc& frame, std::uint64_t* prep_us_out = nullptr) {
     const std::uint64_t prep_t0 = prep_us_out ? platform::Platform::monotonic_time_us() : 0u;
-    render::RenderFrameDesc frame{};
     prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
                               interp_alpha, look_dx, look_dy, look_dz, capture_screenshot_bmp_path, &vk, frame,
-                              ropts.offscreen ? 0u : 2u);
+                              ropts.offscreen ? 0u : uploads_of_picture(st.frame_num));
     vk.upload_glyph_atlas(atlas);
     if (prep_us_out) {
         const std::uint64_t prep_t1 = platform::Platform::monotonic_time_us();
@@ -1892,14 +1898,15 @@ Status render_walk_step(game::ScriptedWalk& walk, render::VulkanRenderer& vk, co
                         const world::World& w, runtime::InfiniteWorldStreamer& streamer,
                         const runtime::ChunkPlan& cur_plan, const runtime::LocalEnvironmentSample& env, PlayState& st,
                         const platform::InputState& in, text::GlyphAtlas512& atlas, float look_dx, float look_dy,
-                        float look_dz) {
+                        float look_dz, render::RenderFrameDesc& frame) {
     constexpr int kFrames = 3;
     for (int i = 1; i <= kFrames; ++i) {
         const float part = static_cast<float>(i) / static_cast<float>(kFrames);
         const float time_s = (static_cast<float>(st.frame_num) + part) * 0.05f;
-        render::RenderFrameDesc frame{};
+        const auto picture = static_cast<std::uint64_t>(kFrames) * st.frame_num + static_cast<std::uint64_t>(i) - 1u;
         prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s, part,
-                                  look_dx, look_dy, look_dz, {}, &vk, frame, 2u, &walk.bodies());
+                                  look_dx, look_dy, look_dz, {}, &vk, frame, uploads_of_picture(picture),
+                                  &walk.bodies());
         walk.frame(part, static_cast<float>(ropts.width) / static_cast<float>(ropts.height), frame, streamer, st);
         if (i < kFrames || (!walk.wants_picture() && st.frame_num > 0u)) continue;
         // Once as the player sees it, and once in the view of the depth, in which each pixel tells how far away it is
@@ -2246,6 +2253,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     platform::InputState fight_input{};
     std::vector<std::string> step_hashes;
     std::int64_t outside_routes = 0;
+    render::RenderFrameDesc frame{};
 
     for (std::int64_t f = 0; f < max_frames; ++f) {
         const ChunkCoord3D frame_oc_before = streamer.origin_chunk();
@@ -2336,7 +2344,6 @@ int run_play_loop_bench(const tools::CliArgs& args) {
 
         const auto cur_plan =
             streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
-        render::RenderFrameDesc frame{};
         prepare_play_render_frame(req_w, req_h, w, streamer, *cur_plan, st.last_env, st, in, atlas,
                                   static_cast<float>(st.frame_num) * frame_dt_s, 1.0f, look_dx, look_dy, look_dz, {},
                                   &noop_gpu, frame);
@@ -2486,6 +2493,7 @@ int run_play(const tools::CliArgs& args) {
         return game::emit_game_cli_error("--walk looks at pictures, so it needs a device that draws");
     const bool offscreen = args.has("offscreen") || no_gpu || walking;
     const bool live = !offscreen || walking; // Loads and steps as it does for a player
+    render::RenderFrameDesc picture{};
     std::optional<game::ScriptedWalk> walk;
     if (walking) {
         game::WalkOptions wopts{};
@@ -3584,11 +3592,11 @@ int run_play(const tools::CliArgs& args) {
                 walk->after_step(w, *streamer_ptr, st, mixer.current_rt60());
                 if (!walk->paced()) streamer_ptr->flush_streaming();
             }
-            const Status rf_st =
-                walk ? render_walk_step(*walk, vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas,
-                                        look_dx, look_dy, look_dz)
-                     : render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas, time_s,
-                                         interp_alpha, look_dx, look_dy, look_dz, capture_path, &render_prep_us);
+            const Status rf_st = walk ? render_walk_step(*walk, vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st,
+                                                         in, atlas, look_dx, look_dy, look_dz, picture)
+                                      : render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in,
+                                                          atlas, time_s, interp_alpha, look_dx, look_dy, look_dz,
+                                                          capture_path, picture, &render_prep_us);
             if (walk) walk->end_step(w, *streamer_ptr, st);
             if (!rf_st.ok() && st.frame_num == 0u) {
                 audio_dev.stop();
