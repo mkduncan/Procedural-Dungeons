@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`verified` means more than it did.** A rule counts as `verified` only when it is implemented as the specification says, when a player meets it in a normal game, and when a test fails as soon as it breaks. Until now it was enough that the code ran and that its numbers were right, even when nothing of it reached the rock, the picture or the sound. `61` of `472` requirement lines and `8` of `121` units went back to `open`: `203` lines and `4` units are `verified`, after `264` and `12` in `v3.6.0`. Nothing was taken out of the game.
 - **The README, `docs/STATUS.md` and `docs/CONTROLS.md` say what a player meets today,** and no longer list what is computed and never shown. In short: one room to each part of the world of 32.768 m, and much of geology, water, history, trade and ecology only as numbers.
 
+### Fixed
+- **People and animals look where they go.** Everyone was drawn in a mirror: who went north or south looked ahead, who went east or west walked backwards. Now the front of everybody who walks, swims or flies differs from the way by less than 10 degrees, and boxes turn with the body that they belong to.
+- **Bodies move as smoothly as you do.** People, animals, crates, lanterns, minecarts and thrown flares jumped from place to place 20 times a second. Now every picture shows them where they are at its time.
+- **Fish and salamanders swim with their tails.** Their spines turned about points at the wrong end, so that the tail swung around the head.
 
 ## [3.6.0] - 2027-01-01
 
