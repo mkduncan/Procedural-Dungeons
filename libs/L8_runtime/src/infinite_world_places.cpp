@@ -508,11 +508,20 @@ std::optional<Vec3Mm> free_place_mm(const ChunkPlan& plan, Vec3Mm at, std::int64
     const Ways ways = ways_of(plan);
     const auto floor_mm = static_cast<std::int64_t>(std::llround(static_cast<double>(plan.floor_ly) * 1000.0));
     const auto step_mm = static_cast<std::int64_t>(std::llround(static_cast<double>(kStepM) * 1000.0));
+    // Nobody and nothing stands in the way of who comes to the bridge.
+    const int bridge_piece = (plan.settlement_district_role == 1u) ? kMarketBridge : kHoldBridge;
+    Ground at_the_bridge;
+    if (stands(plan, bridge_piece)) {
+        at_the_bridge = ground_of(bodies_of(plan, bridge_piece));
+        at_the_bridge.z0 -= 1.6f;
+        at_the_bridge.z1 += 1.6f;
+    }
     const auto place = [&](std::int64_t x_mm, std::int64_t z_mm) -> std::optional<Vec3Mm> {
         const float x = static_cast<float>(x_mm) * 0.001f, z = static_cast<float>(z_mm) * 0.001f;
         const Ground g = around(x, z, 0.0f, 0.0f);
         if (std::fabs(x - plan.hub_lx) > kPlazaHalfM - 0.4f || std::fabs(z - plan.hub_lz) > kPlazaHalfM - 0.4f ||
-            (plan.has_water && std::fabs(z - plan.hub_lz) < kCanalHalfM + 0.2f) || on_a_way(ways, g))
+            (plan.has_water && std::fabs(z - plan.hub_lz) < kCanalHalfM + 0.2f) || on_a_way(ways, g) ||
+            gap_m(g, at_the_bridge) < 0.0f)
             return std::nullopt;
         std::int64_t ground_mm = floor_mm;
         for (const auto& b : plan.prop_colliders) {

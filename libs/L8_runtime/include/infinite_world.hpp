@@ -325,7 +325,7 @@ struct MegaCavernVaultSpec {
     std::uint16_t mist_density_u16{18'000};
 };
 
-// A timber frame of a mine, or its brattice, in metres in its chunk: on the lower floor of its two ends, up to the roof
+// A timber frame of a mine, or its brattice, in metres in its chunk: on the lower floor of its two ends, under the roof
 struct MineFrame {
     float floor_ly{0.0f};
     float height_m{0.0f};
