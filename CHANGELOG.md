@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target, and `fuzz_moment` the tenth.
 - **CI saves and loads in the middle of fights.** Two games of the same world, one of them loaded, are compared after each of 600 steps: 4 worlds on each of the four targets, and 200 worlds in the job with 200 seeds.
 - **The long tests of gates 4 to 6 have two entries of their own in `ctest`,** `long_walks_of_gates_4_and_5` and `long_games_of_gate_6`, with their own time limits. `islwe_tests` without arguments runs them as before.
+- **`startup.log` names the place where a loaded game puts you** (`phase=placed`), before the first step. The tests of both packages compare it with the place where you stopped. They took the place two frames later alone, and a creature that goes on with its bite can have thrown you back by then.
 - **What a step of play does is in a file of its own,** `play_core.cpp`, so that the tests play the same steps as the game.
 - **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
 
