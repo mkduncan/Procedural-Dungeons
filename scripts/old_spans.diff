@@ -1,0 +1,56 @@
+diff --git a/libs/L4_persistence/src/container_v2.cpp b/libs/L4_persistence/src/container_v2.cpp
+index f500173..afc1312 100644
+--- a/libs/L4_persistence/src/container_v2.cpp
++++ b/libs/L4_persistence/src/container_v2.cpp
+@@ -2563,5 +2563,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
+ 
+-Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
+-                                                        const FileHeaderV2& hdr, std::span<const std::uint8_t> raw,
+-                                                        bool allow_incompatible_generator) {
++// How WLD5 writes a structural span: 3.0.0 to 3.2.0 without its stress and without its natural pillars, and nothing
++// after the event queue; 3.2.1 and later with them and with the snapshot header at the end. The magic is the same.
++enum class Wld5Spans : std::uint8_t { WithStress, Of320 };
++
++Result<world::World> read_authoritative_channels(const Seed128& seed, WorldId expected_wid, const FileHeaderV2& hdr,
++                                                 std::span<const std::uint8_t> raw, bool allow_incompatible_generator,
++                                                 Wld5Spans wld5_spans) {
+     BinReader rd{raw, 0};
+@@ -2581,2 +2585,3 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
+     const bool is_wld5 = (magic == kWld5Magic);
++    const bool spans_with_stress = is_wld5 && wld5_spans == Wld5Spans::WithStress;
+ 
+@@ -2634,2 +2639,5 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
+     }
++    if (wld5_spans == Wld5Spans::Of320 && rules->identity.generator_epoch != 2u) {
++        return fail("only 3.0.0 to 3.2.0 wrote spans without their stress");
++    }
+     if (is_wld5) {
+@@ -3182,3 +3190,3 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
+     // Rho
+-    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 130u : (is_wld3 ? 106u : 53u))) return fail();
++    if (!rd.read_u64(n) || !rd.check_count(n, spans_with_stress ? 130u : (is_wld3 ? 106u : 53u))) return fail();
+     w.Rho.spans.resize(static_cast<std::size_t>(n));
+@@ -3197,3 +3205,3 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
+         if (!rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(fl) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
+-        if (is_wld5) {
++        if (spans_with_stress) {
+             if (!rd.read_i32(sp.principal_stress_s1_q16) || !rd.read_i32(sp.principal_stress_s2_q16) ||
+@@ -3292,3 +3300,3 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
+ 
+-        if (rd.remaining() >= 40u) {
++        if (spans_with_stress && rd.remaining() >= 40u) {
+             if (!rd.read_u64(w.Omega.snapshot.world_rev) || !rd.read_u64(w.Omega.snapshot.geom_rev) ||
+@@ -3480,2 +3488,13 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
+ 
++Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
++                                                        const FileHeaderV2& hdr, std::span<const std::uint8_t> raw,
++                                                        bool allow_incompatible_generator) {
++    auto w =
++        read_authoritative_channels(seed, expected_wid, hdr, raw, allow_incompatible_generator, Wld5Spans::WithStress);
++    if (w || raw.size() < 4u || decode_u32_le(raw.data()) != kWld5Magic) return w;
++    auto of_320 =
++        read_authoritative_channels(seed, expected_wid, hdr, raw, allow_incompatible_generator, Wld5Spans::Of320);
++    return of_320 ? std::move(of_320) : std::move(w);
++}
++
+ } // namespace
