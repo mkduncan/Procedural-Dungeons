@@ -200,27 +200,12 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     ChunkEvalAccelerator accel;
     accel.build(world_key_, macro_shift_, nb, domain_mm);
 
-    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> nb_edits{};
-    bool any_edits = false;
+    EditsAround edits;
     std::uint64_t edit_epoch = 0ull;
     float water_delta = 0.0f;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (!sparse_edits_.empty() || !packed_edits_.empty()) {
-            int ei = 0;
-            for (std::int64_t dz = -1; dz <= 1; ++dz) {
-                for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                    for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                        const ChunkCoord3D nc{cx + dx, cy + dy, cz + dz};
-                        if (auto edits = edits_of_locked(nc)) {
-                            nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
-                            any_edits = true;
-                        }
-                        ++ei;
-                    }
-                }
-            }
-        }
+        edits = edits_around_locked(self_c);
         edit_epoch = chunk_self_epoch(chunk_edit_epoch_, self_c);
         if (!sluice_water_deltas_.empty()) {
             if (auto wit = sluice_water_deltas_.find(self_c); wit != sluice_water_deltas_.end()) {
@@ -228,6 +213,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         }
     }
+
+    const bool any_edits = unpack_around(edits);
 
     struct MeshingFieldCtx {
         const detail::ChunkEvalAccelerator* accel{nullptr};
@@ -591,7 +578,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
     MeshingFieldCtx fctx;
     fctx.accel = &accel;
-    fctx.nb_edits = &nb_edits;
+    fctx.nb_edits = &edits.whole;
     fctx.self_plan = self_plan.get();
     fctx.origin_mm = origin_mm;
     fctx.cx = cx;
@@ -1315,6 +1302,32 @@ std::shared_ptr<const geometry::SparseChunkVolume> InfiniteWorldStreamer::edits_
     return edits;
 }
 
+InfiniteWorldStreamer::EditsAround InfiniteWorldStreamer::edits_around_locked(ChunkCoord3D c) const {
+    EditsAround around;
+    std::size_t i = 0;
+    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -1; dx <= 1; ++dx, ++i) {
+                const ChunkCoord3D at{c.x + dx, c.y + dy, c.z + dz};
+                if (const auto whole = sparse_edits_.find(at); whole != sparse_edits_.end())
+                    around.whole[i] = whole->second;
+                else if (const auto packed = packed_edits_.find(at); packed != packed_edits_.end())
+                    around.packed[i] = packed->second;
+            }
+        }
+    }
+    return around;
+}
+
+bool InfiniteWorldStreamer::unpack_around(EditsAround& around) {
+    bool any = false;
+    for (std::size_t i = 0; i < around.whole.size(); ++i) {
+        if (around.packed[i]) around.whole[i] = unpack_edits(*around.packed[i]);
+        any |= around.whole[i] != nullptr;
+    }
+    return any;
+}
+
 void InfiniteWorldStreamer::put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) {
     sparse_edits_[c] = std::move(edits);
     packed_edits_.erase(c);
@@ -1333,7 +1346,7 @@ InfiniteWorldStreamer::EditMemory InfiniteWorldStreamer::edit_memory() const {
 // Packs the changed rock of a chunk that is far away, or unpacks that of one to which the player comes. Workers do it
 // for one chunk at a time. Whoever needs one that is packed unpacks it at once, so that nothing depends on when.
 void InfiniteWorldStreamer::pack_far_edits() {
-    constexpr std::int64_t kPackedFrom = 5, kUnpackedFrom = 4;
+    constexpr std::int64_t kPackedFrom = 4, kUnpackedFrom = 3;
     ChunkCoord3D c{};
     std::shared_ptr<const geometry::SparseChunkVolume> edits;
     std::shared_ptr<const PackedEdits> packed;
@@ -1353,7 +1366,8 @@ void InfiniteWorldStreamer::pack_far_edits() {
         }
         for (const auto& [at, whole] : sparse_edits_) {
             if (packed || edits) break;
-            if (!whole || away(at) < kPackedFrom) continue;
+            // Who holds it besides this map, and besides who walks, still works with it.
+            if (!whole || away(at) < kPackedFrom || whole.use_count() > (walk_tiles_on_ ? 2 : 1)) continue;
             if (walk_tiles_on_) {
                 const auto seen = walk_edits_seen_.find(at);
                 if (seen == walk_edits_seen_.end() || seen->second != whole) continue;
@@ -3868,24 +3882,12 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkC
     ChunkEvalAccelerator accel;
     accel.build(world_key_, macro_shift_, nb, domain_mm);
 
-    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> nb_edits{};
-    bool any_edits = false;
+    EditsAround edits;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        int ei = 0;
-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
-                    if (auto edits = edits_of_locked(nc)) {
-                        nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
-                        any_edits = true;
-                    }
-                    ++ei;
-                }
-            }
-        }
+        edits = edits_around_locked(chunk);
     }
+    const bool any_edits = unpack_around(edits);
 
     struct RawFieldCtx {
         const detail::ChunkEvalAccelerator* accel;
@@ -3969,7 +3971,7 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkC
         }
     };
 
-    RawFieldCtx fctx{&accel, &nb_edits, self_plan.get(), chunk, any_edits};
+    RawFieldCtx fctx{&accel, &edits.whole, self_plan.get(), chunk, any_edits};
     return geometry::extract_chunk_surface(chunk, origin_mm, lod, &RawFieldCtx::eval, &fctx, &RawFieldCtx::eval_mat,
                                            &fctx, &RawFieldCtx::set_box_scope, &RawFieldCtx::cert_box, stats_out);
 }
@@ -3991,24 +3993,12 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoo
     ChunkEvalAccelerator accel;
     accel.build(world_key_, macro_shift_, nb, domain_mm);
 
-    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> nb_edits{};
-    bool any_edits = false;
+    EditsAround edits;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        int ei = 0;
-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
-                    if (auto edits = edits_of_locked(nc)) {
-                        nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
-                        any_edits = true;
-                    }
-                    ++ei;
-                }
-            }
-        }
+        edits = edits_around_locked(chunk);
     }
+    const bool any_edits = unpack_around(edits);
 
     struct HeroFieldCtx {
         const detail::ChunkEvalAccelerator* accel;
@@ -4062,7 +4052,7 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoo
         }
     };
 
-    HeroFieldCtx fctx{&accel, &nb_edits, self_plan.get(), chunk, any_edits};
+    HeroFieldCtx fctx{&accel, &edits.whole, self_plan.get(), chunk, any_edits};
     return geometry::extract_hero_lod_surface(chunk, region_origin_mm, cells_per_axis, &HeroFieldCtx::eval, &fctx,
                                               &HeroFieldCtx::eval_mat, &fctx, nullptr, &HeroFieldCtx::cert_box,
                                               stats_out);

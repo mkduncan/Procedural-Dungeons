@@ -54,7 +54,7 @@ void receipts_come_once() {
         simulation::step_world_tick(w, kEnvStepTicks20Hz);
         steps.push_back(receipts_at(w, tick));
         most = std::max(most, steps.back().size());
-        most_known = std::max(most_known, w.flux_gate.committed_receipts().size());
+        most_known = std::max(most_known, w.flux_gate.known_receipts());
         const Blake3Hash hash = w.compute_authoritative_hash();
         const std::uint64_t revision = w.flux_gate.revision();
         for (const std::size_t ago : {std::size_t{1}, kStepsKnown / 2u, kStepsKnown + 1u, std::size_t{100}}) {
@@ -88,6 +88,11 @@ void receipts_come_once() {
         CHECK(loaded.has_value());
         return std::move(*loaded);
     };
+    const std::size_t kept = w.flux_gate.committed_receipts().size();
+    CHECK_MSG(kept >= steps.back().size() && kept <= 3u * most, "5.20 the gate keeps " + std::to_string(kept) +
+                                                                    " receipts whole, and a step makes " +
+                                                                    std::to_string(most) + " at most");
+
     CHECK(promote(w, {3, 0, 3}));
     for (int load = 0; load < 2; ++load) {
         world::World loaded = saved_and_loaded(w);
