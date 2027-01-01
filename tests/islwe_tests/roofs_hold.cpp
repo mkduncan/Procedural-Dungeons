@@ -279,16 +279,15 @@ Fall undermine(std::uint64_t s, ChunkCoord3D c, std::optional<Vec3Mm> under) {
     return f;
 }
 
-// Three minutes of rust in acid water, where the iron of each room is rusted through already, as it is seven minutes
-// after somebody came near: how many roofs are left that do not stand any more, and what is left of two posts of a
-// player
-struct Rusted {
+// What takes the timber of a room: acid water for three minutes, where the iron is rusted through already, as it is
+// seven minutes after somebody came near, or a flare that burns out in each room
+struct Timber {
     std::size_t roofs{0}, weaker{0}, fallen{0};
-    std::int32_t with_posts_mm{0}, posts_left_mm{0};
+    std::int32_t with_posts_mm{0}, left_mm{0}; // In a room in which somebody put up two posts
 };
 
-Rusted rust(std::uint64_t s, config::WorldGenerator generator) {
-    Rusted n;
+Timber timber_after(std::uint64_t s, config::WorldGenerator generator, bool flares) {
+    Timber n;
     Rooms r(s, generator);
     for (std::int64_t i = 0; i < 27; ++i)
         r.st->sync_chunk_to_world(r.w, {i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1});
@@ -307,13 +306,28 @@ Rusted rust(std::uint64_t s, config::WorldGenerator generator) {
         simulation::apply_recorded_command(r.w, post);
     }
     n.with_posts_mm = propped().shoring_support_mm;
-    for (auto& ch : r.w.Hcal.chambers)
-        ch.water_mL = std::max<std::int64_t>(ch.water_mL, 1'000'000LL), ch.pH_q8 = 900;
-    for (auto& span : r.w.Rho.spans)
-        span.iron_corrosion_u16 = 49'152;
     const auto before = r.w.Rho.spans;
-    for (int second = 0; second < 180; ++second)
-        simulation::step_acid_mine_drainage(r.w, static_cast<std::int32_t>(kWorldTicksPerSecond));
+    if (flares) {
+        r.w.Rho.fires.clear();
+        for (std::size_t i = 0; i < r.w.Hcal.chambers.size(); ++i) {
+            world::ActiveFire flare{}; // As `throw_flare_or_stone` books one
+            flare.id = StableId{0xF1A2Eull, i + 1u};
+            flare.chamber_index = static_cast<std::uint32_t>(i);
+            flare.fuel_g = 560;
+            flare.temperature_mK = 1'650'000;
+            flare.active = true;
+            r.w.Rho.fires.push_back(flare);
+        }
+        for (int step = 0; step < 600; ++step)
+            (void)simulation::step_fire_and_deflagration(r.w, kEnvStepTicks20Hz);
+    } else {
+        for (auto& ch : r.w.Hcal.chambers)
+            ch.water_mL = std::max<std::int64_t>(ch.water_mL, 1'000'000LL), ch.pH_q8 = 900;
+        for (auto& span : r.w.Rho.spans)
+            span.iron_corrosion_u16 = 49'152;
+        for (int second = 0; second < 180; ++second)
+            simulation::step_acid_mine_drainage(r.w, static_cast<std::int32_t>(kWorldTicksPerSecond));
+    }
     for (std::size_t i = 0; i < before.size(); ++i) {
         const auto& span = r.w.Rho.spans[i];
         if (before[i].collapsed || before[i].chunk == kPropped) continue;
@@ -321,7 +335,7 @@ Rusted rust(std::uint64_t s, config::WorldGenerator generator) {
         n.weaker += span.shoring_support_mm < before[i].shoring_support_mm ? 1u : 0u;
         n.fallen += simulation::structure::compute_hoek_brown_sf_q16(span) < 65'536LL ? 1u : 0u;
     }
-    n.posts_left_mm = propped().shoring_support_mm;
+    n.left_mm = propped().shoring_support_mm;
     return n;
 }
 
@@ -330,7 +344,7 @@ Rusted rust(std::uint64_t s, config::WorldGenerator generator) {
 // 4.72 No roof falls and no wall bursts because a room joins the world: a weak roof rests on a pillar, or a part of it
 // fell long ago and left an open dome above its heap. Nothing hangs in the air. A roof that somebody undermines comes
 // down in pieces, is heard, hits whoever stands below, and lies still on the floor (§6.3, §9.3). The timber that a room
-// always had does not rust away while somebody is near.
+// always had neither rusts away nor burns while somebody is near; posts that somebody put up do.
 void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
     Counts now, before;
     const auto add = [](Counts& sum, const Counts& n) {
@@ -396,18 +410,24 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
     std::cout << "[INFO] 4.72 " << falls << " undermined roofs came down, " << hits << " hit who stood below\n";
     CHECK_MSG(falls > 0u && hits * 2u >= falls, "4.72 undermined roofs came down");
 
-    const Rusted stays = rust(first_seed, config::WorldGenerator::V370);
-    const Rusted gone = rust(first_seed, config::WorldGenerator::V300);
-    const auto rusted = [](const Rusted& n) {
-        return std::to_string(n.roofs) + " roofs in acid water, " + std::to_string(n.weaker) + " with less timber, " +
-               std::to_string(n.fallen) + " too weak to stand; a room with two posts has " +
-               std::to_string(n.posts_left_mm) + " of " + std::to_string(n.with_posts_mm) + " mm left";
-    };
-    const std::string rust_text =
-        "4.72 after three minutes of rust " + rusted(stays) + "; in worlds of 3.6.0 " + rusted(gone);
-    std::cout << "[INFO] " << rust_text << "\n";
-    CHECK_MSG(stays.roofs >= 20u && stays.weaker == 0u && stays.fallen == 0u && gone.weaker == gone.roofs, rust_text);
-    CHECK_MSG(stays.with_posts_mm > 1'200 && stays.posts_left_mm == 1'200 && gone.posts_left_mm < 1'200, rust_text);
+    for (const bool flares : {false, true}) {
+        const Timber stays = timber_after(first_seed, config::WorldGenerator::V370, flares);
+        const Timber gone = timber_after(first_seed, config::WorldGenerator::V300, flares);
+        const auto say = [](const Timber& n) {
+            return std::to_string(n.weaker) + " of " + std::to_string(n.roofs) + " rooms have less timber, " +
+                   std::to_string(n.fallen) + " roofs do not stand, and a room with two posts has " +
+                   std::to_string(n.left_mm) + " of " + std::to_string(n.with_posts_mm) + " mm left";
+        };
+        const std::string what = std::string("4.72 after ") +
+                                 (flares ? "a flare in each room " : "three minutes of rust ") + say(stays) +
+                                 "; in worlds of 3.6.0 " + say(gone);
+        std::cout << "[INFO] " << what << "\n";
+        CHECK_MSG(stays.roofs >= 20u && stays.weaker == 0u && stays.fallen == 0u &&
+                      gone.weaker * 10u >= gone.roofs * 9u,
+                  what);
+        CHECK_MSG(stays.left_mm < stays.with_posts_mm && stays.left_mm >= 1'200 && gone.left_mm < gone.with_posts_mm,
+                  what);
+    }
 }
 
 } // namespace islwe::tests

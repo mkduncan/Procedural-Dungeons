@@ -1812,7 +1812,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             sp.sigma_ci_mpa = 22;
             sp.span_mm = 11'000;
             sp.arch_thickness_mm = 800;
-            sp.shoring_support_mm = 600;
+            sp.shoring_support_mm = 1'800; // More than the timber that a room has of its own (4.72)
             sp.depth_m = 240;
             sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
 
