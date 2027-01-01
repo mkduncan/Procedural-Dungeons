@@ -1537,7 +1537,7 @@ void InfiniteWorldStreamer::throw_flare_or_stone(float cam_lx, float cam_ly, flo
     p.vy = (dir_y / dl) * 13.5f + 1.8f;
     p.vz = (dir_z / dl) * 13.5f;
     p.is_flare = is_flare;
-    p.life_s = 28.0f;
+    p.life_s = kFlareLifeS;
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);

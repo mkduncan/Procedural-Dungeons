@@ -625,8 +625,20 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
         dst_i.push_back(base + idx);
 }
 
+// Draws a body that looks along -Z as all of them are made, so that it looks where its yaw says: 0 is north, a quarter
+// turn is east, as for the camera.
+template <typename Body>
+inline void append_turned_body(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                               float x, float feet_y, float z, float yaw, Body&& body) {
+    std::vector<render::GpuPresentationVertex> body_v;
+    std::vector<std::uint32_t> body_i;
+    body(body_v, body_i);
+    append_transformed_template(verts, idx, body_v, body_i, x, feet_y, z, -yaw, 0.0f, 1.0f);
+}
+
 // 4-Bone Linear-Blend Skinned Instantiation consuming screened-Poisson bone_idx/bone_w & semantic anchors (§13.1,
 // AP6-D30)
+// `chain`: each bone begins where the one before it ends, so a turn of one takes along all that follow.
 inline void append_skinned_template(
     std::vector<render::GpuPresentationVertex>& dst_v, std::vector<std::uint32_t>& dst_i,
     const std::vector<render::GpuPresentationVertex>& src_v, const std::vector<std::uint32_t>& src_i,
@@ -634,7 +646,7 @@ inline void append_skinned_template(
     const std::array<std::array<float, 3>, 4>& bone_pivots, const std::array<float, 4>& bone_rot_x,
     const std::array<float, 4>& bone_rot_y, const std::array<float, 4>& bone_rot_z, float tx, float ty, float tz,
     float yaw, float pitch, float scale, float tint_r = 1.0f, float tint_g = 1.0f, float tint_b = 1.0f,
-    std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
+    std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}, bool chain = false) {
     if (src_v.empty() || src_i.empty() || bone_idx.size() != src_v.size() || bone_w.size() != src_v.size()) {
         append_transformed_template(dst_v, dst_i, src_v, src_i, tx, ty, tz, yaw, pitch, scale, tint_r, tint_g, tint_b,
                                     anchor_offset_m);
@@ -663,9 +675,16 @@ inline void append_skinned_template(
         const float m21 = sy_b * sz + cy_b * sx * cz;
         const float m22 = cy_b * cx;
         const auto& pv = bone_pivots[b];
-        bm[b] = BoneMat3x4{m00, m01, m02, pv[0] - (m00 * pv[0] + m01 * pv[1] + m02 * pv[2]),
-                           m10, m11, m12, pv[1] - (m10 * pv[0] + m11 * pv[1] + m12 * pv[2]),
-                           m20, m21, m22, pv[2] - (m20 * pv[0] + m21 * pv[1] + m22 * pv[2])};
+        auto at = pv;
+        if (chain && b > 0u) {
+            const auto& p = bm[b - 1u];
+            at = {p.m00 * pv[0] + p.m01 * pv[1] + p.m02 * pv[2] + p.tx,
+                  p.m10 * pv[0] + p.m11 * pv[1] + p.m12 * pv[2] + p.ty,
+                  p.m20 * pv[0] + p.m21 * pv[1] + p.m22 * pv[2] + p.tz};
+        }
+        bm[b] = BoneMat3x4{m00, m01, m02, at[0] - (m00 * pv[0] + m01 * pv[1] + m02 * pv[2]),
+                           m10, m11, m12, at[1] - (m10 * pv[0] + m11 * pv[1] + m12 * pv[2]),
+                           m20, m21, m22, at[2] - (m20 * pv[0] + m21 * pv[1] + m22 * pv[2])};
     }
     const auto base = static_cast<std::uint32_t>(dst_v.size());
     const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
@@ -713,16 +732,11 @@ inline void append_skinned_template(
 
 // Articulated closed-manifold 3D Subterranean NPC Explorer (Delver / Deepfolk / Warden)
 inline void append_npc_explorer(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
-                                float x, float feet_y, float z, float yaw, float walk_phase, std::uint8_t culture,
+                                float walk_phase, std::uint8_t culture,
                                 const std::vector<render::GpuPresentationVertex>& lamp_v,
                                 const std::vector<std::uint32_t>& lamp_i,
                                 const std::vector<render::GpuPresentationVertex>& hammer_v,
                                 const std::vector<std::uint32_t>& hammer_i) {
-    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
-    auto rot_pt = [&](float ox, float oy, float oz) -> std::array<float, 3> {
-        return {x + ox * cy + oz * sy, feet_y + oy, z - ox * sy + oz * cy};
-    };
-
     // Culture tunic & gear colors
     float cr = 0.56f, cg = 0.42f, cb = 0.24f; // Delver bronze-ochre
     if (culture == 1u) {
@@ -738,37 +752,37 @@ inline void append_npc_explorer(std::vector<render::GpuPresentationVertex>& vert
 
     const float stride = det_sin_f(walk_phase) * 0.14f;
     // Left & right boots + legs
-    const auto ll = rot_pt(-0.14f, 0.38f, stride);
-    const auto rl = rot_pt(0.14f, 0.38f, -stride);
+    const std::array<float, 3> ll = {-0.14f, 0.38f, stride};
+    const std::array<float, 3> rl = {0.14f, 0.38f, -stride};
     append_box_mesh(verts, idx, ll[0], ll[1], ll[2], 0.10f, 0.38f, 0.11f, 2u, 0.26f, 0.22f, 0.19f, 0.20f);
     append_box_mesh(verts, idx, rl[0], rl[1], rl[2], 0.10f, 0.38f, 0.11f, 2u, 0.26f, 0.22f, 0.19f, 0.20f);
 
     // Coat torso + iron belt
-    const auto torso = rot_pt(0.0f, 1.04f, 0.0f);
+    const std::array<float, 3> torso = {0.0f, 1.04f, 0.0f};
     append_box_mesh(verts, idx, torso[0], torso[1], torso[2], 0.25f, 0.32f, 0.16f, 1u, cr, cg, cb, 0.18f);
-    const auto belt = rot_pt(0.0f, 0.80f, 0.0f);
+    const std::array<float, 3> belt = {0.0f, 0.80f, 0.0f};
     append_box_mesh(verts, idx, belt[0], belt[1], belt[2], 0.26f, 0.05f, 0.17f, 3u, 0.45f, 0.42f, 0.36f, 0.12f);
 
     // Sculpted head + brass miner's helmet with headlamp
     static constexpr std::array<std::pair<float, float>, 4> head_prof = {
         {{0.08f, 1.36f}, {0.14f, 1.44f}, {0.14f, 1.56f}, {0.06f, 1.63f}}};
-    append_lathe_prop(verts, idx, x, feet_y, z, head_prof, 8, 0.0f, 0, 1u, 0.76f, 0.62f, 0.52f, 0.22f);
+    append_lathe_prop(verts, idx, 0.0f, 0.0f, 0.0f, head_prof, 8, 0.0f, 0, 1u, 0.76f, 0.62f, 0.52f, 0.22f);
     static constexpr std::array<std::pair<float, float>, 3> helm_prof = {
         {{0.21f, 1.54f}, {0.17f, 1.62f}, {0.10f, 1.69f}}};
-    append_lathe_prop(verts, idx, x, feet_y, z, helm_prof, 8, 0.0f, 0, 3u, 0.72f, 0.58f, 0.28f, 0.15f);
+    append_lathe_prop(verts, idx, 0.0f, 0.0f, 0.0f, helm_prof, 8, 0.0f, 0, 3u, 0.72f, 0.58f, 0.28f, 0.15f);
 
     // Arms + held Davy Safety Lamp (right hand) & Survey Hammer (left hand)
-    const auto r_arm = rot_pt(0.32f, 1.06f, -0.14f);
-    const auto l_arm = rot_pt(-0.32f, 1.02f, -0.06f);
+    const std::array<float, 3> r_arm = {0.32f, 1.06f, -0.14f};
+    const std::array<float, 3> l_arm = {-0.32f, 1.02f, -0.06f};
     append_box_mesh(verts, idx, r_arm[0], r_arm[1], r_arm[2], 0.08f, 0.24f, 0.09f, 1u, cr * 0.9f, cg * 0.9f, cb * 0.9f,
                     0.18f);
     append_box_mesh(verts, idx, l_arm[0], l_arm[1], l_arm[2], 0.08f, 0.24f, 0.09f, 1u, cr * 0.9f, cg * 0.9f, cb * 0.9f,
                     0.18f);
 
-    const auto lamp_pos = rot_pt(0.34f, 0.74f, -0.28f);
-    append_transformed_template(verts, idx, lamp_v, lamp_i, lamp_pos[0], lamp_pos[1], lamp_pos[2], yaw, 0.0f, 0.85f);
-    const auto ham_pos = rot_pt(-0.34f, 0.78f, -0.18f);
-    append_transformed_template(verts, idx, hammer_v, hammer_i, ham_pos[0], ham_pos[1], ham_pos[2], yaw, 0.4f, 0.80f);
+    const std::array<float, 3> lamp_pos = {0.34f, 0.74f, -0.28f};
+    append_transformed_template(verts, idx, lamp_v, lamp_i, lamp_pos[0], lamp_pos[1], lamp_pos[2], 0.0f, 0.0f, 0.85f);
+    const std::array<float, 3> ham_pos = {-0.34f, 0.78f, -0.18f};
+    append_transformed_template(verts, idx, hammer_v, hammer_i, ham_pos[0], ham_pos[1], ham_pos[2], 0.0f, 0.4f, 0.80f);
 }
 
 // Physical 3D Survey Checkpoint Breadcrumb Waystone + Harmonic Beacon Spire (flicker-capped, D12)
@@ -849,28 +863,24 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
 
 // Articulated 3D Blind Chitinous Apex Predator: species.echo_stalker (§11.2 #12, §12.3)
 inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
-                                float x, float feet_y, float z, float yaw, float walk_phase, float windup_s) {
-    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
-    auto rot_pt = [&](float ox, float oy, float oz) -> std::array<float, 3> {
-        return {x + ox * cy + oz * sy, feet_y + oy, z - ox * sy + oz * cy};
-    };
+                                float walk_phase, float windup_s) {
     const float rear = std::clamp(windup_s * 1.8f, 0.0f, 1.0f);
 
     // Armored dark-iridescent domed cephalothorax + segmented metasoma abdomen (organic lathe carapace, mat_id = 9)
-    const auto thorax = rot_pt(0.0f, 0.48f + rear * 0.22f, -0.06f);
+    const std::array<float, 3> thorax = {0.0f, 0.48f + rear * 0.22f, -0.06f};
     static constexpr std::array<std::pair<float, float>, 5> th_prof = {
         {{0.18f, 0.0f}, {0.42f, 0.10f}, {0.46f, 0.26f}, {0.34f, 0.40f}, {0.10f, 0.46f}}};
     append_lathe_prop(verts, idx, thorax[0], thorax[1], thorax[2], th_prof, 10, 0.08f, 6, 9u, 0.24f, 0.14f, 0.18f,
                       0.35f);
 
-    const auto abdom = rot_pt(0.0f, 0.56f - rear * 0.08f, 0.54f);
+    const std::array<float, 3> abdom = {0.0f, 0.56f - rear * 0.08f, 0.54f};
     static constexpr std::array<std::pair<float, float>, 5> ab_prof = {
         {{0.14f, 0.0f}, {0.36f, 0.12f}, {0.38f, 0.28f}, {0.24f, 0.44f}, {0.06f, 0.52f}}};
     append_lathe_prop(verts, idx, abdom[0], abdom[1], abdom[2], ab_prof, 10, 0.10f, 5, 9u, 0.18f, 0.11f, 0.16f, 0.35f);
 
     // Bioluminescent parabolic acoustic-dish crest + sensory thoracic nodes (glow brighter during lunge windup)
     const float glow = 1.30f + rear * 1.15f;
-    const auto crest = rot_pt(0.0f, 0.88f + rear * 0.28f, -0.28f);
+    const std::array<float, 3> crest = {0.0f, 0.88f + rear * 0.28f, -0.28f};
     static constexpr std::array<std::pair<float, float>, 4> cr_prof = {
         {{0.08f, 0.0f}, {0.26f, 0.08f}, {0.22f, 0.18f}, {0.04f, 0.22f}}};
     append_lathe_prop(verts, idx, crest[0], crest[1], crest[2], cr_prof, 9, 0.0f, 0, 6u, 1.45f * glow, 0.32f * glow,
@@ -878,8 +888,8 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
 
     // Twin serrated raptorial scythe mandibles (spread & rear upward to telegraph lunge strike)
     for (float side : {-1.0f, 1.0f}) {
-        const auto m1 = rot_pt(side * (0.28f + rear * 0.16f), 0.68f + rear * 0.32f, -0.44f);
-        const auto m2 = rot_pt(side * (0.18f + rear * 0.12f), 0.54f + rear * 0.28f, -0.76f);
+        const std::array<float, 3> m1 = {side * (0.28f + rear * 0.16f), 0.68f + rear * 0.32f, -0.44f};
+        const std::array<float, 3> m2 = {side * (0.18f + rear * 0.12f), 0.54f + rear * 0.28f, -0.76f};
         append_tilted_crystal(verts, idx, m1[0], m1[1], m1[2], m2[0] - m1[0], m2[1] - m1[1], m2[2] - m1[2], 0.075f,
                               0.44f, 0.48f, 0.16f, 0.14f, 0u);
     }
@@ -892,9 +902,9 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
             const float ph = walk_phase + static_cast<float>(leg * 2 + s) * 1.047f;
             const float step_z = det_sin_f(ph) * 0.14f;
             const float lift_y = std::max(0.0f, det_cos_f(ph)) * 0.10f;
-            const auto hip = rot_pt(side * 0.36f, 0.62f, z_off);
-            const auto knee = rot_pt(side * 0.72f, 0.68f + lift_y * 0.6f, z_off + step_z * 0.6f);
-            const auto foot = rot_pt(side * 0.86f, 0.02f + lift_y, z_off + step_z);
+            const std::array<float, 3> hip = {side * 0.36f, 0.62f, z_off};
+            const std::array<float, 3> knee = {side * 0.72f, 0.68f + lift_y * 0.6f, z_off + step_z * 0.6f};
+            const std::array<float, 3> foot = {side * 0.86f, 0.02f + lift_y, z_off + step_z};
             append_tilted_crystal(verts, idx, hip[0], hip[1], hip[2], knee[0] - hip[0], knee[1] - hip[1],
                                   knee[2] - hip[2], 0.065f, 0.40f, 0.28f, 0.16f, 0.20f, 0u);
             append_tilted_crystal(verts, idx, knee[0], knee[1], knee[2], foot[0] - knee[0], foot[1] - knee[1],
@@ -905,30 +915,27 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
 
 // Articulated 3D Photophobic Ambush Predator: Abyssal Rock-Scorpion Lurker
 inline void append_abyssal_lurker(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
-                                  float x, float feet_y, float z, float yaw, float walk_phase, float windup_s) {
-    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
-    auto rot_pt = [&](float ox, float oy, float oz) -> std::array<float, 3> {
-        return {x + ox * cy + oz * sy, feet_y + oy, z - ox * sy + oz * cy};
-    };
+                                  float walk_phase, float windup_s) {
     const float rear = std::clamp(windup_s * 1.8f, 0.0f, 1.0f);
 
-    const auto body = rot_pt(0.0f, 0.34f, 0.0f);
+    const std::array<float, 3> body = {0.0f, 0.34f, 0.0f};
     append_box_mesh(verts, idx, body[0], body[1], body[2], 0.30f, 0.15f, 0.46f, 9u, 0.46f, 0.20f, 0.14f, 0.35f);
     // Glowing amber eye cluster
-    const auto eyes = rot_pt(0.0f, 0.44f, -0.45f);
+    const std::array<float, 3> eyes = {0.0f, 0.44f, -0.45f};
     append_box_mesh(verts, idx, eyes[0], eyes[1], eyes[2], 0.14f, 0.04f, 0.04f, 6u, 1.85f, 0.95f, 0.22f, 0.9f);
     // Arched venomous stinger tail
-    const auto tail1 = rot_pt(0.0f, 0.58f + rear * 0.16f, 0.48f);
-    const auto stinger = rot_pt(0.0f, 0.84f + rear * 0.24f, 0.26f - rear * 0.22f);
+    const std::array<float, 3> tail1 = {0.0f, 0.58f + rear * 0.16f, 0.48f};
+    const std::array<float, 3> stinger = {0.0f, 0.84f + rear * 0.24f, 0.26f - rear * 0.22f};
     append_box_mesh(verts, idx, tail1[0], tail1[1], tail1[2], 0.08f, 0.22f, 0.08f, 9u, 0.50f, 0.22f, 0.15f, 0.30f);
     append_box_mesh(verts, idx, stinger[0], stinger[1], stinger[2], 0.07f, 0.09f, 0.18f, 6u, 1.55f, 0.42f, 0.18f, 0.8f);
     // Twin serrated chelae pincers + 6 scuttling legs
     for (float side : {-1.0f, 1.0f}) {
-        const auto pin = rot_pt(side * 0.34f, 0.34f + rear * 0.18f, -0.56f);
+        const std::array<float, 3> pin = {side * 0.34f, 0.34f + rear * 0.18f, -0.56f};
         append_box_mesh(verts, idx, pin[0], pin[1], pin[2], 0.10f, 0.07f, 0.22f, 9u, 0.54f, 0.25f, 0.16f, 0.30f);
         for (int l = 0; l < 3; ++l) {
             const float ph = walk_phase * 1.4f + static_cast<float>(l) * 1.2f + side;
-            const auto lp = rot_pt(side * 0.46f, 0.18f, -0.26f + static_cast<float>(l) * 0.26f + det_sin_f(ph) * 0.09f);
+            const std::array<float, 3> lp = {side * 0.46f, 0.18f,
+                                             -0.26f + static_cast<float>(l) * 0.26f + det_sin_f(ph) * 0.09f};
             append_box_mesh(verts, idx, lp[0], lp[1], lp[2], 0.16f, 0.16f, 0.045f, 9u, 0.38f, 0.18f, 0.13f, 0.30f);
         }
     }

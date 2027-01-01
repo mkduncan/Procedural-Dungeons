@@ -15,7 +15,7 @@ Where there are three figures, they are those of the worlds `42`, `777` and `202
 | Parts of the world that are solid rock | 0 of 48600 (0.00 %) |
 | Longest way without a chamber 12 m wide | 61 m (56 to 118) in all worlds of the census; 53 to 184 m on the walk |
 | Heights of floors | 65 % (62 to 68) of all floor lies within 0.75 m of one height in its part, 10.8 m (10.8 to 11.0) over its lower edge |
-| Farthest rock in the picture | to be measured again |
+| Farthest rock in the picture | 87 m |
 | Light with the lamp off | the darkest picture has 23 to 64 of 255 on average, and 100.0 % of it is not black |
 | Nearest great cavern | 2751 m (1302 to 7338), 2020 m (1384 to 6363) up or down |
 | Largest dungeon, mine and settlement in one part of the world | dungeon 29 x 19 m, 33 m high; mine 13 x 10 m, 16 m high; settlement 16 x 16 m, 4 m high |
@@ -23,9 +23,9 @@ Where there are three figures, they are those of the worlds `42`, `777` and `202
 | Echo, in narrow passages and in halls | 2.16 to 4.80 s |
 | Bodies that do not look where they go | 93.6 to 94.3 % of their steps |
 | Bodies that jump between two frames | 32.6 % of their frames |
-| Frames with a part of the world missing in view, in the first 630 s | 3.4 to 5.1 % |
-| Frames without the part around the player, in the first 630 s | 123; 162; 240 |
-| Pictures with a hole in the world, of one pixel or more | 51; 86; 102 of 1612; the largest hole takes 28 %; 58 %; 41 % of its picture |
+| Frames with a part of the world missing in view, in the first 630 s | 3.5 to 5.1 % |
+| Frames without the part around the player, in the first 630 s | 123; 186; 276 |
+| Pictures with a hole in the world, of one pixel or more | 51; 86; 103 of 1612; the largest hole takes 28 %; 58 %; 41 % of its picture |
 | Roofs that fall as soon as they are there | 37 of 1034; 74 of 698; 98 of 724 |
 | Heaps of rock that hang in the air | 37 of 178; 74 of 170; 94 of 197 |
 | Things in the air | 69; 48; 50 |
@@ -41,7 +41,7 @@ Where there are three figures, they are those of the worlds `42`, `777` and `202
 How they came about:
 
 <!-- runs -->
-- **3.6.0:** the release with this measurement added, on the free runners of GitHub with software Vulkan, on Low. It fills 5.5 GiB of memory in 20 minutes, so an hour of it does not fit into such a computer. The hours (run [`53105863818`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53105863818)) therefore have the repair of the memory that comes with `3.7.0`, which changes nothing else that a player meets. The memory is that of walks of 20 minutes without the repair (run [`53089195952`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53089195952)). Census: run [`53103586293`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53103586293). Pictures: run [`53101109023`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53101109023).
+- **3.6.0:** the release with this measurement added, on the free runners of GitHub with software Vulkan, on Low. It fills 5.5 GiB of memory in 20 minutes, so an hour of it does not fit into such a computer. The hours (run [`53115904591`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53115904591)) therefore have the repair of the memory that comes with `3.7.0`, which changes nothing else that a player meets. The memory is that of walks of 20 minutes without the repair (run [`53089195952`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53089195952)). Census: run [`53103586293`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53103586293). Pictures: run [`53101109023`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53101109023).
 <!-- end of runs -->
 
 ### The walk, world by world
@@ -58,10 +58,11 @@ How they came about:
 | persons met | 80, with 5 names and 5 sentences; at most 2 of one name in sight | 62, with 5 names and 5 sentences; at most 2 of one name in sight | 83, with 5 names and 5 sentences; at most 2 of one name in sight |
 | echo | 4.80 to 4.80 s under 4 m wide (1118 times), 4.80 to 4.80 s in halls (5294 times), 4.80 to 4.80 s elsewhere (788 times) | 2.16 to 4.80 s under 4 m wide (1597 times), 2.78 to 4.80 s in halls (4681 times), 2.78 to 4.80 s elsewhere (922 times) | 2.16 to 4.80 s under 4 m wide (668 times), 2.16 to 4.80 s in halls (5984 times), 2.16 to 4.80 s elsewhere (548 times) |
 | lamp off: the darkest of the pictures | mean 64.0 of 255; at least 100.0 % of the pixels not black (50 pictures) | mean 22.6 of 255; at least 100.0 % of the pixels not black (50 pictures) | mean 34.3 of 255; at least 100.0 % of the pixels not black (50 pictures) |
-| paced: frames with a chunk missing in view | 1934 of 37800 (5.12 %) | 1299 of 37800 (3.44 %) | 1759 of 37800 (4.65 %) |
-| paced: chunks missing, by reason | upload 6, in work 176, not asked for 1761; around the player 123, vanished 35; to the west 842, to the east 294 | upload 91, in work 237, not asked for 1003; around the player 162, vanished 65; to the west 150, to the east 759 | upload 137, in work 390, not asked for 1308; around the player 240, vanished 89; to the west 396, to the east 414 |
-| paced: clear pixels | 255914 in 4 of 127 pictures, at most 255898 (27.77 %) | 106 in 5 of 127 pictures, at most 58 (0.01 %) | 638830 in 8 of 127 pictures, at most 378644 (41.09 %) |
-| paced: lines of sight that go through rock | 40 of 73152 | 18 of 73152 | 84 of 73152 |
+| paced: frames with a chunk missing in view | 1922 of 37800 (5.08 %); longest gap 210 frames | 1329 of 37800 (3.52 %); longest gap 76 frames | 1798 of 37800 (4.76 %); longest gap 121 frames |
+| paced: chunks missing, by reason | upload 6, in work 179, not asked for 1746; around the player 123, vanished 35; to the west 842, to the east 294 | upload 91, in work 267, not asked for 1003; around the player 186, vanished 65; to the west 149, to the east 763 | upload 134, in work 443, not asked for 1308; around the player 276, vanished 89; to the west 396, to the east 418 |
+| paced: clear pixels | 255914 in 4 of 127 pictures, at most 255898 (27.77 %) | 106 in 5 of 127 pictures, at most 58 (0.01 %) | 638875 in 9 of 127 pictures, at most 378643 (41.09 %) |
+| paced: lines of sight that go through rock | 43 of 73152 | 18 of 73152 | 85 of 73152 |
+| paced: farthest rock, drawn and seen | 95 m, 87 m | 95 m, 63 m | 95 m, 81 m |
 | paced: front of a body more than 10 degrees off its way | 183979 of 195933 steps (93.90 %), shape unknown 0 | 207247 of 218729 steps (94.75 %), shape unknown 0 | 177021 of 188564 steps (93.88 %), shape unknown 0 |
 | paced: the same by way | n 73.40 %, ne 97.89 %, e 96.86 %, se 97.54 %, s 82.23 %, sw 97.19 %, w 99.11 %, nw 97.88 % | n 81.66 %, ne 97.61 %, e 97.64 %, se 98.33 %, s 83.68 %, sw 96.65 %, w 97.93 %, nw 98.33 % | n 74.46 %, ne 95.82 %, e 98.20 %, se 98.84 %, s 85.45 %, sw 95.67 %, w 97.97 %, nw 98.43 % |
 | paced: jumps of bodies between frames | 181094 of 555139 | 205833 of 630321 | 178264 of 547381 |
@@ -70,10 +71,11 @@ How they came about:
 | paced: places solid within 6 m, where nothing is drawn | 21 (630 looks) | 68 (630 looks) | 108 (630 looks) |
 | paced: places drawn within 6 m, where nothing is solid | built or grown 63, rock 4 | built or grown 110, rock 7 | built or grown 242, rock 10 |
 | paced: deaths | 0 | 0 | 0 |
-| settled: frames with a chunk missing in view | 7453 of 178200 (4.18 %) | 5751 of 178200 (3.23 %) | 6971 of 178200 (3.91 %) |
-| settled: chunks missing, by reason | upload 175, in work 0, not asked for 7278; around the player 0, vanished 1; to the west 2830, to the east 1748 | upload 229, in work 0, not asked for 5522; around the player 0, vanished 0; to the west 1621, to the east 1576 | upload 853, in work 0, not asked for 6118; around the player 0, vanished 0; to the west 2718, to the east 1444 |
-| settled: clear pixels | 26316 in 47 of 1485 pictures, at most 23635 (2.56 %) | 3698778 in 81 of 1485 pictures, at most 531668 (57.69 %) | 1583981 in 94 of 1485 pictures, at most 359702 (39.03 %) |
-| settled: lines of sight that go through rock | 800 of 855360 | 6081 of 855360 | 3742 of 855360 |
+| settled: frames with a chunk missing in view | 7438 of 178200 (4.17 %); longest gap 181 frames | 5781 of 178200 (3.24 %); longest gap 202 frames | 6973 of 178200 (3.91 %); longest gap 165 frames |
+| settled: chunks missing, by reason | upload 175, in work 0, not asked for 7263; around the player 0, vanished 1; to the west 2830, to the east 1748 | upload 229, in work 0, not asked for 5552; around the player 0, vanished 0; to the west 1636, to the east 1576 | upload 851, in work 0, not asked for 6122; around the player 0, vanished 0; to the west 2746, to the east 1444 |
+| settled: clear pixels | 26316 in 47 of 1485 pictures, at most 23635 (2.56 %) | 3698787 in 81 of 1485 pictures, at most 531662 (57.69 %) | 1583977 in 94 of 1485 pictures, at most 359694 (39.03 %) |
+| settled: lines of sight that go through rock | 800 of 855360 | 6106 of 855360 | 3748 of 855360 |
+| settled: farthest rock, drawn and seen | 95 m, 87 m | 95 m, 87 m | 95 m, 87 m |
 | settled: front of a body more than 10 degrees off its way | 836605 of 891440 steps (93.85 %), shape unknown 0 | 922125 of 978279 steps (94.26 %), shape unknown 0 | 860725 of 919549 steps (93.60 %), shape unknown 0 |
 | settled: the same by way | n 71.66 %, ne 97.83 %, e 98.30 %, se 98.73 %, s 83.14 %, sw 97.41 %, w 99.37 %, nw 94.90 % | n 74.69 %, ne 97.67 %, e 97.27 %, se 98.71 %, s 82.38 %, sw 96.53 %, w 98.96 %, nw 99.08 % | n 74.54 %, ne 95.79 %, e 98.65 %, se 99.14 %, s 84.04 %, sw 95.56 %, w 97.70 %, nw 98.21 % |
 | settled: jumps of bodies between frames | 823596 of 2524896 | 915355 of 2807362 | 876763 of 2685700 |
@@ -88,7 +90,7 @@ How they came about:
 | things in the air | minecart 9, plant 1, sluice wheel 1, thing to take 58 | boulder 1, crate 1, minecart 6, plant 1, thing to take 39 | minecart 9, plant 2, thing to take 39 |
 | drawn parts in the air | 0 in 153 chunks | 0 in 109 chunks | 0 in 122 chunks |
 | memory | 162 MiB at first, 5565 MiB at the end, 307.5 MiB a minute after the first five | 162 MiB at first, 5527 MiB at the end, 304.6 MiB a minute after the first five | 164 MiB at first, 3366 MiB at the end, 158.7 MiB a minute after the first five |
-| pace | 630 s of the game took 648 s; first complete view after 2 frames, 0.1 s | 630 s of the game took 645 s; first complete view after 2 frames, 0.1 s | 630 s of the game took 650 s; first complete view after 7 frames, 1.3 s |
+| pace | 630 s of the game took 648 s; first complete view after 2 frames, 0.1 s | 630 s of the game took 648 s; first complete view after 2 frames, 0.1 s | 630 s of the game took 655 s; first complete view after 6 frames, 1.3 s |
 <!-- end of walks -->
 
 ### The census
