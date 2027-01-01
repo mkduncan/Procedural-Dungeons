@@ -6,7 +6,7 @@
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
-#include "islwe/render/renderer.hpp"
+#include "islwe/render/render_types.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/population.hpp"
 

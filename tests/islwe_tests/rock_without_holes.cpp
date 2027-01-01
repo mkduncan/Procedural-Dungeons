@@ -8,7 +8,6 @@
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/render/render_types.hpp"
-#include "islwe/render/renderer.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/stream_director.hpp"
 
@@ -740,7 +739,13 @@ void in_view_goes_up_first() {
     p.uploads_per_frame = 0u;
     p.frame();
     const auto all = p.card.has;
-    const auto view = render::make_cubemap_face_vp(0, p.lx, p.ly, p.lz, 0.1f, 256.0f); // To the east
+    // To the east, 90 degrees wide
+    constexpr float kNearM = 0.1f, kFarM = 256.0f, kDepth = kFarM / (kFarM - kNearM);
+    std::array<float, 16> view{};
+    view[8] = -1.0f, view[12] = p.lz;
+    view[5] = -1.0f, view[13] = p.ly;
+    view[2] = kDepth, view[14] = -kDepth * (p.lx + kNearM);
+    view[3] = 1.0f, view[15] = -p.lx;
     p.view = &view;
     p.uploads_per_frame = kUploadsPerFrame;
     const ChunkCoord3D o = p.st.origin_chunk();
