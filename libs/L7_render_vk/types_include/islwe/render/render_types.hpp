@@ -15,7 +15,7 @@ namespace islwe::render {
 
 // How near to the player's eyes something may be and still be drawn. The body keeps 16 cm to rock, and what lies in the
 // corners of a picture begins 1.7 times as far away as in its middle, so that more would cut open the rock beside them.
-inline constexpr float kPlayerNearPlaneM = 0.05f;
+inline constexpr float kPlayerNearPlaneM = 0.03f;
 
 // 48-Byte Smooth-Normal Vertex (§14.1)
 struct GpuPresentationVertex {
