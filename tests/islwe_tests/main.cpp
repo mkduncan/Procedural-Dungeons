@@ -191,6 +191,7 @@ int main(int argc, char** argv) try {
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();
         if (other_tests) receipts_come_once();
+        if (other_tests) rooms_left_behind();
         if (long_views) rock_without_holes();
         if (!long_tests) return;
         levels_by_distance();

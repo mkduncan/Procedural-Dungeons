@@ -17,6 +17,7 @@ set(ISLWE_TEST_SOURCES
     bodies_face_their_way.cpp
     receipts_come_once.cpp
     rock_far_away.cpp
+    rooms_left_behind.cpp
     walk_tiles.cpp
     drawn_is_solid.cpp
     roofs_hold.cpp
