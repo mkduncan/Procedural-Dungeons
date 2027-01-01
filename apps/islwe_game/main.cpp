@@ -1812,7 +1812,8 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                             : 0.0f;
     const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
-    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height));
+    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height),
+                                                      render::kPlayerNearPlaneM);
     const auto view = render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);

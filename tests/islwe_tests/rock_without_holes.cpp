@@ -471,7 +471,9 @@ struct AroundTheEyes {
             const Point q{s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]};
             const float v = (way[0] * q[0] + way[1] * q[1] + way[2] * q[2]) / det;
             const float far = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
-            if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && far > 0.0f) take(far);
+            // In the corner of a picture what is nearer than this is cut off
+            constexpr float kFrom = 1.66f * render::kPlayerNearPlaneM;
+            if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && far > kFrom) take(far);
         }
     }
 };
@@ -491,7 +493,7 @@ struct Looks {
         Places open{};
         for (std::size_t i = 0; i < open.size(); ++i) {
             const Point x = place(i);
-            open[i] = p.st.eval_local_sdf(p.lx + x[0], p.ly + x[1], p.lz + x[2]) >= 0.2f;
+            open[i] = p.st.eval_local_sdf(p.lx + x[0], p.ly + x[1], p.lz + x[2]) >= 0.16f; // The body keeps that
         }
         return open;
     }
