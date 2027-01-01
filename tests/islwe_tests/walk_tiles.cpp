@@ -161,6 +161,27 @@ void floors_and_gates_of_one_tile() {
     CHECK_MSG(!m.find_way(q).found, "4.55 on the ground that has changed");
 }
 
+// A pool of three cells in a row, of which one is too deep: with a pillar not far from it, the ground around both is
+// still one, and nobody walks through the pillar.
+void a_pool_beside_a_pillar() {
+    constexpr AabbMm kPillar{{13'000, 0, 13'000}, {14'000, 20'000, 14'000}};
+    for (const auto& [dx, dz] : std::array<std::array<std::int64_t, 2>, 4>{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}}) {
+        WalkGround g = room_with({kPillar});
+        g.water_y_mm = [dx = dx, dz = dz](Vec3Mm p) -> std::int64_t {
+            const std::int64_t x = p.x / 256 - 64, z = p.z / 256 - 64;
+            for (std::int64_t i = 0; i < 3; ++i)
+                if (x == i * dx && z == i * dz) return p.y + (i == 0 ? 2'000 : 300);
+            return p.y - 1;
+        };
+        const WalkMesh m = mesh_of(g);
+        const WalkWay past = way(m, {4'000, 1'024, 13'500}, {15'500, 1'024, 15'000});
+        const bool through = m.find_place({13'500, 1'024, 13'500}, 200, 500, 500).has_value();
+        CHECK_MSG(past.found && !through, "4.54 a pool towards (" + std::to_string(dx) + "," + std::to_string(dz) +
+                                              "): the way past the pillar is " + (past.found ? "there" : "missing") +
+                                              ", and its foot is " + (through ? "" : "not ") + "ground");
+    }
+}
+
 // Things that are not in the tiles, in a passage 3 m wide
 void things_in_the_way() {
     const WalkMesh m =
@@ -586,6 +607,7 @@ void walk_tiles() {
     heights_of_one_tile();
     heights_at_the_edge();
     floors_and_gates_of_one_tile();
+    a_pool_beside_a_pillar();
     things_in_the_way();
     no_way_goes_in_a_circle();
     seams_and_floods();
