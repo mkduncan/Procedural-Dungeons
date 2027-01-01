@@ -1,0 +1,1023 @@
+#include "infinite_world_geom_helpers.hpp"
+#include "islwe/core/types.hpp"
+#include "islwe/core/utf8_json.hpp"
+#include "islwe/release_support/release_support.hpp"
+#include "scripted_walk.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <limits>
+#include <numbers>
+#include <string>
+
+// What `--walk` counts, and its report.
+namespace islwe::game {
+namespace {
+
+using Vec3 = std::array<float, 3>;
+using runtime::InteractiveKind;
+
+constexpr double kDegrees = 180.0 / std::numbers::pi;
+constexpr float kChunkM = 32.768f;
+constexpr float kNearM = 0.10f, kFarM = 256.0f; // As `make_vulkan_perspective` has them
+constexpr float kVeiledM = 96.0f;               // Farther away nothing differs from the haze.
+constexpr float kPlainM = 64.0f;                // Up to here nothing is veiled.
+constexpr int kRaysAcross = 16, kRaysDown = 9;
+constexpr std::int64_t kRaysEverySteps = 5;
+constexpr std::int64_t kNotesOfAKind = 60;
+
+[[nodiscard]] Vec3 local_m(Vec3Mm p, ChunkCoord3D origin) noexcept {
+    return {static_cast<float>(p.x - origin.x * kChunkExtentMm) * 0.001f,
+            static_cast<float>(p.y - origin.y * kChunkExtentMm) * 0.001f,
+            static_cast<float>(p.z - origin.z * kChunkExtentMm) * 0.001f};
+}
+
+[[nodiscard]] Vec3Mm world_mm(const Vec3& p, ChunkCoord3D origin) noexcept {
+    return {origin.x * kChunkExtentMm + std::llround(static_cast<double>(p[0]) * 1000.0),
+            origin.y * kChunkExtentMm + std::llround(static_cast<double>(p[1]) * 1000.0),
+            origin.z * kChunkExtentMm + std::llround(static_cast<double>(p[2]) * 1000.0)};
+}
+
+[[nodiscard]] Vec3 along(const Vec3& p, const Vec3& d, float t) noexcept {
+    return {p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t};
+}
+
+[[nodiscard]] float dot(const Vec3& a, const Vec3& b) noexcept {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+[[nodiscard]] Vec3 cross(const Vec3& a, const Vec3& b) noexcept {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+// Where the line from `p` by `d` meets a triangle, as a part of the line
+[[nodiscard]] std::optional<float> hit(const Vec3& p, const Vec3& d, const Vec3& a, const Vec3& b,
+                                       const Vec3& c) noexcept {
+    const Vec3 e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    const Vec3 h = cross(d, e2);
+    const float det = dot(e1, h);
+    if (std::fabs(det) < 1e-12f) return std::nullopt;
+    const float f = 1.0f / det;
+    const Vec3 s{p[0] - a[0], p[1] - a[1], p[2] - a[2]};
+    const float u = f * dot(s, h);
+    if (u < 0.0f || u > 1.0f) return std::nullopt;
+    const Vec3 q = cross(s, e1);
+    const float v = f * dot(d, q);
+    if (v < 0.0f || u + v > 1.0f) return std::nullopt;
+    const float t = f * dot(e2, q);
+    if (t < 0.0f || t > 1.0f) return std::nullopt;
+    return t;
+}
+
+// The first of the triangles in a list that a line meets: how far along the line, and the number of its first index
+[[nodiscard]] std::optional<std::pair<float, std::size_t>>
+first_in_list(const std::vector<render::GpuPresentationVertex>& vertices, const std::vector<std::uint32_t>& indices,
+              std::size_t index_count, const Vec3& from, const Vec3& to) {
+    const Vec3 d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const auto beside = [&](float a, float b, float c, std::size_t k) {
+        return std::min({a, b, c}) > std::max(from[k], to[k]) || std::max({a, b, c}) < std::min(from[k], to[k]);
+    };
+    std::optional<std::pair<float, std::size_t>> best;
+    for (std::size_t i = 0; i + 2u < index_count; i += 3u) {
+        const auto& a = vertices[indices[i]];
+        const auto& b = vertices[indices[i + 1u]];
+        const auto& c = vertices[indices[i + 2u]];
+        if (beside(a.x, b.x, c.x, 0) || beside(a.z, b.z, c.z, 2) || beside(a.y, b.y, c.y, 1)) continue;
+        const auto t = hit(from, d, {a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z});
+        if (t && (!best || *t < best->first)) best = std::pair{*t, i};
+    }
+    return best;
+}
+
+[[nodiscard]] std::string kind_name(InteractiveKind kind, std::uint8_t subtype) {
+    constexpr std::array<const char*, 6> kFauna{"fish", "salamander", "isopod", "cricket", "bat", "glowworm"};
+    switch (kind) {
+    case InteractiveKind::NpcExplorer:
+        return "person";
+    case InteractiveKind::FaunaCreature:
+        return kFauna[std::min<std::size_t>(subtype, 5u)];
+    case InteractiveKind::HostilePredator:
+        return subtype == 0u ? "echo stalker" : "abyssal lurker";
+    case InteractiveKind::PortcullisLever:
+        return "lever";
+    case InteractiveKind::SluiceWheel:
+        return "sluice wheel";
+    case InteractiveKind::Minecart:
+        return "minecart";
+    case InteractiveKind::CollectibleArtifact:
+    case InteractiveKind::CollectibleMap:
+    case InteractiveKind::CollectibleOre:
+    case InteractiveKind::CollectibleOil:
+        return "thing to take";
+    case InteractiveKind::Brazier:
+        return "brazier";
+    case InteractiveKind::HarvestableFlora:
+        return "plant";
+    case InteractiveKind::HoistLift:
+        return "hoist";
+    case InteractiveKind::PressureTrap:
+        return "trap";
+    }
+    return "something";
+}
+
+[[nodiscard]] bool walks(InteractiveKind kind) noexcept {
+    return kind == InteractiveKind::NpcExplorer || kind == InteractiveKind::FaunaCreature ||
+           kind == InteractiveKind::HostilePredator;
+}
+
+void write_ppm(const std::filesystem::path& path, const render::PictureReadback& p) {
+    std::ofstream out(path, std::ios::binary);
+    out << "P6\n" << p.width << ' ' << p.height << "\n255\n";
+    out.write(reinterpret_cast<const char*>(p.rgb.data()), static_cast<std::streamsize>(p.rgb.size()));
+}
+
+[[nodiscard]] float distance_of(float depth) noexcept {
+    return kFarM * kNearM / (kFarM - depth * (kFarM - kNearM));
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------- Triangles by cells
+
+int TriangleGrid::cell_of(float v) noexcept {
+    return std::clamp(static_cast<int>(std::floor((v + kAroundM) / kCellM)), 0, kCells - 1);
+}
+
+TriangleGrid::TriangleGrid(const std::vector<render::GpuPresentationVertex>& vertices,
+                           const std::vector<std::uint32_t>& indices) {
+    triangles_.reserve(indices.size() / 3u);
+    for (std::size_t i = 0; i + 2u < indices.size(); i += 3u) {
+        std::array<Vec3, 3> t{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto& v = vertices[indices[i + k]];
+            t[k] = {v.x, v.y, v.z};
+        }
+        triangles_.push_back(t);
+    }
+    const auto each_cell = [&](std::size_t id, auto&& f) {
+        const auto& t = triangles_[id];
+        std::array<std::array<int, 2>, 3> r{};
+        for (std::size_t k = 0; k < 3; ++k)
+            r[k] = {cell_of(std::min({t[0][k], t[1][k], t[2][k]})), cell_of(std::max({t[0][k], t[1][k], t[2][k]}))};
+        for (int x = r[0][0]; x <= r[0][1]; ++x)
+            for (int y = r[1][0]; y <= r[1][1]; ++y)
+                for (int z = r[2][0]; z <= r[2][1]; ++z)
+                    f(static_cast<std::size_t>((x * kCells + y) * kCells + z));
+    };
+    first_.assign(static_cast<std::size_t>(kCells) * kCells * kCells + 1u, 0u);
+    for (std::size_t id = 0; id < triangles_.size(); ++id)
+        each_cell(id, [&](std::size_t c) { ++first_[c + 1u]; });
+    for (std::size_t c = 1; c < first_.size(); ++c)
+        first_[c] += first_[c - 1u];
+    ids_.resize(first_.back());
+    std::vector<std::uint32_t> at(first_.begin(), first_.end() - 1);
+    for (std::size_t id = 0; id < triangles_.size(); ++id)
+        each_cell(id, [&](std::size_t c) { ids_[at[c]++] = static_cast<std::uint32_t>(id); });
+}
+
+std::optional<float> TriangleGrid::first_hit(const Vec3& from, const Vec3& to) const {
+    const Vec3 d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    std::array<std::array<int, 2>, 3> r{};
+    for (std::size_t k = 0; k < 3; ++k)
+        r[k] = {cell_of(std::min(from[k], to[k])), cell_of(std::max(from[k], to[k]))};
+    std::optional<float> best;
+    for (int x = r[0][0]; x <= r[0][1]; ++x)
+        for (int y = r[1][0]; y <= r[1][1]; ++y)
+            for (int z = r[2][0]; z <= r[2][1]; ++z) {
+                const auto c = static_cast<std::size_t>((x * kCells + y) * kCells + z);
+                for (std::uint32_t i = first_[c]; i < first_[c + 1u]; ++i) {
+                    const auto& t = triangles_[ids_[i]];
+                    const auto at = hit(from, d, t[0], t[1], t[2]);
+                    if (at && (!best || *at < *best)) best = at;
+                }
+            }
+    return best;
+}
+
+const TriangleGrid* ScriptedWalk::grid_of(const runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D c) {
+    auto mesh = streamer.resident_mesh(c, 0u);
+    if (!mesh) return nullptr;
+    auto& g = grids_[c];
+    if (g.mesh != mesh) {
+        g.triangles = std::make_unique<TriangleGrid>(mesh->vertices, mesh->indices);
+        g.mesh = std::move(mesh);
+        std::erase_if(grids_, [&](const auto& other) {
+            return std::max({std::llabs(other.first.x - c.x), std::llabs(other.first.y - c.y),
+                             std::llabs(other.first.z - c.z)}) > 1;
+        });
+    }
+    return grids_[c].triangles.get();
+}
+
+// ---------------------------------------------------------------------------------------------- After a step
+
+void ScriptedWalk::note(const std::string& kind, Vec3Mm at, std::string what) {
+    if (++notes_by_kind_[kind] <= kNotesOfAKind) notes_.push_back({step_, kind, at, std::move(what)});
+}
+
+void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    auto& f = now();
+    ++f.steps;
+    const Vec3Mm eye = player_mm(streamer, st);
+    const Vec3Mm feet = feet_of(eye, st);
+    const double moved = flat_m(eye, last_eye_);
+    if (moved < 1.0) length_m_ += moved;
+    farthest_m_ = std::max(farthest_m_, flat_m(eye, first_eye_));
+    last_eye_ = eye;
+    if (st.fps_ctrl.is_dead && !was_dead_) {
+        ++f.deaths;
+        note("died", eye, "");
+    }
+    was_dead_ = st.fps_ctrl.is_dead;
+
+    std::size_t edits = 0;
+    for (const auto& [c, of_chunk] : w.Dcal.sdf_edits)
+        edits += of_chunk.size();
+    if (edits > edits_before_ && step_ - last_dig_step_ <= 2) ++digs_;
+    edits_before_ = edits;
+
+    if (options_.fault == WalkFault::WeakRoofs) {
+        for (auto& s : w.Rho.spans)
+            if (!spans_.contains(s.id)) s.sigma_ci_mpa = 1;
+    }
+    if (options_.fault == WalkFault::StoneInAir && step_ % 1'200 == 300) {
+        const Vec3Mm at{eye.x, eye.y + 900, eye.z};
+        w.Dcal.sdf_edits[chunk_at(at)].push_back(geometry::SdfEditDelta{
+            geometry::SdfEditKind::DepositTalus,
+            Vec3Mm{floor_mod(at.x, kChunkExtentMm), floor_mod(at.y, kChunkExtentMm), floor_mod(at.z, kChunkExtentMm)},
+            Vec3Mm{}, 500, 0u, 0u, w.Omega.now.ticks});
+    }
+
+    for (const auto& e : streamer.snapshot_entities()) {
+        if (!walks(e.kind)) continue;
+        auto& b = known_bodies_[{e.id, e.twin}];
+        b.before = b.step == step_ - 1 ? b.pos : e.pos_mm;
+        b.pos = e.pos_mm;
+        b.step = step_;
+    }
+    if (step_ % 200 == 199) std::erase_if(known_bodies_, [&](const auto& b) { return b.second.step != step_; });
+
+    count_falls(w, streamer);
+    count_heaps(streamer);
+    if (step_ % 20 == 0) count_things_in_air(streamer, feet);
+    if (!paced() && step_ % 20 == 10) count_loose_parts(streamer);
+    if (step_ % 200 == 0) memory_.emplace_back(step_, release_support::process_working_set_bytes());
+}
+
+void ScriptedWalk::end_step(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    if (step_ % 6'000 == 5'999) {
+        const Vec3Mm eye = player_mm(streamer, st);
+        const auto live = streamer.live_state_hashes();
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "%.16s %08x %08x %08x (%lld, %lld, %lld)",
+                      hex_encode(w.compute_authoritative_hash()).c_str(), live.creatures, live.props, live.edits,
+                      static_cast<long long>(eye.x), static_cast<long long>(eye.y), static_cast<long long>(eye.z));
+        states_.emplace_back(step_ + 1, buf);
+        std::printf("walk: %lld steps, %.0f m, %zu chunks, %s\n", static_cast<long long>(step_ + 1), length_m_,
+                    chunks_seen_.size(), buf);
+        std::fflush(stdout);
+    }
+    ++step_;
+    if (step_ == options_.paced_steps) paced_end_us_ = platform::Platform::monotonic_time_us();
+}
+
+void ScriptedWalk::count_falls(const world::World& w, runtime::InfiniteWorldStreamer& streamer) {
+    for (const auto& s : w.Rho.spans) {
+        auto& seen = spans_.try_emplace(s.id, SeenSpan{step_, false}).first->second;
+        if (!s.collapsed || seen.fallen) continue;
+        seen.fallen = true;
+        const std::int64_t age = step_ - seen.since;
+        const bool dug = step_ - last_dig_step_ < 1'200 && flat_m(s.center_mm, dig_at_) < 14.0;
+        ++(dug ? falls_by_player_ : (age <= 2 ? falls_at_once_ : falls_later_));
+        char what[200];
+        std::snprintf(what, sizeof(what), "%lld steps after it joined, rock unit %u, span %d mm, safety %.2f%s",
+                      static_cast<long long>(age), static_cast<unsigned>(s.rock_unit_id), static_cast<int>(s.span_mm),
+                      static_cast<double>(s.safety_factor_q16) / 65536.0, dug ? ", near a place that was dug" : "");
+        note("roof fell", s.center_mm, what);
+    }
+    (void)streamer;
+}
+
+// A heap is in the air when there is a gap below each part of it.
+void ScriptedWalk::count_heaps(runtime::InfiniteWorldStreamer& streamer) {
+    const std::size_t heaps = streamer.talus_mound_count();
+    if (heaps == heaps_) return;
+    heaps_ = heaps;
+    for (const auto& h : streamer.snapshot_rubble_heaps()) {
+        if (known_heaps_.contains({h.pos_mm.x, h.pos_mm.y, h.pos_mm.z})) continue;
+        if (!streamer.has_cached_plan(h.chunk, false)) continue;
+        known_heaps_.insert({h.pos_mm.x, h.pos_mm.y, h.pos_mm.z});
+        const auto is_rock = [&](std::int64_t x, std::int64_t y, std::int64_t z) {
+            return streamer.eval_world_sdf_global_mm({x, y, z}) < 0.0f;
+        };
+        constexpr std::int64_t kStepMm = 100, kDeepMm = 8'000;
+        int columns = 0, over_air = 0;
+        std::int64_t least_gap = std::numeric_limits<std::int64_t>::max();
+        for (int i = 0; i < 25; ++i) {
+            const std::int64_t x = h.pos_mm.x + (i % 5 - 2) * h.radius_mm * 2 / 5;
+            const std::int64_t z = h.pos_mm.z + (i / 5 - 2) * h.radius_mm * 2 / 5;
+            std::int64_t bottom = h.pos_mm.y;
+            if (!is_rock(x, bottom, z)) continue;
+            ++columns;
+            while (bottom > h.pos_mm.y - kDeepMm && is_rock(x, bottom, z))
+                bottom -= kStepMm;
+            std::int64_t floor = bottom;
+            while (floor > bottom - kDeepMm && !is_rock(x, floor, z))
+                floor -= kStepMm;
+            least_gap = std::min(least_gap, bottom - floor);
+            if (bottom > h.pos_mm.y - kDeepMm && bottom - floor >= 300) ++over_air;
+        }
+        if (columns == 0 || over_air < columns) continue;
+        ++heaps_in_air_;
+        note("rock in the air", h.pos_mm,
+             "radius " + std::to_string(h.radius_mm) + " mm, " + std::to_string(least_gap) + " mm above what is below");
+    }
+}
+
+void ScriptedWalk::count_things_in_air(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet) {
+    const auto check = [&](const std::string& who, const std::string& kind, Vec3Mm bottom, StableId self) {
+        if (flat_m(bottom, feet) > 48.0 || !streamer.has_cached_plan(chunk_at(bottom), false)) return;
+        const bool hangs =
+            streamer.eval_collision_sdf_mm({bottom.x, bottom.y - 300, bottom.z}, nullptr, nullptr, self) > 250;
+        int& checks = checks_in_air_[who];
+        checks = hangs ? checks + 1 : 0;
+        if (checks != 3 || !in_air_.insert(who).second) return; // Two seconds: nothing that falls or jumps
+        ++in_air_by_kind_[kind];
+        note("thing in the air", bottom, kind);
+    };
+    for (const auto& e : streamer.snapshot_entities()) {
+        const bool flies_or_swims = e.kind == InteractiveKind::FaunaCreature && (e.subtype == 0u || e.subtype >= 4u);
+        if (!e.active || flies_or_swims || e.kind == InteractiveKind::HoistLift) continue;
+        check(std::to_string(e.id.hi) + "." + std::to_string(e.id.lo) + "." + std::to_string(e.twin),
+              kind_name(e.kind, e.subtype), e.pos_mm, e.id);
+    }
+    for (const auto& p : streamer.snapshot_physics_props()) {
+        if (!p.active || p.kind == world::PhysicsPropKind::HangingLantern) continue;
+        const std::int64_t half =
+            p.body.shape == physics::RigidShapeKind::Sphere ? p.body.half_extents_mm.x : p.body.half_extents_mm.y;
+        check("prop " + std::to_string(p.body.id), p.kind == world::PhysicsPropKind::SupplyCrate ? "crate" : "boulder",
+              {p.body.pos_mm.x, p.body.pos_mm.y - half, p.body.pos_mm.z}, StableId{});
+    }
+}
+
+// Parts of the mesh of a chunk that touch neither rock nor another part that does
+void ScriptedWalk::count_loose_parts(runtime::InfiniteWorldStreamer& streamer) {
+    const ChunkCoord3D c = streamer.origin_chunk();
+    if (parts_looked_at_.contains(c)) return;
+    const auto mesh = streamer.resident_mesh(c, 0u);
+    if (!mesh) return;
+    parts_looked_at_.insert(c);
+    const auto& v = mesh->vertices;
+    const auto& idx = mesh->indices;
+    std::vector<std::uint32_t> parent(v.size());
+    for (std::uint32_t i = 0; i < parent.size(); ++i)
+        parent[i] = i;
+    const auto root = [&parent](std::uint32_t i) {
+        while (parent[i] != i) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    };
+    std::map<std::array<long, 3>, std::uint32_t> places; // Vertices at the same place belong together
+    for (std::uint32_t i = 0; i < v.size(); ++i) {
+        const std::array<long, 3> key{std::lround(v[i].x * 500.0f), std::lround(v[i].y * 500.0f),
+                                      std::lround(v[i].z * 500.0f)};
+        const auto [it, is_new] = places.try_emplace(key, i);
+        if (!is_new) parent[root(i)] = root(it->second);
+    }
+    for (std::size_t i = 0; i + 2u < idx.size(); i += 3u) {
+        parent[root(idx[i])] = root(idx[i + 1u]);
+        parent[root(idx[i + 1u])] = root(idx[i + 2u]);
+    }
+    struct Part {
+        Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+        std::vector<std::uint32_t> vertices;
+        bool held{false};
+    };
+    std::map<std::uint32_t, Part> parts;
+    for (const std::uint32_t i : idx) {
+        auto& p = parts[root(i)];
+        p.low = {std::min(p.low[0], v[i].x), std::min(p.low[1], v[i].y), std::min(p.low[2], v[i].z)};
+        p.high = {std::max(p.high[0], v[i].x), std::max(p.high[1], v[i].y), std::max(p.high[2], v[i].z)};
+        p.vertices.push_back(i);
+    }
+    for (auto& [r, p] : parts) {
+        const std::size_t every = std::max<std::size_t>(1u, p.vertices.size() / 40u);
+        for (std::size_t i = 0; i < p.vertices.size() && !p.held; i += every) {
+            const auto& at = v[p.vertices[i]];
+            p.held = streamer.eval_world_sdf_global_mm(world_mm({at.x, at.y, at.z}, c)) < 0.30f;
+        }
+    }
+    const auto touch = [](const Part& a, const Part& b) {
+        for (std::size_t k = 0; k < 3; ++k)
+            if (a.low[k] > b.high[k] + 0.12f || b.low[k] > a.high[k] + 0.12f) return false;
+        return true;
+    };
+    for (bool more = true; more;) {
+        more = false;
+        for (auto& [r, p] : parts) {
+            if (p.held) continue;
+            p.held = std::ranges::any_of(parts, [&](const auto& q) { return q.second.held && touch(p, q.second); });
+            more = more || p.held;
+        }
+    }
+    for (const auto& [r, p] : parts) {
+        if (p.held) continue;
+        ++loose_parts_;
+        char what[96];
+        std::snprintf(what, sizeof(what), "%.1f x %.1f x %.1f m, %zu triangles",
+                      static_cast<double>(p.high[0] - p.low[0]), static_cast<double>(p.high[1] - p.low[1]),
+                      static_cast<double>(p.high[2] - p.low[2]), p.vertices.size() / 3u);
+        note("drawn part in the air",
+             world_mm({(p.low[0] + p.high[0]) * 0.5f, p.low[1], (p.low[2] + p.high[2]) * 0.5f}, c), what);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- Frames
+
+void ScriptedWalk::frame(float part, render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+                         const PlayState& st) {
+    eye_ = {frame.push.camera_pos_mode[0], frame.push.camera_pos_mode[1], frame.push.camera_pos_mode[2]};
+    const float cp = std::cos(st.pitch);
+    look_ = {std::sin(st.yaw) * cp, std::sin(st.pitch), -std::cos(st.yaw) * cp};
+    right_ = {std::cos(st.yaw), 0.0f, std::sin(st.yaw)};
+    up_ = cross(right_, look_);
+    tan_y_ = std::tan(std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (std::numbers::pi_v<float> / 360.0f));
+    tan_x_ = tan_y_ * 16.0f / 9.0f;
+
+    put_in_fault(frame, streamer, st);
+    ++now().frames;
+    if (part >= 1.0f && step_ % kRaysEverySteps == 0) look_for_chunks(frame, streamer, st);
+    count_chunks(frame, streamer, st);
+    count_bodies(part, frame, streamer);
+    if (part >= 1.0f) count_obstacles(frame, streamer, st);
+    ++frame_;
+}
+
+void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+                                const PlayState& st) {
+    const std::int64_t second = step_ / 20 % 60;
+    if (options_.fault == WalkFault::TurnedBodies) {
+        for (const auto& b : bodies_) {
+            if (!walks(b.kind) || b.last <= b.first) continue;
+            double mx = 0.0, mz = 0.0;
+            for (std::uint32_t i = b.first; i < b.last; ++i) {
+                mx += static_cast<double>(frame.world_vertices[i].x);
+                mz += static_cast<double>(frame.world_vertices[i].z);
+            }
+            const auto cx = static_cast<float>(mx / (b.last - b.first)),
+                       cz = static_cast<float>(mz / (b.last - b.first));
+            for (std::uint32_t i = b.first; i < b.last; ++i) {
+                auto& v = frame.world_vertices[i];
+                v = {cx - (v.z - cz), v.y, cz + (v.x - cx), -v.nz, v.ny, v.nx, v.u, v.v, v.r, v.g, v.b, v.a};
+            }
+        }
+    } else if (options_.fault == WalkFault::MissingChunk && second == 30) {
+        std::erase_if(frame.static_chunk_draws, [](const auto& d) {
+            return std::fabs(d.offset_m[0]) < 1.0f && std::fabs(d.offset_m[1]) < 1.0f &&
+                   std::fabs(d.offset_m[2]) < 1.0f;
+        });
+    } else if (options_.fault == WalkFault::PaperWall) {
+        if (second == 20 && !fault_at_ && wants_forward_) {
+            const Vec3Mm feet = feet_of(last_eye_, st);
+            fault_yaw_ = st.yaw;
+            fault_at_ = Vec3Mm{feet.x + std::llround(static_cast<double>(std::sin(st.yaw)) * 1'500.0), feet.y + 1'000,
+                               feet.z - std::llround(static_cast<double>(std::cos(st.yaw)) * 1'500.0)};
+        }
+        if (second != 20 && second != 21 && second != 22) fault_at_.reset();
+        if (fault_at_) {
+            const Vec3 p = local_m(*fault_at_, streamer.origin_chunk());
+            std::vector<render::GpuPresentationVertex> wall;
+            std::vector<std::uint32_t> of_wall;
+            runtime::detail::append_box_mesh(wall, of_wall, 0.0f, 0.0f, 0.0f, 1.2f, 1.0f, 0.05f, 2u, 0.5f, 0.4f, 0.3f,
+                                             0.0f);
+            const float s = std::sin(fault_yaw_), c = std::cos(fault_yaw_);
+            const auto base = static_cast<std::uint32_t>(frame.world_vertices.size());
+            for (auto v : wall) {
+                v = {p[0] + v.x * c - v.z * s,
+                     p[1] + v.y,
+                     p[2] + v.x * s + v.z * c,
+                     v.nx * c - v.nz * s,
+                     v.ny,
+                     v.nx * s + v.nz * c,
+                     v.u,
+                     v.v,
+                     v.r,
+                     v.g,
+                     v.b,
+                     v.a};
+                frame.world_vertices.push_back(v);
+            }
+            for (auto& i : of_wall)
+                i += base;
+            frame.world_indices.insert(frame.world_indices.begin(), of_wall.begin(), of_wall.end());
+            if (frame.shadow_index_count > 0u) frame.shadow_index_count += static_cast<std::uint32_t>(of_wall.size());
+        }
+    }
+}
+
+// Which chunks the player sees: where lines from the eye end at rock, and where they come to a chunk that is not there.
+// The rock is asked only where its mesh is there, so that the look prepares nothing for the game.
+void ScriptedWalk::look_for_chunks(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+                                   const PlayState& st) {
+    (void)st;
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    std::set<ChunkCoord3D> there;
+    for (const auto& d : frame.static_chunk_draws)
+        there.insert({origin.x + std::lround(d.offset_m[0] / kChunkM), origin.y + std::lround(d.offset_m[1] / kChunkM),
+                      origin.z + std::lround(d.offset_m[2] / kChunkM)});
+    in_view_.clear();
+    for (int i = 0; i < kRaysAcross * kRaysDown; ++i) {
+        const float u = (2.0f * (static_cast<float>(i % kRaysAcross) + 0.5f) / kRaysAcross - 1.0f) * tan_x_;
+        const float v = (2.0f * (static_cast<float>(i / kRaysAcross) + 0.5f) / kRaysDown - 1.0f) * tan_y_;
+        Vec3 d = along(along(look_, right_, u), up_, v);
+        const float n = 1.0f / std::sqrt(dot(d, d));
+        d = {d[0] * n, d[1] * n, d[2] * n};
+        ChunkCoord3D c = origin;
+        bool ends = false;
+        float t = 0.2f;
+        for (int k = 0; k < 120 && t < kVeiledM && !ends; ++k) {
+            const Vec3Mm p = world_mm(along(eye_, d, t), origin);
+            c = chunk_at(p);
+            if (!there.contains(c)) {
+                const auto mesh = streamer.mesh_presence(c);
+                if (mesh.resident == 0u) {
+                    ends = true;
+                    break;
+                }
+                there.insert(c);
+            }
+            const float open = streamer.eval_world_sdf_global_mm(p);
+            ends = open < 0.02f;
+            t += std::max(open * 0.9f, 0.12f);
+        }
+        if (!ends) continue;
+        auto& seen = in_view_[c];
+        if (seen.towards.empty() || static_cast<double>(t) < seen.distance_m) seen.distance_m = static_cast<double>(t);
+        seen.towards.push_back(d);
+    }
+}
+
+void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+                                const PlayState& st) {
+    (void)st;
+    auto& f = now();
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    std::set<ChunkCoord3D> drawn;
+    for (const auto& d : frame.static_chunk_draws)
+        drawn.insert({origin.x + std::lround(d.offset_m[0] / kChunkM), origin.y + std::lround(d.offset_m[1] / kChunkM),
+                      origin.z + std::lround(d.offset_m[2] / kChunkM)});
+    std::int64_t missing = 0;
+    bool plain_missing = false;
+    for (const auto& [c, seen] : in_view_) {
+        const bool in_picture = std::ranges::any_of(seen.towards, [&](const Vec3& d) {
+            const float ahead = dot(d, look_);
+            return ahead > 0.0f && std::fabs(dot(d, right_)) < ahead * tan_x_ &&
+                   std::fabs(dot(d, up_)) < ahead * tan_y_;
+        });
+        if (!in_picture || drawn.contains(c)) {
+            if (drawn.contains(c)) missing_since_.erase(c);
+            continue;
+        }
+        const auto mesh = streamer.mesh_presence(c);
+        if (mesh.resident != 0u) {
+            bool empty = true; // Solid rock, or nothing but air: there is nothing to draw
+            for (std::uint8_t lod = 0; lod < 3u && empty; ++lod)
+                if (const auto m = streamer.resident_mesh(c, lod)) empty = m->indices.empty();
+            if (empty) continue;
+        }
+        ++missing;
+        plain_missing = plain_missing || seen.distance_m < static_cast<double>(kPlainM);
+        const bool vanished = drawn_before_.contains(c);
+        f.vanished += vanished ? 1 : 0;
+        f.missing_around_player += c == origin ? 1 : 0;
+        ++(mesh.resident != 0u ? f.missing_waiting : (mesh.in_work != 0u ? f.missing_in_work : f.missing_not_asked));
+        const auto since = missing_since_.try_emplace(c, frame_).first->second;
+        f.longest_gap_frames = std::max(f.longest_gap_frames, frame_ - since + 1);
+        if (since == frame_ && (vanished || c == origin)) {
+            note("chunk missing",
+                 world_mm(along(eye_, seen.towards.front(), static_cast<float>(seen.distance_m)), origin),
+                 std::string(vanished ? "it was there before, " : "") + std::to_string(std::lround(seen.distance_m)) +
+                     " m away");
+        }
+    }
+    f.missing += missing;
+    f.frames_with_missing += missing > 0 ? 1 : 0;
+    if (!plain_missing && !in_view_.empty() && complete_after_frames_ < 0) {
+        complete_after_frames_ = frame_;
+        complete_after_s_ = static_cast<double>(platform::Platform::monotonic_time_us() - start_us_) * 1e-6;
+    }
+    drawn_before_ = std::move(drawn);
+}
+
+// The front of a body is found from what was drawn: how the same body at rest, which looks to -Z, has to be turned.
+void ScriptedWalk::count_bodies(float part, const render::RenderFrameDesc& frame,
+                                runtime::InfiniteWorldStreamer& streamer) {
+    auto& f = now();
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    for (const auto& b : bodies_) {
+        if (!walks(b.kind) || b.last <= b.first) continue;
+        const auto known = known_bodies_.find({b.id, b.twin});
+        if (known == known_bodies_.end() || known->second.step != step_) continue;
+        auto& body = known->second;
+        double mx = 0.0, mz = 0.0;
+        const auto n = static_cast<double>(b.last - b.first);
+        for (std::uint32_t i = b.first; i < b.last; ++i) {
+            mx += static_cast<double>(frame.world_vertices[i].x);
+            mz += static_cast<double>(frame.world_vertices[i].z);
+        }
+        mx /= n;
+        mz /= n;
+        const double x = mx + static_cast<double>(origin.x * kChunkExtentMm) * 0.001;
+        const double z = mz + static_cast<double>(origin.z * kChunkExtentMm) * 0.001;
+        const double way_m = flat_m(body.pos, body.before);
+        if (body.drawn_frame == frame_ - 1 && way_m > 0.03) {
+            ++f.body_frames;
+            // A third of a step lies between two frames. Half as much again is for a change of its speed.
+            if (std::hypot(x - body.drawn_x, z - body.drawn_z) > way_m * 0.5 + 0.01) ++f.body_jumps;
+        }
+        body.drawn_x = x;
+        body.drawn_z = z;
+        body.drawn_frame = frame_;
+        if (part < 1.0f || way_m < 0.02) continue;
+
+        auto& rest = at_rest_[{b.kind, b.subtype}];
+        if (rest.empty()) {
+            double rx = 0.0, rz = 0.0;
+            for (const auto& v : streamer.body_at_rest(b.kind, b.subtype)) {
+                rest.push_back({static_cast<double>(v.x), static_cast<double>(v.z)});
+                rx += rest.back()[0];
+                rz += rest.back()[1];
+            }
+            for (auto& r : rest)
+                r = {r[0] - rx / static_cast<double>(rest.size()), r[1] - rz / static_cast<double>(rest.size())};
+        }
+        ++f.body_steps;
+        if (rest.size() != b.last - b.first) {
+            ++f.unknown_body_steps;
+            continue;
+        }
+        double same = 0.0, turned = 0.0;
+        for (std::size_t i = 0; i < rest.size(); ++i) {
+            const auto& v = frame.world_vertices[b.first + i];
+            const double px = static_cast<double>(v.x) - mx, pz = static_cast<double>(v.z) - mz;
+            same += rest[i][0] * px + rest[i][1] * pz;
+            turned += rest[i][0] * pz - rest[i][1] * px;
+        }
+        const double angle = std::atan2(turned, same); // (0, -1) turned by it is its front
+        const double front_x = std::sin(angle), front_z = -std::cos(angle);
+        const double wx = static_cast<double>(body.pos.x - body.before.x) * 0.001 / way_m;
+        const double wz = static_cast<double>(body.pos.z - body.before.z) * 0.001 / way_m;
+        const double off = std::acos(std::clamp(front_x * wx + front_z * wz, -1.0, 1.0)) * kDegrees;
+        const double way = std::atan2(wx, -wz) * kDegrees; // From the north, over the east
+        const auto eighth = static_cast<std::size_t>((static_cast<int>(std::lround(way / 45.0)) + 8) % 8);
+        constexpr std::array<double, 6> kTo{10.0, 30.0, 60.0, 90.0, 120.0, 150.0};
+        ++f.body_error[static_cast<std::size_t>(std::ranges::lower_bound(kTo, off) - kTo.begin())];
+        ++f.body_way[eighth];
+        if (off <= 10.0) continue;
+        ++f.body_steps_wrong;
+        ++f.body_way_wrong[eighth];
+        if (off > 60.0 && step_ % 20 == 0) {
+            char what[120];
+            std::snprintf(what, sizeof(what), "%s goes to %.0f degrees, its front is %.0f degrees off",
+                          kind_name(b.kind, b.subtype).c_str(), way, off);
+            note("body turned wrong", body.pos, what);
+        }
+    }
+}
+
+// The player against what is drawn: the middle of the body went through a triangle, or the player wants to go on and
+// does not, and nothing is drawn that could be in the way.
+void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
+                                   const PlayState& st) {
+    auto& f = now();
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    const Vec3Mm eye = player_mm(streamer, st);
+    const Vec3Mm feet = feet_of(eye, st);
+    const float tall = st.fps_ctrl.eye_height_m;
+    const TriangleGrid* const grid = grid_of(streamer, origin);
+    const std::size_t solid_indices =
+        frame.shadow_index_count > 0u ? frame.shadow_index_count : frame.world_indices.size();
+    const auto before = body_before_;
+    body_before_ = eye;
+    if (!grid || !before || st.fps_ctrl.is_dead || flat_m(*before, eye) > 1.0) return;
+
+    const float lowest = static_cast<float>(feet.y - origin.y * kChunkExtentMm) * 0.001f;
+    if (flat_m(*before, eye) > 0.005) {
+        const Vec3 p0 = local_m(*before, origin), p1 = local_m(eye, origin);
+        for (const float part : {0.55f, 0.75f, 0.92f}) {
+            const Vec3 from{p0[0], lowest + part * tall, p0[2]}, to{p1[0], lowest + part * tall, p1[2]};
+            std::string what;
+            Vec3 where{};
+            if (const auto t = grid->first_hit(from, to)) {
+                where = along(from, {to[0] - from[0], to[1] - from[1], to[2] - from[2]}, *t);
+                const float rock = streamer.eval_world_sdf_global_mm(world_mm(where, origin));
+                what = std::fabs(rock) < 0.35f ? "rock" : "built or grown";
+            } else if (const auto m =
+                           first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to)) {
+                where = along(from, {to[0] - from[0], to[1] - from[1], to[2] - from[2]}, m->first);
+                const std::uint32_t vertex = frame.world_indices[m->second];
+                what = "loose thing";
+                for (const auto& b : bodies_)
+                    if (vertex >= b.first && vertex < b.last) what = kind_name(b.kind, b.subtype);
+            }
+            if (what.empty()) continue;
+            const Vec3Mm at = world_mm(where, origin);
+            const Cell place{floor_div(at.x, 1'500LL), floor_div(at.y, 3'000LL), floor_div(at.z, 1'500LL)};
+            if (places_walked_through_.insert({what, place}).second) {
+                ++f.walked_through[what];
+                note("walked through", at, what);
+            }
+            break;
+        }
+    }
+
+    still_ = wants_forward_ && flat_m(*before, eye) < 0.012 && !st.fps_ctrl.swimming ? still_ + 1 : 0;
+    if (still_ != 6) return;
+    for (const auto& e : streamer.snapshot_entities())
+        if (e.active && flat_m(e.pos_mm, eye) < 1.3) return;
+    const float s = std::sin(st.yaw), c = std::cos(st.yaw);
+    const float reach = st.fps_ctrl.radius_m + 0.40f;
+    const Vec3 middle = local_m(eye, origin);
+    for (const float height : {0.12f, 0.30f, 0.50f, 0.80f, 1.10f, 1.40f, 1.70f}) {
+        for (const float side : {-0.34f, -0.17f, 0.0f, 0.17f, 0.34f}) {
+            const Vec3 from{middle[0] + side * c, lowest + height * tall / 1.68f, middle[2] + side * s};
+            const Vec3 to{from[0] + reach * s, from[1], from[2] - reach * c};
+            if (options_.fault == WalkFault::UndrawnWall) continue;
+            if (grid->first_hit(from, to)) return;
+            if (first_in_list(frame.world_vertices, frame.world_indices, solid_indices, from, to)) return;
+        }
+    }
+    if (!places_stopped_.insert({floor_div(eye.x, 1'500LL), floor_div(eye.y, 3'000LL), floor_div(eye.z, 1'500LL)})
+             .second)
+        return;
+    ++f.stopped_by_nothing;
+    std::uint16_t material = 0;
+    const Vec3Mm ahead = world_mm({middle[0] + 0.5f * s, middle[1] - 0.5f * tall, middle[2] - 0.5f * c}, origin);
+    const auto solid = streamer.eval_collision_sdf_mm(ahead, &material);
+    const float rock = streamer.eval_world_sdf_global_mm(ahead);
+    char what[120];
+    std::snprintf(what, sizeof(what), "half a metre ahead: %lld mm to what is solid, %.0f mm to rock",
+                  static_cast<long long>(solid), static_cast<double>(rock) * 1000.0);
+    note("stopped by nothing drawn", eye, what);
+}
+
+// ---------------------------------------------------------------------------------------------- Pictures
+
+bool ScriptedWalk::wants_picture() const noexcept {
+    const std::int64_t every = paced() ? options_.paced_picture_every : options_.picture_every;
+    return every > 0 && step_ % every == every - 1;
+}
+
+void ScriptedWalk::picture(render::VulkanRenderer& vk, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    (void)st;
+    render::PictureReadback p;
+    if (const Status read = vk.read_picture(p); !read.ok()) {
+        note("no picture", last_eye_, read.message ? read.message : "");
+        return;
+    }
+    auto& f = now();
+    ++f.pictures;
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    const auto away = [&](std::size_t px, std::size_t py) {
+        const float u = (2.0f * (static_cast<float>(px) + 0.5f) / static_cast<float>(p.depth_width) - 1.0f) * tan_x_;
+        const float v = (2.0f * (static_cast<float>(py) + 0.5f) / static_cast<float>(p.depth_height) - 1.0f) * tan_y_;
+        const float d = p.depth[py * p.depth_width + px];
+        return d >= 1.0f ? kFarM * 2.0f : distance_of(d) * std::sqrt(1.0f + u * u + v * v);
+    };
+    std::int64_t clear = 0;
+    std::array<std::int64_t, 3> haze_sum{};
+    std::int64_t haze_count = 0;
+    const auto colour = [&](std::size_t px, std::size_t py) {
+        const std::size_t x = px * p.width / p.depth_width, y = py * p.height / p.depth_height;
+        const std::uint8_t* const c = &p.rgb[(y * p.width + x) * 3u];
+        return std::array<int, 3>{c[0], c[1], c[2]};
+    };
+    float farthest = 0.0f;
+    for (std::size_t py = 0; py < p.depth_height; ++py) {
+        for (std::size_t px = 0; px < p.depth_width; ++px) {
+            const float m = away(px, py);
+            if (m > kFarM) {
+                ++clear;
+                continue;
+            }
+            farthest = std::max(farthest, m);
+            if (m > kVeiledM + 2.0f) {
+                const auto c = colour(px, py);
+                for (std::size_t k = 0; k < 3; ++k)
+                    haze_sum[k] += c[k];
+                ++haze_count;
+            }
+        }
+    }
+    f.pixels += static_cast<std::int64_t>(p.depth.size());
+    f.clear_pixels += clear;
+    f.pictures_with_clear += clear > 0 ? 1 : 0;
+    f.most_clear_pixels = std::max(f.most_clear_pixels, clear);
+    f.farthest_drawn_m = std::max(f.farthest_drawn_m, static_cast<double>(farthest));
+    if (haze_count >= 60) {
+        haze_ = {static_cast<int>(haze_sum[0] / haze_count), static_cast<int>(haze_sum[1] / haze_count),
+                 static_cast<int>(haze_sum[2] / haze_count)};
+    }
+    if (haze_) {
+        // The middle of the picture, where nothing is written on it
+        std::array<std::int64_t, 128> differs{};
+        for (std::size_t py = p.depth_height / 4u; py < p.depth_height * 3u / 4u; ++py)
+            for (std::size_t px = p.depth_width / 4u; px < p.depth_width * 3u / 4u; ++px) {
+                const float m = away(px, py);
+                if (m >= 256.0f) continue;
+                const auto c = colour(px, py);
+                int most = 0;
+                for (std::size_t k = 0; k < 3; ++k)
+                    most = std::max(most, std::abs(c[k] - (*haze_)[k]));
+                if (most > 3) ++differs[static_cast<std::size_t>(m * 0.5f)];
+            }
+        for (std::size_t i = differs.size(); i-- > 0;)
+            if (differs[i] >= 12) {
+                f.farthest_seen_m = std::max(f.farthest_seen_m, static_cast<double>(i) * 2.0 + 2.0);
+                break;
+            }
+    }
+
+    // Lines through the rock against how far away the picture is
+    std::int64_t through = 0;
+    for (int i = 0; i < kRaysAcross * kRaysDown * 4; ++i) {
+        const int across = kRaysAcross * 2, down = kRaysDown * 2;
+        const auto px = static_cast<std::size_t>((static_cast<float>(i % across) + 0.5f) / static_cast<float>(across) *
+                                                 static_cast<float>(p.depth_width));
+        const auto py = static_cast<std::size_t>((static_cast<float>(i / across) + 0.5f) / static_cast<float>(down) *
+                                                 static_cast<float>(p.depth_height));
+        const float drawn_at = std::min(away(px, py), kVeiledM);
+        const float u = (2.0f * (static_cast<float>(px) + 0.5f) / static_cast<float>(p.depth_width) - 1.0f) * tan_x_;
+        const float v = (1.0f - 2.0f * (static_cast<float>(py) + 0.5f) / static_cast<float>(p.depth_height)) * tan_y_;
+        Vec3 d = along(along(look_, right_, u), up_, v);
+        const float n = 1.0f / std::sqrt(dot(d, d));
+        d = {d[0] * n, d[1] * n, d[2] * n};
+        ++f.rays;
+        const float allowed = drawn_at - std::max(1.5f, drawn_at * 0.10f);
+        float t = 0.2f;
+        bool rock = false;
+        for (int k = 0; k < 120 && t < allowed && !rock; ++k) {
+            const Vec3Mm at = world_mm(along(eye_, d, t), origin);
+            if (streamer.mesh_presence(chunk_at(at)).resident == 0u) break; // Counted as a missing chunk
+            const float open = streamer.eval_world_sdf_global_mm(at);
+            rock = open < -0.05f;
+            t += std::max(open * 0.9f, 0.10f);
+        }
+        if (!rock) continue;
+        ++through;
+        if (through == 1) {
+            char what[100];
+            std::snprintf(what, sizeof(what), "rock at %.1f m, the picture shows %.1f m", static_cast<double>(t),
+                          static_cast<double>(away(px, py)));
+            note("sees through rock", world_mm(along(eye_, d, t), origin), what);
+        }
+    }
+    f.rays_through_rock += through;
+
+    if (options_.out_dir.empty()) return;
+    char name[64];
+    if (clear > most_clear_kept_) {
+        most_clear_kept_ = std::max(clear, most_clear_kept_ * 5 / 4);
+        std::snprintf(name, sizeof(name), "clear-%06lld.ppm", static_cast<long long>(step_));
+        write_ppm(options_.out_dir / name, p);
+    }
+    const std::int64_t every = paced() ? options_.paced_picture_every : options_.picture_every;
+    if (options_.keep_picture_every > 0 && step_ % options_.keep_picture_every >= options_.keep_picture_every - every) {
+        std::snprintf(name, sizeof(name), "walk-%06lld.ppm", static_cast<long long>(step_));
+        write_ppm(options_.out_dir / name, p);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- The report
+
+bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::string_view tier) const {
+    const auto rounded = [](double v) { return JsonValue(static_cast<std::int64_t>(std::llround(v * 1000.0))); };
+    const auto of_figures = [&](const Figures& f, bool with_streaming) {
+        JsonValue j = JsonValue::object();
+        j["steps"] = f.steps;
+        j["frames"] = f.frames;
+        j["deaths"] = f.deaths;
+        j["stopped_by_nothing_drawn"] = f.stopped_by_nothing;
+        JsonValue through = JsonValue::object();
+        for (const auto& [what, n] : f.walked_through)
+            through[what] = n;
+        j["walked_through"] = std::move(through);
+        JsonValue b = JsonValue::object();
+        b["steps"] = f.body_steps;
+        b["front_differs_over_10_degrees"] = f.body_steps_wrong;
+        b["unknown_shape"] = f.unknown_body_steps;
+        constexpr std::array<const char*, 8> kWays{"n", "ne", "e", "se", "s", "sw", "w", "nw"};
+        for (std::size_t i = 0; i < kWays.size(); ++i) {
+            b["steps_to"][kWays[i]] = f.body_way[i];
+            b["wrong_to"][kWays[i]] = f.body_way_wrong[i];
+        }
+        constexpr std::array<const char*, 7> kErrors{"010", "030", "060", "090", "120", "150", "180"};
+        for (std::size_t i = 0; i < kErrors.size(); ++i)
+            b["steps_off_by_up_to"][kErrors[i]] = f.body_error[i];
+        b["frames"] = f.body_frames;
+        b["frames_with_a_jump"] = f.body_jumps;
+        j["bodies"] = std::move(b);
+        JsonValue p = JsonValue::object();
+        p["pictures"] = f.pictures;
+        p["with_clear_pixels"] = f.pictures_with_clear;
+        p["clear_pixels"] = f.clear_pixels;
+        p["most_clear_pixels"] = f.most_clear_pixels;
+        p["pixels"] = f.pixels;
+        p["lines_of_sight"] = f.rays;
+        p["lines_through_rock"] = f.rays_through_rock;
+        p["farthest_drawn_mm"] = rounded(f.farthest_drawn_m);
+        p["farthest_seen_mm"] = rounded(f.farthest_seen_m);
+        j["pictures"] = std::move(p);
+        JsonValue c = JsonValue::object();
+        c["frames_with_a_missing_chunk"] = f.frames_with_missing;
+        c["missing"] = f.missing;
+        c["missing_around_the_player"] = f.missing_around_player;
+        c["missing_waits_for_upload"] = f.missing_waiting;
+        c["missing_in_work"] = f.missing_in_work;
+        c["missing_not_asked_for"] = f.missing_not_asked;
+        c["vanished"] = f.vanished;
+        c["longest_gap_frames"] = f.longest_gap_frames;
+        j["chunks"] = std::move(c);
+        (void)with_streaming;
+        return j;
+    };
+    JsonValue root = JsonValue::object();
+    root["version"] = std::string(kEngineVersion);
+    root["seed"] = hex_encode(seed);
+    root["gpu"] = gpu;
+    root["tier"] = tier;
+    root["fault"] = static_cast<std::int64_t>(options_.fault);
+    root["paced"] = of_figures(figures_[0], true);
+    root["settled"] = of_figures(figures_[1], false);
+
+    JsonValue way = JsonValue::object();
+    way["steps"] = step_;
+    way["length_mm"] = rounded(length_m_);
+    way["farthest_from_start_mm"] = rounded(farthest_m_);
+    way["chunks"] = static_cast<std::int64_t>(chunks_seen_.size());
+    way["places"] = static_cast<std::int64_t>(visited_.size());
+    way["goals"] = goals_;
+    way["goals_given_up"] = goals_given_up_;
+    way["digs"] = digs_;
+    for (const auto& [at, state] : states_)
+        way["states"][std::to_string(at)] = state;
+    root["way"] = std::move(way);
+
+    JsonValue rock = JsonValue::object();
+    rock["spans"] = static_cast<std::int64_t>(spans_.size());
+    rock["fell_when_they_joined"] = falls_at_once_;
+    rock["fell_later_by_themselves"] = falls_later_;
+    rock["fell_near_a_dig"] = falls_by_player_;
+    rock["heaps"] = static_cast<std::int64_t>(known_heaps_.size());
+    rock["heaps_in_the_air"] = heaps_in_air_;
+    rock["chunks_looked_at_for_parts"] = static_cast<std::int64_t>(parts_looked_at_.size());
+    rock["drawn_parts_in_the_air"] = loose_parts_;
+    JsonValue things = JsonValue::object();
+    for (const auto& [kind, n] : in_air_by_kind_)
+        things[kind] = n;
+    rock["things_in_the_air"] = std::move(things);
+    root["rock"] = std::move(rock);
+
+    JsonValue pace = JsonValue::object();
+    const auto paced_s = static_cast<double>(paced_end_us_ > start_us_ ? paced_end_us_ - start_us_ : 0u) * 1e-6;
+    pace["paced_steps"] = figures_[0].steps;
+    pace["paced_seconds_milli"] = rounded(paced_s);
+    pace["first_complete_view_frames"] = complete_after_frames_;
+    pace["first_complete_view_ms"] = rounded(complete_after_s_);
+    root["pace"] = std::move(pace);
+
+    JsonValue memory = JsonValue::array();
+    for (const auto& [at, bytes] : memory_) {
+        JsonValue m = JsonValue::object();
+        m["step"] = at;
+        m["mib"] = static_cast<std::int64_t>(bytes >> 20u);
+        memory.mutable_array().push_back(std::move(m));
+    }
+    root["memory"] = std::move(memory);
+
+    JsonValue notes = JsonValue::array();
+    for (const auto& n : notes_) {
+        JsonValue j = JsonValue::object();
+        j["step"] = n.step;
+        j["kind"] = n.kind;
+        j["x_mm"] = n.at.x;
+        j["y_mm"] = n.at.y;
+        j["z_mm"] = n.at.z;
+        j["what"] = n.what;
+        notes.mutable_array().push_back(std::move(j));
+    }
+    root["notes"] = std::move(notes);
+    for (const auto& [kind, n] : notes_by_kind_)
+        root["notes_of_a_kind"][kind] = n;
+
+    std::ofstream out(options_.out_dir / "walk.json", std::ios::binary);
+    out << root.to_canonical_json() << "\n";
+    return static_cast<bool>(out);
+}
+
+} // namespace islwe::game

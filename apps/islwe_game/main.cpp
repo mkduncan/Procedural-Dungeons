@@ -6,6 +6,7 @@
 #include "infinite_world.hpp"
 #include "loopback_server.hpp"
 #include "play_core.hpp"
+#include "scripted_walk.hpp"
 
 #include "islwe/audio/audio_engine.hpp"
 #include "islwe/config/config.hpp"
@@ -1786,7 +1787,8 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                float interp_alpha, float look_dx, float look_dy, float look_dz,
                                const std::filesystem::path& capture_screenshot_bmp_path,
                                render::StaticGpuMeshSink* gpu_sink, render::RenderFrameDesc& frame,
-                               std::uint32_t max_static_gpu_uploads_per_frame = 0u) {
+                               std::uint32_t max_static_gpu_uploads_per_frame = 0u,
+                               std::vector<runtime::DrawnBody>* drawn_bodies = nullptr) {
     const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
     const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
     const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
@@ -1823,6 +1825,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.static_gpu_renderer = gpu_sink;
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
+    sopts.drawn_bodies_out = drawn_bodies;
 
     const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
@@ -1874,6 +1877,30 @@ Status render_play_frame(render::VulkanRenderer& vk, const render::RendererInitO
                   << "\n";
     }
     return rf_st;
+}
+
+// The frames of one step of `--walk`: three, as on a screen of 60 Hz, gathered and uploaded as in play. Only some of
+// them are drawn, because a processor takes long for that.
+Status render_walk_step(game::ScriptedWalk& walk, render::VulkanRenderer& vk, const render::RendererInitOptions& ropts,
+                        const world::World& w, runtime::InfiniteWorldStreamer& streamer,
+                        const runtime::ChunkPlan& cur_plan, const runtime::LocalEnvironmentSample& env, PlayState& st,
+                        const platform::InputState& in, text::GlyphAtlas512& atlas, float look_dx, float look_dy,
+                        float look_dz) {
+    constexpr int kFrames = 3;
+    for (int i = 1; i <= kFrames; ++i) {
+        const float part = static_cast<float>(i) / static_cast<float>(kFrames);
+        const float time_s = (static_cast<float>(st.frame_num) + part) * 0.05f;
+        const bool jumps = walk.fault() == game::WalkFault::JumpingBodies;
+        render::RenderFrameDesc frame{};
+        prepare_play_render_frame(ropts.width, ropts.height, w, streamer, cur_plan, env, st, in, atlas, time_s,
+                                  jumps ? 1.0f : part, look_dx, look_dy, look_dz, {}, &vk, frame, 2u, &walk.bodies());
+        walk.frame(part, frame, streamer, st);
+        if (i < kFrames || (!walk.wants_picture() && st.frame_num > 0u)) continue;
+        vk.upload_glyph_atlas(atlas);
+        if (const Status drawn = vk.render_frame(frame); !drawn.ok()) return drawn;
+        walk.picture(vk, streamer, st);
+    }
+    return kStatusOk;
 }
 
 // The scripted player of `--play-loop-bench --script fight`: hunts the nearest creature, digs, and then leaves the
@@ -2426,7 +2453,29 @@ int run_play(const tools::CliArgs& args) {
     const Seed128 seed = *seed_res;
 
     const bool no_gpu = args.has("no-gpu");
-    const bool offscreen = args.has("offscreen") || no_gpu;
+    const bool walking = args.has("walk");
+    if (walking && no_gpu)
+        return game::emit_game_cli_error("--walk looks at pictures, so it needs a device that draws");
+    const bool offscreen = args.has("offscreen") || no_gpu || walking;
+    const bool live = !offscreen || walking; // Loads and steps as it does for a player
+    std::optional<game::ScriptedWalk> walk;
+    if (walking) {
+        game::WalkOptions wopts{};
+        const auto seconds = args.try_get_i64("walk", 3'600);
+        const auto paced_seconds = args.try_get_i64("walk-paced", 630);
+        const auto picture_every = args.try_get_i64("walk-picture-every", wopts.picture_every);
+        const auto fault = game::parse_walk_fault(args.get("walk-fault", "none"));
+        if (!seconds || !paced_seconds || !picture_every || !fault || *seconds < 1 || *paced_seconds < 0) {
+            return game::emit_game_cli_error("usage: --walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>] "
+                                             "[--walk-picture-every <steps>] [--walk-fault <name>]");
+        }
+        wopts.steps = *seconds * 20;
+        wopts.paced_steps = std::min(*paced_seconds * 20, wopts.steps);
+        wopts.picture_every = *picture_every;
+        wopts.fault = *fault;
+        wopts.out_dir = args.get("walk-out", "walk");
+        walk.emplace(wopts);
+    }
     const bool suppress_dialog = offscreen || args.has("no-messagebox");
     const auto max_frames_res = args.try_get_i64("frames", offscreen ? 4 : 0);
     if (!max_frames_res || *max_frames_res < 0) {
@@ -2599,6 +2648,7 @@ int run_play(const tools::CliArgs& args) {
     ropts.width = offscreen ? req_w : plat.width();
     ropts.height = offscreen ? req_h : plat.height();
     ropts.offscreen = offscreen;
+    ropts.readable_depth = walking;
     ropts.vsync = st.user_settings.vsync;
     ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
     ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;
@@ -2827,9 +2877,9 @@ int run_play(const tools::CliArgs& args) {
     const bool is_software_gpu = (!no_gpu && vk.telemetry().is_software_rasterizer);
     const bool force_fast_start = args.has("force-fast-start");
     const bool fast_live_startup = runtime::should_use_fast_live_startup(runtime::FastStartPolicyInput{
-        offscreen, recording_replay, args.has("screenshot"), is_software_gpu, force_fast_start});
+        !live, recording_replay, args.has("screenshot"), is_software_gpu && !walking, force_fast_start});
     const std::uint32_t stream_threads =
-        runtime::choose_streamer_worker_threads(sim_threads, is_software_gpu, args.has("threads"));
+        runtime::choose_streamer_worker_threads(sim_threads, is_software_gpu && !walking, args.has("threads"));
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
@@ -2861,7 +2911,7 @@ int run_play(const tools::CliArgs& args) {
         streamer_ptr->sync_chunk_to_world(w, streamer_ptr->origin_chunk());
         streamer_ptr->sync_world_edits_from_dcal(w, false);
     }
-    if (!offscreen) {
+    if (live) {
         const ChunkCoord3D oc0 = streamer_ptr->origin_chunk();
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
@@ -3037,7 +3087,9 @@ int run_play(const tools::CliArgs& args) {
         return (t1 >= t0) ? (t1 - t0) : 0u;
     };
 
-    while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0) {
+    while (!plat.input().quit_requested && !st.pause_menu.quit_requested && g_play_quit_signal == 0 &&
+           !(walk && walk->done())) {
+        if (walk) walk->keep_pace();
         const std::uint64_t frame_start_us = platform::Platform::monotonic_time_us();
         const ChunkCoord3D frame_oc_before = streamer_ptr->origin_chunk();
         std::uint64_t f_sim_input_us = 0u;
@@ -3075,6 +3127,7 @@ int run_play(const tools::CliArgs& args) {
             }
             pending_qa_keys.clear();
         }
+        if (walk) walk->steer(plat.mutable_input(), w, *streamer_ptr, st);
         st.hammer_hit_rock_this_frame = false;
         st.world_loaded_this_frame = false;
         bool guide_lamp_toggled = false;
@@ -3329,9 +3382,9 @@ int run_play(const tools::CliArgs& args) {
                     f_sim_movement_us += elapsed_since(mv_t0);
                     StepWorldTiming swt{};
                     ++live_step_in_frame;
-                    st.last_env = step_play_world_and_audio(
-                        w, *streamer_ptr, mixer, sfx, st, offscreen, recording_replay, replay_rec,
-                        sim_clock.total_steps(), fixed_dt_s, lp_cut, &swt, true, offscreen ? nullptr : &music_composer);
+                    st.last_env = step_play_world_and_audio(w, *streamer_ptr, mixer, sfx, st, !live, recording_replay,
+                                                            replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut,
+                                                            &swt, true, offscreen ? nullptr : &music_composer);
                     f_sim_creatures_us += swt.creatures_us;
                     cb_audio_us += swt.audio_us;
                     f_swt.creatures_us += swt.creatures_us;
@@ -3452,9 +3505,16 @@ int run_play(const tools::CliArgs& args) {
                 capture_path = std::filesystem::path(args.get("screenshot"));
             }
             std::uint64_t render_prep_us = 0u;
+            if (walk) {
+                walk->after_step(w, *streamer_ptr, st);
+                if (!walk->paced()) streamer_ptr->flush_streaming();
+            }
             const Status rf_st =
-                render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas, time_s,
-                                  interp_alpha, look_dx, look_dy, look_dz, capture_path, &render_prep_us);
+                walk ? render_walk_step(*walk, vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas,
+                                        look_dx, look_dy, look_dz)
+                     : render_play_frame(vk, ropts, w, *streamer_ptr, *cur_plan, st.last_env, st, in, atlas, time_s,
+                                         interp_alpha, look_dx, look_dy, look_dz, capture_path, &render_prep_us);
+            if (walk) walk->end_step(w, *streamer_ptr, st);
             if (!rf_st.ok() && st.frame_num == 0u) {
                 audio_dev.stop();
                 qa_srv.stop();
@@ -3562,6 +3622,13 @@ int run_play(const tools::CliArgs& args) {
         }
     }
 
+    if (walk) {
+        const auto tier = config::quality_tier_lower_name(w.Omega.rules.presentation.quality_tier);
+        if (!walk->write_report(w.Omega.master_seed, vk.telemetry().gpu_name, tier)) {
+            std::cerr << "[islwe_game] The report of the walk could not be written\n";
+        }
+    }
+
     const auto raw_tel = plat.raw_mouse_telemetry();
     autosaver.wait_idle();
     {
@@ -3660,7 +3727,9 @@ int main(int argc, char** argv) {
                    "| "
                    "--hash-geometry | --inspect-presentation | --version]\n"
                 << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
-                << "                  [--startup-log <path>] [--no-messagebox]\n";
+                << "                  [--startup-log <path>] [--no-messagebox]\n"
+                << "                  [--walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>] "
+                   "[--walk-picture-every <steps>] [--walk-fault <name>]]\n";
             return 0;
         }
         const auto threads_res = args.try_get_i64("threads", 0);

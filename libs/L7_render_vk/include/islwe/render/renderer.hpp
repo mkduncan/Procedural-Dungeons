@@ -38,6 +38,14 @@ struct RenderFrameDesc {
     std::filesystem::path capture_screenshot_bmp_path; // When non-empty, copies BEFORE vkQueuePresentKHR
 };
 
+// The last picture in memory, for measurements
+struct PictureReadback {
+    std::uint32_t width{0}, height{0};             // Of the colours
+    std::uint32_t depth_width{0}, depth_height{0}; // Of the scene, before it is scaled up
+    std::vector<std::uint8_t> rgb;                 // Three bytes for each pixel
+    std::vector<float> depth;                      // 1: nothing was drawn there
+};
+
 struct ScaledExtent2D {
     std::uint32_t width{0};
     std::uint32_t height{0};
@@ -111,6 +119,7 @@ struct RendererInitOptions {
     bool preferred_gpu_allow_fallback{false};
     std::uint32_t failed_gpu_index{0xFFFFFFFFu}; // A device that did not start; taken only when there is no other
     bool fail_after_device{false};               // Tests: the chosen device does not start
+    bool readable_depth{false};                  // Offscreen: `read_picture` can tell how far away each pixel is
     platform::NativeWindowHandle window{};
     void (*on_startup_phase)(void* user_data, const char* phase, bool ok, const char* detail){nullptr};
     void* on_startup_phase_user{nullptr};
@@ -205,6 +214,8 @@ public:
 
     // Captures last rendered swapchain or offscreen image to 24-bit bottom-up .bmp (§14.1)
     Status capture_screenshot_bmp(const std::filesystem::path& out_bmp_path);
+    // Offscreen with `readable_depth` only: the picture that `render_frame` made last
+    Status read_picture(PictureReadback& out);
 
     [[nodiscard]] bool initialized() const noexcept override;
     [[nodiscard]] RendererTelemetry telemetry() const;

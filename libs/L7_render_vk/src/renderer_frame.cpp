@@ -572,7 +572,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         d_att.imageView = s.main_depth.view;
         d_att.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         d_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        d_att.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        d_att.storeOp = s.opts.readable_depth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         d_att.clearValue.depthStencil = {1.0f, 0u};
 
         auto ri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
@@ -951,6 +951,68 @@ Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_b
         out_bmp_path, w, h, static_cast<const std::uint8_t*>(stg.mapped), s.color_format);
     s.destroy_buffer(stg);
     return wr;
+}
+
+Status VulkanRenderer::read_picture(PictureReadback& out) {
+    if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
+    auto& s = *impl_;
+    if (!s.opts.offscreen || !s.opts.readable_depth || !s.use_vk13_dynamic || s.depth_format != VK_FORMAT_D32_SFLOAT) {
+        return Status{StatusCode::Unsupported, "pictures can only be read back offscreen, with a depth of 32 bits"};
+    }
+    const Status vs =
+        validate_screenshot_readback(s.target_supports_transfer_src, static_cast<std::uint32_t>(s.color_format));
+    if (!vs.ok()) return vs;
+    if (s.last_image_index >= s.target_images.size()) {
+        return Status{StatusCode::Unavailable, "no rendered target image available"};
+    }
+    s.wait_render_fence_if_in_flight();
+
+    const std::size_t color_pixels = static_cast<std::size_t>(s.extent.width) * s.extent.height;
+    const std::size_t depth_pixels = static_cast<std::size_t>(s.scene_extent.width) * s.scene_extent.height;
+    VkBufferRes stg{};
+    if (!s.create_buffer(static_cast<VkDeviceSize>(color_pixels + depth_pixels) * 4u, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stg, true)) {
+        return Status{StatusCode::BackendFailure, "picture staging buffer failed"};
+    }
+    VkCommandBuffer cb = s.begin_one_shot();
+    VkBufferImageCopy colors{};
+    colors.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    colors.imageExtent = {s.extent.width, s.extent.height, 1u};
+    vkCmdCopyImageToBuffer(cb, s.target_images[s.last_image_index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stg.buffer,
+                           1u, &colors);
+    s.transition_image_sync2(cb, s.main_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1u,
+                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                             VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy depths{};
+    depths.bufferOffset = static_cast<VkDeviceSize>(color_pixels) * 4u;
+    depths.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    depths.imageExtent = {s.scene_extent.width, s.scene_extent.height, 1u};
+    vkCmdCopyImageToBuffer(cb, s.main_depth.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stg.buffer, 1u, &depths);
+    s.transition_image_sync2(cb, s.main_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1u, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                             VK_ACCESS_2_TRANSFER_READ_BIT,
+                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                             VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    s.end_one_shot(cb);
+
+    out.width = s.extent.width;
+    out.height = s.extent.height;
+    out.depth_width = s.scene_extent.width;
+    out.depth_height = s.scene_extent.height;
+    const auto* const bytes = static_cast<const std::uint8_t*>(stg.mapped);
+    const bool red_first = s.color_format == VK_FORMAT_R8G8B8A8_SRGB || s.color_format == VK_FORMAT_R8G8B8A8_UNORM;
+    out.rgb.resize(color_pixels * 3u);
+    for (std::size_t i = 0; i < color_pixels; ++i) {
+        out.rgb[i * 3u] = bytes[i * 4u + (red_first ? 0u : 2u)];
+        out.rgb[i * 3u + 1u] = bytes[i * 4u + 1u];
+        out.rgb[i * 3u + 2u] = bytes[i * 4u + (red_first ? 2u : 0u)];
+    }
+    out.depth.resize(depth_pixels);
+    std::memcpy(out.depth.data(), bytes + color_pixels * 4u, depth_pixels * sizeof(float));
+    s.destroy_buffer(stg);
+    return kStatusOk;
 }
 
 } // namespace islwe::render
