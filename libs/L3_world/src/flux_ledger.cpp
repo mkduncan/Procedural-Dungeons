@@ -236,7 +236,7 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             return std::unexpected(Error{FailureKind::InputValidation, "E_GATE_OLD_TX",
                                          "FluxReceipt is older than the receipts that the gate knows"});
         }
-        if (latest_.ids.contains(r.transaction_id) || before_.ids.contains(r.transaction_id)) {
+        if (knows(r.transaction_id)) {
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
         }
