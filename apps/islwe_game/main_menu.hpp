@@ -21,6 +21,7 @@ struct MainMenuHost {
     config::RuleStack& rules;
     UserSettings& settings;
     const std::filesystem::path& settings_file;
+    std::filesystem::path& picture_file;                 // Unless it is empty, the next frame is written to it
     std::function<bool(std::uint64_t frame)> each_frame; // Before a frame; false ends the menu
 };
 

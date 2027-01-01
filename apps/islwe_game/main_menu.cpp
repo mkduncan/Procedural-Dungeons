@@ -71,6 +71,7 @@ std::uint64_t run_main_menu(const MainMenuHost& host, PauseMenuState& menu, std:
         render::RenderFrameDesc picture{};
         picture.hud_vertices = hud.vertices();
         picture.render_shadows = false;
+        picture.capture_screenshot_bmp_path.swap(host.picture_file);
         (void)host.renderer.render_frame(picture);
         std::this_thread::sleep_until(due); // Without vertical sync a menu would draw thousands of frames a second
     }

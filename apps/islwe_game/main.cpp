@@ -2404,6 +2404,21 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     return ok ? 0 : 1;
 }
 
+// A file that the test server may write a picture to
+std::optional<std::filesystem::path> qa_screenshot_path(const std::string& raw_path) {
+    if (raw_path.empty()) return std::nullopt;
+    std::filesystem::path candidate(raw_path);
+    for (const auto& part : candidate) {
+        if (part == "..") return std::nullopt;
+    }
+    const std::string ext = candidate.extension().string();
+    if (ext.size() != 4u || ext[0] != '.' || (ext[1] != 'b' && ext[1] != 'B') || (ext[2] != 'm' && ext[2] != 'M') ||
+        (ext[3] != 'p' && ext[3] != 'P')) {
+        return std::nullopt;
+    }
+    return candidate;
+}
+
 int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     g_play_quit_signal = 0;
@@ -2792,14 +2807,29 @@ int run_play(const tools::CliArgs& args) {
             }
             auto& menu = st.pause_menu;
             menu.status_banner = st.gpu_message;
+            std::filesystem::path menu_picture;
             const game::MainMenuHost host{
-                plat, vk, ropts, atlas, *rules_res, st.user_settings, st.settings_file_path, [&](std::uint64_t frame) {
+                plat,
+                vk,
+                ropts,
+                atlas,
+                *rules_res,
+                st.user_settings,
+                st.settings_file_path,
+                menu_picture,
+                [&](std::uint64_t frame) {
                     if (frame == 1u)
                         startup_log.log_phase("main_menu", "ok",
                                               "expeditions=" + std::to_string(menu.expeditions.size()));
-                    qa_srv.poll([&](const JsonValue&) {
+                    qa_srv.poll([&](const JsonValue& cmd) {
                         JsonValue rep = JsonValue::object();
                         rep["ok"] = true;
+                        if (const auto& of_cmd = cmd.as_object();
+                            of_cmd.count("path") && of_cmd.at("path").is_string()) {
+                            const auto path = qa_screenshot_path(of_cmd.at("path").as_string());
+                            rep["ok"] = path.has_value();
+                            if (path) menu_picture = *path;
+                        }
                         rep["main_menu"] = rep["menu_open"] = rep["paused"] = true;
                         rep["menu_page"] = menu.page;
                         rep["menu_row"] = menu.cursor;
@@ -3316,17 +3346,9 @@ int run_play(const tools::CliArgs& args) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.82f, 0.0f, lp_cut);
             };
             qctx.on_request_screenshot = [&](const std::string& raw_path) -> bool {
-                if (raw_path.empty()) return false;
-                std::filesystem::path candidate(raw_path);
-                for (const auto& part : candidate) {
-                    if (part == "..") return false;
-                }
-                const std::string ext = candidate.extension().string();
-                if (ext.size() != 4u || ext[0] != '.' || (ext[1] != 'b' && ext[1] != 'B') ||
-                    (ext[2] != 'm' && ext[2] != 'M') || (ext[3] != 'p' && ext[3] != 'P')) {
-                    return false;
-                }
-                pending_qa_screenshot_path = std::move(candidate);
+                auto path = qa_screenshot_path(raw_path);
+                if (!path) return false;
+                pending_qa_screenshot_path = std::move(*path);
                 return true;
             };
             return runtime::dispatch_qa_command(cmd, qctx);

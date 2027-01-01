@@ -49,6 +49,16 @@ def _difference(a: pathlib.Path, b: pathlib.Path) -> float:
     return sum(abs(x - y) for x, y in zip(*pictures)) / len(pictures[0])
 
 
+def _menu_picture(game: Game, path: pathlib.Path) -> None:
+    """Of the menu, to look at"""
+    path.unlink(missing_ok=True)
+    assert game.qa is not None
+    if not game.qa.send({"op": "screenshot", "path": str(path)}).get("ok"):
+        raise RuntimeError("the menu took no screenshot")
+    frame = int(game.status()["frame"])
+    qs._wait_for_frames(game.qa, frame + 3)
+
+
 def _first_picture(game: Game, path: pathlib.Path) -> Dict[str, object]:
     """Waits until the world is there and takes a picture of it."""
     path.unlink(missing_ok=True)
@@ -138,10 +148,14 @@ def run_live_check(args: argparse.Namespace) -> int:
             with Game(args, folder, name, flags) as game:
                 offered = ""
                 if not flags:
+                    if name == "1_random":
+                        _menu_picture(game, out_dir / "main_menu_empty.bmp")
                     game.press("enter")  # "New Expedition", the first row of an empty menu
                     if name.endswith("typed"):
                         game.press(*(f"digit_{digit}" for digit in TYPED_SEED))
                     offered = str(game.status()["new_seed"])
+                    if name == "3_typed":
+                        _menu_picture(game, out_dir / "main_menu_new_expedition.bmp")
                     game.begin("enter")
                 report[name] = {**_first_picture(game, out_dir / f"menu_{name}.bmp"), "offered": offered}
                 if name == "1_random":
@@ -152,6 +166,7 @@ def run_live_check(args: argparse.Namespace) -> int:
         with Game(args, folders["1_random"], "6_continue", []) as game:
             st = game.status()
             report["6_continue"] = {"expeditions": st.get("expeditions"), "row": st.get("menu_row")}
+            _menu_picture(game, out_dir / "main_menu_with_a_save.bmp")
             game.begin("enter")
             st = game.wait_for_play()
             report["6_continue"].update(
