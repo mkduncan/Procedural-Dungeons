@@ -23,6 +23,14 @@ inline bool has_clearance(const PhysicsWorld::SdfMmFn& sdf, Vec3Mm feet_mm, std:
     return (d_low >= margin) && (d_mid >= margin) && (d_head >= margin);
 }
 
+// Room for somebody who gets up to `height_mm`. Between its waist and its crown has_clearance() does not feel a plate
+// of 70 mm, such as a hand wheel, so that place is asked as well.
+inline bool can_get_up(const PhysicsWorld::SdfMmFn& sdf, Vec3Mm feet_mm, std::int32_t height_mm,
+                       std::int32_t radius_mm) {
+    if (!has_clearance(sdf, feet_mm, height_mm, radius_mm)) return false;
+    return !sdf || sdf(Vec3Mm{feet_mm.x, feet_mm.y + (3 * height_mm) / 4 - 60, feet_mm.z}) >= radius_mm / 2;
+}
+
 inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64_t x, std::int64_t ref_y,
                                     std::int64_t z, std::int64_t max_up_mm, std::int64_t max_down_mm) {
     if (!sdf) return kFloorNotFoundMm;
@@ -140,7 +148,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         body.breathing_gas_zone = 0; // Crawling samples Zone 0 (Floor Sump) directly. (§9.1, §12.1)
     } else if (input.want_crouch) {
         if (body.mode == LocomotionMode::Crawl &&
-            !has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm}, 1200, body.radius_mm)) {
+            !can_get_up(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm}, 1200, body.radius_mm)) {
             body.mode = LocomotionMode::Crawl;
             body.height_mm = 680;
             body.eye_offset_mm = 520;
@@ -154,12 +162,17 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     } else {
         // Uncrouching / standing checks ceiling SDF clearance first (§12.1)
         const Vec3Mm feet{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
-        if (has_clearance(sdf_mm_fn, feet, 1800, body.radius_mm)) {
+        const bool low = body.mode == LocomotionMode::Crawl || body.mode == LocomotionMode::Crouch;
+        const auto fits = [&](std::int32_t height_mm) {
+            return low && height_mm > body.height_mm ? can_get_up(sdf_mm_fn, feet, height_mm, body.radius_mm)
+                                                     : has_clearance(sdf_mm_fn, feet, height_mm, body.radius_mm);
+        };
+        if (fits(1800)) {
             body.mode = LocomotionMode::Stand;
             body.height_mm = 1800;
             body.eye_offset_mm = 1720;
             body.breathing_gas_zone = 1;
-        } else if (has_clearance(sdf_mm_fn, feet, 1200, body.radius_mm)) {
+        } else if (fits(1200)) {
             body.mode = LocomotionMode::Crouch;
             body.height_mm = 1200;
             body.eye_offset_mm = 1100;

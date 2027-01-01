@@ -6,9 +6,11 @@
 #include "islwe/core/spatial.hpp"
 #include "islwe/world/channels.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -27,12 +29,15 @@ void near_bodies() {
         InfiniteWorldStreamer st(w, 1u, 0u, 1'024u);
         st.set_attached_world(&w);
         for (const ChunkArchetype kind : {ChunkArchetype::SubterraneanSettlement, ChunkArchetype::DelverMine}) {
-            bool found = false;
-            for (std::int64_t i = 0; i < 49 && !found; ++i) {
-                const ChunkCoord3D c{i % 7 - 3, 0, i / 7 - 3};
+            const auto room_at = [](std::int64_t i) { return ChunkCoord3D{i % 7 - 3, 0, i / 7 - 3}; };
+            const auto all = std::views::iota(std::int64_t{0}, std::int64_t{49});
+            const auto first = std::ranges::find_if(all, [&](std::int64_t i) {
+                const ChunkCoord3D at = room_at(i);
+                return st.ensure_plan(at.x, at.y, at.z)->archetype == kind;
+            });
+            if (first != all.end()) {
+                const ChunkCoord3D c = room_at(*first);
                 const auto plan = st.ensure_plan(c.x, c.y, c.z);
-                if (plan->archetype != kind) continue;
-                found = true;
                 ++rooms;
                 float lx = plan->hub_lx, ly = plan->floor_ly + 1.9f, lz = plan->hub_lz;
                 st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true, true);

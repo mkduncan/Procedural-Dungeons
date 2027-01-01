@@ -661,7 +661,7 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             if (every_part) compare_ways(room, before, who, n[kind]);
         }
     }
-    std::size_t samples = 0u, walks = 0u;
+    std::size_t samples = 0u, walks = 0u, bodies = 0u;
     for (std::size_t kind = 0; kind < n.size(); ++kind) {
         const Counts& k = n[kind];
         const std::string summary =
@@ -675,13 +675,15 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             std::to_string(k.near) + " bodies beside them";
         std::cout << "[INFO] 4.71 seeds " << first_seed << " to " << last_seed << " " << summary << k.wrong << "\n";
         // A mine may have a floor and a roof on which no frame stands, so one room alone need not show a part.
-        CHECK_MSG(k.rooms > 0u && (!every_part || (k.samples > 0u && k.walks > 0u)) && k.soft == 0u && k.unseen == 0u &&
-                      k.through == 0u && k.lost == 0u && k.on_top == 0u && k.near > 0u && k.not_listed == 0u,
+        CHECK_MSG(k.rooms > 0u && (!every_part || (k.samples > 0u && k.walks > 0u && k.near > 0u)) && k.soft == 0u &&
+                      k.unseen == 0u && k.through == 0u && k.lost == 0u && k.on_top == 0u && k.not_listed == 0u,
                   "4.71 " + summary);
         samples += k.samples;
         walks += k.walks;
+        bodies += k.near;
     }
-    CHECK_MSG(samples > 0u && walks > 0u, "4.71 parts were looked at and walked against");
+    CHECK_MSG(samples > 0u && walks > 0u && bodies > 0u,
+              "4.71 parts were looked at, walked against and found in lists");
 }
 
 } // namespace islwe::tests

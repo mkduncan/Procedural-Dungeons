@@ -29,6 +29,11 @@ struct Worley3Sample {
 [[nodiscard]] GradNoise3Sample grad_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,
                                                std::int64_t wavelength_mm) noexcept;
 
+// Of three of these noises at one place only the values, as what bends a place by them needs
+[[nodiscard]] std::array<std::int64_t, 3> grad_noise3_values_q16(const WorldKey& key,
+                                                                 const std::array<std::uint32_t, 3>& salts,
+                                                                 Vec3Mm pos_mm, std::int64_t wavelength_mm) noexcept;
+
 // 3D lattice value noise in [-65536, +65536]
 [[nodiscard]] std::int64_t value_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,
                                             std::int64_t wavelength_mm) noexcept;

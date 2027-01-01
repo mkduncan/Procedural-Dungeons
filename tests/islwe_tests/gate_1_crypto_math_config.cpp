@@ -187,6 +187,17 @@ void gate_1_crypto_math_config() {
     CHECK(isqrt64(0ull) == 0ull);
     CHECK(isqrt64(1'000'000'000'000ull) == 1'000'000ull);
     CHECK(isqrt64(UINT64_MAX) == 4'294'967'295ull);
+    {
+        // Around the squares of numbers of every length the root neither rounds up nor stays one behind.
+        std::uint64_t wrong = 0;
+        for (std::uint64_t r = 1ull; r <= UINT32_MAX; r += r / 4'096ull + 1ull) {
+            wrong += isqrt64(r * r - 1ull) != r - 1ull;
+            wrong += isqrt64(r * r) != r;
+            wrong += isqrt64(r * r + 2ull * r) != r;
+        }
+        CHECK_MSG(wrong == 0ull, "roots of whole numbers: " + std::to_string(wrong) + " wrong");
+        static_assert(isqrt64(999'999'999'999ull) == 999'999u && isqrt64(UINT64_MAX) == UINT32_MAX);
+    }
     const WideInt128 big_sq = wide_mul_u64(1'000'000'000'000ull, 1'000'000'000'000ull);
     CHECK(isqrt128(big_sq) == 1'000'000'000'000ull);
 
@@ -759,6 +770,34 @@ void gate_1_crypto_math_config() {
             CHECK(vn >= -65536LL && vn <= 65536LL);
             CHECK(fb >= -92682LL && fb <= 92682LL);
             CHECK(wo.f1_q16 >= 0LL && wo.f2_minus_f1_q16 >= 0LL);
+
+            // A thread remembers the corners of cells. Asked again and in another order, each place has its own values.
+            std::size_t other = 0;
+            std::array<math::CachedGradNoise3, 3> once;
+            math::CachedValueNoise3 once_plain;
+            const std::array<std::uint32_t, 3> salts{42u, 54u, 68u};
+            const AabbMm all{{-38'000LL, -38'000LL, -38'000LL}, {38'000LL, 38'000LL, 38'000LL}};
+            for (std::size_t i = 0; i < 3u; ++i)
+                once[i].build(wk, salts[i], 2'048LL, all);
+            once_plain.build(wk, 42u, 2'048LL, all);
+            for (const std::int64_t stride : {7'919LL, 104'729LL}) {
+                for (std::int64_t i = 0; i < 6'000LL; ++i) {
+                    const std::int64_t n = (i / 4LL) * stride % 1'500LL; // Four in a row, in one or two cells
+                    const Vec3Mm p{n * 2'053LL % 73'000LL - 37'500LL + i % 4LL * 500LL,
+                                   n * 3'571LL % 75'000LL - 37'500LL, n * 5'153LL % 75'000LL - 37'500LL};
+                    const auto values = math::grad_noise3_values_q16(wk, salts, p, 2'048LL);
+                    for (std::size_t k = 0; k < 3u; ++k) {
+                        const auto expected = once[k].sample(p), got = math::grad_noise3_q16(wk, salts[k], p, 2'048LL);
+                        other += values[k] != expected.value_q16 || got.value_q16 != expected.value_q16 ||
+                                 got.dx_q16 != expected.dx_q16 || got.dy_q16 != expected.dy_q16 ||
+                                 got.dz_q16 != expected.dz_q16;
+                    }
+                    other += math::value_noise3_q16(wk, 42u, p, 2'048LL) != once_plain.sample(p);
+                }
+            }
+            const bool has_all = !once[0].grad_vec.empty() && !once[1].grad_vec.empty() && !once[2].grad_vec.empty() &&
+                                 !once_plain.corner_q16.empty();
+            CHECK_MSG(has_all && other == 0u, "noise of remembered cells: " + std::to_string(other) + " other values");
 
             // C0 continuity across integer lattice boundary (x = 8191 vs 8192 vs 8193)
             const auto g_l = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'191LL, 2'000LL, 3'000LL}, 8'192LL);
