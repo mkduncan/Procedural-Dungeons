@@ -535,20 +535,20 @@ def _relaunch_and_continue(
         qa: Optional[QaClient] = None
         hwnd = 0
         try:
-            _wait_for_log_phase(startup_log, proc, "phase=continue_prompt status=ok")
-            _wait_for_log_phase(startup_log, proc, "phase=first_frame status=ok")
+            _wait_for_log_phase(startup_log, proc, "phase=main_menu status=ok")
             hwnd = wp._find_window_for_pid(proc.pid)
             if not hwnd and sys.platform == "win32":
                 raise RuntimeError(f"Could not find visible HWND for relaunched pid={proc.pid}")
             qa = QaClient(port)
             st_prompt = qa.send({"op": "status"})
-            prompt_shown = bool(st_prompt.get("menu_open")) and bool(st_prompt.get("startup_continue_prompt"))
+            prompt_shown = bool(st_prompt.get("menu_open")) and bool(st_prompt.get("main_menu")) and st_prompt.get("menu_row") == 0
             # Let one or two frames render so PauseMenuState initializes mouse tracking cleanly
             time.sleep(0.25)
             # ONE "Continue" action: single Win32 Enter key press on Row 0 ("Continue")
             if not _post_enter_key(hwnd):
                 raise RuntimeError("Failed to post Enter key to continue menu")
             _wait_for_log_phase(startup_log, proc, "phase=continue_save status=ok", timeout_s=30.0)
+            _wait_for_log_phase(startup_log, proc, "phase=first_frame status=ok")
             # Wait briefly for main loop to process restored position and render
             deadline = time.monotonic() + 10.0
             st_after = qa.send({"op": "status"})

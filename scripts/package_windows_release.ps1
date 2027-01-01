@@ -141,8 +141,8 @@ try {
         $gameExe = Join-Path $Unpack "bin\islwe_game.exe"
         $playCmd = Join-Path $Unpack "play_game.cmd"
 
-        # (a) No-argument launch of bin\islwe_game.exe (uses default %LOCALAPPDATA%\ProceduralDungeons\startup.log)
-        Write-Host "--- (a) Unpacked no-arg islwe_game.exe launch test ---"
+        # (a) Launch of bin\islwe_game.exe with a seed only, so that it plays at once (uses default %LOCALAPPDATA%\ProceduralDungeons\startup.log)
+        Write-Host "--- (a) Unpacked islwe_game.exe --seed 42 launch test ---"
         $noArgLocalAppData = Join-Path $TempRoot "localappdata-noargs"
         $noArgLog = Join-Path $noArgLocalAppData "ProceduralDungeons\startup.log"
         $noArgOut = Join-Path $LogsDir "noargs_stdout.log"
@@ -156,7 +156,7 @@ try {
             "ISLWE_STARTUP_LOG"           = $null
             "LOCALAPPDATA"                = $noArgLocalAppData
         } {
-            $proc = Start-Process -FilePath $gameExe -WorkingDirectory $Unpack `
+            $proc = Start-Process -FilePath $gameExe -ArgumentList "--seed 42" -WorkingDirectory $Unpack `
                 -RedirectStandardOutput $noArgOut -RedirectStandardError $noArgErr -PassThru
             $null = $proc.Handle
             $deadline = (Get-Date).AddSeconds(90)
@@ -482,6 +482,18 @@ try {
             throw "verify_packaged_expeditions.py failed with exit code $LASTEXITCODE"
         }
 
+        # (i2) The main menu on unpacked Windows binary
+        Write-Host "--- (i2) Unpacked islwe_game.exe main menu: a world of its own for each expedition ---"
+        $winMainMenuScript = Join-Path $RepoRoot "scripts\verify_packaged_main_menu.py"
+        & $py.Source $winMainMenuScript `
+            --exe $gameExe `
+            --workdir $Unpack `
+            --out-dir (Join-Path $LogsDir "main_menu") `
+            --force-fast-start
+        if ($LASTEXITCODE -ne 0) {
+            throw "verify_packaged_main_menu.py failed with exit code $LASTEXITCODE"
+        }
+
         # (j) Render scale and graphics device survive a restart on unpacked Windows binary
         Write-Host "--- (j) Unpacked islwe_game.exe graphics settings check ---"
         $winGraphicsScript = Join-Path $RepoRoot "scripts\verify_packaged_graphics_settings.py"
@@ -534,7 +546,7 @@ try {
             throw "verify_packaged_wounds_stay.py failed with exit code $LASTEXITCODE"
         }
 
-        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, graphics-settings, first-steps, start-options, and wounded-creature smoke tests."
+        Write-Host "OK: Windows release zip passed no-arg, play_game.cmd --frames $Frames, forced Vulkan failure, SendInput camera, --tier high override, unreachable-VC++-runtime, fast-start loopback playtest, quit-save, separate-expedition, main-menu, graphics-settings, first-steps, start-options, and wounded-creature smoke tests."
     }
 } finally {
     if (Test-Path $TempRoot) {

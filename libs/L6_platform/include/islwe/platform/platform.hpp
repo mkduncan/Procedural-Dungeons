@@ -21,6 +21,8 @@ struct WindowConfig {
 struct InputState {
     std::array<bool, 256> keys{};
     std::array<bool, 256> keys_pressed{};
+    std::array<std::uint8_t, 32> pressed_in_order{}; // The same keys as they came, for what is typed
+    std::size_t pressed_count{0};
     float mouse_x{0.0f};
     float mouse_y{0.0f};
     float raw_mouse_dx{0.0f}; // From WM_INPUT HID 0x01/0x02 or Wayland relative-pointer (§15.6)
@@ -43,6 +45,11 @@ struct InputState {
     std::array<bool, 256>
         pad_keys_down{}; // Tracks VKs currently held by gamepad so release never sticks or clobbers keyboard (D4)
     bool quit_requested{false};
+
+    void press(int vk) noexcept {
+        keys_pressed[static_cast<std::size_t>(vk)] = true;
+        if (pressed_count < pressed_in_order.size()) pressed_in_order[pressed_count++] = static_cast<std::uint8_t>(vk);
+    }
 };
 
 // Shared Gamepad Button -> Portable VK mapping table (Win32 XInput & Linux evdev/js0) (§15.6.1, AP7-A3, AP7-B11)
