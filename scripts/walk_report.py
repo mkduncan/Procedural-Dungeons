@@ -51,6 +51,9 @@ def rows(walk: dict) -> list[tuple[str, str]]:
     out.append(("way", f"{way['length_mm'] / 1000:.0f} m in {way['steps'] / 1200:.0f} min, {way['chunks']} chunks, "
                 f"{way['farthest_from_start_mm'] / 1000:.0f} m from the start, {way['digs']} digs, "
                 f"{way['goals_given_up']} of {way['goals'] + way['goals_given_up']} goals given up"))
+    if "hung_at_the_rock" in way:
+        out.append(("places where the player hangs at the rock and does not fall", str(way["hung_at_the_rock"])))
+        out.append(("without oil for the lamp", share(way["steps_without_oil"], way["steps"]) + " of the way"))
     if "met" in walk:
         met = walk["met"]
         out.append(("longest way without a hall 12 m wide", f"{way['longest_without_a_hall_mm'] / 1000:.0f} m; "

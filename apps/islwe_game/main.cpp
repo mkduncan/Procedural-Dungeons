@@ -2942,6 +2942,7 @@ int run_play(const tools::CliArgs& args) {
     if (args.has("pitch-deg")) {
         st.pitch = std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f);
     }
+    if (args.has("lamp-off")) st.fps_ctrl.lantern_lit = false;
     st.last_env = streamer_ptr->sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
     if (!startup_continue_msg.empty()) {
         st.push_caption(startup_continue_msg, 12.0f);
@@ -3723,7 +3724,8 @@ int main(int argc, char** argv) {
                    "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
                 << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
                 << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
-                << "                  [--width <u32> --height <u32>] [--capture-time <sec>] [--gpu <index|name>]\n"
+                << "                  [--width <u32> --height <u32>] [--capture-time <sec>] [--gpu <index|name>] "
+                   "[--lamp-off]\n"
                 << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
                 << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
                 << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "

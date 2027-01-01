@@ -73,8 +73,27 @@ void ScriptedWalk::turn(platform::InputState& in, const PlayState& st, float mou
     in.raw_mouse_dy = -dpitch / mouse_sens;
 }
 
+// What is at hand and of use: people to speak with, who also give oil, plants to press it from, and flasks of it
+bool ScriptedWalk::use_what_is_near(const std::vector<runtime::WorldInteractiveEntity>& around, Vec3Mm eye, Vec3Mm feet,
+                                    const PlayState& st) {
+    double nearest = 2.6;
+    bool found = false;
+    for (const auto& e : around) {
+        const bool person = e.kind == runtime::InteractiveKind::NpcExplorer;
+        if (!e.active || (!person && !gives_oil(e.kind))) continue;
+        if (!person && st.fps_ctrl.lamp_oil > 75.0f) continue;
+        const double away = flat_m(e.pos_mm, eye);
+        if (away >= nearest || std::abs(e.pos_mm.y - feet.y) > 1'500 || used_.contains({e.id, e.twin})) continue;
+        nearest = away;
+        use_ = {e.id, e.twin};
+        use_at_ = {e.pos_mm.x, e.pos_mm.y + e.half_h_mm, e.pos_mm.z};
+        found = true;
+    }
+    return found;
+}
+
 // To the nearest place where it has not been, sooner to one in a chunk that it does not know and farther from the start
-void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet) {
+void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet, float lamp_oil) {
     way_.clear();
     at_ = 0;
     goal_.reset();
@@ -110,8 +129,13 @@ void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm fee
         }
         if (best) candidates.push_back(*best);
     }
-    // A gate that is shut opens by its lever. That comes last, when no other way is left.
+    // A gate that is shut opens by its lever. That comes last, when no other way is left. Oil comes first, when it is
+    // low.
     for (const auto& e : streamer.snapshot_entities()) {
+        const double away = flat_m(e.pos_mm, feet);
+        if (lamp_oil < 40.0f && e.active && (gives_oil(e.kind) || e.kind == runtime::InteractiveKind::NpcExplorer) &&
+            away > 1.5 && away < 40.0 && !used_.contains({e.id, e.twin}) && !levers_tried_.contains(e.id))
+            candidates.push_back({away - 60.0, e.pos_mm, e.id});
         if (e.kind != runtime::InteractiveKind::PortcullisLever || !e.active || e.toggled) continue;
         if (!levers_tried_.contains(e.id)) candidates.push_back({200.0 + flat_m(e.pos_mm, feet), e.pos_mm, e.id});
     }
@@ -216,15 +240,57 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         }
         return;
     }
+    if (use_left_ > 0) {
+        const double away = std::max(flat_m(use_at_, eye), 0.2);
+        turn(in, st, sens, yaw_to(eye, use_at_),
+             std::clamp(static_cast<float>(std::atan2(static_cast<double>(use_at_.y - eye.y) * 0.001, away)), -1.2f,
+                        1.2f),
+             1.5f * kTurn);
+        if (--use_left_ == 0) {
+            press(bind.key_interact);
+            used_.insert(use_);
+            ++uses_;
+        }
+        return;
+    }
     if (look_left_ > 0) {
         --look_left_;
         turn(in, st, sens, st.yaw + kTurn, 0.45f * std::sin(static_cast<float>(look_left_) * 0.31f), kTurn);
         return;
     }
 
+    if (step_ % 10 == 3 && use_what_is_near(streamer.snapshot_entities(), eye, feet, st)) {
+        use_left_ = 12;
+        return;
+    }
+    if (step_ % 100 == 50 && st.fps_ctrl.lamp_oil < 45.0f && st.fps_ctrl.collected_flora > 0u) press(bind.key_craft_2);
+
+    // It falls and does not get lower: it hangs at the rock. It looks for a way out of that as a player does.
+    hangs_ = !st.fps_ctrl.grounded && !st.fps_ctrl.swimming && flat_m(eye, last_steer_eye_) < 0.005 &&
+                     std::abs(eye.y - last_steer_eye_.y) < 5
+                 ? hangs_ + 1
+                 : std::max<std::int64_t>(hangs_ - 4, 0);
+    last_steer_eye_ = eye;
+    if (hangs_ == 60) {
+        ++hung_;
+        note("hangs at the rock", eye, "falls, and does not get lower, for three seconds");
+    }
+    if (hangs_ >= 60) {
+        way_.clear();
+        turn(in, st, sens, static_cast<float>(step_ / 40 % 8) * 0.785f, 0.0f, kTurn);
+        in.keys[bind.key_forward] = true;
+        in.keys[bind.key_jump] = step_ % 40 > 20;
+        if (step_ % 40 == 39) {
+            press(bind.key_excavate);
+            last_dig_step_ = step_;
+            dig_at_ = eye;
+        }
+        return;
+    }
+
     if (way_.empty()) {
         if (!st.fps_ctrl.grounded && !st.fps_ctrl.swimming && lost_ == 0 && step_ > 40) return; // First it lands
-        plan_way(streamer, feet);
+        plan_way(streamer, feet, st.fps_ctrl.lamp_oil);
         if (way_.empty()) {
             // No floor that it knows leads on. It walks, jumps and digs its way out.
             turn(in, st, sens, static_cast<float>(lost_ / 30 % 8) * 0.785f, 0.0f, kTurn);

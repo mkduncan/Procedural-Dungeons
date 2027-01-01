@@ -357,6 +357,10 @@ JsonValue built_places(runtime::InfiniteWorldStreamer& streamer, const CensusPar
     return places;
 }
 
+std::string name_of(ChunkCoord3D c) {
+    return std::to_string(c.x) + " " + std::to_string(c.y) + " " + std::to_string(c.z);
+}
+
 JsonValue nearest_cavern(runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D from) {
     constexpr std::int64_t kChunks = generation::speleogenesis::kChunksPerRegionAxis;
     const generation::speleogenesis::RegionCoord home{floor_div(from.x, kChunks), floor_div(from.y, kChunks),
@@ -388,14 +392,12 @@ JsonValue nearest_cavern(runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D 
             nearest["up_mm"] = at.y - start.y;
             nearest["span_mm"] = std::max(m.span_x_mm, m.span_z_mm);
             nearest["height_mm"] = m.vault_height_mm;
+            nearest["chunk"] = name_of(
+                {floor_div(at.x, kChunkExtentMm), floor_div(at.y, kChunkExtentMm), floor_div(at.z, kChunkExtentMm)});
         }
     }
     nearest["in_27_regions"] = caverns;
     return nearest;
-}
-
-std::string name_of(ChunkCoord3D c) {
-    return std::to_string(c.x) + " " + std::to_string(c.y) + " " + std::to_string(c.z);
 }
 
 } // namespace

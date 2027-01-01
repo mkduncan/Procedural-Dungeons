@@ -263,6 +263,7 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
         note("died", eye, "");
     }
     was_dead_ = st.fps_ctrl.is_dead;
+    steps_without_light_ += st.fps_ctrl.lamp_oil <= 0.0f ? 1 : 0;
     lamp_off_since_ = st.fps_ctrl.lantern_lit ? -1 : (lamp_off_since_ < 0 ? step_ : lamp_off_since_);
 
     std::size_t edits = 0;
@@ -376,7 +377,8 @@ void ScriptedWalk::count_heaps(runtime::InfiniteWorldStreamer& streamer) {
         if (columns == 0 || over_air < columns) continue;
         int beside = 0;
         for (int i = 0; i < 8; ++i) {
-            const double a = static_cast<double>(i) * std::numbers::pi / 4.0, r = h.radius_mm * 1.3;
+            const double a = static_cast<double>(i) * std::numbers::pi / 4.0,
+                         r = static_cast<double>(h.radius_mm) * 1.3;
             beside += is_rock(h.pos_mm.x + std::llround(std::cos(a) * r), h.pos_mm.y,
                               h.pos_mm.z + std::llround(std::sin(a) * r))
                           ? 0
@@ -1178,6 +1180,9 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     way["goals"] = goals_;
     way["goals_given_up"] = goals_given_up_;
     way["digs"] = digs_;
+    way["things_used"] = uses_;
+    way["hung_at_the_rock"] = hung_;
+    way["steps_without_oil"] = steps_without_light_;
     way["before_the_first_hall_mm"] = rounded(before_first_hall_m_);
     way["longest_without_a_hall_mm"] = rounded(std::max(longest_without_hall_m_, since_hall_m_));
     for (const auto& [at, state] : states_)

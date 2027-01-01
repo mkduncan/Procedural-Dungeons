@@ -143,7 +143,12 @@ private:
     [[nodiscard]] static Cell cell_of(Vec3Mm p) noexcept;
 
     // The player
-    void plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet);
+    void plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet, float lamp_oil);
+    [[nodiscard]] static constexpr bool gives_oil(runtime::InteractiveKind kind) noexcept {
+        return kind == runtime::InteractiveKind::CollectibleOil || kind == runtime::InteractiveKind::HarvestableFlora;
+    }
+    bool use_what_is_near(const std::vector<runtime::WorldInteractiveEntity>& around, Vec3Mm eye, Vec3Mm feet,
+                          const PlayState& st);
     void plan_dig(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye);
     [[nodiscard]] static int stance_at(const navigation::WalkMesh& mesh, Vec3Mm feet);
     static void turn(platform::InputState& in, const PlayState& st, float mouse_sens, float yaw, float pitch,
@@ -189,6 +194,11 @@ private:
     std::int64_t look_left_{0}, goals_{0}, goals_given_up_{0}, stuck_{0}, since_looked_back_{0}, lost_{0};
     std::int64_t dig_left_{0}, digs_{0}, last_dig_step_{-1'000'000};
     float dig_yaw_{0.0f};
+    std::set<std::pair<StableId, std::uint32_t>> used_; // People, plants and flasks
+    std::pair<StableId, std::uint32_t> use_{};
+    Vec3Mm use_at_{}, last_steer_eye_{};
+    std::int64_t use_left_{0}, uses_{0}, hangs_{0}, hung_{0};
+    std::int64_t steps_without_light_{0};
     Vec3Mm dig_at_{};
     std::size_t edits_before_{0};
     int stance_{0}, stance_hold_{0};
