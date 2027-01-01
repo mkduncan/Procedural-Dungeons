@@ -131,11 +131,11 @@ All eight say their version, `3.6.0`, with `--version`, explain themselves with 
 
 | Program | What it is for |
 | :--- | :--- |
-| `islwe_game` | The game. `--smoke`, `--verify-budgets` and `--determinism-check` test it without a player |
+| `islwe_game` | The game. `--smoke`, `--verify-budgets` and `--determinism-check` test it without a player, and with `--walk` it plays itself and counts what a player would notice |
 | `islwe_showcase` | Workbench with five tabs: world, 27 canonical objects and 12 materials, sound, voice and text, checks |
 | `islwe_editor` | Editor: fly through a world, see why a place is as it is, carve rock and save it |
 | `islwe_headless` | The simulation without graphics: `genesis`, `simulate`, `hash-geometry`, `stats`, `region`, `audit`, `record`, `replay` |
-| `islwe_worldtool` | Save files: `diff`, `repair`, `compact`, `drop-caches`, `migrate`, `fork`; and `seedscan`, `conformance`, `slo` |
+| `islwe_worldtool` | Save files: `diff`, `repair`, `compact`, `drop-caches`, `migrate`, `fork`; `census`, which counts what worlds are like; and `seedscan`, `conformance`, `slo` |
 | `islwe_mediagen` | Writes the objects as `.obj` and the materials as `.bmp` |
 | `islwe_assetc` | Packs and checks `.islwepak` packages. The game checks and mounts them, but uses nothing of them yet |
 | `islwe_bench` | Measures the simulation, the meshing, the sound, memory and the picture |
@@ -172,6 +172,10 @@ CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A ful
 
 ### Measurements
 
+**What a player meets** is measured for each release: the game plays itself for an hour in each of three worlds, and a census counts what 200 worlds are like. The figures, and eight pictures from the same places, are in [`docs/walk/`](docs/walk/README.md).
+
+**How fast it is:**
+
 <!-- BENCH_TABLE_START -->
 Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).
 
@@ -200,6 +204,7 @@ Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchma
 - [`SPECIFICATION.md`](SPECIFICATION.md): what the game is to become, and by which rules.
 - [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md): how much of it is there, requirement by requirement.
 - [`docs/STATUS.md`](docs/STATUS.md): the same on one page.
+- [`docs/walk/`](docs/walk/README.md): what a player meets in each release, measured.
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md): every CI run, and the decisions.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the libraries and how they depend on each other.
 - [`docs/CONTROLS.md`](docs/CONTROLS.md), [`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md).

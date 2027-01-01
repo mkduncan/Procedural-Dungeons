@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added (measurement)
+- **Each release is measured by what a player meets in it.** With `--walk` the game plays itself, with the keys and the mouse of a player, through passages that it has not seen, and counts what a player would notice: parts of the world that are not drawn, people who do not look where they go, roofs that fall by themselves, rock and things in the air, walls that one walks through or that stop one unseen, how far one sees, how long a sound lasts, how dark it is without the lamp, and how the memory grows. `islwe_worldtool census` counts what a part of each of 200 worlds is like: solid rock, floors, slopes, water, chambers, built places, people and what they say.
+- **`docs/walk/` keeps the figures of each release,** and eight pictures from the same places. The workflow "Walk and census" makes them, for an hour of play in the worlds `42`, `777` and `2026`. A pull request that changes the measurement has to show that two walks in one world give the same figures, and that six faults which are put in on purpose are counted.
+- **`--lamp-off`** begins the game with the lamp off.
+
 ### Changed (specification)
 - **`SPECIFICATION.md` 3.0.21 takes back what the revisions since `3.0.2` had softened,** and says again what its base document `3.0.2` asks for. Where a revision had put what the game does in place of a requirement, the requirement stands again; where it had made a rule clearer or stricter, the rule stays. It also says from where a creature decides, that a passage is at least 680 mm wide, how long a gate remembers a receipt (§4.2), and that a world keeps the generators that made it (§16.1.3 item 8).
 

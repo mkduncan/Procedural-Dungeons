@@ -53,6 +53,8 @@
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set UI scale, language (see `F3`), and how much light may flicker (`<= 8%`) |
 | `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V4` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
 | `--slice [--seed <s128>] [--chunk X Z \| --chunk3 X Y Z]` / `--inspect-presentation` | Emit canonical JSON `16×16` volumetric SDF cross-section or presentation/quality-tier diagnostic report |
+| `--walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>]` | The game plays itself with the keys and the mouse, for so many seconds of its time, and writes to the folder what a player would have noticed. The first part runs at the pace of the clock. [`docs/walk/`](walk/README.md) says what is counted, and has the other options of it |
+| `--lamp-off` | Begin with the lamp off |
 | `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce the limits of §16.3.1 for the simulation, memory, estimated video memory, sound (`audio_underflows == 0`) and stalls of the main thread (`0`) |
 
 ---

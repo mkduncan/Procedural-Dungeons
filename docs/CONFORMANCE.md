@@ -10,7 +10,7 @@ This ledger tracks implementation and verification conformance of the repository
 
 ## Status Taxonomy
 
-- `verified` — Three things hold: it is implemented as the specification says; a player meets it in a normal game, which a walk through a generated world, a census of it or a scene of §16.3 shows, and not a call in the code; and a test fails when it breaks. Rules that no player can meet (build, arithmetic, file formats, documents) need the other two and the use of the thing by the programs on their normal way, or the check in CI that the rule asks for. A section or contract is `verified` when all its rows are.
+- `verified` — Three things hold: it is implemented as the specification says; a player meets it in a normal game, which [a walk through a generated world, a census of it](walk/README.md) or a scene of §16.3 shows, and not a call in the code; and a test fails when it breaks. Rules that no player can meet (build, arithmetic, file formats, documents) need the other two and the use of the thing by the programs on their normal way, or the check in CI that the rule asks for. A section or contract is `verified` when all its rows are.
 - `implemented` — The code is there, and the gate or the witness that `verified` needs is not in CI yet.
 - `open` — One or more of the three is missing. What is true of a library only is `open`, and its row says so.
 - `hardware-gated` — Needs a real GPU, real sound or a panel of people (`§16.4`), which CI does not have.
