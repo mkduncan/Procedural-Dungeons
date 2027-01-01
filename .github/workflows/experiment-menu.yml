@@ -1,0 +1,123 @@
+name: "Experiment: menu"
+on:
+  push:
+    branches: ["experiment/3.7.0-menu*"]
+permissions:
+  contents: read
+env:
+  DETERMINISM_SEEDS: "42 108 777 2026 99999"
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  VULKAN_RT_SHA256: "edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e"
+  MESA_LAVAPIPE_VERSION: "26.3.2"
+  MESA_LAVAPIPE_SHA256: "2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b"
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  linux-gcc:
+    name: Linux x64 (GCC 14 Determinism)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e72cd692e7765c6a09e148b98e97f72042e7eb42
+
+      - name: Cache apt archives (linux-gcc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-apt-archives
+          key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+          restore-keys: |
+            apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and build deps
+        timeout-minutes: 10
+        run: |
+          APT_CACHE_DIR="$HOME/.cache/islwe-apt-archives" bash scripts/apt_install_resilient.sh \
+            gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \
+            weston libxcb1-dev libasound2-dev xvfb xauth python3
+          g++-14 --version
+          cmake --version
+          ninja --version
+          wayland-scanner --version
+          weston --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Cache prebuilt Ring-1 vendor libraries (linux-gcc)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/islwe-vendor/linux-gcc
+          key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+
+      - name: Restore ccache (linux-gcc)
+        id: ccache_restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/islwe-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+      - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+          CCACHE_MAXSIZE: "150M"
+          CCACHE_COMPRESS: "1"
+        run: |
+          set -o pipefail
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DISLWE_PREBUILT_VENDOR_DIR="$HOME/.cache/islwe-vendor/linux-gcc" \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log
+          grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_gcc.log
+          grep -q "ISLWE Linux XCB backend enabled" cmake_configure_gcc.log
+          cmake --build --preset determinism
+          python3 scripts/export_vendor_cache.py --export --build-dir build/determinism --cache-dir "$HOME/.cache/islwe-vendor/linux-gcc"
+          ccache -s
+
+      - name: The tests of the menu
+        env:
+          LP_NUM_THREADS: "2"
+        run: ./build/determinism/tests/islwe_tests/islwe_tests --gate 7
+      - name: The main menu, by itself
+        run: |
+          set -o pipefail
+          mkdir -p pkg menu
+          bash scripts/package_linux_release.sh build/determinism ci-menu "$PWD/pkg"
+          tar -xzf pkg/*.tar.gz -C menu
+          D=$(ls -d menu/Procedural-Dungeons-*)
+          xvfb-run -a -s "-screen 0 1280x720x24" env LP_NUM_THREADS=4 ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null             python3 scripts/verify_packaged_main_menu.py --exe "$D/bin/islwe_game" --workdir "$D" --out-dir "$PWD/shown" --force-fast-start
+      - name: Keep what was shown
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: menu
+          path: shown/
+          retention-days: 7
+      - name: The package with all its checks
+        run: bash scripts/package_linux_release.sh build/determinism ci-smoke /tmp/pkg-smoke-gcc --smoke-test
