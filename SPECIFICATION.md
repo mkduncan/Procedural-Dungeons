@@ -102,6 +102,7 @@
   9. **§4.2:** A gate forgets receipts after one second of the world, and refuses an old one by its `tick`.
   10. **§10.3 item 3:** What is drawn of a place is what stops a body.
   11. **§9.3 item 3:** A new room bears its own roof, and a roof that gives way comes down from where it is.
+  12. **§9.2:** Lamp, voice and flame ask one sampler, and firedamp burns as the pocket that the flame met.
 
 - **`3.0.20` (Work Item 4 of `3.6.0` — Part 12 Layers of Rooms Amendment under Decisions 1 & 2):**
   1. **§12.3 `ALG-NAV-WALK-RECAST-v3`:** Tiles of chunks above each other had no passage, so a slope through the level between two layers of rooms had none either, and scene `S02` asks for one. Now stated which tile a floor belongs to, how a step between two of them joins their polygons, and what becomes of ground too small for `Recast`.
@@ -1190,6 +1191,8 @@ Authoritative water volume lives strictly in tiers `F0`–`F2` and is conserved 
 - **Shielded Davy/Geordie Miner's Safety Lamp (`item.miners_safety_lamp`):** Its wire-gauze arrestor prevents external `CH4` ignition while providing diegetic gas readouts:
   - **$1000\,X_{\text{CH4}} \in [10, 49]$ (`1.0%–4.9%`):** A **pale cyan-blue methane aureole halo** rises above the wick proportional to `CH4` concentration; at `>= 5.0%` (while `O2 >= 12.5%`, including above UEL `15.0%`, while `explosive_envelope` remains `CH4 in [50, 150] && O2 >= 120`) the gauze fills with blue flame (`gauze_blue_flame = true`, `methane_halo_q16 = 65536`) and hisses audible warning (`audible_hiss = true`, `SafetyLampFlameState::GauzeBlueFlameHiss`).
   - **$1000\,X_{\text{O2}} < 165$ (`< 16.5%`):** Flame dims and reddens, **extinguishing cleanly at `< 12.5% O2`** before player hypoxia (`< 10.0% O2`).
+- **One Sampler:** Whatever burns, breathes or measures somewhere asks one place what the air is there: that of its cell in the grid of §9.1, or of its layer where a room has no grid. A flame that moves and is not behind gauze asks wherever it is, a spark where it is struck, and a fire that stands once a second. A flame that meets firedamp burns the pocket that it met, which is all cells of its layer that touch one another and can burn, and the blast goes out from the flame.
+- **Words for the Air:** The player can have said in words what is in the air at their head: what it is, how much of it, and what it does. Firedamp that gathers under the roof above them is named too, because whoever stands below it breathes good air.
 
 ### 9.2.1 Stoichiometric Fire & Firedamp Deflagration Parameters (`120 kHz` Ticks)
 

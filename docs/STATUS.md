@@ -6,7 +6,7 @@ How far version `3.6.0` is from [`SPECIFICATION.md`](../SPECIFICATION.md) (`ISLW
 
 - **Claim (§1.1):** `SpecificationClosed`: Appendix B of the specification has `0` open items. The repository does **not** claim `ConformancePassing` or `CommercialAccepted`.
 - **Units** (`121`: sections, gates and panels, scenes, algorithms): **`4` `verified`** (`§3.3`, `GATE-1`, `S02`, `ALG-NAV-VOLUME-SPARSE3D-v3`), `0` `implemented`, **`111` `open`**, `3` `hardware-gated`, `3` `deferred`.
-- **Requirements** (`476` rows in sixteen files): **`207` `verified`**, **`257` `open`**, `9` `deferred`, `3` `hardware-gated`.
+- **Requirements** (`477` rows in sixteen files): **`210` `verified`**, **`255` `open`**, `9` `deferred`, `3` `hardware-gated`.
 
 On `2027-01-01` the meaning of `verified` became stricter: a player must meet the thing in a normal game, and a test must fail when it breaks. `61` rows and `8` units went back to `open` by that. The others keep the status that they got under the older meaning until they have been looked at again.
 
@@ -22,7 +22,7 @@ On `2027-01-01` the meaning of `verified` became stricter: a player must meet th
 | [6](conformance/part-06.md) Caves | Dripstones rooted in rock; every part of the world can be reached | The cave networks of a Region are computed and not carved. Every chunk has one room | `7` of `27` |
 | [7](conformance/part-07.md) Surface and streaming | A closed surface without seams between chunks of one level, loading in the background | Fine rock near the player, clusters, a view beyond `96 m`, rooms that do not belong to a chunk | `6` of `26` |
 | [8](conformance/part-08.md) Water | Weirs, sluices and surges that lose no millilitre, acid water, ice | Rivers and flooded passages in the rooms; nearly all of this is numbers only | `9` of `20` |
-| [9](conformance/part-09.md) Air, fire, rock | Eight gases in three zones, the safety lamp, blasts, roofs that break into pieces | Firedamp does not catch in the player's own room; no draught between level rooms; a heap holds its volume only roughly | `19` of `32` |
+| [9](conformance/part-09.md) Air, fire, rock | Eight gases in three zones, the safety lamp, blasts, roofs that break into pieces | No draught between level rooms; a heap holds its volume only roughly | `22` of `33` |
 | [10](conformance/part-10.md) Dungeons, mines, settlements | Plans by grammar, gates that open from both sides, things that are solid where they are drawn | Places larger than a chunk, locks inside a dungeon, mines along their ore | `2` of `14` |
 | [11](conformance/part-11.md) Peoples, animals, trade | Goods and recipes that keep every gram; creatures that see, hear, smell and stay as they were left | History, food web, prices and trade in the rooms; people with a home, work and memory | `1` of `13` |
 | [12](conformance/part-12.md) Bodies and ways | Six ways to move; ways over real ground, also between layers of rooms | Skeletons, feet on the ground, falls of bodies, climbs and ladders as ways, creatures that avoid each other | `6` of `14` |

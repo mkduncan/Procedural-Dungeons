@@ -38,7 +38,7 @@ The game begins with a menu: **Continue**, if there is a save, and **New Expedit
 ### What You Can Do
 
 - **Dig and build.** `R` takes rock away anywhere, and it stays away, also in the save. A roof that you undermine comes down in pieces and leaves a heap of rubble. A timber post (`4`) holds it up.
-- **Read the air.** In coal, methane gathers under the roof and carbon dioxide on the floor. The methane puts a pale halo round the flame of your safety lamp. Crawl in such a room, and the flame goes out for want of oxygen.
+- **Read the air.** In coal, methane gathers under the roof and carbon dioxide on the floor. The methane puts a pale halo round the flame of your safety lamp. Crawl in such a room, and the flame goes out for want of oxygen. `V` says it in words. A flare that you throw up into the methane blows it up.
 - **Listen to the rock.** A tap of the hammer (`H`) tells a hollow wall from a solid one. Dungeons hide a vault behind such a wall.
 - **Hide or fight.** Creatures see you by the light that falls on you, hear your steps and follow your smell. They find their way over bridges, stairs, slopes and rubble, and go round by another way when you close a gate. A bite throws you, and marks at the edge of the picture show where a blow came from.
 - **Work the machines.** Levers, key rings and wheels open the gates of dungeons, and sluices raise and lower water. Mine carts roll, and hoists ride down their shafts and up again.
