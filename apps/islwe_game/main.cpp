@@ -41,6 +41,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 // NOTE: islwe_game MUST NEVER include or link islwe/ui/immediate_deck.hpp (§1.1 #7, §14.1 #3).
 
 namespace {
@@ -3627,6 +3631,11 @@ int run_play(const tools::CliArgs& args) {
 } // namespace
 
 int main(int argc, char** argv) {
+#if defined(__GLIBC__)
+    // Meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc comes to
+    // keep them between small things that stay, and the game grows by 100 MiB more.
+    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
     bool allow_fatal_dialog = true;
     try {
         const auto args = islwe::tools::CliArgs::parse(argc, argv);
