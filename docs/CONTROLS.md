@@ -4,10 +4,17 @@
 
 ## 1. Shipping First-Person Game (`islwe_game`, `--play` optional, `--smoke` for JSON probe)
 
+### Main Menu
+- The game begins with a menu, before it makes a world: **Continue** (the expedition played last, if there is a save), **New Expedition**, **Expeditions** (the ten played last), **Settings**, **Controls & Key Rebinding** and **Leave**. With a save, `Enter` is enough to go on; if the newest save is damaged, the game takes the one before it and says so.
+- **New Expedition** shows a seed of twelve digits from the random numbers of the system. **Begin** makes the world. Type digits for a seed of your own (`Backspace` takes the last one away), or take **Another Random Seed**. The same seed makes the same world. In play, the pause menu shows it, and `--seed` takes it on the command line.
+- Arrow keys and `Enter`, the mouse, or the left stick and the south button (`A`) of a gamepad. `Esc` goes back, and on the first page to **Leave**.
+- A start with `--seed`, `--world`, `--continue`, `--frames`, `--screenshot`, `--record-replay` or `--walk` plays at once, without the menu.
+- Every expedition keeps its own saves, and a new one never overwrites an older one. To remove an expedition, delete its folder (`expedition_0001`, …) from the saves folder: `%LOCALAPPDATA%\ProceduralDungeons\saves` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/saves` on Linux.
+
 ### Pause, Settings & In-Game Key Rebinding
 - **Click** inside the game viewport (or press **`M`**) to capture the mouse for first-person look.
 - Press **`Esc`** while the mouse is captured to release the cursor. Press **`Esc`** again while uncaptured to open/close the **Pause & Settings Menu**:
-  - **Resume / Continue Latest Save / Quick-Save / Quick-Load / Quit** (when saved games exist, an interactive launch opens the **Continue Expedition** screen with **`Continue`** pre-selected so one `Enter` press resumes the newest valid save; corrupt newest saves are automatically skipped with a message). Every expedition keeps its own saves; with more than one, **`Continue Another Expedition`** lists the ten played last. `Start New Expedition` never overwrites an older one. **`Esc`** on this screen asks before it starts a new expedition, and `Esc` again goes back. To remove an expedition, delete its folder (`expedition_0001`, …) from the saves folder: `%LOCALAPPDATA%\ProceduralDungeons\saves` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons/saves` on Linux.
+  - **Resume / Continue Latest Save / Quick-Save / Quick-Load / Quit**, and the seed of this world below them.
   - **Quality Tier** (`Low` / `Medium` / `High` / `Ultra`) — changes the shadow of the lamp (none in `Low`), the size of the textures, the number of lights and the dust in the air, and nothing in the world itself. Beside it stand **Resolution Scale**, **Graphics Device**, **VSync** and **Display Mode**
   - **Field of View** (`60°–100°`; `settings.json` takes `55°–105°`), **four volumes** (master, music, effects, voice), **Mouse Sensitivity**, **Invert Look Y**, **UI Scale** (`1.00x`, `1.25x`, `1.50x`; `F2` also gives `1.75x`), **Frame Time Display** and **First Steps Guide**
   - **Controls & Key Rebinding** changes 15 keys: the four of walking, jump, crouch, interact, hammer, dig, lamp, flare, chalk, waystone, beacon and the frame time display. All other keys, the mouse buttons and the gamepad buttons can be changed only in the file `settings.json` (`%LOCALAPPDATA%\ProceduralDungeons` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons` on Linux) or with `--bindings`.
@@ -53,6 +60,8 @@
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set UI scale, language (see `F3`), and how much light may flicker (`<= 8%`) |
 | `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V4` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
 | `--slice [--seed <s128>] [--chunk X Z \| --chunk3 X Y Z]` / `--inspect-presentation` | Emit canonical JSON `16×16` volumetric SDF cross-section or presentation/quality-tier diagnostic report |
+| `--walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>]` | The game plays itself with the keys and the mouse, for so many seconds of its time, and writes to the folder what a player would have noticed. The first part runs at the pace of the clock. [`docs/walk/`](walk/README.md) says what is counted, and has the other options of it |
+| `--lamp-off` | Begin with the lamp off |
 | `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce the limits of §16.3.1 for the simulation, memory, estimated video memory, sound (`audio_underflows == 0`) and stalls of the main thread (`0`) |
 
 ---

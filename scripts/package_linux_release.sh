@@ -135,7 +135,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
     "$DIST/bin/islwe_game" --smoke
     "$DIST/bin/islwe_headless" genesis --seed 42 --years 200 >/dev/null
 
-    echo "--- Tarball Xvfb (XCB) no-arg launch, screenshot, and forced Vulkan failure checks ---"
+    echo "--- Tarball Xvfb (XCB) launch without a window size, a tier or a log path, screenshot, and forced Vulkan failure checks ---"
     NOARG_HOME="$STAGE_ROOT/noarg-home"
     NOARG_LOG="$NOARG_HOME/.local/share/procedural-dungeons/startup.log"
     NOARG_OUT="$STAGE_ROOT/noarg.out"
@@ -151,7 +151,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         ISLWE_VK_VALIDATION=1 \
         ISLWE_REQUIRE_VK_VALIDATION=1 \
         ISLWE_NO_MESSAGEBOX=1 \
-        sh -c 'echo $$ > "$1"; exec "$2" >"$3" 2>"$4"' _ "$NOARG_PIDFILE" "$DIST/bin/islwe_game" "$NOARG_OUT" "$NOARG_ERR" &
+        sh -c 'echo $$ > "$1"; exec "$2" --seed 42 >"$3" 2>"$4"' _ "$NOARG_PIDFILE" "$DIST/bin/islwe_game" "$NOARG_OUT" "$NOARG_ERR" &
     NOARG_WRAPPER_PID=$!
 
     SAW_FIRST_FRAME=0
@@ -306,6 +306,18 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
             --workdir "$DIST" \
             --out-dir "$STAGE_ROOT/expeditions" \
             --seed 42 \
+            --force-fast-start
+
+    echo "--- Tarball Xvfb (XCB) main menu: a world of its own for each expedition ---"
+    xvfb-run -a -s "-screen 0 1280x720x24" env \
+        LP_NUM_THREADS=4 \
+        ISLWE_PLATFORM_BACKEND=xcb \
+        ISLWE_ALSA_DEVICE=null \
+        ISLWE_NO_MESSAGEBOX=1 \
+        python3 "$REPO_ROOT/scripts/verify_packaged_main_menu.py" \
+            --exe "$DIST/bin/islwe_game" \
+            --workdir "$DIST" \
+            --out-dir "$STAGE_ROOT/main_menu" \
             --force-fast-start
 
     echo "--- Tarball Xvfb (XCB) graphics settings survive a restart ---"
