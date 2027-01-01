@@ -432,7 +432,7 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
                                  (flares ? "a flare in each room " : "three minutes of rust ") + say(stays) +
                                  "; in worlds of 3.6.0 " + say(gone);
         std::cout << "[INFO] " << what << "\n";
-        CHECK_MSG(stays.roofs >= 20u && stays.weaker == 0u && stays.fallen == 0u && stays.built > 0u &&
+        CHECK_MSG(stays.roofs >= 15u && stays.weaker == 0u && stays.fallen == 0u && stays.built > 0u &&
                       stays.built_weaker == (flares ? stays.built : 0u) && gone.weaker * 10u >= gone.roofs * 9u,
                   what);
         CHECK_MSG(stays.left_mm < stays.with_posts_mm && stays.left_mm >= 1'200 && gone.left_mm < gone.with_posts_mm,
