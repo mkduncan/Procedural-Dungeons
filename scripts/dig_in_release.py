@@ -14,7 +14,7 @@ def main() -> int:
         env = dict(os.environ, XDG_DATA_HOME=td, ISLWE_VK_VALIDATION="0", ISLWE_NO_MESSAGEBOX="1")
         port = qs._pick_free_port()
         cmd = [str(package / "bin" / "islwe_game"), "--world", str(out), "--new", "--seed", seed, "--pitch-deg", "-72",
-               "--input-listen", str(port)]
+               "--input-listen", str(port), "--play"]
         for flag in ("--no-messagebox", "--force-fast-start"):
             if flag in help_text:
                 cmd.append(flag)

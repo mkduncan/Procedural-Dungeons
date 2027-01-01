@@ -118,18 +118,18 @@ jobs:
       - name: Hash of the rock in 3.6.0 and in the work
         run: |
           ls -l saves; mkdir "$RUNNER_TEMP/x"; cp scripts/rock_hash.sh scripts/rock_hash_main.cpp "$RUNNER_TEMP/x/"
-          git show 9c5497d1793d09bb5e257a66448a1dd9d0a63b5d:tests/islwe_tests/worlds_keep_their_generator.cpp > "$RUNNER_TEMP/x/worlds_keep_their_generator.cpp"
-          for c in 006622a 9c5497d1793d09bb5e257a66448a1dd9d0a63b5d; do
+          git show c201f44960796234e6637ea8cc8dd505b873d0e6:tests/islwe_tests/worlds_keep_their_generator.cpp > "$RUNNER_TEMP/x/worlds_keep_their_generator.cpp"
+          for c in 006622a c201f44960796234e6637ea8cc8dd505b873d0e6; do
             O="$RUNNER_TEMP/src-$c"; mkdir -p "$O"; git archive $c | tar -x -C "$O"
             cmake -S "$O" -B "$O/build/release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
             cmake --build "$O/build/release" --target islwe_headless
             bash "$RUNNER_TEMP/x/rock_hash.sh" "$O" "$O/build/release" "$RUNNER_TEMP/hash-$c" "$PWD/saves"
           done
-          "$RUNNER_TEMP/hash-006622a" 2>/dev/null | tee old.txt; "$RUNNER_TEMP/hash-9c5497d1793d09bb5e257a66448a1dd9d0a63b5d" 2>/dev/null | tee new.txt
+          "$RUNNER_TEMP/hash-006622a" 2>/dev/null | tee old.txt; "$RUNNER_TEMP/hash-c201f44960796234e6637ea8cc8dd505b873d0e6" 2>/dev/null | tee new.txt
           diff <(sed 's/, [0-9]* ms//' old.txt) <(sed 's/, [0-9]* ms//' new.txt) && echo SAME
       - name: Golden hashes of the work
         run: |
-          cd "$RUNNER_TEMP/src-9c5497d1793d09bb5e257a66448a1dd9d0a63b5d"
+          cd "$RUNNER_TEMP/src-c201f44960796234e6637ea8cc8dd505b873d0e6"
           cmake --build build/release --target islwe_game islwe_bench
           cp tests/islwe_tests/golden_hashes.json "$RUNNER_TEMP/golden_old.json"
           python3 scripts/verify_golden_hashes.py --build-dir build/release --update
@@ -137,4 +137,4 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden_hashes
-          path: ${{ runner.temp }}/src-9c5497d1793d09bb5e257a66448a1dd9d0a63b5d/tests/islwe_tests/golden_hashes.json
+          path: ${{ runner.temp }}/src-c201f44960796234e6637ea8cc8dd505b873d0e6/tests/islwe_tests/golden_hashes.json
