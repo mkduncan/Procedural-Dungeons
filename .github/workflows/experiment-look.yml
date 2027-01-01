@@ -1,0 +1,79 @@
+# An experiment: pictures from given places. Deleted when it has answered.
+name: "Experiment: look"
+on:
+  push:
+    branches: ["experiment/3.7.0-look*"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Lavapipe
+        timeout-minutes: 10
+        run: bash scripts/apt_install_resilient.sh mesa-vulkan-drivers libvulkan1 libasound2-dev libxcb1 libwayland-client0 libwayland-cursor0
+      - name: Fetch the game
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 53093224670 -n game -D game
+      - name: Pictures
+        run: |
+          set -euo pipefail
+          chmod +x game/islwe_game
+          mkdir -p out
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          cat > places.txt <<'EOF'
+          42-start-000 --seed 42 --chunk3 0 0 0 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-start-090 --seed 42 --chunk3 0 0 0 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          42-start-180 --seed 42 --chunk3 0 0 0 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-start-270 --seed 42 --chunk3 0 0 0 --yaw-deg 270 --quality high --frames 6 --pitch-deg -3
+          42-dungeon-000 --seed 42 --chunk3 -1 0 0 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-dungeon-090 --seed 42 --chunk3 -1 0 0 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          42-dungeon-180 --seed 42 --chunk3 -1 0 0 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-dungeon-270 --seed 42 --chunk3 -1 0 0 --yaw-deg 270 --quality high --frames 6 --pitch-deg -3
+          42-mine-000 --seed 42 --chunk3 0 0 -2 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-mine-090 --seed 42 --chunk3 0 0 -2 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          42-mine-180 --seed 42 --chunk3 0 0 -2 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-mine-270 --seed 42 --chunk3 0 0 -2 --yaw-deg 270 --quality high --frames 6 --pitch-deg -3
+          42-crystal-000 --seed 42 --chunk3 1 -1 0 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-crystal-180 --seed 42 --chunk3 1 -1 0 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-grotto-000 --seed 42 --chunk3 0 -1 0 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-grotto-180 --seed 42 --chunk3 0 -1 0 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-tube-000 --seed 42 --chunk3 2 0 2 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-tube-090 --seed 42 --chunk3 2 0 2 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          42-natural-000 --seed 42 --chunk3 0 0 -1 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-natural-090 --seed 42 --chunk3 0 0 -1 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          42-natural-180 --seed 42 --chunk3 0 0 -1 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-natural-270 --seed 42 --chunk3 0 0 -1 --yaw-deg 270 --quality high --frames 6 --pitch-deg -3
+          42-geode-000 --seed 42 --chunk3 -1 0 -3 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-geode-180 --seed 42 --chunk3 -1 0 -3 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-great-000 --seed 42 --chunk3 -30 56 101 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          42-great-090 --seed 42 --chunk3 -30 56 101 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          42-great-180 --seed 42 --chunk3 -30 56 101 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-great-270 --seed 42 --chunk3 -30 56 101 --yaw-deg 270 --quality high --frames 6 --pitch-deg -3
+          777-start-000 --seed 777 --chunk3 0 0 0 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          777-start-090 --seed 777 --chunk3 0 0 0 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          777-start-180 --seed 777 --chunk3 0 0 0 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          2026-start-000 --seed 2026 --chunk3 0 0 0 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          2026-start-090 --seed 2026 --chunk3 0 0 0 --yaw-deg 90 --quality high --frames 6 --pitch-deg -3
+          2026-start-180 --seed 2026 --chunk3 0 0 0 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          777-great-000 --seed 777 --chunk3 -48 77 21 --yaw-deg 0 --quality high --frames 6 --pitch-deg -3
+          777-great-180 --seed 777 --chunk3 -48 77 21 --yaw-deg 180 --quality high --frames 6 --pitch-deg -3
+          42-natural-000-dark --seed 42 --chunk3 0 0 -1 --yaw-deg 0 --lamp-off --quality high --frames 6 --pitch-deg -3
+          EOF
+          while read -r name args; do
+            ./game/islwe_game --play --offscreen --width 1280 --height 720 --capture-time 2.5 --screenshot "out/$name.bmp" $args < /dev/null > "out/$name.log" 2>&1 || echo "$name failed"
+          done < places.txt
+          python3 game/walk_report.py png out
+          ls -la out
+      - name: Keep them
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: look
+          path: out/
+          retention-days: 7
