@@ -203,8 +203,9 @@ std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, cons
         const float dx = ((i % 2 == 0) ? 0.4f : -0.4f) * static_cast<float>((i + 1) / 2);
         const Ground g{middle.x0 + dx, middle.z0, middle.x1 + dx, middle.z1};
         const Ground with_feet{g.x0, g.z0 - 0.8f, g.x1, g.z1 + 0.8f};
-        if (on_a_way(ways, g) ||
-            std::ranges::any_of(taken, [&](const Ground& t) { return gap_m(with_feet, t) < 0.0f; }))
+        const auto in_reach = [&](const auto& other) { return gap_m(with_feet, other) < 0.0f; };
+        if (on_a_way(ways, g) || std::ranges::any_of(ways.shafts, in_reach) ||
+            std::ranges::any_of(ways.stairs, in_reach) || std::ranges::any_of(taken, in_reach))
             continue;
         shift = dx;
         set_stands(p, piece);
