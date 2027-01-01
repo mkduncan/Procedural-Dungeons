@@ -17,8 +17,8 @@ StableId picture_id(const LivePhysicsProp& pp) noexcept {
 
 // A body that walks looks where it goes. One that stands looks where its mind is, and one that was hit or carried away
 // does not turn for that.
-constexpr float kStirsMps = 0.15f, kWalksMps = 0.50f, kRunsMps = 6.0f;
-constexpr float kOffItsWayRad = 0.14f; // 8 degrees
+constexpr float kStirsMps = 0.15f, kWalksMps = 0.38f, kRunsMps = 6.0f;
+constexpr float kOffItsWayRad = 0.07f; // 4 degrees
 constexpr float kTurnsRadPerS = 12.0f;
 
 float front_on_its_way(float front, float way, float mps) noexcept {

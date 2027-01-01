@@ -215,7 +215,7 @@ void bodies_look_where_they_go() {
                                      sz = static_cast<double>(at->at_mm.z - last.z);
                         jumps += std::sqrt(sx * sx + sy * sy + sz * sz) > far_mm / kPictures + 2.0;
                         last = at->at_mm;
-                        if (ground_mm < 30.0) continue; // 0.6 m/s
+                        if (ground_mm < 20.0) continue; // 0.4 m/s
                         const double off = off_by_deg(at->front, std::atan2(dx, -dz));
                         ++walking;
                         turned += off > 10.0;
