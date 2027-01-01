@@ -63,9 +63,9 @@ std::string_view chunk_archetype_display_name(ChunkArchetype a, std::string_view
     return text::localize_string(locale, chunk_archetype_l10n_key(a));
 }
 
-InfiniteWorldStreamer::InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads,
+InfiniteWorldStreamer::InfiniteWorldStreamer(const WorldSource& source, std::uint32_t worker_threads,
                                              std::size_t max_cached_meshes, std::size_t max_cached_plans)
-    : master_seed_(seed), world_key_(derive_world_key(seed)), jobs_(worker_threads, true),
+    : source_(source), world_key_(derive_world_key(source.seed)), jobs_(worker_threads, true),
       director_(max_cached_meshes, max_cached_plans), max_cached_meshes_(max_cached_meshes),
       max_cached_plans_(max_cached_plans) {
     geo_ctx_.world_key = world_key_;
@@ -158,9 +158,12 @@ void InfiniteWorldStreamer::init_subject_templates() {
             } else if (ri == kTplXpbdBanner) {
                 out.bone_pivots_m = {
                     {{0.0f, 1.85f, 0.0f}, {0.0f, 1.30f, 0.0f}, {0.0f, 0.72f, 0.0f}, {0.0f, 0.16f, 0.0f}}};
-            } else if (ri == kTplBlindCavefish || ri == kTplCaveSalamander) {
+            } else if (ri == kTplBlindCavefish) { // From the head to the tail: where a bone begins
                 out.bone_pivots_m = {
-                    {{0.0f, 0.06f, 0.08f}, {0.0f, 0.06f, 0.0f}, {0.0f, 0.06f, -0.10f}, {0.0f, 0.06f, -0.22f}}};
+                    {{0.0f, 0.0f, -0.10f}, {0.0f, 0.0f, -0.05f}, {0.0f, 0.0f, 0.06f}, {0.0f, 0.0f, 0.06f}}};
+            } else if (ri == kTplCaveSalamander) {
+                out.bone_pivots_m = {
+                    {{0.0f, 0.04f, -0.24f}, {0.0f, 0.04f, -0.15f}, {0.0f, 0.04f, 0.03f}, {0.0f, 0.04f, 0.20f}}};
             } else {
                 out.bone_pivots_m = {
                     {{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.50f, 0.0f}, {0.0f, 0.75f, 0.0f}}};
@@ -294,10 +297,8 @@ StalactiteDripAudioSpec compute_stalactite_drip_audio(const world::World& w, Chu
 
 std::int32_t InfiniteWorldStreamer::chunk_stalactite_drip_tips(ChunkCoord3D c) const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    if (const auto it = meshes_.find(MeshKey{c, 0u}); it != meshes_.end() && it->second != nullptr) {
-        return it->second->stalactite_drip_tips;
-    }
-    return 0;
+    const auto mesh = mesh_to_draw_locked(c, 0);
+    return mesh && mesh->lod == 0u ? mesh->stalactite_drip_tips : 0;
 }
 
 WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const {
@@ -309,6 +310,7 @@ namespace {
 
 struct GlobalRegionKey {
     WorldKey wk{};
+    config::WorldGenerator generator{};
     std::int32_t geothermal_bias_mK_per_m{0};
     std::uint16_t karst_solubility_scale_u16{32'768u};
     std::uint16_t ore_richness_u16{32'768u};
@@ -333,6 +335,7 @@ struct GlobalRegionCache {
 
 struct GlobalDistrictKey {
     WorldKey wk{};
+    config::WorldGenerator generator{};
     DistrictCoord3D district{};
     std::uint32_t profile_id{2u};
     auto operator<=>(const GlobalDistrictKey&) const noexcept = default;
@@ -374,6 +377,7 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
     }
 
     const GlobalRegionKey gk{world_key_,
+                             generator(),
                              geo_ctx_.geothermal_bias_mK_per_m,
                              geo_ctx_.karst_solubility_scale_u16,
                              geo_ctx_.ore_richness_u16,
@@ -460,7 +464,7 @@ InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
         }
     }
 
-    const GlobalDistrictKey gk{world_key_, district, region_net.profile_id};
+    const GlobalDistrictKey gk{world_key_, generator(), district, region_net.profile_id};
     std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> shared_net;
     {
         std::lock_guard<std::mutex> glk(g_dist_cache.mtx);
@@ -1050,7 +1054,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         gsite.world_key = world_key_;
         gsite.world_id =
             derive_stable_id_v3(world_key_, "ISLWE/WORLD-ID/v3", 1u,
-                                std::span<const std::uint8_t, 16>(master_seed_.data(), master_seed_.size()), 0ull);
+                                std::span<const std::uint8_t, 16>(master_seed().data(), master_seed().size()), 0ull);
         gsite.chunk = ChunkCoord3D{gcx, gcy, gcz};
         gsite.origin_mm =
             Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 22'000LL, gcz * kChunkExtentMm + 16'384LL};
@@ -1326,26 +1330,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
     }
 
     // Derive rock appearance (albedo, wetness, material) causally from ALL 12 RockUnits & CaveProcess (§5.2, AP2-B14)
-    static constexpr std::array<std::array<float, 4>, 12> kRockPalettes = {{
-        {0.56f, 0.54f, 0.56f, 0.16f}, // 1: rock.granite (speckled pale grey)
-        {0.62f, 0.58f, 0.50f, 0.34f}, // 2: rock.limestone (warm buff karst)
-        {0.34f, 0.36f, 0.40f, 0.30f}, // 3: rock.shale (dark blue-slate)
-        {0.68f, 0.54f, 0.38f, 0.24f}, // 4: rock.sandstone (warm iron ochre)
-        {0.32f, 0.30f, 0.26f, 0.36f}, // 5: rock.organic_mudstone (charcoal umber)
-        {0.44f, 0.52f, 0.40f, 0.28f}, // 6: rock.hydrothermal_skarn (olive-bronze magnetite)
-        {0.26f, 0.25f, 0.29f, 0.16f}, // 7: rock.basalt (dark vesicular basalt)
-        {0.64f, 0.60f, 0.55f, 0.30f}, // 8: rock.dolostone (creamy tan)
-        {0.74f, 0.72f, 0.78f, 0.54f}, // 9: rock.evaporite_gypsum (pearly alabaster)
-        {0.18f, 0.18f, 0.20f, 0.14f}, // 10: rock.anthracite_coal (glossy black coal)
-        {0.66f, 0.64f, 0.68f, 0.26f}, // 11: rock.marble_schist (banded pale metamorphic)
-        {0.28f, 0.38f, 0.30f, 0.38f}, // 12: rock.peridotite_serpentinite (serpentine green)
-    }};
-    const std::size_t r_idx =
-        (plan->geo.rock_id >= 1u && plan->geo.rock_id <= 12u) ? static_cast<std::size_t>(plan->geo.rock_id - 1u) : 1u;
-    plan->rock_r = kRockPalettes[r_idx][0];
-    plan->rock_g = kRockPalettes[r_idx][1];
-    plan->rock_b = kRockPalettes[r_idx][2];
-    plan->rock_wet = kRockPalettes[r_idx][3];
+    const auto& rock = detail::rock_palette(plan->geo.rock_id);
+    plan->rock_r = rock[0];
+    plan->rock_g = rock[1];
+    plan->rock_b = rock[2];
+    plan->rock_wet = rock[3];
     plan->primary_mat_id = 0u;
 
     if (plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit ||
@@ -3427,13 +3416,16 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         dit_v = w.Dcal.sdf_edits.find(c);
     }
     const bool has_live_dcal = (dit_v != w.Dcal.sdf_edits.end() && !dit_v->second.empty());
+    // Only what is compacted cannot be had again. Of the rest the world holds the chunk that comes now.
+    std::erase_if(w.V.chunks,
+                  [&](const auto& kv) { return kv.first != c && (!kv.second || kv.second->compaction_count() == 0u); });
     {
         std::shared_ptr<const geometry::SparseChunkVolume> vol_to_clone;
         if (!has_live_dcal) {
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
-                    vol_to_clone = sit->second;
+                if (auto edits = edits_of_locked(c)) {
+                    vol_to_clone = std::move(edits);
                 } else if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
                     vol_to_clone = cit->second;
                 }

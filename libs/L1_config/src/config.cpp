@@ -15,16 +15,17 @@ struct PresetDef {
 };
 
 const std::array<PresetDef, 5>& presets_table() {
+    constexpr auto kNewest = static_cast<std::uint32_t>(kNewestGenerator);
     static const std::array<PresetDef, 5> kTable = {
-        {{"default", IdentityConfig{"default", 3, 250, 0, 32768, 32768},
+        {{"default", IdentityConfig{"default", kNewest, 250, 0, 32768, 32768},
           GameplayConfig{6'000, 32768, 32768, 32768, true, true, true}},
-         {"hardcore_karst", IdentityConfig{"hardcore_karst", 3, 350, 4, 49152, 28672},
+         {"hardcore_karst", IdentityConfig{"hardcore_karst", kNewest, 350, 4, 49152, 28672},
           GameplayConfig{6'000, 49152, 45056, 45056, true, true, true}},
-         {"abyssal_expedition", IdentityConfig{"abyssal_expedition", 3, 450, 12, 36864, 49152},
+         {"abyssal_expedition", IdentityConfig{"abyssal_expedition", kNewest, 450, 12, 36864, 49152},
           GameplayConfig{6'000, 40960, 40960, 49152, true, true, true}},
-         {"peaceful_survey", IdentityConfig{"peaceful_survey", 3, 180, -4, 32768, 36864},
+         {"peaceful_survey", IdentityConfig{"peaceful_survey", kNewest, 180, -4, 32768, 36864},
           GameplayConfig{6'000, 12288, 16384, 16384, false, true, true}},
-         {"determinism_reference", IdentityConfig{"determinism_reference", 3, 200, 0, 32768, 32768},
+         {"determinism_reference", IdentityConfig{"determinism_reference", kNewest, 200, 0, 32768, 32768},
           GameplayConfig{6'000, 32768, 32768, 32768, true, true, true}}}};
     return kTable;
 }
@@ -49,12 +50,13 @@ bool is_valid_rule_preset(std::string_view preset_id) noexcept {
     return false;
 }
 
-Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed) {
+Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed, WorldGenerator generator) {
     for (const auto& p : presets_table()) {
         if (p.id == preset_id) {
             RuleStack s{};
             s.master_seed = seed;
             s.identity = p.identity;
+            s.identity.generator_epoch = static_cast<std::uint32_t>(generator);
             s.gameplay = p.gameplay;
             apply_quality_tier(s, QualityTier::High);
             recompute_hashes(s);

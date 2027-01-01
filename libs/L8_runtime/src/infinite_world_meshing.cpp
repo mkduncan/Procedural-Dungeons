@@ -1,11 +1,14 @@
 #include "infinite_world_geom_helpers.hpp"
 
+#include "islwe/persistence/zstd_codec.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace islwe::runtime {
 
@@ -61,6 +64,31 @@ struct ScopedAsyncJobFlag {
                                              ChunkCoord3D c) noexcept {
     if (auto it = epochs.find(c); it != epochs.end()) return it->second;
     return 0ull;
+}
+
+// What a place on the surface is made of. Where the rock was changed by more than its skin it shows what is inside:
+// the rock itself, not the masonry or the flowstone that lies on it. In mines that is the rock with its ore, and in ice
+// caves the ice. `edits` may be null.
+[[nodiscard]] geometry::SurfaceMaterialSample
+surface_material(const detail::ChunkEvalAccelerator& accel, const ChunkPlan& self, ChunkCoord3D self_c,
+                 const std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27>* edits, Vec3Mm g_mm) {
+    constexpr double kSkinMm = 200.0;
+    constexpr std::uint16_t kOre = 8u, kIce = 12u;
+    geometry::SurfaceMaterialSample ms{accel.uniform_mat ? accel.single_mat_id : accel.eval_mat_id_only(g_mm),
+                                       self.rock_r, self.rock_g, self.rock_b, self.rock_wet};
+    if (edits == nullptr || ms.mat_id == kOre || ms.mat_id == kIce) return ms;
+    const std::int64_t dx = floor_div(g_mm.x, kChunkExtentMm) - self_c.x + 1;
+    const std::int64_t dy = floor_div(g_mm.y, kChunkExtentMm) - self_c.y + 1;
+    const std::int64_t dz = floor_div(g_mm.z, kChunkExtentMm) - self_c.z + 1;
+    if (dx < 0 || dx > 2 || dy < 0 || dy > 2 || dz < 0 || dz > 2) return ms;
+    const auto& changed = (*edits)[static_cast<std::size_t>(dz * 9 + dy * 3 + dx)];
+    const Vec3Mm local{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
+                       floor_mod(g_mm.z, kChunkExtentMm)};
+    std::int64_t now_mm = 0;
+    if (!changed || !changed->try_sample_override_mm(local, now_mm)) return ms;
+    if (std::abs(accel.eval_mm_d(g_mm)) <= kSkinMm) return ms;
+    const auto& rock = detail::rock_palette(self.geo.rock_id);
+    return {0u, rock[0], rock[1], rock[2], rock[3]};
 }
 
 } // namespace
@@ -178,14 +206,14 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     float water_delta = 0.0f;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (!sparse_edits_.empty()) {
+        if (!sparse_edits_.empty() || !packed_edits_.empty()) {
             int ei = 0;
             for (std::int64_t dz = -1; dz <= 1; ++dz) {
                 for (std::int64_t dy = -1; dy <= 1; ++dy) {
                     for (std::int64_t dx = -1; dx <= 1; ++dx) {
                         const ChunkCoord3D nc{cx + dx, cy + dy, cz + dz};
-                        if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                            nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                        if (auto edits = edits_of_locked(nc)) {
+                            nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
                             any_edits = true;
                         }
                         ++ei;
@@ -556,19 +584,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float /*nx*/, float /*ny*/,
                                                         float /*nz*/) {
             const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
-            geometry::SurfaceMaterialSample ms{};
-            std::uint16_t mid = c->self_plan->primary_mat_id;
-            if (c->accel->uniform_mat) {
-                mid = c->accel->single_mat_id;
-            } else {
-                mid = c->accel->eval_mat_id_only(g_mm);
-            }
-            ms.mat_id = mid;
-            ms.r = c->self_plan->rock_r;
-            ms.g = c->self_plan->rock_g;
-            ms.b = c->self_plan->rock_b;
-            ms.a = c->self_plan->rock_wet;
-            return ms;
+            return surface_material(*c->accel, *c->self_plan, {c->cx, c->cy, c->cz},
+                                    c->any_edits ? c->nb_edits : nullptr, g_mm);
         }
     };
 
@@ -1269,15 +1286,225 @@ void InfiniteWorldStreamer::release_in_flight_mesh_locked(const MeshKey& mk) {
     }
 }
 
+std::shared_ptr<const geometry::SparseChunkVolume> InfiniteWorldStreamer::unpack_edits(const PackedEdits& packed) {
+    ParserLimits any_size;
+    any_size.max_record_raw_bytes = packed.raw_size;
+    any_size.max_record_payload_bytes = packed.bytes.size();
+    any_size.max_decompression_ratio = std::numeric_limits<std::uint32_t>::max();
+    const auto raw = persistence::zstd_decompress(packed.bytes, packed.raw_size, any_size);
+    if (!raw) std::abort(); // Only broken memory gets here, and the rock of the world would be another one.
+    return geometry::SparseChunkVolume::unpack(*raw);
+}
+
+// Who walks over the ground is not told: nothing of it has changed.
+void InfiniteWorldStreamer::unpacked_locked(ChunkCoord3D c,
+                                            std::shared_ptr<const geometry::SparseChunkVolume> edits) const {
+    if (walk_tiles_on_) walk_edits_seen_[c] = edits;
+    sparse_edits_[c] = std::move(edits);
+    packed_edits_.erase(c);
+}
+
+std::shared_ptr<const geometry::SparseChunkVolume> InfiniteWorldStreamer::edits_of_locked(ChunkCoord3D c) const {
+    if (const auto it = sparse_edits_.find(c); it != sparse_edits_.end()) return it->second;
+    const auto packed = packed_edits_.find(c);
+    if (packed == packed_edits_.end()) return nullptr;
+    auto edits = unpack_edits(*packed->second);
+    unpacked_locked(c, edits);
+    return edits;
+}
+
+void InfiniteWorldStreamer::put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) {
+    sparse_edits_[c] = std::move(edits);
+    packed_edits_.erase(c);
+}
+
+InfiniteWorldStreamer::EditMemory InfiniteWorldStreamer::edit_memory() const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    EditMemory m{.chunks = sparse_edits_.size(), .packed_chunks = packed_edits_.size()};
+    for (const auto& [c, edits] : sparse_edits_)
+        m.bytes += edits ? edits->materialized_brick_count() * sizeof(geometry::VoxelBrick) : 0u;
+    for (const auto& [c, packed] : packed_edits_)
+        m.packed_bytes += packed->bytes.size();
+    return m;
+}
+
+// Packs the changed rock of a chunk that is far away, or unpacks that of one to which the player comes. Workers do it
+// for one chunk at a time. Whoever needs one that is packed unpacks it at once, so that nothing depends on when.
+void InfiniteWorldStreamer::pack_far_edits() {
+    constexpr std::int64_t kPackedFrom = 7, kUnpackedFrom = 5;
+    ChunkCoord3D c{};
+    std::shared_ptr<const geometry::SparseChunkVolume> edits;
+    std::shared_ptr<const PackedEdits> packed;
+    std::shared_ptr<CancellationToken> tok;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (packs_edits_) return;
+        const auto away = [&](ChunkCoord3D at) {
+            return std::max({std::llabs(at.x - origin_chunk_.x), std::llabs(at.y - origin_chunk_.y),
+                             std::llabs(at.z - origin_chunk_.z)});
+        };
+        for (const auto& [at, small] : packed_edits_) {
+            if (away(at) > kUnpackedFrom) continue;
+            c = at;
+            packed = small;
+            break;
+        }
+        for (const auto& [at, whole] : sparse_edits_) {
+            if (packed || edits) break;
+            if (!whole || away(at) < kPackedFrom) continue;
+            if (walk_tiles_on_) {
+                const auto seen = walk_edits_seen_.find(at);
+                if (seen == walk_edits_seen_.end() || seen->second != whole) continue;
+            }
+            c = at;
+            edits = whole;
+        }
+        if (!packed && !edits) return;
+        packs_edits_ = true;
+        tok = cancel_token_;
+    }
+    jobs_.enqueue([this, c, edits = std::move(edits), packed = std::move(packed), tok]() mutable {
+        ScopedAsyncJobFlag async_guard;
+        std::shared_ptr<const geometry::SparseChunkVolume> whole;
+        auto small = std::make_shared<PackedEdits>();
+        if (!(tok && tok->stop_requested())) {
+            if (packed) {
+                whole = unpack_edits(*packed);
+            } else {
+                const auto raw = edits->pack();
+                small->raw_size = raw.size();
+                if (auto bytes = persistence::zstd_compress(raw, 3)) {
+                    small->bytes = std::move(*bytes);
+                    small->bytes.shrink_to_fit();
+                }
+            }
+        }
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        packs_edits_ = false;
+        if (whole) {
+            const auto it = packed_edits_.find(c);
+            if (it != packed_edits_.end() && it->second == packed) unpacked_locked(c, std::move(whole));
+        } else if (!small->bytes.empty()) {
+            const auto it = sparse_edits_.find(c);
+            if (it == sparse_edits_.end() || it->second != edits) return;
+            if (const auto seen = walk_edits_seen_.find(c); seen != walk_edits_seen_.end()) {
+                if (seen->second != edits) return;
+                walk_edits_seen_.erase(seen);
+            }
+            packed_edits_[c] = std::move(small);
+            sparse_edits_.erase(it);
+        }
+    });
+}
+
+// The rock of a chunk has changed. What is there of it is drawn until workers have built it anew.
+void InfiniteWorldStreamer::outdate_meshes_locked(ChunkCoord3D c) {
+    ++chunk_edit_epoch_[c];
+    for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
+        if (auto it = meshes_.find(MeshKey{c, lod}); it != meshes_.end()) {
+            outdated_meshes_[it->first] = std::move(it->second);
+            meshes_.erase(it);
+        }
+        director_.invalidate(mesh_stream_key(c, lod));
+    }
+}
+
+// Lets go of outdated meshes whose successor is there, and of those that are out of sight.
+void InfiniteWorldStreamer::drop_outdated_meshes_locked() {
+    std::erase_if(outdated_meshes_, [&](const auto& old) {
+        const ChunkCoord3D c = old.first.c;
+        const std::int64_t r = std::max(
+            {std::llabs(c.x - origin_chunk_.x), std::llabs(c.y - origin_chunk_.y), std::llabs(c.z - origin_chunk_.z)});
+        bool has_successor = false;
+        for (std::uint8_t lod = 0u; lod <= std::clamp<std::int64_t>(r - 1, 0, 2); ++lod)
+            has_successor = has_successor || meshes_.contains(MeshKey{c, lod});
+        if (r <= 3 && !has_successor) return false;
+        if (!meshes_.contains(old.first) && !pending_gpu_clear_all_) {
+            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z,
+                                                                        c.x, c.y, c.z, old.first.lod});
+        }
+        return true;
+    });
+}
+
+// When all places are taken, far rock in view takes the place of rock that the player has not looked at for a while.
+bool InfiniteWorldStreamer::make_room_in_view_locked(const world::streaming::StreamItemKey& wanted) {
+    if (!director_.in_view(wanted.chunk)) return false;
+    const auto unseen = director_.out_of_view_for(wanted.kind);
+    if (!unseen) return false;
+    director_.invalidate(*unseen);
+    evict_mesh_locked(MeshKey{unseen->chunk, unseen->lod}, nullptr);
+    return true;
+}
+
+void InfiniteWorldStreamer::evict_mesh_locked(const MeshKey& mk,
+                                              std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred) {
+    const auto it = meshes_.find(mk);
+    if (it == meshes_.end()) return;
+    if (deferred != nullptr) deferred->push_back(std::move(it->second));
+    meshes_.erase(it);
+    mesh_last_request_frame_.erase(mk);
+    if (!pending_gpu_clear_all_) {
+        pending_gpu_evictions_.push_back(
+            render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z, mk.c.x, mk.c.y, mk.c.z, mk.lod});
+    }
+    evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
+}
+
+// Whether a mesh shows its chunk, or was asked for in this step
+bool InfiniteWorldStreamer::in_use_locked(const MeshKey& mk) const {
+    const std::int64_t r = std::max({std::llabs(mk.c.x - origin_chunk_.x), std::llabs(mk.c.y - origin_chunk_.y),
+                                     std::llabs(mk.c.z - origin_chunk_.z)});
+    if (r <= 3 && mesh_to_draw_locked(mk.c, static_cast<int>(r)) == meshes_.at(mk)) return true;
+    return director_.requested_now(mesh_stream_key(mk.c, mk.lod));
+}
+
+// The mesh that shows a chunk in the given shell around the player: the level that belongs there or a finer one; until
+// it is there, the one from before the last change of the rock; and then any other.
+std::shared_ptr<ChunkMeshEntry> InfiniteWorldStreamer::mesh_to_draw_locked(ChunkCoord3D c, int shell) const {
+    const int wanted = std::clamp(shell - 1, 0, 2);
+    const auto find = [&](const auto& meshes, int lod) -> std::shared_ptr<ChunkMeshEntry> {
+        const auto it = meshes.find(MeshKey{c, static_cast<std::uint8_t>(lod)});
+        return it == meshes.end() ? nullptr : it->second;
+    };
+    for (int lod = wanted; lod >= 0; --lod)
+        if (auto mesh = find(meshes_, lod)) return mesh;
+    for (int lod = wanted; lod >= 0; --lod)
+        if (auto mesh = find(outdated_meshes_, lod)) return mesh;
+    for (int lod = wanted + 1; lod <= 2; ++lod) {
+        if (auto mesh = find(meshes_, lod)) return mesh;
+        if (auto mesh = find(outdated_meshes_, lod)) return mesh;
+    }
+    return nullptr;
+}
+
 void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes,
                                              std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans) {
+    // Next to the player a chunk keeps what shows it, be it LOD0 or what stands in for it.
     auto is_protected = [&](const MeshKey& mk) -> bool {
-        if (mk.lod != 0u) return false;
         const std::int64_t adx = std::llabs(mk.c.x - origin_chunk_.x);
         const std::int64_t ady = std::llabs(mk.c.y - origin_chunk_.y);
         const std::int64_t adz = std::llabs(mk.c.z - origin_chunk_.z);
-        return std::max({adx, ady, adz}) <= 1;
+        return std::max({adx, ady, adz}) <= 1 && (mk.lod == 0u || in_use_locked(mk));
     };
+
+    drop_outdated_meshes_locked();
+
+    // Over the budget, what is not in use goes first, and of that what was so for the longest time: rock outside the
+    // 7x7x7 cube, and a mesh whose chunk is drawn in another level.
+    if (meshes_.size() > max_cached_meshes_) {
+        std::vector<std::pair<std::uint64_t, MeshKey>> idle;
+        for (const auto& [mk, mesh] : meshes_)
+            if (mesh && !in_use_locked(mk)) idle.emplace_back(mesh->last_used_frame, mk);
+        std::sort(idle.begin(), idle.end(), [](const auto& a, const auto& b) {
+            return a.first != b.first ? a.first < b.first : a.second < b.second;
+        });
+        idle.resize(std::min(idle.size(), meshes_.size() - max_cached_meshes_));
+        for (const auto& [used, mk] : idle) {
+            director_.invalidate(mesh_stream_key(mk.c, mk.lod));
+            evict_mesh_locked(mk, deferred_meshes);
+        }
+    }
 
     // StreamDirector is the authoritative LRU eviction selector: LOD2 -> non-pinned LOD1 -> out-of-cube LOD0 (§7.4 #1)
     const auto dir_evicted = director_.evict_to_budget();
@@ -1285,16 +1512,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
         if (ek.kind == world::streaming::StreamableKind::ChunkMeshLod0 ||
             ek.kind == world::streaming::StreamableKind::ChunkMeshLod1 ||
             ek.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
-            if (auto mit = meshes_.find(MeshKey{ek.chunk, ek.lod}); mit != meshes_.end()) {
-                if (deferred_meshes != nullptr) deferred_meshes->push_back(std::move(mit->second));
-                meshes_.erase(mit);
-                mesh_last_request_frame_.erase(MeshKey{ek.chunk, ek.lod});
-                if (!pending_gpu_clear_all_) {
-                    pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                        macro_shift_.x, macro_shift_.y, macro_shift_.z, ek.chunk.x, ek.chunk.y, ek.chunk.z, ek.lod});
-                }
-                evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
-            }
+            evict_mesh_locked(MeshKey{ek.chunk, ek.lod}, deferred_meshes);
         } else if (ek.kind == world::streaming::StreamableKind::ChunkPlan) {
             const std::int64_t r =
                 std::max({std::llabs(ek.chunk.x - origin_chunk_.x), std::llabs(ek.chunk.y - origin_chunk_.y),
@@ -1329,14 +1547,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
         if (victim == meshes_.end()) break;
         const MeshKey vk = victim->first;
         director_.invalidate(mesh_stream_key(vk.c, vk.lod));
-        if (!pending_gpu_clear_all_) {
-            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z,
-                                                                        vk.c.x, vk.c.y, vk.c.z, vk.lod});
-        }
-        if (deferred_meshes != nullptr) deferred_meshes->push_back(std::move(victim->second));
-        meshes_.erase(victim);
-        mesh_last_request_frame_.erase(vk);
-        evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
+        evict_mesh_locked(vk, deferred_meshes);
     }
 
     while (plans_.size() > max_cached_plans_) {
@@ -1360,6 +1571,12 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
         plans_.erase(victim);
         plan_state_epoch_.fetch_add(1u, std::memory_order_release);
     }
+
+    // Which bricks of a chunk are all rock or all air comes again with its next mesh.
+    std::erase_if(certified_volumes_, [&](const auto& kv) {
+        return std::max({std::llabs(kv.first.x - origin_chunk_.x), std::llabs(kv.first.y - origin_chunk_.y),
+                         std::llabs(kv.first.z - origin_chunk_.z)}) > 2;
+    });
 }
 
 void InfiniteWorldStreamer::enqueue_chunk_mesh_rebuild(ChunkCoord3D c, std::uint8_t lod) {
@@ -1469,6 +1686,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         const std::uint64_t barrier_t0 = steady_monotonic_us();
         std::lock_guard<std::mutex> lk(cache_mtx_);
         director_.begin_frame(fnum);
+        director_.set_view({cur_origin, {lx_m / kChunkM, ly_m / kChunkM, lz_m / kChunkM}, look_});
         for (const auto& pc : ready_plan_queue_) {
             in_flight_plans_.erase(pc);
             const auto skey =
@@ -1955,24 +2173,21 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             std::size_t active_lod1 = 0u;
             std::size_t active_lod2 = 0u;
 
-            // Pin ONLY inner 3x3x3 LOD0 cube; outer LOD1/LOD2 stay non-pinned for LRU ordering (§7.4 #1)
+            // Pin ONLY the inner 3x3x3 cube, LOD0 and what stands in for it; outer LOD1/LOD2 stay non-pinned for LRU
+            // ordering (§7.4 #1)
             for (const auto& [mk, mptr] : meshes_) {
                 if (!mptr) continue;
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
-                const bool pin = (mk.lod == 0u && r <= 1);
-                if (mk.lod == 0u) {
-                    ++active_lod0;
-                } else if (mk.lod == 1u && r == 2) {
-                    ++active_lod1;
-                } else if (mk.lod == 2u && r == 3) {
-                    ++active_lod2;
-                }
-                if (is_current_shell_mesh(mk, r)) {
+                const bool in_use = in_use_locked(mk);
+                if (in_use) {
                     mptr->last_used_frame = fnum;
-                    mesh_last_request_frame_[mk] = fnum;
+                    ++(mk.lod == 0u ? active_lod0 : (mk.lod == 1u ? active_lod1 : active_lod2));
                 }
-                director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
+                if (is_current_shell_mesh(mk, r)) mesh_last_request_frame_[mk] = fnum;
+                const auto skey = mesh_stream_key(mk.c, mk.lod);
+                director_.set_pinned(skey, r <= 1 && (mk.lod == 0u || in_use));
+                if (in_use) director_.touch(skey);
             }
             for (const auto& entry : in_flight_) {
                 const MeshKey& mk = entry.first;
@@ -1992,6 +2207,17 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             }
 
             // Pop queued work from StreamDirector: missing plans & meshes dispatch off main thread
+            // When every place is taken, far rock in view gets one of rock that is out of view, and the middle level
+            // one of the far level.
+            int rooms_to_make = 2;
+            const auto no_place_for = [&](const world::streaming::StreamItemKey& sk) {
+                if (active_lod0 + active_lod1 + active_lod2 < max_cached_meshes_) return false;
+                if (rooms_to_make > 0 && make_room_in_view_locked(sk)) {
+                    --rooms_to_make;
+                    return false;
+                }
+                return sk.lod != 1u || !director_.in_view(sk.chunk) || active_lod0 + active_lod1 >= max_cached_meshes_;
+            };
             for (int iter = 0; iter < 6 && meshes_to_dispatch.size() < 12u; ++iter) {
                 const std::size_t rem_meshes = 12u - meshes_to_dispatch.size();
                 const auto popped = director_.pop_queued(rem_meshes);
@@ -2031,11 +2257,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                                 continue;
                             }
                             if (!already_any_in_flight) {
-                                if (mk.lod == 1u && active_lod0 + active_lod1 >= max_cached_meshes_) {
-                                    director_.invalidate(sk);
-                                    continue;
-                                }
-                                if (mk.lod == 2u && active_lod0 + active_lod1 + active_lod2 >= max_cached_meshes_) {
+                                if (mk.lod > 0u && no_place_for(sk)) {
                                     director_.invalidate(sk);
                                     continue;
                                 }
@@ -2105,6 +2327,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         std::lock_guard<std::mutex> lk(cache_mtx_);
         evict_lru_locked(&retired_meshes, &retired_plans);
     }
+    pack_far_edits();
 
     return reb.rebased;
 }
@@ -2526,6 +2749,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     hero_lod_in_flight_ = false;
     hero_lod_desired_ = false;
     director_.clear();
+    outdated_meshes_.clear();
     pending_gpu_clear_all_ = true;
     pending_gpu_evictions_.clear();
 
@@ -2542,6 +2766,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         has_cached_sound_net_ = false;
         cached_sound_net_key_.clear();
         sparse_edits_.clear();
+        packed_edits_.clear();
         certified_volumes_.clear();
         gate_open_states_.clear();
         gates_moving_.clear();
@@ -2628,6 +2853,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     shift_chunk_map(chunk_shoring_count_);
     shift_chunk_map(chunk_collapsed_);
     shift_chunk_map(sparse_edits_);
+    shift_chunk_map(packed_edits_);
     shift_chunk_map(certified_volumes_);
     shift_chunk_map(chunk_edit_epoch_);
     shift_chunk_map(sound_rooms_);
@@ -2690,6 +2916,10 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sp.pos_mm = shift_mm(sp.pos_mm);
     for (auto& pr : projectiles_)
         pr.pos_mm = shift_mm(pr.pos_mm);
+    for (auto& [id, body] : followed_) {
+        body.from.at_mm = shift_mm(body.from.at_mm);
+        body.to.at_mm = shift_mm(body.to.at_mm);
+    }
     for (auto& bl : chalk_blazes_)
         bl.chunk = shift_c(bl.chunk);
     for (auto& ga : guideline_anchors_)
@@ -2757,9 +2987,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                 std::shared_ptr<const geometry::SparseChunkVolume> prev_vol;
                 {
                     std::lock_guard<std::mutex> lk(cache_mtx_);
-                    if (auto it = sparse_edits_.find(ec); it != sparse_edits_.end()) {
-                        prev_vol = it->second;
-                    }
+                    prev_vol = edits_of_locked(ec);
                 }
                 auto next_vol = prev_vol ? prev_vol->clone() : std::make_shared<geometry::SparseChunkVolume>();
                 ChunkEvalAccelerator edit_accel;
@@ -2798,22 +3026,12 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
     const std::int64_t iz1 = floor_div(g_center.z + (ez + kHaloPadMm), kChunkExtentMm);
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    for (auto& [ec, vol] : staged_edits) {
-        sparse_edits_[ec] = std::move(vol);
-    }
+    for (auto& [ec, vol] : staged_edits)
+        put_edits_locked(ec, std::move(vol));
     for (std::int64_t icz = iz0; icz <= iz1; ++icz) {
         for (std::int64_t icy = iy0; icy <= iy1; ++icy) {
             for (std::int64_t icx = ix0; icx <= ix1; ++icx) {
-                const ChunkCoord3D ic{icx, icy, icz};
-                ++chunk_edit_epoch_[ic];
-                if (hero_lod_mesh_ && hero_lod_mesh_->coord == ic) hero_lod_mesh_.reset();
-                for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-                    if (meshes_.erase(MeshKey{ic, lod}) > 0u && !pending_gpu_clear_all_) {
-                        pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                            macro_shift_.x, macro_shift_.y, macro_shift_.z, ic.x, ic.y, ic.z, lod});
-                    }
-                    director_.invalidate(mesh_stream_key(ic, lod));
-                }
+                outdate_meshes_locked(ChunkCoord3D{icx, icy, icz});
             }
         }
     }
@@ -2823,19 +3041,11 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         sparse_edits_.erase(c);
-        if (hero_lod_mesh_ && hero_lod_mesh_->coord == c) hero_lod_mesh_.reset();
+        packed_edits_.erase(c);
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    const ChunkCoord3D nc{c.x + dx, c.y + dy, c.z + dz};
-                    ++chunk_edit_epoch_[nc];
-                    for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-                        if (meshes_.erase(MeshKey{nc, lod}) > 0u && !pending_gpu_clear_all_) {
-                            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                                macro_shift_.x, macro_shift_.y, macro_shift_.z, nc.x, nc.y, nc.z, lod});
-                        }
-                        director_.invalidate(mesh_stream_key(nc, lod));
-                    }
+                    outdate_meshes_locked(ChunkCoord3D{c.x + dx, c.y + dy, c.z + dz});
                 }
             }
         }
@@ -3084,7 +3294,10 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 (void)vol;
                 cleared.push_back(cc);
             }
+            for (const auto& [cc, packed] : packed_edits_)
+                cleared.push_back(cc);
             sparse_edits_.clear();
+            packed_edits_.clear();
             for (const auto& [vcc, vvol] : w.V.chunks) {
                 if (vvol && vvol->compaction_count() > 0u) {
                     sparse_edits_[vcc] = vvol->clone();
@@ -3101,6 +3314,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             ready_hero_lod_mesh_.reset();
             hero_lod_in_flight_ = false;
             hero_lod_desired_ = false;
+            outdated_meshes_.clear();
             pending_gpu_clear_all_ = true;
             pending_gpu_evictions_.clear();
             if (&w != attached_world_) population().heaps.clear();
@@ -3301,7 +3515,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
     if (live_async) {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto it = dcal_due_tick_.begin(); it != dcal_due_tick_.end();) {
-            if (cheb_dist(it->first, cur_oc) > 1 && sparse_edits_.count(it->first) == 0u) {
+            if (cheb_dist(it->first, cur_oc) > 1 && !sparse_edits_.contains(it->first) &&
+                !packed_edits_.contains(it->first)) {
                 prebaked_dcal_.erase(it->first);
                 it = dcal_due_tick_.erase(it);
             } else {
@@ -3322,7 +3537,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 already = it->second;
             }
             if (live_async && !far_too && cheb_dist(cc, cur_oc) > 1) {
-                near_or_resident = (sparse_edits_.count(cc) > 0u);
+                near_or_resident = sparse_edits_.contains(cc) || packed_edits_.contains(cc);
             }
         }
         if (live_async && !near_or_resident) continue;
@@ -3376,10 +3591,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                             }
                         }
                         base_vols.reserve(touched_ec.size());
-                        for (const auto& ec : touched_ec) {
-                            const auto sit = sparse_edits_.find(ec);
-                            base_vols.emplace_back(ec, (sit != sparse_edits_.end()) ? sit->second : nullptr);
-                        }
+                        for (const auto& ec : touched_ec)
+                            base_vols.emplace_back(ec, edits_of_locked(ec));
                         in_flight_dcal_prebakes_.insert(cc);
                         tok = cancel_token_;
                         should_launch_prebake = true;
@@ -3432,30 +3645,17 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                               batch.target_count == edits.size());
                 if (valid) {
                     for (const auto& [ec, expected_ptr] : batch.base_vols) {
-                        const auto sit = sparse_edits_.find(ec);
-                        const std::shared_ptr<const geometry::SparseChunkVolume> cur_ptr =
-                            (sit != sparse_edits_.end()) ? sit->second : nullptr;
-                        if (cur_ptr != expected_ptr) {
+                        if (edits_of_locked(ec) != expected_ptr) {
                             valid = false;
                             break;
                         }
                     }
                 }
                 if (valid) {
-                    for (auto& [ec, vol] : batch.staged_vols) {
-                        sparse_edits_[ec] = std::move(vol);
-                    }
-                    for (const auto& ic : batch.halo_chunks) {
-                        ++chunk_edit_epoch_[ic];
-                        if (hero_lod_mesh_ && hero_lod_mesh_->coord == ic) hero_lod_mesh_.reset();
-                        for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-                            if (meshes_.erase(MeshKey{ic, lod}) > 0u && !pending_gpu_clear_all_) {
-                                pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                                    macro_shift_.x, macro_shift_.y, macro_shift_.z, ic.x, ic.y, ic.z, lod});
-                            }
-                            director_.invalidate(mesh_stream_key(ic, lod));
-                        }
-                    }
+                    for (auto& [ec, vol] : batch.staged_vols)
+                        put_edits_locked(ec, std::move(vol));
+                    for (const auto& ic : batch.halo_chunks)
+                        outdate_meshes_locked(ic);
                     for (std::size_t i = already; i < edits.size(); ++i) {
                         if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
                             const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
@@ -3675,8 +3875,8 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkC
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
                     const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
-                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                    if (auto edits = edits_of_locked(nc)) {
+                        nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
                         any_edits = true;
                     }
                     ++ei;
@@ -3763,13 +3963,7 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkC
         }
         static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float, float, float) {
             const auto* r = static_cast<const RawFieldCtx*>(ctx);
-            geometry::SurfaceMaterialSample ms{};
-            ms.mat_id = r->accel->uniform_mat ? r->accel->single_mat_id : r->accel->eval_mat_id_only(g_mm);
-            ms.r = r->self_plan->rock_r;
-            ms.g = r->self_plan->rock_g;
-            ms.b = r->self_plan->rock_b;
-            ms.a = r->self_plan->rock_wet;
-            return ms;
+            return surface_material(*r->accel, *r->self_plan, r->c, r->any_edits ? r->nb_edits : nullptr, g_mm);
         }
     };
 
@@ -3804,8 +3998,8 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoo
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
                     const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
-                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                    if (auto edits = edits_of_locked(nc)) {
+                        nb_edits[static_cast<std::size_t>(ei)] = std::move(edits);
                         any_edits = true;
                     }
                     ++ei;
@@ -3862,13 +4056,7 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoo
         }
         static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float, float, float) {
             const auto* h = static_cast<const HeroFieldCtx*>(ctx);
-            geometry::SurfaceMaterialSample ms{};
-            ms.mat_id = h->accel->uniform_mat ? h->accel->single_mat_id : h->accel->eval_mat_id_only(g_mm);
-            ms.r = h->self_plan->rock_r;
-            ms.g = h->self_plan->rock_g;
-            ms.b = h->self_plan->rock_b;
-            ms.a = h->self_plan->rock_wet;
-            return ms;
+            return surface_material(*h->accel, *h->self_plan, h->c, h->any_edits ? h->nb_edits : nullptr, g_mm);
         }
     };
 
@@ -3896,8 +4084,8 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto ait = applied_dcal_counts_.find(c); ait != applied_dcal_counts_.end() && ait->second > 0u) {
-            if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
-                vol = sit->second->clone();
+            if (const auto edits = edits_of_locked(c)) {
+                vol = edits->clone();
                 start_idx = std::min(ait->second, it->second.size());
             }
         }
@@ -3927,20 +4115,12 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
     w.V.chunks[c] = vol->clone();
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        sparse_edits_[c] = std::move(vol);
+        put_edits_locked(c, std::move(vol));
         applied_dcal_counts_[c] = 0u;
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
                 for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    const ChunkCoord3D nc{c.x + dx, c.y + dy, c.z + dz};
-                    ++chunk_edit_epoch_[nc];
-                    for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-                        if (meshes_.erase(MeshKey{nc, lod}) > 0u && !pending_gpu_clear_all_) {
-                            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                                macro_shift_.x, macro_shift_.y, macro_shift_.z, nc.x, nc.y, nc.z, lod});
-                        }
-                        director_.invalidate(mesh_stream_key(nc, lod));
-                    }
+                    outdate_meshes_locked(ChunkCoord3D{c.x + dx, c.y + dy, c.z + dz});
                 }
             }
         }

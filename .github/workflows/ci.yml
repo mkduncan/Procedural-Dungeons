@@ -1593,7 +1593,18 @@ jobs:
           LLVM_PROFILE_FILE: build/coverage/islwe-%p.profraw
         run: |
           set -o pipefail
-          ./build/coverage/tests/islwe_tests/islwe_tests
+          # All gates, in groups that run at the same time. One after the other they took 41 of the 45 minutes.
+          groups=("--gate 1 --gate 2 --gate 7" "--gate 3" "--gate 4 --gate 5 --gate 6 --without-long"
+                  "--gate 4 --gate 5 --only-long" "--gate 6 --only-long" "--gate 5 --only-views")
+          pids=()
+          for g in "${!groups[@]}"; do
+            read -ra group <<< "${groups[$g]}"
+            ./build/coverage/tests/islwe_tests/islwe_tests "${group[@]}" > "coverage_gates_$g.log" 2>&1 & pids+=($!)
+          done
+          rc=0
+          for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+          cat coverage_gates_*.log
+          test "$rc" -eq 0
           llvm-profdata-18 merge -sparse build/coverage/islwe-*.profraw -o build/coverage/islwe.profdata
           llvm-cov-18 report ./build/coverage/tests/islwe_tests/islwe_tests \
             -instr-profile=build/coverage/islwe.profdata \

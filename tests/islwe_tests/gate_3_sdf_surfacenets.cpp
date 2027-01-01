@@ -4257,7 +4257,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                           auth_portals, false, rep_auth);
             CHECK(rep_auth.ok() && rep_auth.flood_fill_agreed && rep_auth.unexpected_leaks == 0u);
         }
-        // 7.2-R6: Direct orient3d_mm quad diagonal tie-break verification & LOD1 skirtless [1, N]^3 grid
+        // 7.2-R6: Direct orient3d_mm quad diagonal tie-break verification, the [1, N]^3 grid of LOD0, and the [1,
+        // N+1]^3 grid of LOD1 with its flange
         {
             auto make_saddle_surface = [](double twist) {
                 return geometry::extract_surface_grid(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 4, 1024LL, 0u,
@@ -4305,14 +4306,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             verify_orient_split(sp_neg);
             CHECK(sp_pos.indices != sp_neg.indices);
 
-            const auto lod1_box = geometry::extract_chunk_surface(
-                ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 1u, [](Vec3Mm p) noexcept -> float {
-                    return static_cast<float>(static_cast<double>(p.y - 10'000LL) * 0.001);
-                });
-            // Flat planar slab in LOD1 emits strictly N*N quads (16*16*6 = 1536 indices) with 0 flange skirt tris
-            CHECK_MSG(lod1_box.indices.size() == 16u * 16u * 6u,
-                      "7.2-R6: Expected skirtless LOD1 plane to emit 1536 indices, got " +
-                          std::to_string(lod1_box.indices.size()));
+            const auto flat = [](Vec3Mm p) noexcept -> float {
+                return static_cast<float>(static_cast<double>(p.y - 10'000LL) * 0.001);
+            };
+            const auto lod0_box = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, flat);
+            const auto lod1_box = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 1u, flat);
+            // A flat slab is N*N quads in LOD0. In LOD1 it is (N+1)*(N+1), one row over the border to the finer level,
+            // and a flange of N quads along each of the four edges.
+            CHECK_MSG(lod0_box.indices.size() == 32u * 32u * 6u &&
+                          lod1_box.indices.size() == (17u * 17u + 4u * 16u) * 6u,
+                      "7.2-R6: a flat slab has " + std::to_string(lod0_box.indices.size()) + " indices in LOD0 and " +
+                          std::to_string(lod1_box.indices.size()) + " in LOD1");
 
             // 7.2-R6: Outward CCW winding facing D > 0 void on +X, +Y, and +Z planar slabs
             auto check_outward_ccw = [](const geometry::SurfaceNetMesh& m, float ax, float ay, float az,

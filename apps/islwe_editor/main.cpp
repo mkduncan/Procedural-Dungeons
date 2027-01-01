@@ -87,7 +87,7 @@ int main(int argc, char** argv) try {
         simulation::run_world_genesis(w, 250u);
     }
 
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, 1u);
+    runtime::InfiniteWorldStreamer streamer(w, 1u);
     streamer.set_attached_world(&w);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
     const std::int64_t init_cx = chunk_r->x;
@@ -112,8 +112,8 @@ int main(int argc, char** argv) try {
             std::filesystem::create_directories(parent, ec);
         }
         const bool exists = std::filesystem::exists(dst);
-        auto sc = exists ? persistence::SaveContainer::open_existing(dst)
-                         : persistence::SaveContainer::create_new(dst, w.Omega.world_id, w.Omega.master_seed);
+        auto sc =
+            exists ? persistence::SaveContainer::open_existing(dst) : persistence::SaveContainer::create_new(dst, w);
         if (!sc) {
             if (msg_out) *msg_out = "Save failed: " + sc.error().message;
             return false;
@@ -123,7 +123,7 @@ int main(int argc, char** argv) try {
             fid.hi = decode_u64_le(sc->header().world_id);
             fid.lo = decode_u64_le(sc->header().world_id + 8);
             if (fid != w.Omega.world_id) {
-                sc = persistence::SaveContainer::create_new(dst, w.Omega.world_id, w.Omega.master_seed);
+                sc = persistence::SaveContainer::create_new(dst, w);
                 if (!sc) {
                     if (msg_out) *msg_out = "Save recreate failed: " + sc.error().message;
                     return false;
