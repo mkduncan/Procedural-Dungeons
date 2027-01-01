@@ -2773,10 +2773,21 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             fl.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg2, 650'000LL, 2'400'000LL));
             fl.shielded_safety_lamp = false;
             fl.active = true;
+            // With a place, it is a flame or a spark that met firedamp there.
+            if (const std::size_t c1 = cmd.tag.find(','); c1 != std::string::npos) {
+                const std::size_t c2 = cmd.tag.find(',', c1 + 1u);
+                Vec3Mm at{};
+                const char* text = cmd.tag.data();
+                if (c2 != std::string::npos && std::from_chars(text, text + c1, at.x).ec == std::errc{} &&
+                    std::from_chars(text + c1 + 1u, text + c2, at.y).ec == std::errc{} &&
+                    std::from_chars(text + c2 + 1u, text + cmd.tag.size(), at.z).ec == std::errc{})
+                    fl.met_firedamp_mm = at;
+            }
             w.Rho.fires.push_back(fl);
             if (cmd.arg3 != 0) {
                 (void)step_fire_and_deflagration(w, 50);
             }
+            w.Rho.fires.back().met_firedamp_mm.reset();
         }
     } else if (cmd.command_type == "place_shoring" || cmd.command_type == "shore") {
         const bool is_v3_shoring = (cmd.command_type == "place_shoring");

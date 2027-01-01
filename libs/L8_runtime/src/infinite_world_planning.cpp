@@ -2628,16 +2628,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         // build_places() has put a light where something burns
     } else if (plan->archetype == ChunkArchetype::AncientDungeon) {
         plan->lights.push_back(
-            {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f});
+            {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f, true});
         plan->lights.push_back(
-            {plan->hub_lx + 3.4f, plan->floor_ly + 2.2f, plan->hub_lz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f});
+            {plan->hub_lx + 3.4f, plan->floor_ly + 2.2f, plan->hub_lz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f, true});
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement && places_as_drawn) {
         // build_places() has put a light where something burns
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
         plan->lights.push_back(
-            {plan->hub_lx - 6.0f, plan->floor_ly + 2.1f, plan->hub_lz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f});
+            {plan->hub_lx - 6.0f, plan->floor_ly + 2.1f, plan->hub_lz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f, true});
         plan->lights.push_back(
-            {plan->hub_lx + 5.8f, plan->floor_ly + 2.0f, plan->hub_lz + 3.8f, 18.0f, 1.00f, 0.48f, 0.18f, 2.45f});
+            {plan->hub_lx + 5.8f, plan->floor_ly + 2.0f, plan->hub_lz + 3.8f, 18.0f, 1.00f, 0.48f, 0.18f, 2.45f, true});
         plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.6f, plan->hub_lz, 17.0f, 0.98f, 0.78f, 0.46f, 2.05f});
         plan->lights.push_back(
             {plan->hub_lx - 6.0f, plan->floor_ly + 2.0f, plan->hub_lz + 5.8f, 15.0f, 0.22f, 0.96f, 0.80f, 1.95f});

@@ -32,6 +32,7 @@ int main(int argc, char** argv) try {
     std::uint64_t fights_first_seed = 0u, fights_last_seed = 0u;
     std::uint64_t places_first_seed = 0u, places_last_seed = 0u;
     std::uint64_t roofs_first_seed = 0u, roofs_last_seed = 0u;
+    std::uint64_t flames_first_seed = 0u, flames_last_seed = 0u;
     bool walkers_in_time = false;
     bool long_tests = true, other_tests = true;
     std::set<int> selected_gates;
@@ -44,7 +45,7 @@ int main(int argc, char** argv) try {
                    "[--stress-async-streaming <N>] [--stop-after-failures <K>] [--gates <first seed> <last seed>] "
                    "[--walkers <first seed> <last seed>] [--walkers-in-time] [--fights <first seed> <last seed>] "
                    "[--places <first seed> <last seed>] [--roofs <first seed> <last seed>] "
-                   "[--without-long | --only-long]\n";
+                   "[--flames <first seed> <last seed>] [--without-long | --only-long]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -75,17 +76,19 @@ int main(int argc, char** argv) try {
             }
             stress_stop_after_failures = static_cast<int>(k_long);
         } else if ((arg == "--gates" || arg == "--walkers" || arg == "--fights" || arg == "--places" ||
-                    arg == "--roofs") &&
+                    arg == "--roofs" || arg == "--flames") &&
                    i + 2 < argc) {
             auto& first = (arg == "--gates")    ? gates_first_seed
                           : (arg == "--fights") ? fights_first_seed
                           : (arg == "--places") ? places_first_seed
                           : (arg == "--roofs")  ? roofs_first_seed
+                          : (arg == "--flames") ? flames_first_seed
                                                 : walkers_first_seed;
             auto& last = (arg == "--gates")    ? gates_last_seed
                          : (arg == "--fights") ? fights_last_seed
                          : (arg == "--places") ? places_last_seed
                          : (arg == "--roofs")  ? roofs_last_seed
+                         : (arg == "--flames") ? flames_last_seed
                                                : walkers_last_seed;
             first = std::strtoull(argv[++i], nullptr, 10);
             last = std::strtoull(argv[++i], nullptr, 10);
@@ -140,6 +143,11 @@ int main(int argc, char** argv) try {
         return g_failures == 0 ? 0 : 1;
     }
 
+    if (flames_first_seed != 0u) {
+        air_and_flame(flames_first_seed, flames_last_seed, true);
+        return g_failures == 0 ? 0 : 1;
+    }
+
     if (walkers_in_time) {
         walk_tiles_come_in_time();
         return g_failures == 0 ? 0 : 1;
@@ -176,6 +184,7 @@ int main(int argc, char** argv) try {
         walks_between_layers();
         drawn_is_solid(1u, 1u, false);
         roofs_hold(1u, 2u, false);
+        air_and_flame(1u, 4u, false);
     });
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();

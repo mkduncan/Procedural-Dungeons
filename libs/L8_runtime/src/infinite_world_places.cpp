@@ -314,7 +314,7 @@ void put_dungeon(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
         p.brazier_ly[i] = *floor;
         set_stands(p, piece);
         const auto& l = kFires[i];
-        p.lights.push_back({x, *floor + 2.2f, z, l[0], l[1], l[2], l[3], l[4]});
+        p.lights.push_back({x, *floor + 2.2f, z, l[0], l[1], l[2], l[3], l[4], true});
     }
 }
 
@@ -383,8 +383,8 @@ void put_mine(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
 
 // A light where something burns or glows
 void light_place(ChunkPlan& p) {
-    const auto light = [&](float x, float up, float z, std::array<float, 5> l) {
-        p.lights.push_back({x, p.floor_ly + up, z, l[0], l[1], l[2], l[3], l[4]});
+    const auto light = [&](float x, float up, float z, std::array<float, 5> l, bool flame = false) {
+        p.lights.push_back({x, p.floor_ly + up, z, l[0], l[1], l[2], l[3], l[4], flame});
     };
     constexpr std::array<float, 5> kHearth = {18.0f, 1.00f, 0.62f, 0.26f, 2.35f};
     constexpr std::array<float, 5> kForge = {18.0f, 1.00f, 0.48f, 0.18f, 2.45f};
@@ -393,21 +393,21 @@ void light_place(ChunkPlan& p) {
     if (p.settlement_district_role == 0u) {
         const auto at = [&](int piece, float x, float up, float z, const std::array<float, 5>& l) {
             const auto& shift = p.hold_shift_m[static_cast<std::size_t>(piece)];
-            if (stands(p, piece)) light(p.hub_lx + x + shift[0], up, p.hub_lz + z + shift[1], l);
+            if (stands(p, piece)) light(p.hub_lx + x + shift[0], up, p.hub_lz + z + shift[1], l, piece != kHoldTerrace);
         };
         at(kHoldHall, -6.0f, 2.1f, -5.8f, kHearth);
         at(kHoldForge, 5.8f, 2.0f, 3.8f, kForge);
         at(kHoldTerrace, -6.0f, 2.0f, 5.8f, kMushrooms);
     } else if (p.settlement_district_role == 1u) {
-        if (stands(p, kMarketBrazier)) light(p.hub_lx - 3.6f, 2.0f, p.hub_lz - 2.4f, kHearth);
-        if (stands(p, kMarketBrazier + 1)) light(p.hub_lx + 3.6f, 2.0f, p.hub_lz + 2.4f, kHearth);
+        if (stands(p, kMarketBrazier)) light(p.hub_lx - 3.6f, 2.0f, p.hub_lz - 2.4f, kHearth, true);
+        if (stands(p, kMarketBrazier + 1)) light(p.hub_lx + 3.6f, 2.0f, p.hub_lz + 2.4f, kHearth, true);
     } else {
         using CK = generation::constructed::CityDistrictKind;
         for (const auto& d : p.city_plan_v3.districts) {
             const PlotGround g = plot_ground(p, d);
             const float up = g.y - p.floor_ly + 2.0f;
-            if (d.kind == CK::CommonsHall || d.kind == CK::MarketQuay) light(g.x, up, g.z, kHearth);
-            if (d.kind == CK::HydraulicForge) light(g.x, up, g.z, kForge);
+            if (d.kind == CK::CommonsHall || d.kind == CK::MarketQuay) light(g.x, up, g.z, kHearth, true);
+            if (d.kind == CK::HydraulicForge) light(g.x, up, g.z, kForge, true);
             if (d.kind == CK::MushroomFarms) light(g.x, up, g.z, kMushrooms);
         }
     }

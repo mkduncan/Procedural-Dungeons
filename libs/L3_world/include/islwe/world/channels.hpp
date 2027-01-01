@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -714,6 +715,8 @@ struct ActiveFire {
     std::int32_t temperature_mK{900000};
     bool shielded_safety_lamp{false};
     bool active{false};
+    // Where a flame met air that explodes. Only in the step in which it does; not saved.
+    std::optional<Vec3Mm> met_firedamp_mm{};
 };
 
 struct FaultStrainState {

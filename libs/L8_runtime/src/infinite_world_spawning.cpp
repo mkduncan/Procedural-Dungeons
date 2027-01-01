@@ -150,6 +150,7 @@ void InfiniteWorldStreamer::set_attached_world(world::World* w) {
     levels_to_come_.clear();
     route_graph_ = navigation::HierNavGraph{};
     gates_seen_version_ = 0u;
+    blasts_felt_up_to_ = w ? w->Theta.next_seq : 0u;
     if (w) {
         geo_ctx_.geothermal_bias_mK_per_m = w->Omega.rules.identity.geothermal_bias_mK_per_m;
         geo_ctx_.karst_solubility_scale_u16 = w->Omega.rules.identity.karst_solubility_scale_u16;

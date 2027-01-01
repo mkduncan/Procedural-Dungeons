@@ -14,48 +14,21 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     LocalEnvironmentSample out{};
     const ChunkCoord3D cur_origin = origin_chunk();
     const auto cp = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
-    const float h_above_floor = cam_ly - cp->floor_ly;
 
-    // 3-Zone Buoyancy Gas Stratification (§9.1, AP4-A5, AP4-D1):
-    // Prefer authoritative World::Hcal (SpatialGasGrid -> HydroChamberNode) when attached.
-    out.gas_zone = (h_above_floor < 0.85f || ctrl.crawling) ? 0 : ((h_above_floor > 3.8f) ? 2 : 1);
+    // 3-Zone Buoyancy Gas Stratification (§9.1, AP4-A5, AP4-D1)
+    out.gas_zone = gas_zone_at(*cp, cam_ly, ctrl.crawling);
     out.o2_pct = 20.8f;
     out.ch4_pct = 0.0f;
     out.co2_pct = 0.05f;
-    bool sampled_auth_gas = false;
-    if (attached_world_ != nullptr) {
-        auto try_sample_world_gas = [&](simulation::SafetyLampReading& lr_out) -> bool {
-            if (auto git = attached_world_->Hcal.gas_grids.find(cur_origin);
-                git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
-                lr_out = simulation::sample_spatial_gas_lamp(git->second, cam_lx,
-                                                             static_cast<std::uint8_t>(out.gas_zone), cam_lz);
-                return true;
-            }
-            for (const auto& ch : attached_world_->Hcal.chambers) {
-                if (ch.chunk == cur_origin) {
-                    lr_out = simulation::evaluate_safety_lamp(ch, static_cast<std::uint8_t>(out.gas_zone));
-                    return true;
-                }
-            }
-            return false;
-        };
-        simulation::SafetyLampReading lr{};
-        sampled_auth_gas = try_sample_world_gas(lr);
-        if (!sampled_auth_gas) {
-            // Auto-sync unvisited chunk into attached authoritative World::Hcal so live play never uses hardcoded
-            // fallbacks (1.12)
-            sync_chunk_to_world(*attached_world_, cur_origin);
-            sampled_auth_gas = try_sample_world_gas(lr);
-        }
-        if (sampled_auth_gas) {
-            out.o2_pct = static_cast<float>(lr.o2_permille) * 0.1f;
-            out.ch4_pct = static_cast<float>(lr.ch4_permille) * 0.1f;
-            out.co2_pct = static_cast<float>(lr.co2_permille) * 0.1f;
-            out.ch4_halo = std::clamp(static_cast<float>(lr.methane_halo_q16) / 65536.0f, 0.0f, 0.95f);
-            out.lamp_choked = lr.flame_extinguished;
-        }
+    if (const auto air = air_at(cur_origin, cam_lx, cam_ly, cam_lz, ctrl.crawling)) {
+        out.air = *air;
+        out.o2_pct = static_cast<float>(air->o2_permille) * 0.1f;
+        out.ch4_pct = static_cast<float>(air->ch4_permille) * 0.1f;
+        out.co2_pct = static_cast<float>(air->co2_permille) * 0.1f;
+        out.ch4_halo = std::clamp(static_cast<float>(air->methane_halo_q16) / 65536.0f, 0.0f, 0.95f);
+        out.lamp_choked = air->flame_extinguished;
     }
-    if (attached_world_ == nullptr && !sampled_auth_gas) {
+    if (attached_world_ == nullptr) {
         // Standalone unattached preview only (never executed when attached to an authoritative World, 1.12)
         if (cp->gas_hazard || cp->archetype == ChunkArchetype::DelverMine) {
             if (out.gas_zone == 0) {
@@ -1254,10 +1227,10 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.distance_m = first_hit_t;
 
     // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point
+    const Vec3Mm hit_spark_mm =
+        chunk_local_f_to_mm(cur_origin, cam_lx + ux * (first_hit_t - 0.08f), cam_ly + uy * (first_hit_t - 0.08f),
+                            cam_lz + uz * (first_hit_t - 0.08f));
     {
-        const Vec3Mm hit_spark_mm =
-            chunk_local_f_to_mm(cur_origin, cam_lx + ux * (first_hit_t - 0.08f), cam_ly + uy * (first_hit_t - 0.08f),
-                                cam_lz + uz * (first_hit_t - 0.08f));
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (int sk = 0; sk < 10 && spark_particles_.size() < 96u; ++sk) {
             const float a = static_cast<float>(sk) * 0.6283f + first_hit_t;
@@ -1283,6 +1256,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             spark_particles_.push_back(sp);
         }
     }
+
+    (void)set_off_firedamp(hit_spark_mm);
 
     out.hollow_behind = echo_probe.hollow_behind_wall;
     out.wall_thickness_m = static_cast<float>(echo_probe.wall_thickness_mm) * 0.001f;
@@ -1549,7 +1524,8 @@ void InfiniteWorldStreamer::throw_flare_or_stone(float cam_lx, float cam_ly, flo
         simulation::RecordedCommand fcmd{};
         fcmd.command_type = "ignite_fire";
         fcmd.chunk = origin_chunk();
-        fcmd.arg0 = (cam_ly > 14.0f) ? 2LL : 1LL;
+        const ChunkCoord3D here = origin_chunk();
+        fcmd.arg0 = gas_zone_at(*ensure_plan(here.x, here.y, here.z), cam_ly);
         fcmd.arg1 = 560LL;
         fcmd.arg2 = 1'650'000LL;
         fcmd.arg3 = 0LL;

@@ -2,6 +2,7 @@
 add_library(islwe_runtime STATIC
     src/infinite_world_planning.cpp
     src/infinite_world_places.cpp
+    src/infinite_world_air.cpp
     src/infinite_world_falls.cpp
     src/infinite_world_roofs.cpp
     src/infinite_world_spawning.cpp

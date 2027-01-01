@@ -16,8 +16,10 @@ set(ISLWE_TEST_SOURCES
     walk_tiles.cpp
     drawn_is_solid.cpp
     roofs_hold.cpp
+    air_and_flame.cpp
     worlds_keep_their_generator.cpp
     walkers.cpp
+    ../../apps/islwe_game/air_words.cpp
     ../../apps/islwe_game/game_saves.cpp
     ../../apps/islwe_game/play_core.cpp
 )

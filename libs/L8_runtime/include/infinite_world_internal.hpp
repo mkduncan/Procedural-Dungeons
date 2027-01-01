@@ -153,6 +153,12 @@ inline bool aabb3f_contains_d(const Aabb3f& b, double x, double y, double z) noe
            z >= static_cast<double>(b.min_z) && z <= static_cast<double>(b.max_z);
 }
 
+// The layer of a room's air at this height: 0 the sump, 1 the middle, 2 under the roof (§9.1)
+[[nodiscard]] inline std::uint8_t gas_zone_at(const ChunkPlan& plan, float ly, bool lying = false) noexcept {
+    const float above_floor = ly - plan.floor_ly;
+    return (above_floor < 0.85f || lying) ? 0u : ((above_floor > 3.8f) ? 2u : 1u);
+}
+
 inline Vec3Mm chunk_local_f_to_mm(ChunkCoord3D c, float lx, float ly, float lz) noexcept {
     return Vec3Mm{c.x * kChunkExtentMm + math::fast_llround_i64(static_cast<double>(lx) * 1000.0),
                   c.y * kChunkExtentMm + math::fast_llround_i64(static_cast<double>(ly) * 1000.0),

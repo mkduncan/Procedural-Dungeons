@@ -16,6 +16,7 @@
 #include "islwe/navigation/walk_mesh.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/render/render_types.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/perception.hpp"
 #include "islwe/simulation/realization.hpp"
@@ -95,6 +96,7 @@ struct WorldLightPoint {
     float radius{12.0f};
     float r{1.0f}, g{0.7f}, b{0.35f};
     float intensity{1.6f};
+    bool flame{false}; // Something burns there in the open
 };
 
 // Solid 3D physical collider for props, columns, timbers, gates, minecarts, boulders & ladders
@@ -143,9 +145,10 @@ struct LocalEnvironmentSample {
     float o2_pct{20.9f};
     float ch4_pct{0.0f};
     float co2_pct{0.04f};
-    float ch4_halo{0.0f};      // [0.1] Davy safety lamp pale-blue aureole cap
-    float safety_factor{2.4f}; // Hoek-Brown roof arch SF
-    bool lamp_choked{false};   // True when O2 < 12.5% extinguishes flame
+    float ch4_halo{0.0f};                // [0.1] Davy safety lamp pale-blue aureole cap
+    float safety_factor{2.4f};           // Hoek-Brown roof arch SF
+    bool lamp_choked{false};             // True when O2 < 12.5% extinguishes flame
+    simulation::SafetyLampReading air{}; // The same air, as a flame behind gauze shows it
     bool near_waterfall{false};
     float waterfall_az_rad{0.0f};
     float wind_speed_mps{0.35f};
@@ -226,6 +229,7 @@ struct LivingWorldAudioEvents {
     std::string predator_mimic_speech;
     bool stepped_mycelium{false};
     bool firedamp_deflagration{false};
+    Vec3Mm firedamp_mm{};
     bool trap_triggered{false};
     Vec3Mm trap_pos_mm{};
     bool hoist_moving{false};
@@ -920,6 +924,10 @@ public:
                               LivingWorldAudioEvents* out_events = nullptr, float cam_yaw = 0.0f);
 
     // Samples live 3-zone buoyancy gas stratification (Zone 0 CO2, Zone 1 O2, Zone 2 CH4) & Hoek-Brown arch SF.
+    // The air at a place in a room, for everything that burns, breathes or measures there. The room joins the world
+    // when it has not yet; nothing without a world.
+    [[nodiscard]] std::optional<simulation::SafetyLampReading> air_at(ChunkCoord3D c, float lx, float ly, float lz,
+                                                                      bool lying = false);
     [[nodiscard]] LocalEnvironmentSample sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
                                                                   const FpsControllerState& ctrl, float cam_yaw = 0.0f);
 
@@ -1289,6 +1297,8 @@ private:
     // A piece that is still falling hurts whoever is under it, and the cloud of a fall settles.
     void fall_on_player(Vec3Mm player_mm, FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* out_events);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
+    bool set_off_firedamp(Vec3Mm at_mm);
+    void feel_blasts(Vec3Mm body_mm, FpsControllerState& ctrl, LivingWorldAudioEvents* out_events);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
@@ -1483,6 +1493,7 @@ private:
     std::vector<SparkBurstParticle> spark_particles_;
     std::uint32_t next_phys_prop_id_{1};
     std::vector<ThrownProjectile> projectiles_;
+    std::uint64_t blasts_felt_up_to_{0}; // The first event of the world that no step has looked at
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};
     std::vector<GuidelineAnchor> guideline_anchors_;

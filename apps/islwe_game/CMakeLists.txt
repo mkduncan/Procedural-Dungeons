@@ -6,6 +6,7 @@ add_executable(islwe_game
     game_settings.cpp
     game_hud.cpp
     frame_time_overlay.cpp
+    air_words.cpp
     hit_marks.cpp
     first_session_guide.cpp
     game_cli_modes.cpp
