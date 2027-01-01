@@ -43,6 +43,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 // NOTE: islwe_game MUST NEVER include or link islwe/ui/immediate_deck.hpp (§1.1 #7, §14.1 #3).
 
 namespace {
@@ -1808,11 +1812,13 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                             : 0.0f;
     const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
-    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height));
+    const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height),
+                                                      render::kPlayerNearPlaneM);
     const auto view = render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
+    streamer.look_along(look_dx, look_dy, look_dz);
 
     const auto& pres = w.Omega.rules.presentation;
     const float flicker_cap = std::clamp(static_cast<float>(pres.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);
@@ -1825,6 +1831,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
     sopts.drawn_bodies_out = drawn_bodies;
+    sopts.between_steps = a;
 
     const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
@@ -3103,6 +3110,8 @@ int run_play(const tools::CliArgs& args) {
     ScopedDeterministicFp fp_post_init;
 
     AsyncMusicComposer music_composer;
+    JobSystem memory_job{2u, true}; // One worker, which gives free memory back while the game goes on
+    double since_memory_went_back_s = 0.0;
     game::AsyncAutosaver autosaver(st.expedition_dir, game::choose_next_autosave_slot(st.expedition_dir));
     const bool autosave_enabled = !offscreen && !recording_replay && st.operating_profile != OperatingProfile::ULab &&
                                   st.autosave_interval_s > 0.0;
@@ -3466,6 +3475,11 @@ int run_play(const tools::CliArgs& args) {
             f_sim_audio_us += cb_audio_us;
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
+            since_memory_went_back_s += static_cast<double>(frame_dt_s);
+            if (since_memory_went_back_s >= 60.0) {
+                since_memory_went_back_s = 0.0;
+                memory_job.enqueue([] { release_support::give_free_memory_back(); });
+            }
             if (autosave_enabled) {
                 st.autosave_timer_s += static_cast<double>(frame_dt_s);
                 if (st.autosave_timer_s >= st.autosave_interval_s && !autosaver.busy()) {
@@ -3755,6 +3769,11 @@ int run_play(const tools::CliArgs& args) {
 } // namespace
 
 int main(int argc, char** argv) {
+#if defined(__GLIBC__)
+    // Meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc comes to
+    // keep them between small things that stay, and the game grows by 100 MiB more.
+    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
     bool allow_fatal_dialog = true;
     try {
         const auto args = islwe::tools::CliArgs::parse(argc, argv);

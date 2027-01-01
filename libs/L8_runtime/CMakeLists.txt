@@ -34,6 +34,7 @@ target_link_libraries(islwe_runtime PUBLIC
     ISLWE::text
     ISLWE::render_types
 )
+target_link_libraries(islwe_runtime PRIVATE ISLWE::persistence)
 islwe_configure_target(islwe_runtime)
 if(WIN32)
     target_link_libraries(islwe_runtime PUBLIC ws2_32)

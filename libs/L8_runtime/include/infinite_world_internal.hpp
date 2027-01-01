@@ -19,6 +19,25 @@
 
 namespace islwe::runtime::detail {
 
+// How each of the 12 rocks looks where it is fresh (§5.2): colour and wetness, by rock_id
+[[nodiscard]] inline const std::array<float, 4>& rock_palette(std::uint32_t rock_id) noexcept {
+    static constexpr std::array<std::array<float, 4>, 12> kRockPalettes = {{
+        {0.56f, 0.54f, 0.56f, 0.16f}, // 1: rock.granite (speckled pale grey)
+        {0.62f, 0.58f, 0.50f, 0.34f}, // 2: rock.limestone (warm buff karst)
+        {0.34f, 0.36f, 0.40f, 0.30f}, // 3: rock.shale (dark blue-slate)
+        {0.68f, 0.54f, 0.38f, 0.24f}, // 4: rock.sandstone (warm iron ochre)
+        {0.32f, 0.30f, 0.26f, 0.36f}, // 5: rock.organic_mudstone (charcoal umber)
+        {0.44f, 0.52f, 0.40f, 0.28f}, // 6: rock.hydrothermal_skarn (olive-bronze magnetite)
+        {0.26f, 0.25f, 0.29f, 0.16f}, // 7: rock.basalt (dark vesicular basalt)
+        {0.64f, 0.60f, 0.55f, 0.30f}, // 8: rock.dolostone (creamy tan)
+        {0.74f, 0.72f, 0.78f, 0.54f}, // 9: rock.evaporite_gypsum (pearly alabaster)
+        {0.18f, 0.18f, 0.20f, 0.14f}, // 10: rock.anthracite_coal (glossy black coal)
+        {0.66f, 0.64f, 0.68f, 0.26f}, // 11: rock.marble_schist (banded pale metamorphic)
+        {0.28f, 0.38f, 0.30f, 0.38f}, // 12: rock.peridotite_serpentinite (serpentine green)
+    }};
+    return kRockPalettes[rock_id >= 1u && rock_id <= 12u ? rock_id - 1u : 1u];
+}
+
 inline constexpr float kChunkM = 32.768f;
 inline constexpr float kPiF = 3.14159265358979323846f;
 // From the step in which a walkable tile is begun to the one in which it joins. A new tile takes about half a second,

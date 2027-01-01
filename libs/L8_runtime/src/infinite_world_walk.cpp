@@ -84,9 +84,9 @@ WalkGroundSnapshot InfiniteWorldStreamer::walk_ground_of(ChunkCoord3D chunk) con
     s.chunk = chunk;
     std::lock_guard<std::mutex> lk(cache_mtx_);
     s.macro_shift = macro_shift_;
-    for (std::size_t i = 0; i < s.edits.size(); ++i) {
+    s.edits = edits_around_locked(chunk);
+    for (std::size_t i = 0; i < s.water_rise_m.size(); ++i) {
         const ChunkCoord3D c = neighbour(chunk, i);
-        if (const auto edit = sparse_edits_.find(c); edit != sparse_edits_.end()) s.edits[i] = edit->second;
         if (const auto rise = sluice_water_deltas_.find(c); rise != sluice_water_deltas_.end())
             s.water_rise_m[i] = rise->second;
     }
@@ -117,6 +117,8 @@ std::shared_ptr<const navigation::WalkTile> InfiniteWorldStreamer::build_walk_ti
     ChunkEvalAccelerator accel;
     ReliefAxisMemo memo;
     if (!how.before || !how.changed_mm.empty()) accel.build(world_key_, s.macro_shift, plans, domain);
+    EditsAround edits = s.edits;
+    (void)unpack_around(edits);
     const auto slot = [&](Vec3Mm p) {
         const ChunkCoord3D c = chunk_at(p);
         return static_cast<std::size_t>((c.z - s.chunk.z + 1) * 9 + (c.y - s.chunk.y + 1) * 3 + (c.x - s.chunk.x + 1));
@@ -125,14 +127,14 @@ std::shared_ptr<const navigation::WalkTile> InfiniteWorldStreamer::build_walk_ti
     navigation::WalkGround ground;
     ground.stop = how.stop;
     ground.rock_mm = [&](Vec3Mm p) {
-        const auto& edit = s.edits[slot(p)];
+        const auto& edit = edits.whole[slot(p)];
         std::int64_t edited_mm = 0;
         if (edit && edit->try_sample_override_mm(in_chunk(p), edited_mm)) return edited_mm;
         const double d_mm = accel.eval_mm_d_ray(p, &memo);
         return d_mm <= 0.0 ? std::int64_t{0} : std::max<std::int64_t>(1, static_cast<std::int64_t>(d_mm));
     };
     ground.block = [&](const AabbMm& box) {
-        if (const auto& edit = s.edits[slot(box.min)])
+        if (const auto& edit = edits.whole[slot(box.min)])
             if (const auto block = edited_block(*edit, box)) return *block;
         const auto [low_mm, high_mm] = accel.brick_interval_mm(box);
         return low_mm > 0    ? navigation::WalkGround::Block::Open

@@ -11,6 +11,9 @@
 #elif defined(__linux__)
 #include <unistd.h>
 #endif
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace islwe::release_support {
 
@@ -69,6 +72,12 @@ std::uint64_t process_working_set_bytes() noexcept {
     }
 #endif
     return 0ull;
+}
+
+void give_free_memory_back() noexcept {
+#if defined(__GLIBC__)
+    (void)malloc_trim(0);
+#endif
 }
 
 Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& out_dir,
