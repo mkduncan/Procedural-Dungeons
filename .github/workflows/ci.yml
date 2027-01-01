@@ -1595,7 +1595,7 @@ jobs:
           set -o pipefail
           # All gates, in groups that run at the same time. One after the other they took 41 of the 45 minutes.
           groups=("--gate 1 --gate 2 --gate 7" "--gate 3" "--gate 4 --gate 5 --gate 6 --without-long"
-                  "--gate 4 --gate 5 --only-long" "--gate 6 --only-long")
+                  "--gate 4 --gate 5 --only-long" "--gate 6 --only-long" "--gate 5 --only-views")
           pids=()
           for g in "${!groups[@]}"; do
             read -ra group <<< "${groups[$g]}"

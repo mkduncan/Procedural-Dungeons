@@ -34,7 +34,7 @@ int main(int argc, char** argv) try {
     std::uint64_t roofs_first_seed = 0u, roofs_last_seed = 0u;
     std::uint64_t flames_first_seed = 0u, flames_last_seed = 0u;
     bool walkers_in_time = false;
-    bool long_tests = true, other_tests = true;
+    bool long_tests = true, long_views = true, other_tests = true;
     std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
@@ -45,7 +45,7 @@ int main(int argc, char** argv) try {
                    "[--stress-async-streaming <N>] [--stop-after-failures <K>] [--gates <first seed> <last seed>] "
                    "[--walkers <first seed> <last seed>] [--walkers-in-time] [--fights <first seed> <last seed>] "
                    "[--places <first seed> <last seed>] [--roofs <first seed> <last seed>] "
-                   "[--flames <first seed> <last seed>] [--without-long | --only-long]\n";
+                   "[--flames <first seed> <last seed>] [--without-long | --only-long | --only-views]\n";
             return 0;
         }
         if (arg == "--version" || arg == "-V") {
@@ -99,9 +99,11 @@ int main(int argc, char** argv) try {
         } else if (arg == "--walkers-in-time") {
             walkers_in_time = true;
         } else if (arg == "--without-long") {
-            long_tests = false;
+            long_tests = long_views = false;
         } else if (arg == "--only-long") {
-            other_tests = false;
+            other_tests = long_views = false;
+        } else if (arg == "--only-views") {
+            other_tests = long_tests = false;
         } else if (arg == "--gate" && i + 1 < argc) {
             char* end = nullptr;
             const long g_long = std::strtol(argv[++i], &end, 10);
@@ -188,7 +190,12 @@ int main(int argc, char** argv) try {
     });
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();
-        if (long_tests) levels_by_distance();
+        if (other_tests) receipts_come_once();
+        if (long_views) rock_without_holes();
+        if (!long_tests) return;
+        levels_by_distance();
+        rock_far_away();
+        bodies_face_their_way();
     });
     run_gate(6, "persistence_crash_recovery_sandbox", [&] {
         if (other_tests) gate_6_persistence_crash_recovery_sandbox();

@@ -229,6 +229,7 @@ struct ScenePresentationOptions {
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
     std::vector<DrawnBody>* drawn_bodies_out{nullptr}; // For measurements
+    float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
 };
 
 // The meshes of a chunk, by level: bit 0 = the nearest
@@ -247,6 +248,13 @@ struct RockCells {
     [[nodiscard]] float at(int x, int y, int z) const {
         return open_m[static_cast<std::size_t>((y * kAcross + z) * kAcross + x)];
     }
+};
+
+// Where a picture shows a body, and which way it looks there, as a yaw. No part of the world.
+struct BodyInPicture {
+    Vec3Mm at_mm{};
+    float front{0.0f};
+    float walk_phase{0.0f};
 };
 
 struct LivingWorldAudioEvents {
@@ -315,6 +323,8 @@ struct SoundNet {
     simulation::SoundField field;
     std::map<ChunkCoord3D, std::vector<int>> points;
 };
+
+inline constexpr float kFlareLifeS = 28.0f;
 
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
@@ -496,13 +506,25 @@ struct ChunkPlan {
 
 // How wide the roof over the middle of a room spans (§9.3)
 [[nodiscard]] std::int32_t room_span_mm(const ChunkPlan& plan) noexcept;
+// The changed rock of a chunk, packed without loss
+struct PackedEdits {
+    std::vector<std::uint8_t> bytes;
+    std::size_t raw_size{0};
+};
+
+// The changed rock of a chunk and of the 26 around it, for a worker. What lies packed stays so for all others: the
+// worker unpacks it for itself, and nobody waits for that.
+struct EditsAround {
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> whole{};
+    std::array<std::shared_ptr<const PackedEdits>, 27> packed{};
+};
 
 // What can change about the ground of a chunk and around it, at one moment, to build its walkable tile on any thread
 // (§12.3.1)
 struct WalkGroundSnapshot {
     ChunkCoord3D chunk{};
     MacroCoord macro_shift{};
-    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> edits{};
+    EditsAround edits;
     std::array<float, 27> water_rise_m{}; // From the sluice wheels
 };
 
@@ -1023,6 +1045,7 @@ public:
         ChunkCoord3D coord{};
         Vec3Mm local_origin_mm{};
         std::uint64_t edit_epoch{0};
+        std::optional<Vec3Mm> changed_around_mm; // In changed rock the patch lies around the player, and here is where
         std::vector<render::GpuPresentationVertex> vertices;
         std::vector<std::uint32_t> indices;
     };
@@ -1030,7 +1053,7 @@ public:
     // Compacts a chunk's Dcal edit chain into authoritative SparseChunkVolume bricks when chain length > 64 (§7.1 #2)
     bool compact_chunk_deltas(world::World& w, ChunkCoord3D c);
     bool compact_overflowing_dcal_chunks(world::World& w);
-    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
+    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c, std::optional<Vec3Mm> changed_around_mm);
     [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
     // In frames, workers prepare what later steps need; otherwise each step has all of it done before it goes on.
@@ -1040,6 +1063,9 @@ public:
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
+
+    // Where the player looks, as a direction of length 1: what lies there is loaded first (§7.4 #1).
+    void look_along(float x, float y, float z) noexcept { look_ = {x, y, z}; }
 
     // Waits for any in-flight async chunk jobs and commits them to the mesh cache
     void flush_streaming();
@@ -1057,6 +1083,11 @@ public:
 
     // Appends persistent SDF edit delta into Dcal sparse bricks for a chunk and invalidates its meshes
     void apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta);
+    struct EditMemory {
+        std::size_t chunks{0}, bytes{0};               // With all their voxels
+        std::size_t packed_chunks{0}, packed_bytes{0}; // Far from the player
+    };
+    [[nodiscard]] EditMemory edit_memory() const;
     void reset_chunk_edits(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits);
 
     // Gathers frustum-culled 3x3x3 LOD0 + 5x5x5 LOD1 + 7x7x7 LOD2 meshes, frontier caps, live 3D NPCs/fauna,
@@ -1118,6 +1149,8 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    // As ScenePresentationOptions::between_steps. None: nothing moved this body since it appeared.
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture(StableId id, float between_steps) const;
     [[nodiscard]] const PerceptionStats& last_perception() const noexcept { return last_perception_; }
     [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
@@ -1261,6 +1294,25 @@ private:
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
+    void outdate_meshes_locked(ChunkCoord3D c);
+    bool make_room_in_view_locked(const world::streaming::StreamItemKey& wanted);
+    void drop_outdated_meshes_locked();
+    void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
+    [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
+    [[nodiscard]] std::shared_ptr<ChunkMeshEntry> mesh_to_draw_locked(ChunkCoord3D c, int shell) const;
+    [[nodiscard]] std::shared_ptr<const geometry::SparseChunkVolume> edits_of_locked(ChunkCoord3D c) const;
+    void put_edits_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits);
+    void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
+    [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
+    [[nodiscard]] EditsAround edits_around_locked(ChunkCoord3D c) const;
+    [[nodiscard]] static bool unpack_around(EditsAround& around); // Says if there is any
+    void pack_far_edits();
+
+    // Where the player is, when the rock there or less than a metre beside them was changed. In cells of a metre a hole
+    // is not as wide as it is, so that they would look through the rock from inside it. The fine patch lies there
+    // instead.
+    [[nodiscard]] std::optional<Vec3Mm> changed_rock_around_locked(float lx_m, float ly_m, float lz_m) const;
+    [[nodiscard]] bool has_fine_patch_locked() const; // The one that belongs to where the player is
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1496,7 +1548,7 @@ private:
     navigation::WalkMesh walk_mesh_;
     std::map<ChunkCoord3D, WalkResident> walk_residents_;
     std::set<ChunkCoord3D> walk_wanted_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> walk_edits_seen_;
     WalkTileNumbers walk_numbers_;
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
@@ -1540,6 +1592,13 @@ private:
     std::uint32_t next_phys_prop_id_{1};
     std::vector<ThrownProjectile> projectiles_;
     std::uint64_t blasts_felt_up_to_{0}; // The first event of the world that no step has looked at
+    struct FollowedBody {
+        BodyInPicture from{}, to{};
+        float mps{0.0f}; // Over the ground
+    };
+    std::map<StableId, FollowedBody> followed_; // Of the last step, for the pictures until the next
+    void follow_bodies_locked(float dt);
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture_locked(StableId id, float between_steps) const;
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};
     std::vector<GuidelineAnchor> guideline_anchors_;
@@ -1556,8 +1615,11 @@ private:
     float beacon_path_length_m_{0.0f};
 
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
+    // Meshes of chunks whose rock has changed since: drawn until the new one is there (§7.4 #1)
+    std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> outdated_meshes_;
     std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
     bool pending_gpu_clear_all_{false};
+    std::array<float, 3> look_{}; // Of the thread that plays
     struct InFlightMeshState {
         std::uint64_t latest_epoch{0};
         std::uint32_t active_jobs{0};
@@ -1569,7 +1631,11 @@ private:
     std::set<ChunkCoord3D> in_flight_dcal_prebakes_;
     std::map<ChunkCoord3D, std::uint64_t> dcal_due_tick_;
     std::map<ChunkCoord3D, PrebakedDcalBatch> prebaked_dcal_;
-    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    // Where the rock has changed. Unpacked that takes 16 KB for each 2 m, so far from the player it lies packed. Who
+    // reads one goes through edits_of_locked() or edits_around_locked().
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    mutable std::map<ChunkCoord3D, std::shared_ptr<const PackedEdits>> packed_edits_;
+    bool packs_edits_{false}; // A worker does, for one chunk
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
@@ -1586,6 +1652,7 @@ private:
     bool hero_lod_desired_{false};
     ChunkCoord3D hero_lod_requested_chunk_{};
     std::uint64_t hero_lod_requested_epoch_{0};
+    std::optional<Vec3Mm> changed_around_mm_; // Where the player is, to half a metre, while the rock there was changed
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
 
     std::atomic<std::uint64_t> frame_counter_{1};
