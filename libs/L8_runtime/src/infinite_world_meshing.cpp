@@ -1470,9 +1470,8 @@ void InfiniteWorldStreamer::drop_outdated_meshes_locked() {
 }
 
 // When all places are taken, far rock in view takes the place of rock that the player has not looked at for a while.
-bool InfiniteWorldStreamer::make_room_in_view_locked(const world::streaming::StreamItemKey& wanted) {
-    if (!director_.in_view(wanted.chunk)) return false;
-    const auto unseen = director_.out_of_view_for(wanted.kind);
+bool InfiniteWorldStreamer::make_room_for_locked(world::streaming::StreamableKind kind) {
+    const auto unseen = director_.out_of_view_for(kind);
     if (!unseen) return false;
     director_.invalidate(*unseen);
     evict_mesh_locked(MeshKey{unseen->chunk, unseen->lod}, nullptr);
@@ -2252,11 +2251,15 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             // When every place is taken, far rock in view gets one of rock that is out of view, and the middle level
             // one of the far level.
             int rooms_to_make = 2;
+            std::array<bool, 3> all_seen{}; // By level: no mesh can go for one of it in this step
             const auto no_place_for = [&](const world::streaming::StreamItemKey& sk) {
                 if (active_lod0 + active_lod1 + active_lod2 < max_cached_meshes_) return false;
-                if (rooms_to_make > 0 && make_room_in_view_locked(sk)) {
-                    --rooms_to_make;
-                    return false;
+                if (rooms_to_make > 0 && !all_seen[sk.lod] && director_.in_view(sk.chunk)) {
+                    if (make_room_for_locked(sk.kind)) {
+                        --rooms_to_make;
+                        return false;
+                    }
+                    all_seen[sk.lod] = true;
                 }
                 return sk.lod != 1u || !director_.in_view(sk.chunk) || active_lod0 + active_lod1 >= max_cached_meshes_;
             };
