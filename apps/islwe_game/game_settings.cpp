@@ -398,17 +398,18 @@ std::string format_seed(const Seed128& seed) {
 
 namespace {
 
-// Digits replace the seed that the system gave, and then go behind each other.
+// Digits replace the seed that the system gave, and then go behind each other, in the order in which they were typed.
 void type_seed(const platform::InputState& in, PauseMenuState& menu) {
-    for (std::size_t digit = 0; digit < 10u; ++digit) {
-        if (!in.keys_pressed['0' + digit] && !in.keys_pressed[0x60u + digit]) continue;
-        const std::uint64_t before = menu.new_seed_typed ? menu.new_seed : 0u;
+    for (std::size_t i = 0; i < in.pressed_count; ++i) {
+        const std::uint64_t key = in.pressed_in_order[i],
+                            digit = key - (key < 0x60u ? '0' : 0x60u); // Or the number pad
+        if (key != 0x08u && digit > 9u) continue;
+        const std::uint64_t before = menu.new_seed_typed || key == 0x08u ? menu.new_seed : 0u;
         menu.new_seed_typed = true;
-        if (before <= (std::numeric_limits<std::uint64_t>::max() - digit) / 10u) menu.new_seed = before * 10u + digit;
-    }
-    if (in.keys_pressed[0x08]) {
-        menu.new_seed /= 10u;
-        menu.new_seed_typed = true;
+        if (key == 0x08u)
+            menu.new_seed = before / 10u;
+        else if (before <= (std::numeric_limits<std::uint64_t>::max() - digit) / 10u)
+            menu.new_seed = before * 10u + digit;
     }
 }
 
