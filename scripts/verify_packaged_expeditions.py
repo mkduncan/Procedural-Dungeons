@@ -250,7 +250,9 @@ def run_live_check(args: argparse.Namespace) -> int:
                 "expected": expected.name,
                 "message": st.get("continue_message", ""),
                 "behind_s": round((samples[-1]["tick"] - pose["tick"]) / qs.TICKS_PER_SECOND, 2),
-                "nearest_sample_m": round(_nearest_sample_m(samples, pose), 3),
+                "nearest_sample_m": round(
+                    max(_nearest_sample_m(samples, p) for p in qs._places_to_judge(qs._placed_pose(game.log), pose)), 3
+                ),
             }
             assert game.qa is not None
             stopped = qs._pose_dict(qs._wait_until_still(game.qa))
@@ -278,7 +280,10 @@ def run_live_check(args: argparse.Namespace) -> int:
             report["return"] = {
                 "message": st.get("continue_message", ""),
                 "listed": log.partition("phase=continue_prompt")[2].partition("expeditions=")[2].split()[0],
-                "dist_m": round(qs._dist_3d_m(stopped, pose), 3),
+                "dist_m": round(qs._dist_after_loading_m(stopped, qs._placed_pose(game.log), pose), 3),
+                "stopped": stopped,
+                "placed": qs._placed_pose(game.log),
+                "seen": pose,
                 "diff_s": round((pose["tick"] - stopped["tick"]) / qs.TICKS_PER_SECOND, 2),
             }
 

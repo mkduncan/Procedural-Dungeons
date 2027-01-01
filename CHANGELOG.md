@@ -6,19 +6,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.6.0] - 2027-01-01
+
+*(What you did to them stays done: creatures, crates, lanterns and heaps of rubble stay as you left them, when you walk away and when you save, and a loaded game goes on in the middle of a fight. A save of `3.5.0` opens in `3.6.0`: you stand where you stood, with what you carry and what you dug. Its creatures and things begin as their rooms make them, because `3.5.0` did not save what happened to them. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.20`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `12/121` parent units and `264/472` requirement lines `verified`, after `10/121` and `258/469` in `v3.5.0`; no row was set back to `open`. The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*
+
 ### Added
 - **What you did to creatures and things stays done.** A creature that you hurt or killed, a crate that you pushed, a lantern that you broke, and a heap of rubble stay as they are when you walk away and come back, and when you save and load. Until now a room made its creatures and things anew each time.
+- **A game goes on where you left it, in the middle of a fight too.** A save now holds what was under way: a blow, a creature that hunts you, a stone in the air, a gate that opens, and the ground that creatures know. A loaded game takes the same steps as one that was never left. If this part of a save is damaged, the game opens without it: you stand where you stood, what you did is done, and creatures begin anew with what they were about.
+- **Creatures no longer appear or vanish while you look.** They used to come and go when you crossed from one 33 m part of the world into the next, and one that hunted you vanished beside you once you were three parts away from its own. Now they come and go at 57 m or more. One that hunts you follows you out of its own part of the world, and is still where you left it when you come back.
+- **Creatures follow slopes from one level of rooms into the next.** The rooms lie in layers of 32.768 m. Until now a slope that goes through the level between two layers was no way for a creature: it stopped there, or used the coarse search of earlier releases.
 
 ### Changed behaviour
 - **Replays recorded by `3.5.0` and older are refused,** with a message that names their version. *What you must do:* play them with the version that recorded them, or record them again.
+- **A fight does not wait for you after loading.** A creature that was about to bite when you quit can bite as soon as you go on. In `3.5.0` it began anew with what it was about.
+- **If you quit while you are dead, you come back to life after loading as if you had not left:** at your breadcrumb or at the start, in full health. `3.5.0` stood you up where you had fallen, with one point of health.
+
+### Fixed
+- **Rock that you dug keeps its dripstones when you load a save.** Beside a place where you had dug, stalactites and stalagmites could be missing after loading, because the game made that rock again without them when it had not yet planned the rooms around it.
+- **Rubble is there when you dig on at once.** When a roof came down by itself and you dug in the same room before the game had taken it over (within 0.6 s in the room next to yours), the rubble and the hole above it were missing until you loaded a save.
+- **A creature in a hollow or on the edge of a slope finds its way.** At 28 of 11.6 million places in the worlds of 200 seeds no way began in `3.5.0`, because the map gave a height too far above the ground there.
 
 ### Changed (specification)
+- **`SPECIFICATION.md` 3.0.20** says how the walkable ground of two layers of rooms is joined where a slope goes through the level between them (§12.3.1), and that a throw by a bite goes on after loading (§12.1 item 8).
+- **`SPECIFICATION.md` 3.0.19** says from which distance on a creature or a thing is at work, is only drawn, or is only counted, how many of each there can be, and how their mass is booked (§11.4 item 3).
+- **`SPECIFICATION.md` 3.0.18** says that a loaded game goes on step for step as one that was not left, and what a save holds for it (§16.1.3 item 7, `segment_type = 14`). A save without it opens as before.
 - **`SPECIFICATION.md` 3.0.17** says that the hashes of a replay leave out creatures, things and heaps, because no creature lives in the world that a replay makes. The format is now `ISLWE-REPLAY-V4`.
 - **`SPECIFICATION.md` 3.0.16** gives creatures, things and heaps of loose rock a place in the save (§16.1.3 item 6, `segment_type = 13`), and says what a version without it does. Only what differs from the plan of a room is stored.
 
 ### Changed (development)
-- **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target.
+- **The world owns its creatures, things and heaps of loose rock,** and so do its hash and its save. No second copy of them is left in the streamer or in the renderer. `fuzz_population` is the ninth fuzz target, and `fuzz_moment` the tenth.
+- **CI saves and loads in the middle of fights.** Two games of the same world, one of them loaded, are compared after each of 600 steps: 4 worlds on each of the four targets, and 200 worlds in the job with 200 seeds.
+- **The long tests of gates 4 to 6 have two entries of their own in `ctest`,** `long_walks_of_gates_4_and_5` and `long_games_of_gate_6`, with their own time limits. `islwe_tests` without arguments runs them as before.
+- **`startup.log` names the place where a loaded game puts you** (`phase=placed`), before the first step. The tests of both packages compare it with the place where you stopped. They took the place two frames later alone, and a creature that goes on with its bite can have thrown you back by then.
+- **What a step of play does is in a file of its own,** `play_core.cpp`, so that the tests play the same steps as the game.
 - **`prepush.py` checks the syntax of the test for saves** with the folder of its fixtures.
+
+### Regressions and known limitations (compared with 3.5.0)
+- **Do not go on in `3.5.0` with a save of `3.6.0`.** It opens there, but creatures and things are new in it, and what this version had stored about them is lost with the next save.
+- **A save is larger and takes longer to write.** After two walks of 80 seconds it has 143 and 220 KB, where `3.5.0` had 69 and 130 KB. One of 191 KB is written in 13 ms and read in 8 ms, one of 62 KB in 4 and 2 ms before. The hash of the world takes 1.2 ms after 0.7 ms.
+- **A loaded game shows its first picture 60 ms later** (1.39 s after 1.33 s on a CI machine without a graphics card). A new game starts as before (1.13 s after 1.12 s) and needs as much memory (300 MB after the start, 460 MB at the peak of a walk of 80 seconds; `3.5.0`: 297 and 464 MB).
+- **The longer you play, the more memory the game needs, as in `3.5.0`:** 38 MB more for each minute in which you stand still, in both versions, so about 2.3 GB for each hour (measured over 10 minutes: 339 to 718 MB). The game never shortens its list of what flowed from where to where, such as air and warmth. *What you can do:* after some hours, quit and go on from your save. The list is not in it.
+- **A creature more than 49 m away stands still** until you come nearer. What it was about to do goes on then.
+- **After a start, a death or a jump to another place, creatures above and below you come one room after another,** within about six seconds. Those on your level are there at once.
+- **As in `3.5.0`, a creature that died is no longer drawn,** and a crate can be pushed but not opened.
+- **Not on the map:** ways that need climbing, a ladder, a rope or a hoist. Creatures do not crawl either.
+- **A creature may still stand up to 333 mm inside a place that is too low for it,** as in `3.5.0`. No repair kept every way that creatures find today: the one without such places loses 5 of 464,266 ways in 200 seeds.
+- **A step of play takes about as long as in `3.5.0`, but some slow ones are slower.** On three CI machines, at the pace of the game, half of the steps of two fights take 4.2 to 5.3 ms, as before. The slowest 1% take 12 to 15 ms after 13 to 16 ms in one of them, and 18 to 26 ms after 19 to 23 ms in the other. The benchmark, which leaves no time between two steps, finds 46 to 67 ms after 37 to 50 ms for the slowest 1% of the second fight.
 
 ## [3.5.0] - 2026-12-30
 

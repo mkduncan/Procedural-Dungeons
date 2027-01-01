@@ -18,6 +18,7 @@
 #include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/perception.hpp"
+#include "islwe/simulation/realization.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/population.hpp"
 #include "islwe/world/stream_director.hpp"
@@ -664,6 +665,8 @@ struct HammerStrikeResult {
     std::string report;
 };
 
+struct PlayMoment;
+
 // Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
@@ -711,7 +714,19 @@ public:
     // edits on load). When deterministic_defer is true during live async play, neighbor (cheb_dist == 1) edits are
     // pre-baked on a background worker and committed strictly at sim_tick + kDcalSyncLeadTicks.
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false, std::uint64_t sim_tick = 0u,
-                                    bool deterministic_defer = false);
+                                    bool deterministic_defer = false, bool far_too = false);
+    // How many creatures and things have each level since the last step (§11.4 item 3), how often the books changed in
+    // all, and how often they would not agree
+    struct LevelCounts {
+        std::array<std::uint32_t, 5> objects{};
+        std::uint64_t moves{0};
+        std::uint64_t not_booked{0};
+    };
+    [[nodiscard]] LevelCounts level_counts() const;
+    // What a save holds of the streamer besides the world (§16.1.3 item 7), so that the next step after loading is the
+    // one that would have come. `resume_moment` comes after `sync_world_edits_from_dcal` with `force_reset`.
+    void keep_moment(PlayMoment& m);
+    void resume_moment(const PlayMoment& m);
     // Creatures, things and heaps live in the world that is attached. They go with the streamer into one that has none,
     // and stay with it as they were when it is taken away: call that with null before the world itself ends.
     void set_attached_world(world::World* w);
@@ -922,6 +937,10 @@ public:
     [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
     [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
+    // In frames, workers prepare what later steps need; otherwise each step has all of it done before it goes on.
+    // `update_player` sets this for the steps after it.
+    void run_in_frames(bool on) noexcept { in_async_frame_loop_.store(on, std::memory_order_relaxed); }
+
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false, bool immediate_neighbors_only = false);
@@ -1090,7 +1109,7 @@ private:
     }
 
     void init_subject_templates();
-    void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    void spawn_chunk_entities_locked(std::shared_ptr<const ChunkPlan>& planned);
     // A portcullis has one state, whichever lever or emblem moved it, and one entry in the save (§10.2)
     [[nodiscard]] std::uint64_t entity_id_base(ChunkCoord3D c) const noexcept;
     [[nodiscard]] StableId gate_entry_id(ChunkCoord3D c) const noexcept;
@@ -1109,8 +1128,27 @@ private:
     static void restore_saved_state(const world::World& w, WorldInteractiveEntity& e);
     [[nodiscard]] std::optional<bool> saved_gate_open_locked(const world::World& w, ChunkCoord3D c) const;
     void evict_distant_entities_locked();
+    // Rooms whose creatures and things are here: those around the player, and those from which one strayed to there
+    static constexpr std::int64_t kRoomsAround = 2;
+    [[nodiscard]] bool belongs_here_locked(ChunkCoord3D room) const;
+    void find_strays_locked();
+    void assign_levels_locked(Vec3Mm player_mm);
+    void take_saved_levels_locked();
+    [[nodiscard]] std::map<ChunkCoord3D, std::vector<std::uint8_t>> saved_levels_locked() const;
+    struct RoomHerds {
+        ChunkCoord3D room{}; // Counted from the middle of the world, whatever the province
+        std::array<simulation::AnimalCount, 12> animals{}; // By species
+
+        friend bool operator==(const RoomHerds&, const RoomHerds&) = default;
+    };
+    [[nodiscard]] std::vector<RoomHerds> count_herds_locked() const;
+    void book_levels_locked();
+    void take_up_rooms(const PlayMoment& m);
+    void take_up_falls(const PlayMoment& m);
     void sort_canonical_entities_and_props_locked();
     void pend_spawn_window_locked();
+    void pend_room_looked_at_locked(ChunkCoord3D room);
+    void ask_for_rooms_locked(std::vector<ChunkCoord3D>& now, std::vector<ChunkCoord3D>& later);
     void reconcile_spawn_window_locked();
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
@@ -1148,13 +1186,17 @@ private:
     std::shared_ptr<const detail::ChunkEvalAccelerator> get_or_build_terrain_accel(ChunkCoord3D cc,
                                                                                    MacroCoord macro_snap);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
+    void visit_room_at(Vec3Mm place_mm);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
     // Brings the portcullis states into Gamma and the route graph up to date with it (§12.3).
     void refresh_route_graph(world::World& w);
     // The passage as planned, with its portcullis: for chunks that have not joined Gamma yet.
     [[nodiscard]] std::uint16_t planned_portal_mask(ChunkCoord3D from, int axis, int dir);
     void spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
-                                           std::span<const physics::JoltShardState> shards);
+                                           std::span<const physics::JoltShardState> shards,
+                                           std::size_t most_things = 512u);
+    void apply_edits_from(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits, std::size_t first);
+    void catch_up_with_edits(ChunkCoord3D c);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
@@ -1242,6 +1284,12 @@ private:
     std::map<ChunkCoord3D, PlanCacheSlot> plans_;
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
+    std::set<ChunkCoord3D> rooms_of_strays_;
+    std::map<ChunkCoord3D, std::vector<std::uint8_t>> levels_to_come_; // From a save, until its rooms are here
+    std::vector<simulation::RealizationCandidate> level_candidates_;
+    simulation::RealizationBudgets level_budgets_{};
+    std::vector<RoomHerds> herds_; // As they are booked
+    LevelCounts level_counts_{};
     std::map<ChunkCoord3D, bool> gate_open_states_;
     std::map<ChunkCoord3D, std::int64_t> gates_moving_; // How much of its way up each has behind it, in microseconds
     std::map<ChunkCoord3D, bool> gates_in_gamma_;
@@ -1287,9 +1335,14 @@ private:
         std::vector<AabbMm> changed_mm; // Not in the tile yet
         bool water_changed{false};
     };
+    void notice_changed_ground();
     void step_walk_tiles(ChunkCoord3D here); // With the chunk of the player
     void forget_walk_tiles();
-    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps);
+    // With `water_rise_m`: the water as it was when the build of the tile once began
+    void begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps,
+                         const std::array<float, 27>* water_rise_m = nullptr);
+    void drop_walk_task(WalkLane& lane);
+    void find_bases_of_walk_tiles(ChunkCoord3D here);
     void work_in_walk_lane(WalkLane& lane);
     [[nodiscard]] bool walk_water_changed(ChunkCoord3D chunk, const std::array<float, 27>& rise_m) const;
     bool walk_tiles_on_{false};
@@ -1301,7 +1354,8 @@ private:
     std::mutex walk_mtx_;
     std::condition_variable walk_cv_;
     bool walk_stop_{false};
-    std::array<WalkLane, 2> walk_lanes_; // For new tiles, and for tiles whose ground has changed
+    // For new tiles, for tiles whose ground has changed, and for the bases of tiles that came from a save
+    std::array<WalkLane, 3> walk_lanes_;
     std::uint64_t gates_seen_version_{0};
     std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
@@ -1317,6 +1371,7 @@ private:
         Vec3Mm breakout_local_mm{};
         std::int32_t breakout_radius_mm{0};
         std::unique_ptr<simulation::structure::LiveFractureDebris> debris;
+        std::uint32_t steps{0}; // That it has been falling for
     };
     std::vector<LiveClusterEntry> active_fracture_debris_;
     std::uint32_t next_fracture_cluster_id_{1};
@@ -1362,6 +1417,9 @@ private:
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
     std::set<ChunkCoord3D> synced_speleothem_chunks_;
     std::set<ChunkCoord3D> pending_spawn_chunks_;
+    // In the game a room comes when a step asks for it, never because a worker happens to have its plan ready.
+    bool rooms_come_when_asked_{false};
+    std::map<ChunkCoord3D, std::uint8_t> rooms_due_; // Asked for, and in how many steps they come
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
     std::vector<ChunkCoord3D> ready_plan_queue_;
     std::shared_ptr<HeroLodMeshEntry> hero_lod_mesh_;

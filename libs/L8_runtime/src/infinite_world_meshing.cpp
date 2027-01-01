@@ -1299,7 +1299,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
             const std::int64_t r =
                 std::max({std::llabs(ek.chunk.x - origin_chunk_.x), std::llabs(ek.chunk.y - origin_chunk_.y),
                           std::llabs(ek.chunk.z - origin_chunk_.z)});
-            if (r > 1) {
+            if (r > 1 && !rooms_of_strays_.contains(ek.chunk)) {
                 if (auto pit = plans_.find(ek.chunk); pit != plans_.end()) {
                     if (deferred_plans != nullptr) deferred_plans->push_back(std::move(pit->second.plan));
                     plans_.erase(pit);
@@ -1346,7 +1346,7 @@ void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMe
             const std::int64_t r =
                 std::max({std::llabs(it->first.x - origin_chunk_.x), std::llabs(it->first.y - origin_chunk_.y),
                           std::llabs(it->first.z - origin_chunk_.z)});
-            if (r <= 1) continue;
+            if (r <= 1 || rooms_of_strays_.contains(it->first)) continue;
             if (victim == plans_.end() || r > victim_r ||
                 (r == victim_r && it->second.last_access_seq < victim->second.last_access_seq)) {
                 victim = it;
@@ -2192,6 +2192,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         origin_chunk_ = ChunkCoord3D{cx, cy, cz};
+        evict_distant_entities_locked();
     }
     const auto p = ensure_plan(cx, cy, cz);
     {
@@ -2452,6 +2453,8 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
             }
         }
     }
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    assign_levels_locked(chunk_local_f_to_mm(origin_chunk_, lx_m, ly_m, lz_m));
 }
 
 void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state) {
@@ -2533,6 +2536,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         mesh_last_request_frame_.clear();
         spawned_entity_chunks_.clear();
         pending_spawn_chunks_.clear();
+        rooms_due_.clear();
         chunk_edit_epoch_.clear();
         sound_rooms_.clear();
         has_cached_sound_net_ = false;
@@ -2640,6 +2644,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         for (const auto& c : pending_spawn_chunks_)
             nxt.insert(shift_c(c));
         pending_spawn_chunks_ = std::move(nxt);
+        shift_chunk_map(rooms_due_);
     }
     {
         std::set<ChunkCoord3D> nxt;
@@ -2647,6 +2652,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             nxt.insert(shift_c(c));
         synced_speleothem_chunks_ = std::move(nxt);
     }
+    levels_to_come_.clear();
     shift_chunk_map(population().away); // The places in it count from the corner of their room
     for (auto& e : population().inhabitants) {
         e.home_chunk = shift_c(e.home_chunk);
@@ -2696,7 +2702,20 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     }
     for (auto& bp : beacon_path_mm_)
         bp = shift_mm(bp);
+    find_strays_locked();
 }
+
+namespace {
+
+// The chunk whose corner is at `origin_mm`, and a little more. Rock that is dug has its dripstones, whether anything
+// has looked at them before or not: otherwise they would be gone from the ground around a dig after loading.
+AabbMm around_chunk_mm(Vec3Mm origin_mm, std::int64_t pad_mm) noexcept {
+    const std::int64_t far_mm = kChunkExtentMm + pad_mm;
+    return {Vec3Mm{origin_mm.x - pad_mm, origin_mm.y - pad_mm, origin_mm.z - pad_mm},
+            Vec3Mm{origin_mm.x + far_mm, origin_mm.y + far_mm, origin_mm.z + far_mm}};
+}
+
+} // namespace
 
 void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta) {
     std::lock_guard<std::mutex> edit_lk(edit_apply_mtx_);
@@ -2728,9 +2747,9 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
         for (std::int64_t ecy = ey0; ecy <= ey1; ++ecy) {
             for (std::int64_t ecx = ex0; ecx <= ex1; ++ecx) {
                 const ChunkCoord3D ec{ecx, ecy, ecz};
-                const AabbMm no_speleo{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
-                const auto nb = gather_neighbors_3x3x3_for_domain(ec.x, ec.y, ec.z, &no_speleo, false);
                 const Vec3Mm origin_mm{ec.x * kChunkExtentMm, ec.y * kChunkExtentMm, ec.z * kChunkExtentMm};
+                const AabbMm around_mm = around_chunk_mm(origin_mm, kEditPadMm);
+                const auto nb = gather_neighbors_3x3x3_for_domain(ec.x, ec.y, ec.z, &around_mm, false);
                 geometry::SdfEditDelta translated = delta;
                 translated.local_center_mm =
                     Vec3Mm{g_center.x - origin_mm.x, g_center.y - origin_mm.y, g_center.z - origin_mm.z};
@@ -2744,11 +2763,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                 }
                 auto next_vol = prev_vol ? prev_vol->clone() : std::make_shared<geometry::SparseChunkVolume>();
                 ChunkEvalAccelerator edit_accel;
-                edit_accel.build(
-                    world_key_, macro_shift_, nb,
-                    AabbMm{Vec3Mm{origin_mm.x - 256LL, origin_mm.y - 256LL, origin_mm.z - 256LL},
-                           Vec3Mm{origin_mm.x + kChunkExtentMm + 256LL, origin_mm.y + kChunkExtentMm + 256LL,
-                                  origin_mm.z + kChunkExtentMm + 256LL}});
+                edit_accel.build(world_key_, macro_shift_, nb, around_mm);
                 // The bricks that the edit touches
                 const std::int64_t reach = std::max({ex, ey, ez}) + kEditPadMm + kBrickExtentMm;
                 const auto from = [&](std::int64_t mid) {
@@ -2831,11 +2846,13 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
 }
 
 void InfiniteWorldStreamer::spawn_fracture_shard_props_locked(ChunkCoord3D hc, std::uint32_t cluster_id,
-                                                              std::span<const physics::JoltShardState> shards) {
-    for (std::size_t si = 0; si < shards.size() && population().things.size() < 512u; ++si) {
+                                                              std::span<const physics::JoltShardState> shards,
+                                                              std::size_t most_things) {
+    for (std::size_t si = 0; si < shards.size() && population().things.size() < most_things; ++si) {
         const auto& st = shards[si];
         LivePhysicsProp spall{};
         spall.home_chunk = hc;
+        spall.level = world::RealizationTier::R4;
         spall.kind = PhysicsPropKind::SpallBoulder;
         spall.jolt_driven = true;
         spall.fracture_cluster_id = cluster_id;
@@ -2968,14 +2985,10 @@ InfiniteWorldStreamer::PrebakedDcalBatch InfiniteWorldStreamer::compute_dcal_bat
                     const Vec3Mm origin_mm{ec.x * kChunkExtentMm, ec.y * kChunkExtentMm, ec.z * kChunkExtentMm};
                     auto ait = accel_cache.find(ec);
                     if (ait == accel_cache.end()) {
-                        const AabbMm no_speleo{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
-                        const auto nb = gather_neighbors_3x3x3_for_domain(ec.x, ec.y, ec.z, &no_speleo, false);
+                        const AabbMm around_mm = around_chunk_mm(origin_mm, kEditPadMm);
+                        const auto nb = gather_neighbors_3x3x3_for_domain(ec.x, ec.y, ec.z, &around_mm, false);
                         ChunkEvalAccelerator edit_accel;
-                        edit_accel.build(
-                            world_key_, macro_snap, nb,
-                            AabbMm{Vec3Mm{origin_mm.x - 256LL, origin_mm.y - 256LL, origin_mm.z - 256LL},
-                                   Vec3Mm{origin_mm.x + kChunkExtentMm + 256LL, origin_mm.y + kChunkExtentMm + 256LL,
-                                          origin_mm.z + kChunkExtentMm + 256LL}});
+                        edit_accel.build(world_key_, macro_snap, nb, around_mm);
                         ait = accel_cache.emplace(ec, std::move(edit_accel)).first;
                     }
                     auto& vol = staged_map[ec];
@@ -3017,11 +3030,46 @@ InfiniteWorldStreamer::PrebakedDcalBatch InfiniteWorldStreamer::compute_dcal_bat
     return batch;
 }
 
+void InfiniteWorldStreamer::apply_edits_from(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits,
+                                             std::size_t first) {
+    for (std::size_t i = first; i < edits.size(); ++i) {
+        apply_chunk_edit(c, edits[i]);
+        if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            const Vec3Mm g_pos{c.x * kChunkExtentMm + edits[i].local_center_mm.x,
+                               c.y * kChunkExtentMm + edits[i].local_center_mm.y,
+                               c.z * kChunkExtentMm + edits[i].local_center_mm.z};
+            add_heap_locked(c, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm));
+            chunk_collapsed_[c] = true;
+        }
+    }
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    applied_dcal_counts_[c] = std::max(applied_dcal_counts_[c], edits.size());
+}
+
+// What the world has done to the rock of a room since the streamer last looked there, such as a roof that came down,
+// goes before what the player does to it.
+void InfiniteWorldStreamer::catch_up_with_edits(ChunkCoord3D c) {
+    if (attached_world_ == nullptr) return;
+    const auto edits = attached_world_->Dcal.sdf_edits.find(c);
+    if (edits == attached_world_->Dcal.sdf_edits.end()) return;
+    std::size_t applied = 0;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        dcal_due_tick_.erase(c);
+        prebaked_dcal_.erase(c);
+        if (const auto it = applied_dcal_counts_.find(c); it != applied_dcal_counts_.end()) applied = it->second;
+    }
+    if (applied < edits->second.size()) apply_edits_from(c, edits->second, applied);
+}
+
 void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bool force_reset, std::uint64_t sim_tick,
-                                                       bool deterministic_defer) {
+                                                       bool deterministic_defer, bool far_too) {
     if (force_reset) {
         flush_streaming();
         forget_walk_tiles();
+        recent_sounds_ = {};
+        recent_web_steps_ = {};
         {
             std::lock_guard<std::mutex> flk(fracture_mtx_);
             active_fracture_debris_.clear();
@@ -3077,6 +3125,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             sluice_water_deltas_.clear();
             sluice_target_deltas_.clear();
             sluice_built_deltas_.clear();
+            projectiles_.clear();
             std::set<ChunkCoord3D> touched_nb;
             for (const auto& cc : cleared) {
                 for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -3272,7 +3321,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             if (auto it = applied_dcal_counts_.find(cc); it != applied_dcal_counts_.end()) {
                 already = it->second;
             }
-            if (live_async && cheb_dist(cc, cur_oc) > 1) {
+            if (live_async && !far_too && cheb_dist(cc, cur_oc) > 1) {
                 near_or_resident = (sparse_edits_.count(cc) > 0u);
             }
         }
@@ -3424,22 +3473,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
         }
         if (committed_prebaked) continue;
 
-        for (std::size_t i = already; i < edits.size(); ++i) {
-            apply_chunk_edit(cc, edits[i]);
-            if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
-                                   cc.y * kChunkExtentMm + edits[i].local_center_mm.y,
-                                   cc.z * kChunkExtentMm + edits[i].local_center_mm.z};
-                add_heap_locked(cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm));
-                chunk_collapsed_[cc] = true;
-            }
-            dirty_chunks.insert(cc);
-        }
-        {
-            std::lock_guard<std::mutex> lk(cache_mtx_);
-            applied_dcal_counts_[cc] = std::max(applied_dcal_counts_[cc], edits.size());
-        }
+        apply_edits_from(cc, edits, already);
+        dirty_chunks.insert(cc);
     }
 
     // Re-queue mesh rebuilds for modified chunks (sync if force_reset during load, async during live play)

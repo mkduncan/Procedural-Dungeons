@@ -1,4 +1,5 @@
 #include "test_harness.hpp"
+#include "walk_flood.hpp"
 
 #include "infinite_world.hpp"
 #include "infinite_world_geom_helpers.hpp"
@@ -47,14 +48,12 @@
 
 namespace islwe::tests {
 
-namespace {
-
 // 4.39 A blind stalker follows the smell the wind brings into its room, and none that blows away from it. The
 // player stands still in the dark and leaves no smell of its own.
 void smell_on_the_wind() {
     std::size_t stalkers = 0, followed = 0, recorded_o = 0, astray = 0, on_scent = 0, moved_along = 0;
     std::string log_o;
-    for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull}) {
+    for (const std::uint64_t world_seed : {42ull, 108ull, 777ull, 2026ull, 3ull, 5ull, 11ull, 99999ull}) {
         const Seed128 seed_o = seed128_from_u64(world_seed, 0ull);
         auto rules_o = config::resolve_rule_stack("default", seed_o);
         CHECK(rules_o.has_value());
@@ -73,9 +72,12 @@ void smell_on_the_wind() {
             }
             std::vector<runtime::WorldInteractiveEntity> blind;
             for (const auto& e : st_o.snapshot_entities()) {
+                // Near enough to be at work (5.19)
+                const Vec3Mm by{e.pos_mm.x - 16'384, e.pos_mm.y - 12'400, e.pos_mm.z - 16'384};
+                const double far =
+                    std::hypot(static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
                 if (e.active && e.kind == runtime::InteractiveKind::HostilePredator && e.subtype == 0u &&
-                    std::max({std::llabs(e.home_chunk.x), std::llabs(e.home_chunk.y), std::llabs(e.home_chunk.z)}) <=
-                        1) {
+                    far < 45'000.0) {
                     blind.push_back(e);
                 }
             }
@@ -166,13 +168,15 @@ void smell_on_the_wind() {
     const std::string smell_o = std::to_string(stalkers) + " cases, " + std::to_string(followed) +
                                 " followed the wind, " + std::to_string(recorded_o) + " believe it, " +
                                 std::to_string(astray) + " smelled against the wind; nearer by" + log_o;
-    CHECK_MSG(stalkers >= 4u && followed * 4u >= stalkers && recorded_o * 2u == stalkers && astray == 0u,
+    CHECK_MSG(stalkers >= 8u && followed * 4u >= stalkers && recorded_o * 2u == stalkers && astray == 0u,
               "4.39: " + smell_o);
     CHECK_MSG(on_scent >= 2u && moved_along == on_scent, "4.39: the place of the smell moved along with " +
                                                              std::to_string(moved_along) + " of " +
                                                              std::to_string(on_scent));
     std::cout << "[INFO] 4.39 " << smell_o << "; " << on_scent << " still follow it when the origin moves\n";
 }
+
+namespace {
 
 // 4.40b Walking, crawling and climbing against a shut portcullis gets nobody past it; opening it does.
 void shut_gate_stops_the_controller() {
@@ -4082,6 +4086,35 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                                                               s02_sdf_mm, -1'000'000LL, 512u);
             const bool fl = flood_reaches(s02_open_pts[1], sp_pt);
             CHECK_MSG(!np.found && !fl, "S02: sealed exterior/septum/solid-deck point must be unreachable");
+        }
+
+        // 3) The walkable tiles of the scene against a flood through their cells. The ramp goes from the chunk below
+        // y = 0 up into the one above it, and the lowest tunnel through the seam x = 0.
+        {
+            navigation::WalkGround ground;
+            ground.rock_mm = s02_sdf_mm;
+            std::map<ChunkCoord3D, navigation::WalkFloors> floors;
+            navigation::WalkMesh mesh;
+            for (std::int64_t cy = -1; cy <= 0; ++cy)
+                for (std::int64_t cx = -1; cx <= 0; ++cx)
+                    mesh.set_tile(
+                        navigation::build_walk_tile({cx, cy, 0}, ground, {.floors_out = &floors[{cx, cy, 0}]}));
+            navigation::WalkQuery q;
+            q.start_mm = Vec3Mm{-4'000, -1'500, 12'000};
+            for (const Vec3Mm goal : {Vec3Mm{18'000, -1'500, 12'000}, Vec3Mm{10'000, 3'500, 14'000}}) {
+                q.goal_mm = goal;
+                CHECK_MSG(mesh.find_way(q).found,
+                          "S02: no way over the tiles from the lowest tunnel to y = " + std::to_string(goal.y));
+            }
+            q.goal_mm = Vec3Mm{12'000, 8'500, 12'000};
+            CHECK_MSG(!mesh.find_way(q).found, "S02: only the shaft leads to the highest tunnel");
+            FloodCounts n{};
+            compare_with_flood("S02", floors, mesh, 21002u, 2'000, n);
+            CHECK_MSG(n.flooded >= 200u && n.found == n.flooded && n.beyond == 0u && n.layers >= 50u &&
+                          n.climbed == n.layers,
+                      "S02: " + std::to_string(n.found) + " ways for " + std::to_string(n.flooded) +
+                          " pairs of the flood, " + std::to_string(n.climbed) + " for " + std::to_string(n.layers) +
+                          " in two layers, " + std::to_string(n.beyond) + " beyond it" + n.wrong);
         }
 
         // --- S03 KARST (seed 21003) ---
@@ -10500,7 +10533,6 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         }
     }
 
-    smell_on_the_wind();
     // The CI job of the 200 seeds takes all of them (islwe_tests --gates)
     CHECK(gates_and_levers(1ull, 20ull, false) >= 8u);
     gates_of_older_saves();

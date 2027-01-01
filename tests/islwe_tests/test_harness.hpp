@@ -49,8 +49,14 @@ std::size_t gates_and_levers(std::uint64_t first_seed, std::uint64_t last_seed, 
 void gates_of_older_saves();
 void population_in_saves(const std::filesystem::path& dir);
 void population_in_play(const std::filesystem::path& dir);
+void levels_by_distance();
 void save_of_3_5_0(const std::filesystem::path& dir);
+void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::filesystem::path& dir);
+void games_go_on();
+void moment_in_saves(const std::filesystem::path& dir);
+void smell_on_the_wind();
 void walk_tiles();
+void walks_between_layers();
 void walk_tile_of_the_world();
 void walkers(std::uint64_t first_seed, std::uint64_t last_seed);
 void walk_tiles_come_in_time();

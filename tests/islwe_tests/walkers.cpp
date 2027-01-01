@@ -186,6 +186,11 @@ private:
             const ChunkCoord3D h = e.home_chunk;
             if (std::max({std::llabs(h.x - here.x), std::llabs(h.y - here.y), std::llabs(h.z - here.z)}) > 1) continue;
             Watched& w = watched_[{e.id.hi, e.id.lo}];
+            if (e.level != world::RealizationTier::R4) { // Too far away to be at work (5.19)
+                w = {};
+                w.since = e.pos_mm;
+                continue;
+            }
             count_ground(e, w);
             if (steps_ % 20 != 0) continue;
             // Biting, facing the player, or having a rest
@@ -429,6 +434,7 @@ void flood_of_the_world(std::uint64_t seed, int pairs, FloodCounts& n) {
 void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
     WalkCounts n{};
     FloodCounts flood{};
+    flood.every_place = true;
     for (std::uint64_t s = first_seed; s <= last_seed; ++s) {
         Hunt(s, n).run();
         flood_of_the_world(s, 2'000, flood);
@@ -439,11 +445,15 @@ void walkers(std::uint64_t first_seed, std::uint64_t last_seed) {
         " stairs=" + std::to_string(n.stairs) + " rubble=" + std::to_string(n.rubble) + "; " +
         std::to_string(n.chases) + " chases, " + std::to_string(n.bites) + " bites, " + std::to_string(n.local) +
         " s by the local search; " + std::to_string(flood.found) + "/" + std::to_string(flood.flooded) + " of " +
-        std::to_string(flood.pairs) + " pairs as the flood; " + std::to_string(n.same) + "/" +
+        std::to_string(flood.pairs) + " pairs as the flood, " + std::to_string(flood.climbed) + "/" +
+        std::to_string(flood.layers) + " of them in two layers of rooms; " + std::to_string(flood.nowhere) + " of " +
+        std::to_string(flood.places) + " places not on the map; " + std::to_string(n.same) + "/" +
         std::to_string(n.rebuilt) + " changed tiles as new ones";
     std::cout << "[INFO] 4.50 seeds " << first_seed << " to " << last_seed << ": " << summary << "\n";
     CHECK_MSG(n.creatures > 0u && n.still == 0u, "4.50 walkers: " + summary + n.wrong);
-    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded, "4.51 flood: " + summary + flood.wrong);
+    CHECK_MSG(flood.flooded > 0u && flood.found == flood.flooded && flood.climbed == flood.layers &&
+                  flood.places > 0u && flood.nowhere == 0u,
+              "4.51 flood: " + summary + flood.wrong);
     CHECK_MSG(n.rebuilt > 0u && n.same == n.rebuilt, "4.52 changed tiles: " + summary + n.wrong);
 }
 
@@ -452,7 +462,7 @@ void walk_tile_of_the_world() {
     InfiniteWorldStreamer st(seed128_from_u64(0ull, 42ull), 1u, 0u, 256u);
     const auto tile = st.build_walk_tile(st.walk_ground_of({0, 0, 0}));
     const std::string hash = hex_encode(tile->hash());
-    CHECK_MSG(hash == "c1dced91cd0a3fdc9ec63463779e7e55b52d37623e2bc36cea1ac5733dcf0f53",
+    CHECK_MSG(hash == "cbc766d2dd19b9dfa40e7b501153fe5cfee1474fce11d389dc56b406845f954d",
               "4.58 the tile with " + std::to_string(tile->polygons.size()) + " polygons is " + hash);
 }
 

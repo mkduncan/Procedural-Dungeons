@@ -62,7 +62,11 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
 
     if (use_bc) {
         flush_streaming();
-        origin_chunk_ = bc_chunk;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            origin_chunk_ = bc_chunk;
+            evict_distant_entities_locked();
+        }
         lx_m = static_cast<float>(bc_mm.x - bc_chunk.x * kChunkExtentMm) * 0.001f;
         const float foot_ly = static_cast<float>(bc_mm.y - bc_chunk.y * kChunkExtentMm) * 0.001f - 0.30f;
         lz_m = static_cast<float>(bc_mm.z - bc_chunk.z * kChunkExtentMm) * 0.001f;
@@ -777,6 +781,9 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     if (do_sight) explore_sight_timer_s_ = 0.32f;
     if (ctrl.grounded || ctrl.climbing || ctrl.swimming || do_sight) {
         record_player_exploration(lx_m, ly_m, lz_m, ctrl, look_yaw_rad, do_sight);
+    } else if (!ctrl.free_fly && !ctrl.is_dead) {
+        // The world knows at once that the player fell or jumped into a room. When they look around next is in no save.
+        visit_room_at(chunk_local_f_to_mm(origin_chunk_, lx_m, fy + 0.30f, lz_m));
     }
     if (is_breadcrumb_beacon_active()) {
         beacon_refresh_timer_s_ -= dt;
@@ -857,6 +864,26 @@ std::uint32_t InfiniteWorldStreamer::insert_explored_node(Vec3Mm pos_mm, bool cl
     return new_idx;
 }
 
+void InfiniteWorldStreamer::visit_room_at(Vec3Mm place_mm) {
+    if (attached_world_ == nullptr) return;
+    const ChunkCoord3D room{floor_div(place_mm.x, kChunkExtentMm), floor_div(place_mm.y, kChunkExtentMm),
+                            floor_div(place_mm.z, kChunkExtentMm)};
+    // Check ONLY the player's own AgentKnowledge (never NPC agents' knowledge; N2)
+    ObjectId player_id{1ull, 1ull};
+    for (const auto& ent : attached_world_->E.entities) {
+        if (ent.kind == world::EntityKind::Player) {
+            player_id = ent.id;
+            break;
+        }
+    }
+    if (const auto known = attached_world_->Kappa.agent_knowledge.find(player_id);
+        known != attached_world_->Kappa.agent_knowledge.end() &&
+        std::ranges::contains(known->second.visited_chunks, room))
+        return;
+    dispatch_world_command(*attached_world_, simulation::RecordedCommand{
+                                                 {}, "explore_chunk", place_mm.x, place_mm.y, place_mm.z, 0, room, {}});
+}
+
 void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, float lz_m,
                                                       const FpsControllerState& ctrl, float cam_yaw,
                                                       bool include_sight_fan) {
@@ -867,29 +894,7 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
                             static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
                         origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
     (void)insert_explored_node(cur_mm, ctrl.climbing || ctrl.swimming || ctrl.in_water);
-    if (attached_world_ != nullptr) {
-        const ChunkCoord3D cur_c{floor_div(cur_mm.x, kChunkExtentMm), floor_div(cur_mm.y, kChunkExtentMm),
-                                 floor_div(cur_mm.z, kChunkExtentMm)};
-        // Check ONLY the player's own AgentKnowledge (never NPC agents' knowledge; N2)
-        ObjectId player_id{1ull, 1ull};
-        for (const auto& ent : attached_world_->E.entities) {
-            if (ent.kind == world::EntityKind::Player) {
-                player_id = ent.id;
-                break;
-            }
-        }
-        bool already_visited = false;
-        if (auto kit = attached_world_->Kappa.agent_knowledge.find(player_id);
-            kit != attached_world_->Kappa.agent_knowledge.end()) {
-            const auto& vc = kit->second.visited_chunks;
-            already_visited = (std::find(vc.begin(), vc.end(), cur_c) != vc.end());
-        }
-        if (!already_visited) {
-            dispatch_world_command(
-                *attached_world_,
-                simulation::RecordedCommand{{}, "explore_chunk", cur_mm.x, cur_mm.y, cur_mm.z, 0, cur_c, {}});
-        }
-    }
+    visit_room_at(cur_mm);
 
     if (!include_sight_fan) return;
 

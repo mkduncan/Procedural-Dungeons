@@ -121,17 +121,30 @@ struct WalkTile {
         std::int16_t from{0}; // Cells along the side
         std::vector<std::int16_t> floors;
     };
+    // A step from a cell of the chunk to one beside it whose floor belongs to the chunk above or below
+    struct Slope {
+        std::uint8_t x{0}, z{0};
+        std::uint8_t side{0}; // As above
+        std::int16_t y{0};    // Floors, from the lower edge of the chunk. Those of others are below 0 or above 255.
+        std::int16_t other_y{0};
+        std::uint16_t polygon{0};
+
+        friend auto operator<=>(const Slope&, const Slope&) = default;
+    };
 
     ChunkCoord3D chunk{};
     std::vector<Vertex> vertices;
     std::vector<Polygon> polygons;
     std::vector<std::array<Point, 3>> heights;
     std::vector<BorderEdge> border;
+    std::vector<Slope> slopes; // In order
     std::uint8_t layers{0};
     std::uint32_t regions_beyond_layers{0}; // Left out, because the profile has 16 layers
 
     // Height of a polygon at a point on it, from its triangles
     [[nodiscard]] std::int64_t height_mm(const Polygon& p, std::int64_t x_mm, std::int64_t z_mm) const noexcept;
+    // The point of a polygon that is nearest to `at`, seen from above. All are from the corner of the chunk.
+    [[nodiscard]] Vec3Mm nearest_on(const Polygon& p, Vec3Mm at) const noexcept;
     [[nodiscard]] Blake3Hash hash() const;
 };
 
@@ -186,6 +199,7 @@ public:
     // Nothing walks over the polygons in and below a box until their tile is replaced.
     void close(ChunkCoord3D chunk, const AabbMm& box_mm);
     [[nodiscard]] const WalkTile* tile(ChunkCoord3D chunk) const;
+    [[nodiscard]] std::shared_ptr<const WalkTile> shared_tile(ChunkCoord3D chunk) const;
     [[nodiscard]] std::size_t tiles() const noexcept { return tiles_.size(); }
     [[nodiscard]] std::vector<ChunkCoord3D> chunks() const;
 
@@ -202,14 +216,26 @@ private:
         std::int16_t from{0}, to{0};           // Cells along the side
         std::int32_t from_y_mm{0}, to_y_mm{0}; // On the floor of `polygon`
     };
+    // Over cells side by side, from a polygon to one of a chunk above or below
+    struct SlopeLink {
+        std::uint16_t polygon{0};
+        ChunkCoord3D to{}; // From this chunk
+        std::uint16_t other{0};
+        std::uint8_t side{0};
+        std::int16_t line{0};             // Cells from the edge of the chunk to the common edge of the two floors
+        std::int16_t from{0}, to_cell{0}; // Cells along it
+        std::int32_t from_y_mm{0}, to_y_mm{0};
+    };
     struct Resident {
         std::shared_ptr<const WalkTile> tile;
         std::array<std::vector<Link>, 4> links; // By side, ordered by (polygon, edge, from)
+        std::vector<SlopeLink> slopes;          // Ordered by polygon, and then as they are declared
         std::vector<bool> closed;               // By polygon. Empty: none
         [[nodiscard]] bool is_closed(std::size_t polygon) const { return !closed.empty() && closed[polygon]; }
     };
     static std::vector<Link> link(const WalkTile& a, const WalkTile& b, std::uint8_t side);
     void relink(ChunkCoord3D chunk);
+    void link_slopes(ChunkCoord3D chunk);
     // The nearest place in each tile, the nearest of all first
     [[nodiscard]] std::vector<WalkPlace> find_places(Vec3Mm feet_mm, std::int64_t side_mm, std::int64_t up_mm,
                                                      std::int64_t down_mm) const;

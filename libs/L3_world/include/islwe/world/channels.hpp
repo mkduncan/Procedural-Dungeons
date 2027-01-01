@@ -78,14 +78,6 @@ struct WorldSnapshotHeader {
     friend constexpr bool operator==(const WorldSnapshotHeader&, const WorldSnapshotHeader&) noexcept = default;
 };
 
-enum class RealizationTier : std::uint8_t {
-    R0 = 0, // Latent seed + Theta/Dcal
-    R1 = 1, // Statistical basin/hold aggregates
-    R2 = 2, // Abstract graph cohorts/caravans
-    R3 = 3, // 3D millimetre kinematics
-    R4 = 4, // Full physical + GPU + 48 kHz FDN audio
-};
-
 // 1. Omega — Global World Context (Authoritative)
 struct OmegaChannel {
     WorldId world_id{};
@@ -931,6 +923,8 @@ struct World {
     TemporalChannel T{};
     StableIdRegistry id_registry{};
     tx::ConservationGate flux_gate{};
+    // How many of its revisions book the levels of creatures (§11.4 item 3). They are no events in the world.
+    std::uint64_t level_bookings{0};
     std::vector<std::uint8_t> last_upgx_batch{};
     std::uint64_t next_flux_tx_ordinal{1};
 

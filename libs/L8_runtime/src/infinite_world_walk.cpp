@@ -26,10 +26,6 @@ constexpr std::int64_t kWalkBelowMm = 1'024;
 constexpr std::int64_t kWalkAboveMm = 3'072;
 constexpr std::int64_t kBrickMm = kBrickExtentMm;
 
-// From the step in which a tile is begun to the one in which it joins. A new tile takes about half a second, and one
-// of which only a few columns have changed a twentieth of it.
-constexpr std::uint64_t kNewTileSteps = 60;
-constexpr std::uint64_t kChangedTileSteps = 12;
 constexpr std::int64_t kWalkTilesFrom = 2; // Chunks from the player to where tiles are begun
 constexpr std::int64_t kWalkTilesKept = 3; // and to where they are kept
 constexpr float kWaterRestsM = 0.004f;     // As in step_living_entities
@@ -186,14 +182,17 @@ void InfiniteWorldStreamer::set_walk_tiles(bool on) {
     walk_tiles_on_ = on;
 }
 
+void InfiniteWorldStreamer::drop_walk_task(WalkLane& lane) {
+    lane.task->unwanted = true;
+    std::unique_lock<std::mutex> lk(walk_mtx_);
+    walk_cv_.wait(lk, [&] { return lane.task->done; });
+    lane.task.reset();
+    lane.taken = false;
+}
+
 void InfiniteWorldStreamer::forget_walk_tiles() {
     for (WalkLane& lane : walk_lanes_) {
-        if (!lane.task) continue;
-        lane.task->unwanted = true;
-        std::unique_lock<std::mutex> lk(walk_mtx_);
-        walk_cv_.wait(lk, [&] { return lane.task->done; });
-        lane.task.reset();
-        lane.taken = false;
+        if (lane.task) drop_walk_task(lane);
     }
     walk_mesh_.clear();
     walk_residents_.clear();
@@ -229,12 +228,14 @@ void InfiniteWorldStreamer::work_in_walk_lane(WalkLane& lane) {
     }
 }
 
-void InfiniteWorldStreamer::begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps) {
+void InfiniteWorldStreamer::begin_walk_task(WalkLane& lane, ChunkCoord3D chunk, std::uint64_t lead_steps,
+                                            const std::array<float, 27>* water_rise_m) {
     auto task = std::make_shared<WalkTask>();
     task->ground = walk_ground_of(chunk);
+    if (water_rise_m != nullptr) task->ground.water_rise_m = *water_rise_m;
     task->due_step = senses_step_ + lead_steps;
     task->how.stop = [flag = &task->unwanted] { return flag->load(std::memory_order_relaxed); };
-    if (const auto it = walk_residents_.find(chunk); it != walk_residents_.end()) {
+    if (const auto it = walk_residents_.find(chunk); it != walk_residents_.end() && &lane != &walk_lanes_[2]) {
         task->how.before = it->second.base;
         task->how.changed_mm = std::exchange(it->second.changed_mm, {});
         it->second.water_changed = false;
@@ -260,11 +261,28 @@ bool InfiniteWorldStreamer::walk_water_changed(ChunkCoord3D chunk, const std::ar
     return false;
 }
 
-// Once in each step, before the creatures look for ways
-void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
-    if (!walk_tiles_on_) return;
+// A save holds the tiles, but not what makes it quick to build one again when its ground changes. This is found again
+// from the ground, the nearest to the player first. When it is there changes nothing but how long that takes.
+void InfiniteWorldStreamer::find_bases_of_walk_tiles(ChunkCoord3D here) {
+    WalkLane& lane = walk_lanes_[2];
+    if (lane.task) {
+        std::lock_guard<std::mutex> lk(walk_mtx_);
+        if (!lane.task->done) return;
+        const auto it = walk_residents_.find(lane.task->ground.chunk);
+        if (it != walk_residents_.end() && !it->second.base) it->second.base = lane.task->base;
+        lane.task.reset();
+        lane.taken = false;
+    }
+    const auto* next = static_cast<const ChunkCoord3D*>(nullptr);
+    for (const auto& [chunk, resident] : walk_residents_)
+        if (!resident.base && resident.changed_mm.empty() &&
+            (next == nullptr || chunks_between(chunk, here) < chunks_between(*next, here)))
+            next = &chunk;
+    if (next != nullptr) begin_walk_task(lane, *next, 0);
+}
 
-    // Where the ground has changed since the last step, nothing walks until the tile is built again.
+// Where the ground has changed since the last call, nothing walks until the tile is built again.
+void InfiniteWorldStreamer::notice_changed_ground() {
     struct Edited {
         ChunkCoord3D chunk{};
         std::shared_ptr<const geometry::SparseChunkVolume> before, after;
@@ -300,7 +318,7 @@ void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
                 walk_mesh_.close(chunk, brick);
                 resident.changed_mm.push_back(brick);
             }
-            for (const WalkLane& lane : walk_lanes_) {
+            for (const WalkLane& lane : {std::cref(walk_lanes_[0]), std::cref(walk_lanes_[1])}) {
                 if (lane.task && chunks_between(lane.task->ground.chunk, e.chunk) <= 1 &&
                     walk_domain_of(lane.task->ground.chunk).intersects(brick)) {
                     lane.task->changed_mm.push_back(brick);
@@ -308,6 +326,12 @@ void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
             }
         }
     }
+}
+
+// Once in each step, before the creatures look for ways
+void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
+    if (!walk_tiles_on_) return;
+    notice_changed_ground();
 
     for (auto it = walk_residents_.begin(); it != walk_residents_.end();) {
         if (chunks_between(it->first, here) > kWalkTilesKept) {
@@ -349,6 +373,8 @@ void InfiniteWorldStreamer::step_walk_tiles(ChunkCoord3D here) {
         walk_wanted_.erase(chunk);
         ++(again ? walk_numbers_.joined_again : walk_numbers_.joined);
     }
+
+    find_bases_of_walk_tiles(here);
 
     // The nearest to the player first
     const auto nearer = [here](ChunkCoord3D a, ChunkCoord3D b) {

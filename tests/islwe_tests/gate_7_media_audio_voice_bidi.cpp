@@ -6,6 +6,7 @@
 #include "first_session_guide.hpp"
 #include "frame_time_overlay.hpp"
 #include "game_settings.hpp"
+#include "play_core.hpp"
 #endif
 
 #include "islwe/audio/audio_engine.hpp"

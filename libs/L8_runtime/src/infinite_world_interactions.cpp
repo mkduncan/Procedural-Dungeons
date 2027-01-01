@@ -1314,6 +1314,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         carve.local_center_mm = loc_mm;
         carve.radius_mm = 1150;
         carve.tick = combat_now.ticks;
+        catch_up_with_edits(hc);
         apply_chunk_edit(hc, carve);
 
         out.applied_chunk = hc;
