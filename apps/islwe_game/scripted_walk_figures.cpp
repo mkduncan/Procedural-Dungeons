@@ -161,9 +161,12 @@ struct Bitmap {
     return b;
 }
 
-// How far away something is in the view of the depth
+// How far away something is in the view of the depth. The shader writes exp(-0.042 * metres) to the power of 2.2, and
+// the target puts the curve of sRGB over it. The darkest grey, 0, is everything from 95 m on.
 [[nodiscard]] float metres_of(int grey) noexcept {
-    return -std::log(std::max(static_cast<float>(grey), 0.5f) / 255.0f) / 0.042f;
+    const float shown = std::max(static_cast<float>(grey), 0.5f) / 255.0f;
+    const float light = shown <= 0.04045f ? shown / 12.92f : std::pow((shown + 0.055f) / 1.055f, 2.4f);
+    return -std::log(light) / (2.2f * 0.042f);
 }
 
 } // namespace
@@ -652,7 +655,10 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
     eye_ = {frame.push.camera_pos_mode[0], frame.push.camera_pos_mode[1], frame.push.camera_pos_mode[2]};
     const float cp = std::cos(st.pitch);
     look_ = {std::sin(st.yaw) * cp, std::sin(st.pitch), -std::cos(st.yaw) * cp};
-    right_ = {std::cos(st.yaw), 0.0f, std::sin(st.yaw)};
+    const float roll = st.fps_ctrl.camera_roll_rad;
+    right_ = cross(look_, {std::sin(roll), std::cos(roll), 0.0f});
+    const float across = 1.0f / std::sqrt(std::max(dot(right_, right_), 1e-6f));
+    right_ = {right_[0] * across, right_[1] * across, right_[2] * across};
     up_ = cross(right_, look_);
     tan_y_ = std::tan(std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (std::numbers::pi_v<float> / 360.0f));
     tan_x_ = tan_y_ * aspect;
@@ -723,6 +729,10 @@ void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::Infinit
                 v = {cx - (v.z - cz), v.y, cz + (v.x - cx), -v.nz, v.ny, v.nx, v.u, v.v, v.r, v.g, v.b, v.a};
             }
         }
+    } else if (options_.fault == WalkFault::JumpingBodies && frame_ % 3 == 1) {
+        for (const auto& b : bodies_)
+            for (std::uint32_t i = walks(b.kind) ? b.first : b.last; i < b.last; ++i)
+                frame.world_vertices[i].x += 0.4f;
     } else if (options_.fault == WalkFault::MissingChunk && second == 30) {
         std::erase_if(frame.static_chunk_draws, [](const auto& d) {
             return std::fabs(d.offset_m[0]) < 1.0f && std::fabs(d.offset_m[1]) < 1.0f &&
@@ -816,7 +826,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
     for (const auto& d : frame.static_chunk_draws)
         drawn.insert({origin.x + std::lround(d.offset_m[0] / kChunkM), origin.y + std::lround(d.offset_m[1] / kChunkM),
                       origin.z + std::lround(d.offset_m[2] / kChunkM)});
-    std::int64_t missing = 0;
+    std::set<ChunkCoord3D> missing;
     bool plain_missing = false;
     for (const auto& [c, seen] : in_view_) {
         const bool in_picture = std::ranges::any_of(seen.towards, [&](const Vec3& d) {
@@ -824,10 +834,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
             return ahead > 0.0f && std::fabs(dot(d, right_)) < ahead * tan_x_ &&
                    std::fabs(dot(d, up_)) < ahead * tan_y_;
         });
-        if (!in_picture || drawn.contains(c)) {
-            if (drawn.contains(c)) missing_since_.erase(c);
-            continue;
-        }
+        if (!in_picture || drawn.contains(c)) continue;
         const auto mesh = streamer.mesh_presence(c);
         if (mesh.resident != 0u) {
             bool empty = true; // Solid rock, or nothing but air: there is nothing to draw
@@ -835,7 +842,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
                 if (const auto m = streamer.resident_mesh(c, lod)) empty = m->indices.empty();
             if (empty) continue;
         }
-        ++missing;
+        missing.insert(c);
         plain_missing = plain_missing || seen.distance_m < static_cast<double>(kPlainM);
         const bool vanished = drawn_before_.contains(c);
         f.vanished += vanished ? 1 : 0;
@@ -858,8 +865,9 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
                                           : (mesh.in_work != 0u ? "a worker builds it" : "nobody builds it")));
         }
     }
-    f.missing += missing;
-    f.frames_with_missing += missing > 0 ? 1 : 0;
+    std::erase_if(missing_since_, [&](const auto& gap) { return !missing.contains(gap.first); });
+    f.missing += static_cast<std::int64_t>(missing.size());
+    f.frames_with_missing += missing.empty() ? 0 : 1;
     if (!plain_missing && !in_view_.empty() && complete_after_frames_ < 0) {
         complete_after_frames_ = frame_;
         complete_after_s_ = static_cast<double>(platform::Platform::monotonic_time_us() - start_us_) * 1e-6;
@@ -1145,7 +1153,7 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
                 continue;
             }
             darkest = std::min(darkest, grey(x, y));
-            if (metres_of(grey(x, y)) < kVeiledM + 2.0f) continue;
+            if (grey(x, y) > 0) continue;
             ++hazy;
             for (std::size_t k = 0; k < 3; ++k)
                 haze[k] += seen->rgb[(y * width + x) * 3u + k];
@@ -1188,7 +1196,7 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
         const auto x = static_cast<std::size_t>((u + 1.0f) * 0.5f * static_cast<float>(width));
         const auto y = static_cast<std::size_t>((1.0f - v) * 0.5f * static_cast<float>(height));
         const float shown = is_clear(x, y) ? kVeiledM : std::min(metres_of(grey(x, y)), kVeiledM);
-        const float unsure = is_clear(x, y) ? 0.0f : 1.5f / (0.042f * static_cast<float>(std::max(grey(x, y), 1)));
+        const float unsure = is_clear(x, y) ? 0.0f : metres_of(grey(x, y)) - metres_of(grey(x, y) + 2);
         const Vec3 d = towards(u, v);
         ++f.rays;
         const float allowed = std::min(shown - std::max({1.5f, shown * 0.10f, unsure}), kSharpM);

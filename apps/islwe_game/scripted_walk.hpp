@@ -34,7 +34,7 @@ enum class WalkFault : std::uint8_t {
     StoneInAir,    // A stone hangs in the air above the player, twice in a minute.
     PaperWall,     // A wall is drawn across the way, and is not there, once in a minute.
     UndrawnWall,   // The walls around the player are not drawn, for two seconds of each minute.
-    JumpingBodies, // Bodies are drawn where they are at the last step, not between two steps.
+    JumpingBodies, // Bodies are drawn 0.4 m aside in one of three frames.
 };
 [[nodiscard]] std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept;
 
@@ -76,7 +76,6 @@ public:
 
     [[nodiscard]] bool done() const noexcept { return step_ >= options_.steps; }
     [[nodiscard]] bool paced() const noexcept { return step_ < options_.paced_steps; }
-    [[nodiscard]] WalkFault fault() const noexcept { return options_.fault; }
     // At the pace of the clock: waits until the next step is due
     void keep_pace();
     // What the player does in this step
@@ -91,7 +90,7 @@ public:
                const PlayState& st);
     [[nodiscard]] std::vector<runtime::DrawnBody>& bodies() noexcept { return bodies_; }
     [[nodiscard]] bool wants_picture() const noexcept;
-    static constexpr float kViewOfDepth = 3.0f; // As F6 switches it on: exp(-0.042 * metres), in grey
+    static constexpr float kViewOfDepth = 3.0f; // As F6 switches it on: the farther, the darker
     [[nodiscard]] std::filesystem::path picture_file() const { return options_.out_dir / "picture.bmp"; }
     [[nodiscard]] std::filesystem::path depth_file() const { return options_.out_dir / "depth.bmp"; }
     // Counts what these two files show
