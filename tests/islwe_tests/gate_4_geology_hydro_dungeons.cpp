@@ -2931,6 +2931,21 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(bcr.mode == physics::LocomotionMode::Crawl && bcr.height_mm == 680 && bcr.eye_offset_mm == 520 &&
                           bcr.breathing_gas_zone == 0u && std::llabs(bcr.pos.x_mm - 950LL) <= 60LL,
                       "Crawl constants/speed mismatch: x=" + std::to_string(bcr.pos.x_mm));
+            // Under a plate of 70 mm one does not get up through it: to 1,800 mm, and to 1,200 mm with and without the
+            // key
+            const auto gets_up_to = [&](std::int64_t plate_mm, bool key) {
+                const auto under_plate = [=](Vec3Mm p) -> std::int64_t {
+                    return std::min<std::int64_t>(p.y, std::llabs(p.y - plate_mm) - 35LL);
+                };
+                physics::CharacterBody b = bcr;
+                physics::MoveInput in_plate{};
+                in_plate.want_crouch = key;
+                physics::PhysicsWorld::move_character(b, in_plate, ep, under_plate, 50);
+                return b.height_mm;
+            };
+            CHECK_MSG(gets_up_to(1'315LL, false) == 1200 && gets_up_to(825LL, false) == 680 &&
+                          gets_up_to(825LL, true) == 680 && gets_up_to(2'100LL, false) == 1800,
+                      "Somebody got up through a plate");
 
             // 5. Climb (1,400 mm/s), rough-rock slope boundaries (64/65/92/93 deg) & Mohs (2.9/3.0), stamina regen
             auto void_sdf = [](Vec3Mm) -> std::int64_t { return 10'000LL; };
