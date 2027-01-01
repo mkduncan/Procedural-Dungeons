@@ -11,6 +11,13 @@ namespace islwe::world::streaming {
 StreamDirector::StreamDirector(std::size_t max_meshes, std::size_t max_plans)
     : max_meshes_(max_meshes), max_plans_(max_plans) {}
 
+// What is unloaded counts as never asked for. Every step looks through all slots several times, so that the game got
+// slower with each room that somebody had been near.
+void StreamDirector::begin_frame(std::uint64_t frame_index) {
+    frame_ = frame_index;
+    std::erase_if(slots_, [](const auto& slot) { return slot.second.state == StreamState::Unloaded; });
+}
+
 void StreamDirector::request(const StreamItemKey& key, bool pin) {
     auto& slot = slots_[key];
     slot.last_touch_frame = frame_;

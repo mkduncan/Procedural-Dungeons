@@ -775,6 +775,28 @@ void in_view_goes_up_first() {
     }
 }
 
+// 5.22h What was let go of is forgotten, so that a step takes as long after an hour of walking as after a minute.
+void what_is_gone_is_forgotten() {
+    using world::streaming::StreamableKind;
+    using world::streaming::StreamItemKey;
+    world::streaming::StreamDirector director(8u, 8u);
+    std::size_t evicted = 0u, most = 0u;
+    for (std::uint64_t step = 1; step <= 300u; ++step) {
+        director.begin_frame(step);
+        most = std::max(most, director.known());
+        const ChunkCoord3D here{static_cast<std::int64_t>(step), 0, 0};
+        director.request(StreamItemKey{.kind = StreamableKind::ChunkPlan, .chunk = here});
+        director.request(StreamItemKey{.kind = StreamableKind::ChunkMeshLod1, .chunk = here, .lod = 1u});
+        for (const StreamItemKey& key : director.pop_queued(4u))
+            director.mark_ready_to_commit(key, 1'024u);
+        (void)director.commit_barrier();
+        evicted += director.evict_to_budget().size();
+    }
+    CHECK_MSG(evicted == 2u * (300u - 8u) && most == 16u, "5.22h " + std::to_string(evicted) +
+                                                              " are let go of, and at most " + std::to_string(most) +
+                                                              " are known");
+}
+
 } // namespace
 
 // 5.22 The player sees no holes in the rock: not where they dig, not where levels of detail meet, and not while the
@@ -787,6 +809,7 @@ void rock_without_holes() {
     in_view_goes_up_first();
     dug_rock_shows_what_is_inside();
     who_digs_stands_in_rock();
+    what_is_gone_is_forgotten();
 }
 
 } // namespace islwe::tests

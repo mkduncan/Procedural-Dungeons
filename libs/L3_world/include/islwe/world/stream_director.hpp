@@ -91,7 +91,7 @@ public:
     [[nodiscard]] std::size_t max_meshes() const noexcept { return max_meshes_; }
     [[nodiscard]] std::size_t max_plans() const noexcept { return max_plans_; }
 
-    void begin_frame(std::uint64_t frame_index) noexcept { frame_ = frame_index; }
+    void begin_frame(std::uint64_t frame_index); // Forgets what was let go of in the steps before
     void set_view(const StreamView& view);
     [[nodiscard]] bool in_view(ChunkCoord3D c) const noexcept;
     void request(const StreamItemKey& key, bool pin = false);
@@ -133,6 +133,7 @@ public:
     [[nodiscard]] StreamState state_of(const StreamItemKey& key) const noexcept;
     [[nodiscard]] std::size_t resident_count(StreamableKind kind) const noexcept;
     [[nodiscard]] std::size_t total_evictions() const noexcept { return total_evictions_; }
+    [[nodiscard]] std::size_t known() const noexcept { return slots_.size(); }
 
 private:
     [[nodiscard]] float distance2(ChunkCoord3D c) const noexcept;
