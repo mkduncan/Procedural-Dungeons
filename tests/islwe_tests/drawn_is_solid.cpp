@@ -488,14 +488,15 @@ void look_into_lists(const Room& room, Counts& n) {
         for (float z = 0.3f; z < 32.6f; z += 0.7f)
             for (float y = room.plan->floor_ly; y < std::min(room.plan->floor_ly + 6.0f, 32.6f); y += 0.6f) {
                 const Vec3Mm p = room.global({x, y, z});
-                const auto listed = cells.props_near(p);
-                if (!listed) continue;
+                const auto list = cells.props_near(p);
+                if (!list) continue;
+                const auto& listed = *list;
                 for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(cells.flat_props.size()); ++i) {
                     const auto& body = cells.flat_props[i];
                     const Vec3Mm rel{p.x - body.origin_mm.x, p.y - body.origin_mm.y, p.z - body.origin_mm.z};
                     if (runtime::detail::eval_collider_mm_d(body.col, rel) >= 555.0) continue;
                     ++n.near;
-                    if (std::ranges::find(*listed, i) == listed->end()) ++n.not_listed;
+                    if (std::ranges::find(listed, i) == listed.end()) ++n.not_listed;
                 }
             }
 }

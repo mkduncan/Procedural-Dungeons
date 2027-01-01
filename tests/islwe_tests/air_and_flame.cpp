@@ -337,18 +337,19 @@ void sparks_and_braziers(std::uint64_t first_seed) {
     std::size_t halls = 0u;
     for (std::uint64_t s = first_seed; s < first_seed + 6u; ++s) {
         Play h(s);
-        const auto hall = h.find([](const ChunkPlan& p) {
+        const auto found = h.find([](const ChunkPlan& p) {
             return p.archetype == ChunkArchetype::AncientDungeon &&
                    std::ranges::any_of(p.lights, [](const auto& l) { return l.flame; });
         });
-        if (!hall) continue;
+        if (!found) continue;
+        const ChunkCoord3D hall = *found;
         ++halls;
         if (halls == 1u) { // While the player has gone to the room next door
             Play beside(s);
-            beside.enter(*hall);
-            beside.enter({hall->x + 1, hall->y, hall->z});
-            beside.room = *hall;
-            const bool has_cells = beside.w.Hcal.gas_grids.contains(*hall);
+            beside.enter(hall);
+            beside.enter({hall.x + 1, hall.y, hall.z});
+            beside.room = hall;
+            const bool has_cells = beside.w.Hcal.gas_grids.contains(hall);
             CHECK_MSG(has_cells, "4.73: the air of the hall next door is not known cell by cell");
             const std::size_t none_yet = beside.blasts();
             if (has_cells) beside.fill(190, 90, everywhere);
@@ -358,7 +359,7 @@ void sparks_and_braziers(std::uint64_t first_seed) {
                                                             ": a brazier in firedamp next door made " +
                                                             std::to_string(beside.blasts() - none_yet) + " explosions");
         }
-        h.enter(*hall);
+        h.enter(hall);
         const std::size_t quiet = h.blasts();
         for (int i = 0; i < 25; ++i)
             h.creatures();
