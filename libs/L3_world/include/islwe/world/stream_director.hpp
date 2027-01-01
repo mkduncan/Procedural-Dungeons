@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace islwe::world::streaming {
@@ -136,7 +137,14 @@ public:
     [[nodiscard]] std::size_t known() const noexcept { return slots_.size(); }
 
 private:
+    struct Turn {
+        int turn;
+        float distance2;
+        std::pair<const StreamItemKey, StreamSlot>* item;
+    };
+
     [[nodiscard]] float distance2(ChunkCoord3D c) const noexcept;
+    void put_queued_in_order();
 
     StreamView view_{};
     std::size_t max_meshes_{kMaxCachedChunkMeshes};
@@ -145,6 +153,9 @@ private:
     std::size_t total_evictions_{0};
     std::map<StreamItemKey, StreamSlot> slots_;
     std::vector<StreamItemKey> ready_to_commit_keys_;
+    std::vector<Turn> turns_; // What was queued when it was last put in order, and the next of it
+    std::size_t next_turn_{0};
+    bool in_order_{false};
 };
 
 } // namespace islwe::world::streaming

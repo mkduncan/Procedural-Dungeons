@@ -11,11 +11,14 @@ namespace islwe::world::streaming {
 StreamDirector::StreamDirector(std::size_t max_meshes, std::size_t max_plans)
     : max_meshes_(max_meshes), max_plans_(max_plans) {}
 
-// What is unloaded counts as never asked for. Every step looks through all slots several times, so that the game got
-// slower with each room that somebody had been near.
+// What is unloaded and was not asked for in the last step counts as never asked for. Every step looks through all slots
+// several times, so that the game got slower with each room that somebody had been near.
 void StreamDirector::begin_frame(std::uint64_t frame_index) {
+    std::erase_if(slots_, [this](const auto& slot) {
+        return slot.second.state == StreamState::Unloaded && slot.second.last_touch_frame < frame_;
+    });
     frame_ = frame_index;
-    std::erase_if(slots_, [](const auto& slot) { return slot.second.state == StreamState::Unloaded; });
+    in_order_ = false;
 }
 
 void StreamDirector::request(const StreamItemKey& key, bool pin) {
@@ -24,6 +27,7 @@ void StreamDirector::request(const StreamItemKey& key, bool pin) {
     if (pin) slot.pinned = true;
     if (slot.state == StreamState::Unrequested || slot.state == StreamState::Unloaded) {
         slot.state = StreamState::Queued;
+        in_order_ = false;
     }
 }
 
@@ -50,6 +54,7 @@ void StreamDirector::invalidate(const StreamItemKey& key) {
 void StreamDirector::clear() {
     slots_.clear();
     ready_to_commit_keys_.clear();
+    in_order_ = false;
 }
 
 void StreamDirector::mark_resident(const StreamItemKey& key, std::size_t bytes_used, bool pin) {
@@ -63,6 +68,7 @@ void StreamDirector::mark_resident(const StreamItemKey& key, std::size_t bytes_u
 
 void StreamDirector::set_view(const StreamView& view) {
     view_ = view;
+    in_order_ = false;
     for (auto& [k, slot] : slots_)
         if (slot.state == StreamState::Resident && in_view(k.chunk)) slot.last_in_view_frame = frame_;
 }
@@ -94,31 +100,33 @@ bool StreamDirector::in_view(ChunkCoord3D c) const noexcept {
     return along > -0.87f && std::sqrt(beside2) <= 1.25f * along + 1.4f;
 }
 
-std::vector<StreamItemKey> StreamDirector::pop_queued(std::size_t max_batch) {
-    struct Turn {
-        int turn;
-        float distance2;
-        const StreamItemKey* key;
-        StreamSlot* slot;
-    };
+void StreamDirector::put_queued_in_order() {
     const auto turn_of = [this](const StreamItemKey& k) {
         const int first = k.kind == StreamableKind::ChunkPlan ? 0 : (k.kind == StreamableKind::ChunkMeshLod0 ? 1 : 2);
         return 2 * first + (in_view(k.chunk) ? 0 : 1);
     };
-    std::vector<Turn> queued;
-    for (auto& [k, slot] : slots_)
-        if (slot.state == StreamState::Queued) queued.push_back({turn_of(k), distance2(k.chunk), &k, &slot});
-    std::sort(queued.begin(), queued.end(), [](const Turn& a, const Turn& b) {
+    turns_.clear();
+    for (auto& item : slots_)
+        if (item.second.state == StreamState::Queued)
+            turns_.push_back({turn_of(item.first), distance2(item.first.chunk), &item});
+    std::sort(turns_.begin(), turns_.end(), [](const Turn& a, const Turn& b) {
         if (a.turn != b.turn) return a.turn < b.turn;
         if (a.distance2 != b.distance2) return a.distance2 < b.distance2;
-        return *a.key < *b.key;
+        return a.item->first < b.item->first;
     });
-    queued.resize(std::min(queued.size(), max_batch));
+    next_turn_ = 0u;
+    in_order_ = true;
+}
+
+// A step asks several times for some, and only the first time puts all in order.
+std::vector<StreamItemKey> StreamDirector::pop_queued(std::size_t max_batch) {
+    if (!in_order_) put_queued_in_order();
     std::vector<StreamItemKey> out;
-    out.reserve(queued.size());
-    for (const Turn& turn : queued) {
-        turn.slot->state = StreamState::Loading;
-        out.push_back(*turn.key);
+    while (out.size() < max_batch && next_turn_ < turns_.size()) {
+        auto& [key, slot] = *turns_[next_turn_++].item;
+        if (slot.state != StreamState::Queued) continue;
+        slot.state = StreamState::Loading;
+        out.push_back(key);
     }
     return out;
 }
