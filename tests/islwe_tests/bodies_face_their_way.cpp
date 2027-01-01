@@ -166,11 +166,9 @@ void bodies_turn_as_the_camera_does() {
         float worst_mm = 0.0f;
         for (const auto& [shortest, longest] : lengths)
             worst_mm = std::max(worst_mm, 1000.0f * (longest - shortest));
-        std::cout << "[INFO] 5.21 the skin of fauna " << subtype << " stretches by " << worst_mm
-                  << " mm at most
-                     ";
-            CHECK_MSG(worst_mm <= 40.0f, "5.21 the skin of fauna " + std::to_string(subtype) + " tears: an edge gets " +
-                                             std::to_string(worst_mm) + " mm longer");
+        std::cout << "[INFO] 5.21 the skin of fauna " << subtype << " stretches by " << worst_mm << " mm at most\n";
+        CHECK_MSG(worst_mm <= 40.0f, "5.21 the skin of fauna " + std::to_string(subtype) + " tears: an edge gets " +
+                                         std::to_string(worst_mm) + " mm longer");
     }
 }
 
