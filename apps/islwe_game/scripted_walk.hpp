@@ -305,7 +305,6 @@ private:
     // The camera of the last frame
     std::array<float, 3> eye_{}, look_{}, right_{}, up_{};
     float tan_x_{1.0f}, tan_y_{1.0f};
-    std::optional<std::array<int, 3>> haze_; // The colour of what is too far away
     std::int64_t most_clear_kept_{0};
 
     std::vector<std::pair<std::int64_t, std::uint64_t>> memory_; // Step, bytes

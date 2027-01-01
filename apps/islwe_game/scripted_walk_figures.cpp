@@ -1143,6 +1143,9 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
     const auto is_clear = [&](std::size_t x, std::size_t y) {
         return depth->rgb[(y * width + x) * 3u + 2u] >= grey(x, y) + 5;
     };
+    const auto is_middle = [&](std::size_t x, std::size_t y) { // Nothing is written there
+        return x >= width / 4u && x < width * 3u / 4u && y >= height / 4u && y < height * 3u / 4u;
+    };
     std::int64_t clear = 0, hazy = 0;
     std::array<std::int64_t, 3> haze{};
     int darkest = 255;
@@ -1153,7 +1156,7 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
                 continue;
             }
             darkest = std::min(darkest, grey(x, y));
-            if (grey(x, y) > 0) continue;
+            if (grey(x, y) > 0 || !is_middle(x, y)) continue;
             ++hazy;
             for (std::size_t k = 0; k < 3; ++k)
                 haze[k] += seen->rgb[(y * width + x) * 3u + k];
@@ -1165,18 +1168,15 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
     f.farthest_drawn_m = std::max(f.farthest_drawn_m, static_cast<double>(metres_of(darkest)));
     const bool dark = lamp_off_since_ >= 0 && step_ - lamp_off_since_ >= 15;
     if (dark) count_light(seen->rgb, width, height);
-    if (lamp_off_since_ < 0 && hazy >= 200)
-        haze_ = {
-            {static_cast<int>(haze[0] / hazy), static_cast<int>(haze[1] / hazy), static_cast<int>(haze[2] / hazy)}};
-    if (haze_ && lamp_off_since_ < 0) {
-        // The middle of the picture, where nothing is written on it
+    if (lamp_off_since_ < 0 && hazy >= 200) {
         std::array<std::int64_t, 80> differs{}; // By two metres
-        for (std::size_t y = height / 4u; y < height * 3u / 4u; ++y)
-            for (std::size_t x = width / 4u; x < width * 3u / 4u; ++x) {
-                if (is_clear(x, y)) continue;
-                int most = 0;
+        for (std::size_t y = 0; y < height; ++y)
+            for (std::size_t x = 0; x < width; ++x) {
+                if (is_clear(x, y) || !is_middle(x, y)) continue;
+                std::int64_t most = 0;
                 for (std::size_t k = 0; k < 3; ++k)
-                    most = std::max(most, std::abs(seen->rgb[(y * width + x) * 3u + k] - (*haze_)[k]));
+                    most =
+                        std::max<std::int64_t>(most, std::llabs(seen->rgb[(y * width + x) * 3u + k] - haze[k] / hazy));
                 if (most > 3) ++differs[static_cast<std::size_t>(metres_of(grey(x, y)) * 0.5f)];
             }
         for (std::size_t i = differs.size(); i-- > 0;) {
