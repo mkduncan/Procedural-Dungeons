@@ -1,0 +1,113 @@
+name: 'Experiment: headless'
+'on':
+  push:
+    branches:
+    - experiment/3.7.0-headless
+permissions:
+  contents: read
+concurrency:
+  group: exp-headless
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: 42 108 777 2026 99999
+  VULKAN_SDK_VERSION: 1.4.363.1
+  VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+  MESA_LAVAPIPE_VERSION: 26.3.2
+  MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+  GLSLANG_VERSION: 16.7.0
+jobs:
+  verify-233-regressions:
+    name: Regression Guard (Revert 2.3.3 Fixes -> Expect 3.27 & 3.28 Fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - name: Checkout repository with full history
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+        ref: 5b516ca9176bb4ff10c628e4233723e14d935f89
+    - name: Cache apt archives (verify-233-regressions)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-regressions-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-regressions-
+
+          '
+    - name: Install GCC 14, Ninja, CMake, and Python 3
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  gcc-14 g++-14 ninja-build cmake ccache python3\n"
+    - name: Revert 2.3.3 production fixes while retaining 3.27 and 3.28 regression tests
+      run: python3 scripts/revert_233_fixes_for_guard.py
+    - name: Cache prebuilt Ring-1 vendor libraries (verify-233-regressions)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/verify-233-regressions
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-regressions-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (verify-233-regressions)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-verify-233-
+
+          '
+    - name: Build headless islwe_tests against reverted 2.3.3 fixes
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "cmake -B build/revert-check -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Release \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/verify-233-regressions\" \\\n  -DISLWE_HEADLESS_ONLY=ON \\\n  -DISLWE_ENABLE_GPU_TESTS=OFF\ncmake --build build/revert-check --target islwe_tests\npython3 scripts/export_vendor_cache.py --export --build-dir build/revert-check --cache-dir \"$HOME/.cache/islwe-vendor/verify-233-regressions\"\nccache -s\n"
+    - name: Run Gate 3 and assert both 3.27 and 3.28 fail
+      run: "set +e\n./build/revert-check/tests/islwe_tests/islwe_tests --gate 3 2>&1 | tee revert_gate3.log\nrc=${PIPESTATUS[0]}\nset -e\nif [ \"$rc\" -eq 0 ]; then\n  echo \"ERROR: Gate 3 unexpectedly passed after reverting 2.3.3 fixes!\" >&2\n  exit 1\nfi\ngrep -Eq '3\\.27[AB]:' revert_gate3.log\ngrep -Eq '3\\.28[ABC]:' revert_gate3.log\n{\n  echo \"### Regression Guard Verified (Tests 3.27 & 3.28 Fail With 2.3.3 Fixes Reverted)\"\n  echo \"\"\n  echo \"Gate 3 exited with status \\`$rc\\` as expected:\"\n  echo '```text'\n  grep -E '3\\.2[78][ABC]:' revert_gate3.log || true\n  echo '```'\n} >> \"$GITHUB_STEP_SUMMARY\"\n"
+  linux-coverage:
+    name: Linux x64 (Clang 18 LLVM Source Coverage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 5b516ca9176bb4ff10c628e4233723e14d935f89
+        fetch-depth: 0
+    - name: Cache apt archives (linux-coverage)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-
+
+          '
+    - name: Install Clang 18, libc++ 18, LLVM 18 coverage tools, Ninja, and CMake
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build \\\n  cmake ccache python3\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (linux-coverage)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/linux-coverage
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (linux-coverage)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-coverage-
+
+          '
+    - name: Configure and build headless suite with source-based coverage
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "cmake -B build/coverage -G Ninja \\\n  -DCMAKE_BUILD_TYPE=Dev \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-coverage\" \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++ -O1 -g -fprofile-instr-generate -fcoverage-mapping\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++ -fprofile-instr-generate -fcoverage-mapping\" \\\n  -DISLWE_HEADLESS_ONLY=ON \\\n  -DISLWE_ENABLE_GPU_TESTS=OFF\ncmake --build build/coverage --target islwe_tests\npython3 scripts/export_vendor_cache.py --export --build-dir build/coverage --cache-dir \"$HOME/.cache/islwe-vendor/linux-coverage\"\nccache -s\n"
+    - name: Run Gates 1-7 and publish per-library line & branch coverage report
+      env:
+        LLVM_PROFILE_FILE: build/coverage/islwe-%p.profraw
+      run: "set -o pipefail\n# All gates, in groups that run at the same time. One after the other they took 41 of the 45 minutes.\ngroups=(\"--gate 1 --gate 2 --gate 7\" \"--gate 3\" \"--gate 4 --gate 5 --gate 6 --without-long\"\n        \"--gate 4 --gate 5 --only-long\" \"--gate 6 --only-long\" \"--gate 5 --only-views\")\npids=()\nfor g in \"${!groups[@]}\"; do\n  read -ra group <<< \"${groups[$g]}\"\n  ./build/coverage/tests/islwe_tests/islwe_tests \"${group[@]}\" > \"coverage_gates_$g.log\" 2>&1 & pids+=($!)\ndone\nrc=0\nfor pid in \"${pids[@]}\"; do wait \"$pid\" || rc=1; done\ncat coverage_gates_*.log\ntest \"$rc\" -eq 0\nllvm-profdata-18 merge -sparse build/coverage/islwe-*.profraw -o build/coverage/islwe.profdata\nllvm-cov-18 report ./build/coverage/tests/islwe_tests/islwe_tests \\\n  -instr-profile=build/coverage/islwe.profdata \\\n  -ignore-filename-regex='(tests/|/usr/|third_party/)' | tee coverage-summary.txt\n{\n  echo \"### LLVM Source-Based Coverage Summary (Gates 1-7, Headless Suite)\"\n  echo \"\"\n  echo '```text'\n  tail -n 60 coverage-summary.txt\n  echo '```'\n} >> \"$GITHUB_STEP_SUMMARY\"\n"
