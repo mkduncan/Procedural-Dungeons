@@ -274,7 +274,9 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
                 continue;
             }
             const std::int64_t gate_way_us = plan_ptr->has_portcullis_gate ? gate_way_us_locked(plan_ptr->coord) : 0LL;
+            constexpr double kClimbMm = 480.0;
             for (const auto& col : plan_ptr->prop_colliders) {
+                if (static_cast<double>(beside_collider_mm(col, rel_mm)) >= (col.climbable ? kClimbMm : d_mm)) continue;
                 std::optional<SolidColliderMm> lifted;
                 if (col.is_gate && gate_way_us > 0LL) {
                     lifted = raised_gate(col, gate_way_us);
@@ -282,7 +284,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
                 }
                 const double dc_mm = eval_collider_mm_d(lifted ? *lifted : col, rel_mm);
                 if (col.climbable) {
-                    if (dc_mm < 480.0) near_climb = true;
+                    if (dc_mm < kClimbMm) near_climb = true;
                     continue; // Ladders guide climbing without blocking shaft interior
                 }
                 if (dc_mm < d_mm) {
@@ -429,6 +431,7 @@ std::int64_t InfiniteWorldStreamer::route_distance_mm(const std::vector<AabbMm>&
         };
         const double dx = away(g_mm.x, b.min.x, b.max.x), dy = away(g_mm.y, b.min.y, b.max.y),
                      dz = away(g_mm.z, b.min.z, b.max.z);
+        if (std::max({dx, dy, dz}) + static_cast<double>(kBoundsMm) >= d_mm) continue;
         const double out_mm = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (out_mm > 0.0) d_mm = std::min(d_mm, out_mm + static_cast<double>(kBoundsMm));
     }

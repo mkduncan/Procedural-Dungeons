@@ -502,27 +502,24 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const bool any_lifted_gate = !open_gate_chunks.empty() || !gates_moving_snap.empty();
         std::int64_t lim = active_lim_mm();
         if (!terr.accel->prop_groups.empty()) {
-            std::uint64_t prop_mask = 0ull;
-            if (lim <= 555LL && terr.accel->lookup_cell_prop_mask(g_mm, prop_mask)) {
-                if (prop_mask != 0ull) {
-                    for (std::uint64_t m = prop_mask; m != 0ull; m &= (m - 1ull)) {
-                        const auto& fp = terr.accel->flat_props[static_cast<std::size_t>(std::countr_zero(m))];
-                        std::optional<SolidColliderMm> lifted;
-                        if (fp.col.is_gate && any_lifted_gate) {
-                            lifted = raised_gate(fp.col, gate_way_us(fp.plan_coord));
-                            if (!lifted) continue;
-                        }
-                        const Vec3Mm rel_mm{g_mm.x - fp.origin_mm.x, g_mm.y - fp.origin_mm.y, g_mm.z - fp.origin_mm.z};
-                        if (!fp.expanded_bounds_mm.contains(rel_mm)) continue;
-                        if (std::llabs(rel_mm.x - fp.col.local_mm.x) - fp.hx_mm >= lim) continue;
-                        if (std::llabs(rel_mm.y - fp.col.local_mm.y) - fp.hy_mm >= lim) continue;
-                        if (std::llabs(rel_mm.z - fp.col.local_mm.z) - fp.hz_mm >= lim) continue;
-                        const double dc_mm = eval_collider_mm_d(lifted ? *lifted : fp.col, rel_mm);
-                        if (dc_mm < d_mm) {
-                            d_mm = dc_mm;
-                            if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
-                            lim = active_lim_mm();
-                        }
+            if (const auto props = (lim <= 555LL) ? terr.accel->props_near(g_mm) : std::nullopt) {
+                for (const std::uint32_t i : *props) {
+                    const auto& fp = terr.accel->flat_props[i];
+                    std::optional<SolidColliderMm> lifted;
+                    if (fp.col.is_gate && any_lifted_gate) {
+                        lifted = raised_gate(fp.col, gate_way_us(fp.plan_coord));
+                        if (!lifted) continue;
+                    }
+                    const Vec3Mm rel_mm{g_mm.x - fp.origin_mm.x, g_mm.y - fp.origin_mm.y, g_mm.z - fp.origin_mm.z};
+                    if (!fp.expanded_bounds_mm.contains(rel_mm)) continue;
+                    if (std::llabs(rel_mm.x - fp.col.local_mm.x) - fp.hx_mm >= lim) continue;
+                    if (std::llabs(rel_mm.y - fp.col.local_mm.y) - fp.hy_mm >= lim) continue;
+                    if (std::llabs(rel_mm.z - fp.col.local_mm.z) - fp.hz_mm >= lim) continue;
+                    const double dc_mm = eval_collider_mm_d(lifted ? *lifted : fp.col, rel_mm);
+                    if (dc_mm < d_mm) {
+                        d_mm = dc_mm;
+                        if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
+                        lim = active_lim_mm();
                     }
                 }
             } else {
