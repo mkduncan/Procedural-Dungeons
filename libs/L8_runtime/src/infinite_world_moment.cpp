@@ -59,7 +59,9 @@ void InfiniteWorldStreamer::keep_moment(PlayMoment& m) {
     }
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    evict_distant_entities_locked(); // No room is here that would not be here after loading.
+    evict_distant_entities_locked(); // No room is here that would not be here after loading,
+    rooms_come_when_asked_ = true;   // nor does one come from now on that would not come then (take_up_rooms()).
+    run_in_frames(true);
     sort_canonical_entities_and_props_locked();
     for (const LivePhysicsProp& t : population().things) {
         const auto at = t.jolt_driven ? std::ranges::find(clusters, t.fracture_cluster_id) : clusters.end();
