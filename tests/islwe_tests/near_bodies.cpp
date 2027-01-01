@@ -71,7 +71,7 @@ void near_bodies() {
                     around.may_use_prepared = true;
                     around.for_one_movement = true;
                     for (int q = 0; q < 40; ++q) {
-                        const std::int64_t most = q == 0 ? 0 : (q < 30 ? 900 : 7'000);
+                        const std::int64_t most = q == 0 ? 0 : q < 25 ? 900 : q < 33 ? 3'600 : 7'000;
                         const Vec3Mm p{places[k].x + up_to_mm(most), places[k].y + up_to_mm(most),
                                        places[k].z + up_to_mm(most)};
                         std::uint16_t material = 0u, material_alone = 0u;
