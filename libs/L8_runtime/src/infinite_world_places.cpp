@@ -212,8 +212,8 @@ std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, cons
     for (int k = 0; k < 2 * kPlaces; ++k) {
         // At first where both its feet stand on the level floor, beside a stair too, then where no stair is near
         const bool on_the_floor = k < kPlaces;
-        const int i = k % kPlaces;
-        const float dx = ((i % 2 == 0) ? 0.4f : -0.4f) * static_cast<float>((i + 1) / 2);
+        const int i = k % kPlaces, out = (i + 1) / 2;
+        const float dx = ((i % 2 == 0) ? 0.4f : -0.4f) * static_cast<float>(out);
         const Ground g{middle.x0 + dx, middle.z0, middle.x1 + dx, middle.z1};
         const Ground with_feet{g.x0, g.z0 - 0.8f, g.x1, g.z1 + 0.8f};
         const auto in_reach = [&](const auto& other) { return gap_m(with_feet, other) < 0.0f; };
@@ -385,13 +385,13 @@ void put_mine(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
         using Sides = std::array<float, 2>; // The lower and the higher one
         std::array<std::optional<Sides>, 2u * kHalf + 1u> floors{};
         std::vector<float> known;
-        for (int k = -kHalf; k <= kHalf; ++k) {
-            const float z = p.hub_lz + static_cast<float>(k);
+        for (std::size_t n = 0; n < floors.size(); ++n) {
+            const float z = p.hub_lz + static_cast<float>(static_cast<int>(n) - kHalf);
             const auto left = rock_at(x - half_width, p.floor_ly + 1.5f, z, -1.0, 3.0);
             const auto right = rock_at(x + half_width, p.floor_ly + 1.5f, z, -1.0, 3.0);
             if (!left || !right) continue;
             known.push_back(0.5f * (*left + *right));
-            floors[static_cast<std::size_t>(k + kHalf)] = Sides{std::min(*left, *right), std::max(*left, *right)};
+            floors[n] = Sides{std::min(*left, *right), std::max(*left, *right)};
         }
         if (known.empty()) return;
         std::ranges::sort(known);

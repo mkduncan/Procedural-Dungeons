@@ -83,6 +83,7 @@ std::optional<InfiniteWorldStreamer::FallPlace> InfiniteWorldStreamer::fall_plac
         eval_world_sdf_global_mm({air_mm.x, *roof + 700LL, air_mm.z}) > 0.0f ||
         eval_world_sdf_global_mm({air_mm.x, *roof + 1'750LL, air_mm.z}) > 0.0f)
         return std::nullopt;
+    const std::int64_t roof_mm = *roof;
     std::int64_t lowest = std::numeric_limits<std::int64_t>::max(), highest = std::numeric_limits<std::int64_t>::min();
     for (const auto& [dx, dz] :
          std::array<std::array<std::int64_t, 2>, 5>{{{0, 0}, {900, 0}, {-900, 0}, {0, 900}, {0, -900}}}) {
@@ -93,8 +94,8 @@ std::optional<InfiniteWorldStreamer::FallPlace> InfiniteWorldStreamer::fall_plac
         lowest = std::min(lowest, *ground);
         highest = std::max(highest, *ground);
     }
-    if (highest - lowest > 700LL || *roof - highest < least_height_mm) return std::nullopt;
-    return FallPlace{{air_mm.x, *roof, air_mm.z}, lowest};
+    if (highest - lowest > 700LL || roof_mm - highest < least_height_mm) return std::nullopt;
+    return FallPlace{{air_mm.x, roof_mm, air_mm.z}, lowest};
 }
 
 // Breaks a slab out of the rock and lets its pieces fall. They become a heap when they lie still (§9.3.2).
@@ -204,8 +205,8 @@ InfiniteWorldStreamer::FallingPieces InfiniteWorldStreamer::let_fall(const Loose
 
 // A burst throws its slab to where `floor_target_mm` is.
 Vec3Mm InfiniteWorldStreamer::burst_velocity_mm_s(const AabbMm& slab_mm, Vec3Mm target_mm) noexcept {
-    const double dx = static_cast<double>(target_mm.x - (slab_mm.min.x + slab_mm.max.x) / 2);
-    const double dz = static_cast<double>(target_mm.z - (slab_mm.min.z + slab_mm.max.z) / 2);
+    const std::int64_t middle_x = (slab_mm.min.x + slab_mm.max.x) / 2, middle_z = (slab_mm.min.z + slab_mm.max.z) / 2;
+    const double dx = static_cast<double>(target_mm.x - middle_x), dz = static_cast<double>(target_mm.z - middle_z);
     const double far = std::max(std::sqrt(dx * dx + dz * dz), 1.0);
     return {std::llround(dx / far * 6'500.0), -1'500LL, std::llround(dz / far * 6'500.0)};
 }
@@ -317,8 +318,8 @@ void InfiniteWorldStreamer::bring_down_roofs() {
             }
             const float first = det_atan2_f(static_cast<float>(towards.z), static_cast<float>(towards.x));
             for (int turn = 0; turn < 16 && !found; ++turn) {
-                const float angle =
-                    first + ((turn % 2 == 0) ? 1.0f : -1.0f) * static_cast<float>((turn + 1) / 2) * kPiF / 8.0f;
+                const int out = (turn + 1) / 2;
+                const float angle = first + ((turn % 2 == 0) ? 1.0f : -1.0f) * static_cast<float>(out) * kPiF / 8.0f;
                 const double ux = static_cast<double>(det_cos_f(angle)), uz = static_cast<double>(det_sin_f(angle));
                 const auto at = [&](double out_mm) {
                     return Vec3Mm{room.x + std::llround(ux * out_mm), room.y, room.z + std::llround(uz * out_mm)};
