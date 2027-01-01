@@ -9,6 +9,79 @@ namespace islwe::runtime {
 
 using namespace detail;
 
+namespace {
+
+// Things have small numbers of their own.
+StableId picture_id(const LivePhysicsProp& pp) noexcept {
+    return {0xFFFF'FFFF'0000'0000ull | pp.twin, pp.body.id};
+}
+
+// A body that walks looks where it goes. One that stands looks where its mind is, and one that was hit or carried away
+// does not turn for that.
+constexpr float kStirsMps = 0.15f, kWalksMps = 0.38f, kRunsMps = 6.0f;
+constexpr float kOffItsWayRad = 0.07f; // 4 degrees
+constexpr float kTurnsRadPerS = 12.0f;
+
+float front_on_its_way(float front, float way, float mps) noexcept {
+    if (mps < kWalksMps || mps > kRunsMps) return front;
+    return wrap_angle_pi(way + std::clamp(wrap_angle_pi(front - way), -kOffItsWayRad, kOffItsWayRad));
+}
+
+float way_of(Vec3Mm from, Vec3Mm to) noexcept {
+    return det_atan2_f(static_cast<float>(to.x - from.x), static_cast<float>(from.z - to.z));
+}
+
+} // namespace
+
+void InfiniteWorldStreamer::follow_bodies_locked(float dt) {
+    constexpr std::int64_t kFarMm = 1'500; // Farther in one step it was put there, and did not go
+    std::map<StableId, FollowedBody> now;
+    const auto follow = [&](StableId id, const BodyInPicture& at) {
+        FollowedBody body{at, at, 0.0f};
+        const auto before = followed_.find(id);
+        if (before != followed_.end()) {
+            const BodyInPicture& from = before->second.to;
+            const Vec3Mm by{at.at_mm.x - from.at_mm.x, at.at_mm.y - from.at_mm.y, at.at_mm.z - from.at_mm.z};
+            if (std::max({std::llabs(by.x), std::llabs(by.y), std::llabs(by.z)}) <= kFarMm) {
+                body.from = from;
+                body.mps = det_hypot_f(static_cast<float>(by.x), static_cast<float>(by.z)) * 0.001f / dt;
+                const float way = way_of(from.at_mm, at.at_mm);
+                const float wish = body.mps >= kStirsMps && body.mps <= kRunsMps ? way : at.front;
+                const float turn =
+                    std::clamp(wrap_angle_pi(wish - from.front), -kTurnsRadPerS * dt, kTurnsRadPerS * dt);
+                body.to.front = front_on_its_way(wrap_angle_pi(from.front + turn), way, body.mps);
+            }
+        }
+        now.emplace(id, body);
+    };
+    for (const auto& e : population().inhabitants)
+        if (e.active && e.level >= world::RealizationTier::R3) follow(e.id, {e.pos_mm, e.yaw, e.walk_cycle_phase});
+    for (const auto& pp : population().things)
+        if (pp.active && pp.level >= world::RealizationTier::R3) follow(picture_id(pp), {pp.body.pos_mm, 0.0f, 0.0f});
+    followed_ = std::move(now);
+}
+
+std::optional<BodyInPicture> InfiniteWorldStreamer::body_in_picture_locked(StableId id, float between_steps) const {
+    const auto it = followed_.find(id);
+    if (it == followed_.end()) return std::nullopt;
+    const auto& [from, to, mps] = it->second;
+    const double part = std::clamp(between_steps, 0.0f, 1.0f);
+    const auto mix = [&](std::int64_t a, std::int64_t b) {
+        return a + std::llround(static_cast<double>(b - a) * part);
+    };
+    const auto turn = [&](float a, float b) {
+        return wrap_angle_pi(a + wrap_angle_pi(b - a) * static_cast<float>(part));
+    };
+    return BodyInPicture{{mix(from.at_mm.x, to.at_mm.x), mix(from.at_mm.y, to.at_mm.y), mix(from.at_mm.z, to.at_mm.z)},
+                         front_on_its_way(turn(from.front, to.front), way_of(from.at_mm, to.at_mm), mps),
+                         turn(from.walk_phase, to.walk_phase)};
+}
+
+std::optional<BodyInPicture> InfiniteWorldStreamer::body_in_picture(StableId id, float between_steps) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    return body_in_picture_locked(id, between_steps);
+}
+
 // =============================================================================
 // High-Performance Scene Gather:
 //   - Two-pass ordering: [0 . shadow_index_count) = near shadow casters (r <= 1 + entities)
@@ -69,9 +142,12 @@ void InfiniteWorldStreamer::build_render_scene(
         ChunkCoord3D c{};
         std::shared_ptr<ChunkMeshEntry> mesh;
         std::shared_ptr<const ChunkPlan> plan;
+        std::optional<render::RenderChunkMeshKey> on_gpu = std::nullopt; // What the graphics card draws of it
+        bool waits = false; // For its upload, and nothing of it is there yet
     };
     std::vector<SelectedChunk> near_chunks;
     std::vector<SelectedChunk> far_chunks;
+    std::vector<SelectedChunk> out_of_view;
     std::set<ChunkCoord3D> resident_coords;
 
     struct RenderEntitySnap {
@@ -112,8 +188,10 @@ void InfiniteWorldStreamer::build_render_scene(
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
         for (const auto& [gc, open] : gate_open_states_)
             gate_ways_snap[gc] = gate_way_us_locked(gc);
+        // The fine patch lies on the rock of its chunk, so it is drawn with that state of the rock only.
         if (hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_ && !hero_lod_mesh_->indices.empty()) {
-            hero_snap = hero_lod_mesh_;
+            const auto under = mesh_to_draw_locked(origin_chunk_, 0);
+            if (!under || under->edit_epoch == hero_lod_mesh_->edit_epoch) hero_snap = hero_lod_mesh_;
         }
 
         for (int dz = -max_shell; dz <= max_shell; ++dz) {
@@ -122,28 +200,7 @@ void InfiniteWorldStreamer::build_render_scene(
                     const int r = std::max({std::abs(dx), std::abs(dy), std::abs(dz)});
                     const ChunkCoord3D c{origin_chunk_.x + dx, origin_chunk_.y + dy, origin_chunk_.z + dz};
 
-                    std::shared_ptr<ChunkMeshEntry> chosen;
-                    if (r <= 1) {
-                        if (auto it = meshes_.find(MeshKey{c, 0u}); it != meshes_.end())
-                            chosen = it->second;
-                        else if (auto it1 = meshes_.find(MeshKey{c, 1u}); it1 != meshes_.end())
-                            chosen = it1->second;
-                        else if (auto it2 = meshes_.find(MeshKey{c, 2u}); it2 != meshes_.end())
-                            chosen = it2->second;
-                    } else if (r == 2) {
-                        if (auto it = meshes_.find(MeshKey{c, 1u}); it != meshes_.end())
-                            chosen = it->second;
-                        else if (auto it0 = meshes_.find(MeshKey{c, 0u}); it0 != meshes_.end())
-                            chosen = it0->second;
-                        else if (auto it2 = meshes_.find(MeshKey{c, 2u}); it2 != meshes_.end())
-                            chosen = it2->second;
-                    } else {
-                        if (auto it = meshes_.find(MeshKey{c, 2u}); it != meshes_.end())
-                            chosen = it->second;
-                        else if (auto it1 = meshes_.find(MeshKey{c, 1u}); it1 != meshes_.end())
-                            chosen = it1->second;
-                    }
-
+                    const std::shared_ptr<ChunkMeshEntry> chosen = mesh_to_draw_locked(c, r);
                     if (chosen) {
                         resident_coords.insert(c);
                         if (chosen->lod == 0u)
@@ -167,7 +224,10 @@ void InfiniteWorldStreamer::build_render_scene(
                                 const float d2 = (cx_mid - cam_lx) * (cx_mid - cam_lx) +
                                                  (cy_mid - cam_ly) * (cy_mid - cam_ly) +
                                                  (cz_mid - cam_lz) * (cz_mid - cam_lz);
-                                if (r > 1 || d2 > 42.0f * 42.0f) continue;
+                                if (r > 1 || d2 > 42.0f * 42.0f) {
+                                    if (use_static_gpu) out_of_view.push_back({dx, dy, dz, r, c, chosen, nullptr});
+                                    continue;
+                                }
                             }
                         }
 
@@ -208,13 +268,24 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
 
+        const float between = pres_opts ? pres_opts->between_steps : 1.0f;
         for (const auto& e : population().inhabitants) {
             if (e.active && e.level >= world::RealizationTier::R3) {
-                visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, e.pos_mm, e.yaw,
-                                                            e.walk_cycle_phase, e.windup_s, e.rail_max_mm, e.twin});
+                auto at =
+                    body_in_picture_locked(e.id, between).value_or(BodyInPicture{e.pos_mm, e.yaw, e.walk_cycle_phase});
+                if (between >= 1.0f) at.at_mm = e.pos_mm; // Somebody may have moved it since the step
+                visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, at.at_mm, at.front,
+                                                            at.walk_phase, e.windup_s, e.rail_max_mm, e.twin});
             }
         }
         active_projs = projectiles_;
+        for (auto& pr : active_projs) {
+            if (pr.settled || pr.life_s >= kFlareLifeS) continue; // At rest, or not yet on its way
+            const double back_mm = (1.0 - between) * kEnvStepTicks20Hz / 120.0;
+            pr.pos_mm.x -= std::llround(pr.vx * back_mm);
+            pr.pos_mm.y -= std::llround(pr.vy * back_mm);
+            pr.pos_mm.z -= std::llround(pr.vz * back_mm);
+        }
         for (const auto& b : chalk_blazes_) {
             if (std::llabs(b.chunk.x - origin_chunk_.x) <= 1 && std::llabs(b.chunk.y - origin_chunk_.y) <= 1 &&
                 std::llabs(b.chunk.z - origin_chunk_.z) <= 1) {
@@ -235,7 +306,10 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
         for (const auto& pp : population().things) {
-            if (pp.active && pp.level >= world::RealizationTier::R3) local_phys_props.push_back(pp);
+            if (!pp.active || pp.level < world::RealizationTier::R3) continue;
+            local_phys_props.push_back(pp);
+            if (const auto at = body_in_picture_locked(picture_id(pp), between); at && between < 1.0f)
+                local_phys_props.back().body.pos_mm = at->at_mm;
         }
         local_sparks = spark_particles_;
         snap_has_bc = has_breadcrumb_;
@@ -287,9 +361,6 @@ void InfiniteWorldStreamer::build_render_scene(
         if (drain_gpu_clear) {
             pres_opts->static_gpu_renderer->clear_chunk_meshes();
         }
-        for (const auto& ek : drain_gpu_evictions) {
-            pres_opts->static_gpu_renderer->evict_chunk_mesh(ek);
-        }
     }
 
     const FrustumPlanes dyn_frustum = view_proj_cull ? make_frustum_planes(*view_proj_cull) : FrustumPlanes{};
@@ -307,38 +378,79 @@ void InfiniteWorldStreamer::build_render_scene(
         return false;
     };
 
+    // Meshes go to the graphics card a few in each frame, nearest first. Until its turn a chunk is drawn as it is
+    // there: before the last change of its rock, or in another level. One of which nothing is there counts as not
+    // loaded, and its neighbours close the way to it.
+    std::set<render::RenderChunkMeshKey> new_ones, stand_ins;
     std::uint32_t static_uploads_this_frame = 0u;
     const std::uint32_t max_static_uploads = pres_opts ? pres_opts->max_static_gpu_uploads_per_frame : 0u;
+    auto bring_to_gpu = [&](SelectedChunk& sc) {
+        if (sc.mesh->indices.empty()) return;
+        auto& gpu = *pres_opts->static_gpu_renderer;
+        const auto key_of = [&](std::uint8_t lod) {
+            return render::RenderChunkMeshKey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x, sc.c.y, sc.c.z, lod};
+        };
+        const render::RenderChunkMeshKey key = key_of(sc.mesh->lod);
+        const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
+        const bool is_there = gpu.has_chunk_mesh(key, gen);
+        if (is_there || max_static_uploads == 0u || sc.r == 0 || static_uploads_this_frame < max_static_uploads) {
+            if (gpu.upload_chunk_mesh(key, gen, sc.mesh->vertices, sc.mesh->indices).ok()) {
+                if (!is_there) ++static_uploads_this_frame;
+                sc.on_gpu = key;
+                new_ones.insert(key);
+            }
+            return;
+        }
+        for (const std::uint8_t lod : {sc.mesh->lod, std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
+            if (!gpu.has_chunk_mesh(key_of(lod))) continue;
+            sc.on_gpu = key_of(lod);
+            stand_ins.insert(key_of(lod));
+            return;
+        }
+        sc.waits = true;
+        resident_coords.erase(sc.c);
+    };
+    if (use_static_gpu) {
+        for (auto& sc : near_chunks)
+            bring_to_gpu(sc);
+        for (auto& sc : far_chunks)
+            bring_to_gpu(sc);
+        // What the player may turn to goes up in the frames that have nothing else to bring.
+        if (max_static_uploads > 0u) {
+            std::sort(out_of_view.begin(), out_of_view.end(), front_to_back_cmp);
+            for (auto& sc : out_of_view)
+                bring_to_gpu(sc);
+        }
+        // What stands in for a chunk that waits goes when its turn has come.
+        std::vector<render::RenderChunkMeshKey> later;
+        for (const auto& key : drain_gpu_evictions) {
+            if (stand_ins.contains(key)) {
+                later.push_back(key);
+            } else if (!new_ones.contains(key)) {
+                pres_opts->static_gpu_renderer->evict_chunk_mesh(key);
+            }
+        }
+        if (!later.empty()) {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            pending_gpu_evictions_.insert(pending_gpu_evictions_.end(), later.begin(), later.end());
+        }
+    }
     auto append_chunk_solid = [&](const SelectedChunk& sc, bool is_near_shadow_caster) {
+        if (sc.waits) return;
         scene_tpl_mask |= sc.mesh->template_mask;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
         const float oy = static_cast<float>(sc.dy) * kChunkM;
         const float oz = static_cast<float>(sc.dz) * kChunkM;
 
-        bool emitted_gpu_static = false;
-        if (use_static_gpu && !sc.mesh->indices.empty()) {
-            const render::RenderChunkMeshKey rkey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x,
-                                                  sc.c.y,       sc.c.z,       sc.mesh->lod};
-            const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
-            const bool already_on_gpu = pres_opts->static_gpu_renderer->has_chunk_mesh(rkey, gen);
-            if (!already_on_gpu && max_static_uploads > 0u && sc.r > 0 &&
-                static_uploads_this_frame >= max_static_uploads) {
-                return;
+        if (sc.on_gpu) {
+            const render::StaticChunkDraw draw{*sc.on_gpu, {ox, oy, oz}};
+            pres_opts->static_chunk_draws_out->push_back(draw);
+            if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {
+                pres_opts->static_shadow_chunk_draws_out->push_back(draw);
+                static_shadow_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
             }
-            if (pres_opts->static_gpu_renderer->upload_chunk_mesh(rkey, gen, sc.mesh->vertices, sc.mesh->indices)
-                    .ok()) {
-                if (!already_on_gpu) ++static_uploads_this_frame;
-                const render::StaticChunkDraw draw{rkey, {ox, oy, oz}};
-                pres_opts->static_chunk_draws_out->push_back(draw);
-                if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {
-                    pres_opts->static_shadow_chunk_draws_out->push_back(draw);
-                    static_shadow_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
-                }
-                static_total_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
-                emitted_gpu_static = true;
-            }
-        }
-        if (!emitted_gpu_static) {
+            static_total_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+        } else {
             const auto vbase = static_cast<std::uint32_t>(verts_out.size());
             for (const auto& v : sc.mesh->vertices) {
                 auto rv = v;
@@ -564,18 +676,24 @@ void InfiniteWorldStreamer::build_render_scene(
             if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
             const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
             const auto& tpl_hm = subject_templates_[kTplSurveyHammer];
-            append_npc_explorer(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.subtype, tpl_sl.verts,
-                                tpl_sl.indices, tpl_hm.verts, tpl_hm.indices);
+            append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
+                append_npc_explorer(verts, indices, e.walk_cycle_phase, e.subtype, tpl_sl.verts, tpl_sl.indices,
+                                    tpl_hm.verts, tpl_hm.indices);
+            });
             record_template_instance(kTplSafetyLamp, &scene_tpl_mask);
             record_template_instance(kTplSurveyHammer, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::HostilePredator) {
             if (e.subtype == 0u) {
                 push_ranked_light(lx, ly + 1.05f, lz, 7.5f, 0.22f, 0.95f, 0.88f, 1.25f);
                 if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
-                append_echo_stalker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
+                append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
+                    append_echo_stalker(verts, indices, e.walk_cycle_phase, e.windup_s);
+                });
             } else {
                 if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
-                append_abyssal_lurker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
+                append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
+                    append_abyssal_lurker(verts, indices, e.walk_cycle_phase, e.windup_s);
+                });
             }
         } else if (e.kind == InteractiveKind::HarvestableFlora) {
             if (e.subtype == 2u) {
@@ -606,7 +724,7 @@ void InfiniteWorldStreamer::build_render_scene(
                 const float flap = std::sin(time_s * 14.0f + phase_id) * 0.68f;
                 append_skinned_template(verts_out, indices_out, ftpl.verts, ftpl.indices, ftpl.bone_idx, ftpl.bone_w,
                                         ftpl.bone_pivots_m, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
-                                        {0.0f, flap, -flap, 0.0f}, lx, ly, lz, e.yaw, 0.0f, f_scale);
+                                        {0.0f, flap, -flap, 0.0f}, lx, ly, lz, -e.yaw, 0.0f, f_scale);
             } else if (sub == 0u || sub == 1u) {
                 // Real 4-bone axial swimming undulation for Blind Cavefish & Cave Salamander (AP6-D30)
                 const float wag1 = std::sin(time_s * 7.5f + phase_id) * 0.22f;
@@ -614,9 +732,10 @@ void InfiniteWorldStreamer::build_render_scene(
                 const float wag3 = std::sin(time_s * 7.5f + phase_id - 2.0f) * 0.52f;
                 append_skinned_template(verts_out, indices_out, ftpl.verts, ftpl.indices, ftpl.bone_idx, ftpl.bone_w,
                                         ftpl.bone_pivots_m, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, wag1, wag2, wag3},
-                                        {0.0f, 0.0f, 0.0f, 0.0f}, lx, ly, lz, e.yaw, 0.0f, f_scale);
+                                        {0.0f, 0.0f, 0.0f, 0.0f}, lx, ly, lz, -e.yaw, 0.0f, f_scale, 1.0f, 1.0f, 1.0f,
+                                        {0.0f, 0.0f, 0.0f}, true);
             } else {
-                append_transformed_template(verts_out, indices_out, ftpl.verts, ftpl.indices, lx, ly, lz, e.yaw, 0.0f,
+                append_transformed_template(verts_out, indices_out, ftpl.verts, ftpl.indices, lx, ly, lz, -e.yaw, 0.0f,
                                             f_scale);
             }
             record_template_instance(tpl_i, &scene_tpl_mask);
@@ -844,7 +963,7 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // PASS D: Shoreline-Welded Double-Sided Water Surfaces (never cast shadows into lantern cubemap)
     auto append_chunk_water = [&](const SelectedChunk& sc) {
-        if (sc.mesh->water_indices.empty()) return;
+        if (sc.waits || sc.mesh->water_indices.empty()) return;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
         const float oy = static_cast<float>(sc.dy) * kChunkM;
         const float oz = static_cast<float>(sc.dz) * kChunkM;

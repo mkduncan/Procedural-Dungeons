@@ -17,6 +17,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **Worlds that you saved with `3.0.0`, `3.1.0` or `3.2.0` open again.** Since `3.2.1` every version called such a save damaged as soon as you had walked through a few rooms, because it expected more about each roof than those versions had written. The file was never touched. Roofs of such a world bear what they bore before.
+- **The rock no longer blinks out where you dig.** The part of the cave that you dug into, or that a fall had changed, vanished until its new rock was ready: in a five minute walk for up to 82 pictures in a row. It now stays as it was until the new rock is there. The same holds for rock that you come nearer to, and that waits for its finer form.
+- **There is no gap between near and far rock.** Rock at 50 m ended half a metre short of the nearer rock on three of its six sides, and one could look through it into nothing.
+- **What you look at is there first.** The world loaded in the order of the map, so that rock behind you could come before the rock in front of you. Now what is in view comes first, and of that the nearest.
+- **Where you dig into masonry or flowstone, you see the rock behind it,** and no longer more masonry.
+- **People and animals look where they go.** Everyone was drawn in a mirror: who went north or south looked ahead, who went east or west walked backwards. Now the front of everybody who walks, swims or flies differs from the way by less than 10 degrees, and boxes turn with the body that they belong to.
+- **Bodies move as smoothly as you do.** People, animals, crates, lanterns, minecarts and thrown flares jumped from place to place 20 times a second. Now every picture shows them where they are at its time.
+- **Fish and salamanders swim with their tails.** Their spines turned about points at the wrong end, so that the tail swung around the head.
+- **The game can run all evening.** It grew by about 38 MB for each minute, whether you walked or stood still, because it kept a receipt for every drop of water, gas, heat and food that ever moved. Now it keeps those of the last one to two seconds of the world. A receipt that comes again is still refused: by its id in that time, and by its tick after it and after loading. While you walked, it also kept in full all rock that had ever changed, most of it under roofs that fell far from you. Such rock is now packed while it is far away, to about a ninth, and comes back to the last bit.
 
 ### Regressions and known limitations (compared with 3.6.0)
 - **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.

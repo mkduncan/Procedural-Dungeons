@@ -86,7 +86,7 @@ WalkGroundSnapshot InfiniteWorldStreamer::walk_ground_of(ChunkCoord3D chunk) con
     s.macro_shift = macro_shift_;
     for (std::size_t i = 0; i < s.edits.size(); ++i) {
         const ChunkCoord3D c = neighbour(chunk, i);
-        if (const auto edit = sparse_edits_.find(c); edit != sparse_edits_.end()) s.edits[i] = edit->second;
+        s.edits[i] = edits_of_locked(c);
         if (const auto rise = sluice_water_deltas_.find(c); rise != sluice_water_deltas_.end())
             s.water_rise_m[i] = rise->second;
     }
