@@ -4,6 +4,7 @@
 
 #include "islwe/core/spatial.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
+#include "islwe/geometry/surface_nets.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -27,6 +28,14 @@ using runtime::InfiniteWorldStreamer;
 bool same_edit(const SdfEditDelta& a, const SdfEditDelta& b) {
     return a.kind == b.kind && a.local_center_mm == b.local_center_mm && a.half_extents_mm == b.half_extents_mm &&
            a.radius_mm == b.radius_mm && a.mat_id == b.mat_id && a.flags == b.flags && a.tick == b.tick;
+}
+
+bool same_surface(const geometry::SurfaceNetMesh& a, const geometry::SurfaceNetMesh& b) {
+    return a.indices == b.indices && std::equal(a.vertices.begin(), a.vertices.end(), b.vertices.begin(),
+                                                b.vertices.end(), [](const auto& p, const auto& q) {
+                                                    return p.x == q.x && p.y == q.y && p.z == q.z && p.nx == q.nx &&
+                                                           p.ny == q.ny && p.nz == q.nz && p.mat_id == q.mat_id;
+                                                });
 }
 
 // 5.23a What is packed comes back to the last bit, distances out of range and the edits that made it among it.
@@ -102,10 +111,14 @@ void dug_rock_lies_packed_far_away() {
         return false;
     };
     const std::vector<float> dug = rock();
+    const auto drawn = st.extract_chunk_raw_surface({0, 0, 0});
     const auto here = st.edit_memory();
     const bool goes = go_until({9, 0, 0}, true);
     const auto away = st.edit_memory();
-    const bool comes = go_until({4, 0, 0}, false);
+    // A worker that builds its mesh there unpacks it for itself.
+    const bool same_drawn = same_surface(st.extract_chunk_raw_surface({0, 0, 0}), drawn);
+    const bool stays_packed = st.edit_memory().packed_chunks == away.packed_chunks;
+    const bool comes = go_until({3, 0, 0}, false);
     const bool same_near = rock() == dug;
     const bool goes_again = go_until({9, 0, 0}, true);
     const bool same_from_afar = rock() == dug;
@@ -116,6 +129,9 @@ void dug_rock_lies_packed_far_away() {
               "5.23b changed rock of " + std::to_string(here.chunks) + " chunks takes " + std::to_string(here.bytes) +
                   " bytes, and far away " + std::to_string(away.packed_bytes) + " for " +
                   std::to_string(away.packed_chunks));
+    CHECK_MSG(!drawn.indices.empty() && same_drawn && stays_packed,
+              "5.23b a mesh of dug rock far away: the same as near by " + std::to_string(same_drawn) +
+                  ", the rock stays packed " + std::to_string(stays_packed));
     CHECK_MSG(comes && same_near && goes_again && same_from_afar,
               "5.23b dug rock is another one after the player was away: unpacked " + std::to_string(comes) +
                   ", the same near by " + std::to_string(same_near) + ", packed again " + std::to_string(goes_again) +

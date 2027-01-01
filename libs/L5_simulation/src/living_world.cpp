@@ -1969,6 +1969,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     const world::WorldSnapshotHeader snap = w.snapshot_header();
     const WorldTime next_now = advance_world_time(snap.tick, WorldDuration{dt_ticks});
     const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ticks, 0LL, 120'000'000LL));
+    w.flux_gate.keep_receipts_from(snap.tick.ticks - dt_ticks);
     std::size_t pre_sdf_edits = 0u;
     for (const auto& [cc, vec] : w.Dcal.sdf_edits) {
         (void)cc;
