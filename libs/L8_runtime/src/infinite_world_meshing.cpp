@@ -2690,6 +2690,10 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sp.pos_mm = shift_mm(sp.pos_mm);
     for (auto& pr : projectiles_)
         pr.pos_mm = shift_mm(pr.pos_mm);
+    for (auto& [id, body] : followed_) {
+        body.from.at_mm = shift_mm(body.from.at_mm);
+        body.to.at_mm = shift_mm(body.to.at_mm);
+    }
     for (auto& bl : chalk_blazes_)
         bl.chunk = shift_c(bl.chunk);
     for (auto& ga : guideline_anchors_)

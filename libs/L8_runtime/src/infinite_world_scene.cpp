@@ -8,6 +8,79 @@ namespace islwe::runtime {
 
 using namespace detail;
 
+namespace {
+
+// Things have small numbers of their own.
+StableId picture_id(const LivePhysicsProp& pp) noexcept {
+    return {0xFFFF'FFFF'0000'0000ull | pp.twin, pp.body.id};
+}
+
+// A body that walks looks where it goes. One that stands looks where its mind is, and one that was hit or carried away
+// does not turn for that.
+constexpr float kStirsMps = 0.15f, kWalksMps = 0.50f, kRunsMps = 6.0f;
+constexpr float kOffItsWayRad = 0.14f; // 8 degrees
+constexpr float kTurnsRadPerS = 12.0f;
+
+float front_on_its_way(float front, float way, float mps) noexcept {
+    if (mps < kWalksMps || mps > kRunsMps) return front;
+    return wrap_angle_pi(way + std::clamp(wrap_angle_pi(front - way), -kOffItsWayRad, kOffItsWayRad));
+}
+
+float way_of(Vec3Mm from, Vec3Mm to) noexcept {
+    return det_atan2_f(static_cast<float>(to.x - from.x), static_cast<float>(from.z - to.z));
+}
+
+} // namespace
+
+void InfiniteWorldStreamer::follow_bodies_locked(float dt) {
+    constexpr std::int64_t kFarMm = 1'500; // Farther in one step it was put there, and did not go
+    std::map<StableId, FollowedBody> now;
+    const auto follow = [&](StableId id, const BodyInPicture& at) {
+        FollowedBody body{at, at, 0.0f};
+        const auto before = followed_.find(id);
+        if (before != followed_.end()) {
+            const BodyInPicture& from = before->second.to;
+            const Vec3Mm by{at.at_mm.x - from.at_mm.x, at.at_mm.y - from.at_mm.y, at.at_mm.z - from.at_mm.z};
+            if (std::max({std::llabs(by.x), std::llabs(by.y), std::llabs(by.z)}) <= kFarMm) {
+                body.from = from;
+                body.mps = det_hypot_f(static_cast<float>(by.x), static_cast<float>(by.z)) * 0.001f / dt;
+                const float way = way_of(from.at_mm, at.at_mm);
+                const float wish = body.mps >= kStirsMps && body.mps <= kRunsMps ? way : at.front;
+                const float turn =
+                    std::clamp(wrap_angle_pi(wish - from.front), -kTurnsRadPerS * dt, kTurnsRadPerS * dt);
+                body.to.front = front_on_its_way(wrap_angle_pi(from.front + turn), way, body.mps);
+            }
+        }
+        now.emplace(id, body);
+    };
+    for (const auto& e : population().inhabitants)
+        if (e.active && e.level >= world::RealizationTier::R3) follow(e.id, {e.pos_mm, e.yaw, e.walk_cycle_phase});
+    for (const auto& pp : population().things)
+        if (pp.active && pp.level >= world::RealizationTier::R3) follow(picture_id(pp), {pp.body.pos_mm, 0.0f, 0.0f});
+    followed_ = std::move(now);
+}
+
+std::optional<BodyInPicture> InfiniteWorldStreamer::body_in_picture_locked(StableId id, float between_steps) const {
+    const auto it = followed_.find(id);
+    if (it == followed_.end()) return std::nullopt;
+    const auto& [from, to, mps] = it->second;
+    const double part = std::clamp(between_steps, 0.0f, 1.0f);
+    const auto mix = [&](std::int64_t a, std::int64_t b) {
+        return a + std::llround(static_cast<double>(b - a) * part);
+    };
+    const auto turn = [&](float a, float b) {
+        return wrap_angle_pi(a + wrap_angle_pi(b - a) * static_cast<float>(part));
+    };
+    return BodyInPicture{{mix(from.at_mm.x, to.at_mm.x), mix(from.at_mm.y, to.at_mm.y), mix(from.at_mm.z, to.at_mm.z)},
+                         front_on_its_way(turn(from.front, to.front), way_of(from.at_mm, to.at_mm), mps),
+                         turn(from.walk_phase, to.walk_phase)};
+}
+
+std::optional<BodyInPicture> InfiniteWorldStreamer::body_in_picture(StableId id, float between_steps) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    return body_in_picture_locked(id, between_steps);
+}
+
 // =============================================================================
 // High-Performance Scene Gather:
 //   - Two-pass ordering: [0 . shadow_index_count) = near shadow casters (r <= 1 + entities)
@@ -206,13 +279,24 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
 
+        const float between = pres_opts ? pres_opts->between_steps : 1.0f;
         for (const auto& e : population().inhabitants) {
             if (e.active && e.level >= world::RealizationTier::R3) {
-                visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, e.pos_mm, e.yaw,
-                                                            e.walk_cycle_phase, e.windup_s, e.rail_max_mm});
+                auto at =
+                    body_in_picture_locked(e.id, between).value_or(BodyInPicture{e.pos_mm, e.yaw, e.walk_cycle_phase});
+                if (between >= 1.0f) at.at_mm = e.pos_mm; // Somebody may have moved it since the step
+                visible_entities.push_back(RenderEntitySnap{e.id, e.kind, e.subtype, e.toggled, at.at_mm, at.front,
+                                                            at.walk_phase, e.windup_s, e.rail_max_mm});
             }
         }
         active_projs = projectiles_;
+        for (auto& pr : active_projs) {
+            if (pr.settled || pr.life_s >= kFlareLifeS) continue; // At rest, or not yet on its way
+            const double back_mm = (1.0 - between) * kEnvStepTicks20Hz / 120.0;
+            pr.pos_mm.x -= std::llround(pr.vx * back_mm);
+            pr.pos_mm.y -= std::llround(pr.vy * back_mm);
+            pr.pos_mm.z -= std::llround(pr.vz * back_mm);
+        }
         for (const auto& b : chalk_blazes_) {
             if (std::llabs(b.chunk.x - origin_chunk_.x) <= 1 && std::llabs(b.chunk.y - origin_chunk_.y) <= 1 &&
                 std::llabs(b.chunk.z - origin_chunk_.z) <= 1) {
@@ -233,7 +317,10 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
         for (const auto& pp : population().things) {
-            if (pp.active && pp.level >= world::RealizationTier::R3) local_phys_props.push_back(pp);
+            if (!pp.active || pp.level < world::RealizationTier::R3) continue;
+            local_phys_props.push_back(pp);
+            if (const auto at = body_in_picture_locked(picture_id(pp), between); at && between < 1.0f)
+                local_phys_props.back().body.pos_mm = at->at_mm;
         }
         local_sparks = spark_particles_;
         snap_has_bc = has_breadcrumb_;
@@ -558,18 +645,24 @@ void InfiniteWorldStreamer::build_render_scene(
             if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
             const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
             const auto& tpl_hm = subject_templates_[kTplSurveyHammer];
-            append_npc_explorer(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.subtype, tpl_sl.verts,
-                                tpl_sl.indices, tpl_hm.verts, tpl_hm.indices);
+            append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
+                append_npc_explorer(verts, indices, e.walk_cycle_phase, e.subtype, tpl_sl.verts, tpl_sl.indices,
+                                    tpl_hm.verts, tpl_hm.indices);
+            });
             record_template_instance(kTplSafetyLamp, &scene_tpl_mask);
             record_template_instance(kTplSurveyHammer, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::HostilePredator) {
             if (e.subtype == 0u) {
                 push_ranked_light(lx, ly + 1.05f, lz, 7.5f, 0.22f, 0.95f, 0.88f, 1.25f);
                 if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
-                append_echo_stalker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
+                append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
+                    append_echo_stalker(verts, indices, e.walk_cycle_phase, e.windup_s);
+                });
             } else {
                 if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
-                append_abyssal_lurker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
+                append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
+                    append_abyssal_lurker(verts, indices, e.walk_cycle_phase, e.windup_s);
+                });
             }
         } else if (e.kind == InteractiveKind::HarvestableFlora) {
             if (e.subtype == 2u) {
@@ -600,7 +693,7 @@ void InfiniteWorldStreamer::build_render_scene(
                 const float flap = std::sin(time_s * 14.0f + phase_id) * 0.68f;
                 append_skinned_template(verts_out, indices_out, ftpl.verts, ftpl.indices, ftpl.bone_idx, ftpl.bone_w,
                                         ftpl.bone_pivots_m, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
-                                        {0.0f, flap, -flap, 0.0f}, lx, ly, lz, e.yaw, 0.0f, f_scale);
+                                        {0.0f, flap, -flap, 0.0f}, lx, ly, lz, -e.yaw, 0.0f, f_scale);
             } else if (sub == 0u || sub == 1u) {
                 // Real 4-bone axial swimming undulation for Blind Cavefish & Cave Salamander (AP6-D30)
                 const float wag1 = std::sin(time_s * 7.5f + phase_id) * 0.22f;
@@ -608,9 +701,10 @@ void InfiniteWorldStreamer::build_render_scene(
                 const float wag3 = std::sin(time_s * 7.5f + phase_id - 2.0f) * 0.52f;
                 append_skinned_template(verts_out, indices_out, ftpl.verts, ftpl.indices, ftpl.bone_idx, ftpl.bone_w,
                                         ftpl.bone_pivots_m, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, wag1, wag2, wag3},
-                                        {0.0f, 0.0f, 0.0f, 0.0f}, lx, ly, lz, e.yaw, 0.0f, f_scale);
+                                        {0.0f, 0.0f, 0.0f, 0.0f}, lx, ly, lz, -e.yaw, 0.0f, f_scale, 1.0f, 1.0f, 1.0f,
+                                        {0.0f, 0.0f, 0.0f}, true);
             } else {
-                append_transformed_template(verts_out, indices_out, ftpl.verts, ftpl.indices, lx, ly, lz, e.yaw, 0.0f,
+                append_transformed_template(verts_out, indices_out, ftpl.verts, ftpl.indices, lx, ly, lz, -e.yaw, 0.0f,
                                             f_scale);
             }
             record_template_instance(tpl_i, &scene_tpl_mask);

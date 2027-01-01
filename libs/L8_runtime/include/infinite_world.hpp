@@ -215,6 +215,14 @@ struct ScenePresentationOptions {
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
+    float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
+};
+
+// Where a picture shows a body, and which way it looks there, as a yaw. No part of the world.
+struct BodyInPicture {
+    Vec3Mm at_mm{};
+    float front{0.0f};
+    float walk_phase{0.0f};
 };
 
 struct LivingWorldAudioEvents {
@@ -279,6 +287,8 @@ struct SoundNet {
     simulation::SoundField field;
     std::map<ChunkCoord3D, std::vector<int>> points;
 };
+
+inline constexpr float kFlareLifeS = 28.0f;
 
 struct ThrownProjectile {
     Vec3Mm pos_mm{};
@@ -1012,6 +1022,8 @@ public:
         return prebaked_dcal_.size();
     }
     [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    // As ScenePresentationOptions::between_steps. None: nothing moved this body since it appeared.
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture(StableId id, float between_steps) const;
     [[nodiscard]] const PerceptionStats& last_perception() const noexcept { return last_perception_; }
     [[nodiscard]] LiveStateHashes live_state_hashes() const;
     [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
@@ -1382,6 +1394,13 @@ private:
     std::vector<SparkBurstParticle> spark_particles_;
     std::uint32_t next_phys_prop_id_{1};
     std::vector<ThrownProjectile> projectiles_;
+    struct FollowedBody {
+        BodyInPicture from{}, to{};
+        float mps{0.0f}; // Over the ground
+    };
+    std::map<StableId, FollowedBody> followed_; // Of the last step, for the pictures until the next
+    void follow_bodies_locked(float dt);
+    [[nodiscard]] std::optional<BodyInPicture> body_in_picture_locked(StableId id, float between_steps) const;
     std::vector<ChalkBlazeMark> chalk_blazes_;
     std::uint64_t next_chalk_blaze_seq_{1};
     std::vector<GuidelineAnchor> guideline_anchors_;

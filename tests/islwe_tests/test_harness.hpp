@@ -50,6 +50,7 @@ void gates_of_older_saves();
 void population_in_saves(const std::filesystem::path& dir);
 void population_in_play(const std::filesystem::path& dir);
 void levels_by_distance();
+void bodies_face_their_way();
 void save_of_3_5_0(const std::filesystem::path& dir);
 void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::filesystem::path& dir);
 void games_go_on();
