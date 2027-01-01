@@ -17,7 +17,7 @@ std::optional<simulation::SafetyLampReading> InfiniteWorldStreamer::air_at(Chunk
     if (attached_world_ == nullptr) return std::nullopt;
     const std::uint8_t zone = gas_zone_at(*ensure_plan(c.x, c.y, c.z), ly, lying);
     auto air = simulation::air_at(*attached_world_, c, lx, zone, lz);
-    if (!air) {
+    if (!air && !(c == origin_chunk())) {
         sync_chunk_to_world(*attached_world_, c); // Nobody has been in this room yet
         air = simulation::air_at(*attached_world_, c, lx, zone, lz);
     }

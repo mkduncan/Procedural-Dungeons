@@ -37,11 +37,23 @@ std::string air_in_words(const simulation::SafetyLampReading& air) {
         return "Firedamp: " + percent(air.ch4_permille) +
                " methane, too much to burn. Where it meets better air, it does.";
     if (air.ch4_permille >= 10)
-        return "Thin firedamp: " + percent(air.ch4_permille) +
-               " methane. It does not burn yet. It gathers under the roof.";
+        return "Thin firedamp: " + percent(air.ch4_permille) + " methane. It does not burn yet.";
     if (air.flame_dim_red)
         return "Stale air: " + percent(air.o2_permille) + " oxygen. The flame burns low. Do not stay.";
     return "Good air: " + percent(air.o2_permille) + " oxygen. The flame burns steady.";
+}
+
+std::string air_around_in_words(runtime::InfiniteWorldStreamer& st, const simulation::SafetyLampReading& at_head,
+                                float lx, float ly, float lz) {
+    std::string words = air_in_words(at_head);
+    const ChunkCoord3D room = st.origin_chunk();
+    const float under_roof = st.ensure_plan(room.x, room.y, room.z)->floor_ly + 4.0f;
+    if (ly >= under_roof || st.eval_local_sdf(lx, under_roof, lz) < 0.2f) return words;
+    const auto air = st.air_at(room, lx, under_roof, lz);
+    if (!air || air->ch4_permille < 10 || air->ch4_permille <= at_head.ch4_permille) return words;
+    std::string above = air_in_words(*air);
+    above[0] = static_cast<char>(above[0] - 'A' + 'a');
+    return words + " Under the roof, " + above;
 }
 
 } // namespace islwe::game

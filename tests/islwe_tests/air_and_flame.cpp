@@ -90,7 +90,9 @@ struct Play {
         }
     }
 
-    [[nodiscard]] std::string spoken() const { return game::air_in_words(seen.env.air); } // By `V`
+    [[nodiscard]] std::string spoken() {
+        return game::air_around_in_words(*st, seen.env.air, p.lx, p.ly, p.lz);
+    } // By `V`
 
     [[nodiscard]] std::int64_t permille(int layer, GasSpecies sp) const {
         const auto& grid = w.Hcal.gas_grids.at(room);
@@ -185,20 +187,20 @@ void words_tell_airs_apart() {
 }
 
 struct Tally {
-    std::size_t rooms{0}, low{0}, lit{0}, caught{0};
+    std::size_t rooms{0}, without{0}, low{0}, lit{0}, caught{0};
 };
 
 // Somebody enters a room with firedamp, asks what is in the air, and throws a flare at the roof.
 void flare_at_the_roof(std::uint64_t s, int wait_steps, Tally& n) {
     Play g(s);
-    const auto room = g.find(
-        [](const ChunkPlan& p) { return p.gas_hazard && !p.has_water && p.archetype != ChunkArchetype::DelverMine; });
-    if (!room) return;
+    const auto room = g.find([](const ChunkPlan& p) { return p.gas_hazard; });
+    if (!room) {
+        ++n.without;
+        return;
+    }
     g.enter(*room);
     const std::string who = "4.73 seed " + std::to_string(s) + " room " + name_of(*room) + ": ";
     g.step(40);
-    const std::string standing = g.spoken();
-    CHECK_MSG(standing.starts_with("Thin firedamp: "), who + "standing: " + standing);
     const auto plan = g.st->ensure_plan(room->x, room->y, room->z);
     const float roof_y = plan->floor_ly + 4.2f;
     const auto body = [&] {
@@ -220,10 +222,9 @@ void flare_at_the_roof(std::uint64_t s, int wait_steps, Tally& n) {
         g.step(200);
     }
     if (wait_steps > 0) std::cout << "[INFO] " << who << "methane in a thousand, every 10 s:" << over_time << "\n";
-    const auto above = g.st->air_at(*room, g.p.lx, roof_y, g.p.lz);
-    CHECK(above.has_value());
-    const std::string at_roof = above ? game::air_in_words(*above) : std::string{};
-    CHECK_MSG(at_roof.starts_with("Firedamp: ") && at_roof.ends_with("sets it off."), who + "at the roof: " + at_roof);
+    const std::string standing = g.spoken();
+    CHECK_MSG(standing.find("nder the roof, firedamp: ") != std::string::npos && standing.ends_with("sets it off."),
+              who + "standing: " + standing);
     const std::int64_t before = g.permille(2, GasSpecies::CH4);
     const float hp = g.p.fps_ctrl.health_hp;
     const Vec3Mm stood = body();
@@ -236,9 +237,8 @@ void flare_at_the_roof(std::uint64_t s, int wait_steps, Tally& n) {
     const std::int64_t after = g.permille(2, GasSpecies::CH4);
     const auto blast = g.last_blast();
     const double away = blast ? apart_m(*blast, stood) : -1.0;
-    std::cout << "[INFO] " << who << standing << " | at the roof: " << at_roof << " | flare: " << away
-              << " m away, harm " << hp - g.p.fps_ctrl.health_hp << ", methane under the roof " << before << " to "
-              << after << " in a thousand\n";
+    std::cout << "[INFO] " << who << standing << " | flare: " << away << " m away, harm " << hp - g.p.fps_ctrl.health_hp
+              << ", methane under the roof " << before << " to " << after << " in a thousand\n";
     CHECK_MSG(heard && blast && after * 4 <= before, who + "the flare at the roof lit nothing");
     if (!heard) return;
     ++n.lit;
@@ -282,7 +282,13 @@ void a_pocket_burns_alone() {
 // The spark of a hammer on rock, and the open fire of a brazier
 void sparks_and_braziers(std::uint64_t first_seed) {
     Play g(first_seed);
-    g.enter({0, 0, 0});
+    const auto still = g.find([](const ChunkPlan& p) {
+        return p.archetype == ChunkArchetype::NaturalCavern && !p.has_water &&
+               std::ranges::none_of(p.lights, [](const auto& l) { return l.flame; });
+    });
+    CHECK_MSG(still.has_value(), "4.73: no dry room without a fire");
+    if (!still) return;
+    g.enter(*still);
     const std::size_t none = g.blasts();
     const auto strike_the_floor = [&] {
         const auto hit = g.st->strike_survey_hammer(g.p.lx, g.p.ly, g.p.lz, 0.0f, -1.0f, 0.0f, false, g.p.fps_ctrl);
@@ -338,8 +344,9 @@ void air_and_flame(std::uint64_t first_seed, std::uint64_t last_seed, bool whole
     for (std::uint64_t s = first_seed; s <= last_seed; ++s)
         flare_at_the_roof(s, (whole && s < first_seed + 3u) ? 1'200 : 0, n);
     const std::string text = "4.73 " + std::to_string(n.rooms) + " rooms with firedamp (" + std::to_string(n.low) +
-                             " more were too low): a flare at the roof lit " + std::to_string(n.lit) + " and caught " +
-                             std::to_string(n.caught) + " who threw it";
+                             " more were too low, and " + std::to_string(n.without) +
+                             " worlds have none near the start): a flare at the roof lit " + std::to_string(n.lit) +
+                             " and caught " + std::to_string(n.caught) + " who threw it";
     std::cout << "[INFO] " << text << "\n";
     CHECK_MSG(n.rooms > 0u && n.lit == n.rooms && n.caught > 0u, text);
 }

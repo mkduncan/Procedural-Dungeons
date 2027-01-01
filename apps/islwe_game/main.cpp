@@ -1347,7 +1347,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     }
     if (in.keys_pressed[bind.key_voice]) {
         if (in.keys[bind.key_sprint]) st.prefer_natural_voice = !st.prefer_natural_voice;
-        const std::string msg = game::air_in_words(st.last_env.air);
+        const std::string msg = game::air_around_in_words(streamer, st.last_env.air, st.lx, st.ly, st.lz);
         auto tts = audio::synthesize_speech_48k(wk, msg, 120, static_cast<std::uint32_t>(st.frame_num),
                                                 st.prefer_natural_voice);
         mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.94f,

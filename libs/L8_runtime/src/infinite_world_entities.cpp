@@ -2116,13 +2116,6 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Once a second the open fires of the room meet what has reached them
-    if (attached_world_ != nullptr && senses_step_ % 20u == 0u) {
-        const auto room = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
-        for (const auto& light : room->lights)
-            if (light.flame && set_off_firedamp(chunk_local_f_to_mm(cur_origin, light.lx, light.ly, light.lz))) break;
-    }
-
     // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§9.2)
     for (auto& pr : projs_copy) {
         pr.life_s -= dt;
@@ -2174,6 +2167,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         }
+    }
+
+    // Once a second the open fires of the room meet what has reached them
+    if (attached_world_ != nullptr && senses_step_ % 20u == 0u) {
+        const auto room = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
+        for (const auto& light : room->lights)
+            if (light.flame && set_off_firedamp(chunk_local_f_to_mm(cur_origin, light.lx, light.ly, light.lz))) break;
     }
 
     feel_blasts(player_body_mm, ctrl, out_events);
