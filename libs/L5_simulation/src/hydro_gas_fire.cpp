@@ -3195,7 +3195,7 @@ std::vector<std::size_t> cells_that_burn(const world::SpatialGasGrid& grid, Vec3
         const auto [x, z] = next.back();
         next.pop_back();
         if (x < 0 || x >= kDX || z < 0 || z >= kDZ) continue;
-        bool& here = seen[static_cast<std::size_t>(z * kDX + x)];
+        bool& here = seen[static_cast<std::size_t>(z) * static_cast<std::size_t>(kDX) + static_cast<std::size_t>(x)];
         if (std::exchange(here, true)) continue;
         world::HydroChamberNode air{};
         const std::size_t cell = world::SpatialGasGrid::cell_index(x, layer, z);
