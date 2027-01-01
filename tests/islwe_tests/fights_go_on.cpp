@@ -135,6 +135,7 @@ public:
             game::step_play_fixed_movement(wish, w, *st, p, kStepS / 3.0f);
         auto done = game::step_play_creatures(w, *st, p, false, n, kStepS);
         bitten = done.events.player_attacked;
+        hit_by_rock = done.events.hit_by_rock;
         game::step_play_rooms(w, *st, p, false, records_, true, n);
         if (records_ && n > 0u && n % 2u == 0u) replay.checkpoints.push_back({w.Omega.now, hash_for_replay()});
         simulation::step_world_tick(w, kEnvStepTicks20Hz);
@@ -155,6 +156,7 @@ public:
     simulation::ReplaySession replay; // What a game that records writes down
     bool resumed{false};
     bool bitten{false};
+    bool hit_by_rock{false};
 
 private:
     void attach() {
@@ -770,6 +772,58 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
     }
 }
 
+// 6.AN Whom a falling roof has hit before the game was saved, it does not hit again after loading.
+void a_hit_by_rock_is_remembered(const std::filesystem::path& dir) {
+    Game a(42ull, 1u, 0u);
+    const auto roof = std::ranges::find(a.w.Rho.spans, ChunkCoord3D{}, &world::StructuralSpan::chunk);
+    if (roof != a.w.Rho.spans.end()) {
+        roof->span_mm = 32'000;
+        roof->arch_thickness_mm = 350;
+        roof->gsi = 15;
+    }
+    Vec3Mm under{};
+    std::int64_t pieces = 0;
+    for (int i = 0; i < 4 && pieces == 0; ++i) {
+        a.step({});
+        for (const auto& t : a.st->snapshot_physics_props()) {
+            if (!t.jolt_driven) continue;
+            under.x += t.body.pos_mm.x, under.y += t.body.pos_mm.y, under.z += t.body.pos_mm.z;
+            ++pieces;
+        }
+    }
+    CHECK_MSG(pieces > 0, "6.AN no roof comes down");
+    if (pieces == 0) return;
+    under = {under.x / pieces, under.y / pieces - 1'200LL, under.z / pieces};
+    for (int i = 0; i < 1'000 && a.st->eval_world_sdf_global_mm(under) > 0.0f; ++i)
+        under.y -= 10LL;
+    const ChunkCoord3D o = a.st->origin_chunk();
+    a.p.lx = static_cast<float>(under.x - o.x * kChunkExtentMm) * 0.001f;
+    a.p.ly = static_cast<float>(under.y - o.y * kChunkExtentMm) * 0.001f + 1.72f;
+    a.p.lz = static_cast<float>(under.z - o.z * kChunkExtentMm) * 0.001f;
+    a.st->sync_authoritative_body_from_local(a.p.lx, a.p.ly, a.p.lz, a.p.fps_ctrl);
+    int steps = 0;
+    for (; steps < 80 && !a.hit_by_rock; ++steps)
+        a.step({});
+    const bool was_hit = a.hit_by_rock;
+    const auto file = dir / "hit_by_rock.islwe";
+    const bool saved = !a.save(file).empty();
+    Game b(file, 2u, 0u);
+    std::filesystem::remove(file);
+    int again_here = 0, again_loaded = 0;
+    for (int i = 0; i < 60 && saved && b.resumed; ++i) {
+        a.step({});
+        b.step({});
+        again_here += a.hit_by_rock ? 1 : 0;
+        again_loaded += b.hit_by_rock ? 1 : 0;
+    }
+    CHECK_MSG(was_hit && saved && b.resumed && again_here == 0 && again_loaded == 0 &&
+                  a.p.fps_ctrl.health_hp == b.p.fps_ctrl.health_hp,
+              "6.AN a roof " + std::string(was_hit ? "hit" : "missed") + " the player after " + std::to_string(steps) +
+                  " steps, then " + std::to_string(again_here) + " times more, and after loading " +
+                  std::to_string(again_loaded) + "; health " + std::to_string(a.p.fps_ctrl.health_hp) + " and " +
+                  std::to_string(b.p.fps_ctrl.health_hp));
+}
+
 // 6.AO The world itself lets a roof fall, and the player digs on in that room before the streamer has looked there
 // again. The rubble lies there all the same. It used to be missing until the game was loaded. In a world of 3.6.0 it is
 // there at once, in a new one the roof comes down in pieces first.
@@ -868,6 +922,7 @@ void games_go_on() {
     a_gate_stays_shut_after_loading(dir);
     a_save_loads_into_the_running_game(dir);
     a_fall_of_rock_goes_on(dir);
+    a_hit_by_rock_is_remembered(dir);
     rubble_is_there_when_the_player_digs_on(dir);
     // The CI job of the 200 seeds takes all of them (islwe_tests --fights)
     fights_go_on(1ull, 4ull, dir);

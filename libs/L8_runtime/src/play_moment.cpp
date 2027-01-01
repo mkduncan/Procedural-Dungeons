@@ -29,6 +29,9 @@ constexpr std::uint64_t kMostExcavations = 1'000'000;
 constexpr std::uint64_t kMostThrown = 10'000;
 constexpr std::uint64_t kMostFalls = 8;
 constexpr std::uint64_t kMostPiecesOfRock = 24;
+// Comes on top of the steps of a fall that has hit the player. In saves of 3.6.0 none had.
+constexpr std::uint32_t kHasHitPlayer = 4'096;
+static_assert(PlayMoment::kMostFallSteps < kHasHitPlayer);
 constexpr std::uint64_t kMostPartsOfTile = 0xFFFF;
 constexpr std::uint64_t kMostBricks = 1'000'000;
 constexpr std::uint64_t kMostPassages = 2'000'000;
@@ -556,9 +559,12 @@ template <typename Io, typename Moment> void moment(Io& io, Moment& m) {
     list(io, m.falls, kMostFalls, 5, [&](auto& f) {
         value(io, f.collapse_id.hi);
         value(io, f.collapse_id.lo);
-        io.number(f.steps);
+        std::uint32_t steps = f.steps + (f.hit_player ? kHasHitPlayer : 0u);
+        io.number(steps);
         io.number(f.first_thing_id);
         if constexpr (Io::kReads) {
+            f.hit_player = steps >= kHasHitPlayer;
+            f.steps = f.hit_player ? steps - kHasHitPlayer : steps;
             if (f.steps > M::kMostFallSteps) io.refuse("rock has been falling for too long");
         }
         list(io, f.levels, kMostPiecesOfRock, 1, [&](auto& l) { level(io, l); });

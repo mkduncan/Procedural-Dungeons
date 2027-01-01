@@ -1303,7 +1303,7 @@ private:
     void flush_pending_spawns_locked(bool drain_all = false);
     void release_in_flight_mesh_locked(const MeshKey& mk);
     void outdate_meshes_locked(ChunkCoord3D c);
-    bool make_room_in_view_locked(const world::streaming::StreamItemKey& wanted);
+    bool make_room_for_locked(world::streaming::StreamableKind kind);
     void drop_outdated_meshes_locked();
     void evict_mesh_locked(const MeshKey& mk, std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred);
     [[nodiscard]] bool in_use_locked(const MeshKey& mk) const;
