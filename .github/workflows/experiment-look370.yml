@@ -1,0 +1,67 @@
+# An experiment: pictures from given places. Deleted when it has answered.
+name: "Experiment: look"
+on:
+  push:
+    branches: ["experiment/3.7.0-look*"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Lavapipe
+        timeout-minutes: 10
+        run: bash scripts/apt_install_resilient.sh mesa-vulkan-drivers libvulkan1 libasound2-dev libxcb1 libwayland-client0 libwayland-cursor0
+      - name: Fetch both games
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 53101109023 -n package -D old
+          gh run download 53171982340 -n package -D new
+          for v in old new; do mkdir -p "$v/game"; tar -xzf "$v"/*.tar.gz -C "$v/game"; done
+      - name: Pictures
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME" out/old out/new
+          cat > places.txt <<'EOF'
+          42-great-000-0.1 0.1 --seed 42 --chunk3 -30 56 101 --yaw-deg 0 --pitch-deg -3
+          42-great-000-2.5 2.5 --seed 42 --chunk3 -30 56 101 --yaw-deg 0 --pitch-deg -3
+          42-great-090-0.1 0.1 --seed 42 --chunk3 -30 56 101 --yaw-deg 90 --pitch-deg -3
+          42-great-090-2.5 2.5 --seed 42 --chunk3 -30 56 101 --yaw-deg 90 --pitch-deg -3
+          42-great-180-0.1 0.1 --seed 42 --chunk3 -30 56 101 --yaw-deg 180 --pitch-deg -3
+          42-great-180-2.5 2.5 --seed 42 --chunk3 -30 56 101 --yaw-deg 180 --pitch-deg -3
+          42-great-270-0.1 0.1 --seed 42 --chunk3 -30 56 101 --yaw-deg 270 --pitch-deg -3
+          42-great-270-2.5 2.5 --seed 42 --chunk3 -30 56 101 --yaw-deg 270 --pitch-deg -3
+          42-great-down 2.5 --seed 42 --chunk3 -30 56 101 --yaw-deg 270 --pitch-deg -60
+          42-start-000 2.5 --seed 42 --chunk3 0 0 0 --yaw-deg 0 --pitch-deg -3
+          42-start-090 2.5 --seed 42 --chunk3 0 0 0 --yaw-deg 90 --pitch-deg -3
+          42-start-180 2.5 --seed 42 --chunk3 0 0 0 --yaw-deg 180 --pitch-deg -3
+          42-start-270 2.5 --seed 42 --chunk3 0 0 0 --yaw-deg 270 --pitch-deg -3
+          777-start-000 2.5 --seed 777 --chunk3 0 0 0 --yaw-deg 0 --pitch-deg -3
+          777-start-090 2.5 --seed 777 --chunk3 0 0 0 --yaw-deg 90 --pitch-deg -3
+          777-start-180 2.5 --seed 777 --chunk3 0 0 0 --yaw-deg 180 --pitch-deg -3
+          777-start-270 2.5 --seed 777 --chunk3 0 0 0 --yaw-deg 270 --pitch-deg -3
+          2026-start-000 2.5 --seed 2026 --chunk3 0 0 0 --yaw-deg 0 --pitch-deg -3
+          2026-start-090 2.5 --seed 2026 --chunk3 0 0 0 --yaw-deg 90 --pitch-deg -3
+          2026-start-180 2.5 --seed 2026 --chunk3 0 0 0 --yaw-deg 180 --pitch-deg -3
+          2026-start-270 2.5 --seed 2026 --chunk3 0 0 0 --yaw-deg 270 --pitch-deg -3
+          EOF
+          for v in old new; do
+            while read -r name at args; do
+              (cd "$v"/game/Procedural-Dungeons-*/ && ./bin/islwe_game --play --offscreen --width 1280 --height 720 --quality high --frames 6                 --capture-time "$at" --screenshot "$GITHUB_WORKSPACE/out/$v/$name.bmp" $args) < /dev/null > "out/$v/$name.log" 2>&1 || echo "$v $name failed"
+            done < places.txt
+            python3 scripts/walk_report.py png "out/$v"
+          done
+          ls out/old out/new
+      - name: Keep them
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: look
+          path: out/
+          retention-days: 7
