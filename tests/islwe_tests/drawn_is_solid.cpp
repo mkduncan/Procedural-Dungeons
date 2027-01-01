@@ -364,12 +364,15 @@ void walk_against_parts(Room& room, const std::string& who, std::size_t every, C
             bool went_through = false;
             for (int step = 0; step < 90 && !went_through; ++step) {
                 room.st.step_fps_controller(px, py, pz, ctrl, -dx, -dz, 0.0f, false, false, false, false, 1.0f / 60.0f);
-                const auto& body = room.st.authoritative_character_body().pos;
+                const auto& whole = room.st.authoritative_character_body();
+                const auto& body = whole.pos;
                 const Vec3Mm o = room.global({0.0f, 0.0f, 0.0f});
                 const float bx = static_cast<float>(body.x_mm - o.x) * 0.001f;
                 const float by = static_cast<float>(body.y_mm - o.y) * 0.001f;
                 const float bz = static_cast<float>(body.z_mm - o.z) * 0.001f;
-                went_through = inside_m(part, bx, bz, by + 0.5f, by + 1.6f) > 0.05f;
+                // Somebody who cannot stand crawls, and a hand wheel leaves room for that.
+                const float crown = by + 1.6f * static_cast<float>(whole.height_mm) / 1'800.0f;
+                went_through = inside_m(part, bx, bz, by + 0.5f, crown) > 0.05f;
             }
             if (went_through) {
                 ++n.through;

@@ -30,6 +30,7 @@ namespace {
 using runtime::ChunkArchetype;
 using runtime::ChunkPlan;
 using runtime::InfiniteWorldStreamer;
+using runtime::InteractiveKind;
 using world::GasSpecies;
 using Grid = world::SpatialGasGrid;
 
@@ -73,6 +74,14 @@ struct Play {
         st->sync_world_edits_from_dcal(w, false);
         st->teleport_to_chunk(c.x, c.y, c.z, p.lx, p.ly, p.lz, true, true);
         step(1);
+    }
+
+    // Nobody takes the blow of a hammer, or attacks somebody who stands for a minute to see how the air changes.
+    void leave_alone() {
+        std::erase_if(w.E.population.inhabitants, [](const auto& e) {
+            return e.kind == InteractiveKind::HostilePredator || e.kind == InteractiveKind::FaunaCreature ||
+                   e.kind == InteractiveKind::NpcExplorer;
+        });
     }
 
     void creatures() {
@@ -219,6 +228,7 @@ void flare_at_the_roof(std::uint64_t s, int wait_steps, Tally& n) {
         over_time += " " + std::to_string(g.permille(0, GasSpecies::CH4)) + "/" +
                      std::to_string(g.permille(1, GasSpecies::CH4)) + "/" +
                      std::to_string(g.permille(2, GasSpecies::CH4));
+        g.leave_alone();
         g.step(200);
     }
     if (wait_steps > 0) std::cout << "[INFO] " << who << "methane in a thousand, every 10 s:" << over_time << "\n";
@@ -299,6 +309,7 @@ void sparks_and_braziers(std::uint64_t first_seed) {
     g.enter(*still);
     const std::size_t none = g.blasts();
     const auto strike_the_floor = [&] {
+        g.leave_alone();
         const auto hit = g.st->strike_survey_hammer(g.p.lx, g.p.ly, g.p.lz, 0.0f, -1.0f, 0.0f, false, g.p.fps_ctrl);
         CHECK(hit.hit_rock);
         g.creatures();
