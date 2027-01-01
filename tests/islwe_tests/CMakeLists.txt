@@ -14,6 +14,7 @@ set(ISLWE_TEST_SOURCES
     population_in_play.cpp
     levels_by_distance.cpp
     receipts_come_once.cpp
+    rock_far_away.cpp
     walk_tiles.cpp
     walkers.cpp
     ../../apps/islwe_game/game_saves.cpp
