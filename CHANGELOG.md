@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Your old worlds stay as they are.** A save now says which generators made its world, and the game goes on with those. What later versions change in the rock, the floors and the places of new worlds does not reach into a world that you have begun: it keeps its rock, its openings and its places as `3.6.0` showed them, with everything that you dug.
+- **A save from a later version is named as such.** If a world needs generators that this version does not have, the game says that another version made it, and leaves the file as it is. Until now such a save was called corrupt.
+
+### Fixed
+- **Worlds that you saved with `3.0.0`, `3.1.0` or `3.2.0` open again.** Since `3.2.1` every version called such a save damaged as soon as you had walked through a few rooms, because it expected more about each roof than those versions had written. The file was never touched. Roofs of such a world bear what they bore before.
+
+### Regressions and known limitations (compared with 3.6.0)
+- **A world that was begun in this version does not open in `3.6.0` or older.** They say that the save is incompatible. Worlds that were begun earlier still open in both.
+
 ### Changed (specification)
 - **`SPECIFICATION.md` 3.0.21 takes back what the revisions since `3.0.2` had softened,** and says again what its base document `3.0.2` asks for. Where a revision had put what the game does in place of a requirement, the requirement stands again; where it had made a rule clearer or stricter, the rule stays. It also says from where a creature decides, that a passage is at least 680 mm wide, how long a gate remembers a receipt (§4.2), and that a world keeps the generators that made it (§16.1.3 item 8).
 
@@ -13,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`verified` means more than it did.** A rule counts as `verified` only when it is implemented as the specification says, when a player meets it in a normal game, and when a test fails as soon as it breaks. Until now it was enough that the code ran and that its numbers were right, even when nothing of it reached the rock, the picture or the sound. `61` of `472` requirement lines and `8` of `121` units went back to `open`: `203` lines and `4` units are `verified`, after `264` and `12` in `v3.6.0`. Nothing was taken out of the game.
 - **The README, `docs/STATUS.md` and `docs/CONTROLS.md` say what a player meets today,** and no longer list what is computed and never shown. In short: one room to each part of the world of 32.768 m, and much of geology, water, history, trade and ecology only as numbers.
 
+### Changed (development)
+- **One question decides what belongs to new worlds only:** `world::World::generator()`, and the same in `InfiniteWorldStreamer`, which is now built from the world that it shows. The test holds five played saves, from `2.3.3` to `3.6.0`, to the rock that `3.6.0` makes of them, in 200 rooms each.
 
 ## [3.6.0] - 2027-01-01
 

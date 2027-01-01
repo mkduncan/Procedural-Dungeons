@@ -1002,7 +1002,7 @@ int main(int argc, char** argv) try {
                     const Blake3Hash orig_hash = tw.compute_authoritative_hash();
                     bool pass = false;
                     {
-                        auto sc = persistence::SaveContainer::create_new(tmp, tw.Omega.world_id, seed);
+                        auto sc = persistence::SaveContainer::create_new(tmp, tw);
                         if (sc && sc->save_world_snapshot(tw, true)) {
                             const auto h0 = sc->world_checkpoint_hash();
                             if (sc->compact() && sc->world_checkpoint_hash() == h0) {

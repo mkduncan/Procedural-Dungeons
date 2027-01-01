@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -84,6 +85,10 @@ template <typename T, typename Cmp> void merge_appended_canonical(std::vector<T>
 } // namespace
 
 void InfiniteWorldStreamer::set_attached_world(world::World* w) {
+    if (w && w->generator() != generator()) {
+        std::fprintf(stderr, "[InfiniteWorldStreamer] other generators made this world: build the streamer from it\n");
+        std::abort();
+    }
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (w == nullptr) {

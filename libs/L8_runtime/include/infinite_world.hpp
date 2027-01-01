@@ -667,13 +667,24 @@ struct HammerStrikeResult {
 
 struct PlayMoment;
 
+// The world that a streamer makes: its seed, and the generators that it was made with (§7.4, §16.1.3). A seed alone is
+// a new world.
+struct WorldSource {
+    Seed128 seed{};
+    config::WorldGenerator generator{config::kNewestGenerator};
+
+    WorldSource(const Seed128& new_world) : seed(new_world) {}
+    WorldSource(const world::World& w) : seed(w.Omega.master_seed), generator(w.generator()) {}
+    bool operator==(const WorldSource&) const noexcept = default;
+};
+
 // Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
     static constexpr std::size_t kDefaultInteractiveMeshCache = 448u;
     static constexpr std::size_t kDefaultInteractivePlanCache = 1024u;
 
-    explicit InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads = 0u,
+    explicit InfiniteWorldStreamer(const WorldSource& source, std::uint32_t worker_threads = 0u,
                                    std::size_t max_cached_meshes = kDefaultInteractiveMeshCache,
                                    std::size_t max_cached_plans = kDefaultInteractivePlanCache);
     ~InfiniteWorldStreamer();
@@ -1032,7 +1043,10 @@ public:
     [[nodiscard]] std::uint32_t last_scene_template_mask() const noexcept { return last_scene_template_mask_; }
     void reset_template_instance_counts() noexcept;
 
-    [[nodiscard]] const Seed128& master_seed() const noexcept { return master_seed_; }
+    [[nodiscard]] const Seed128& master_seed() const noexcept { return source_.seed; }
+    // Everything that is different in new worlds asks here which generators made this one.
+    [[nodiscard]] config::WorldGenerator generator() const noexcept { return source_.generator; }
+    [[nodiscard]] bool makes(const world::World& w) const noexcept { return source_ == WorldSource(w); }
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
     ensure_region_network(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id = 2u);
@@ -1201,7 +1215,7 @@ private:
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
-    Seed128 master_seed_{};
+    WorldSource source_;
     WorldKey world_key_{};
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;

@@ -26,9 +26,18 @@ enum class DeviceClass : std::uint8_t {
     Cpu = 4,
 };
 
+// The generators of a world: what makes its rock, its places and what stands in them. A save names them, and a world
+// keeps those that made it (§7.4, §16.1.3). Whatever changes a new world asks `world::World::generator()` or
+// `runtime::InfiniteWorldStreamer::generator()` and compares with >=.
+enum class WorldGenerator : std::uint32_t {
+    V300 = 3, // Every world made before 3.7.0; those of 2.x and the first of 3.x say 2
+    V370 = 4,
+};
+inline constexpr WorldGenerator kNewestGenerator = WorldGenerator::V370;
+
 struct IdentityConfig {
     std::string preset_id{"default"};
-    std::uint32_t generator_epoch{3};
+    std::uint32_t generator_epoch{static_cast<std::uint32_t>(kNewestGenerator)};
     std::uint32_t history_years{250};
     std::int32_t geothermal_bias_mK_per_m{0};
     std::uint16_t karst_solubility_scale_u16{32768};
@@ -146,7 +155,12 @@ struct RuleStack {
 
 [[nodiscard]] std::vector<std::string_view> list_rule_presets();
 [[nodiscard]] bool is_valid_rule_preset(std::string_view preset_id) noexcept;
-[[nodiscard]] Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed);
+[[nodiscard]] Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed,
+                                                   WorldGenerator generator = kNewestGenerator);
+[[nodiscard]] constexpr WorldGenerator generator_of(const IdentityConfig& identity) noexcept {
+    return identity.generator_epoch < static_cast<std::uint32_t>(WorldGenerator::V370) ? WorldGenerator::V300
+                                                                                       : WorldGenerator::V370;
+}
 
 [[nodiscard]] Blake3Hash compute_identity_hash(const RuleStack& stack);
 [[nodiscard]] Blake3Hash compute_gameplay_hash(const RuleStack& stack);
