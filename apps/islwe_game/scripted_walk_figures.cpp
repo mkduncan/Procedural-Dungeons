@@ -652,7 +652,10 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
     eye_ = {frame.push.camera_pos_mode[0], frame.push.camera_pos_mode[1], frame.push.camera_pos_mode[2]};
     const float cp = std::cos(st.pitch);
     look_ = {std::sin(st.yaw) * cp, std::sin(st.pitch), -std::cos(st.yaw) * cp};
-    right_ = {std::cos(st.yaw), 0.0f, std::sin(st.yaw)};
+    const float roll = st.fps_ctrl.camera_roll_rad;
+    right_ = cross(look_, {std::sin(roll), std::cos(roll), 0.0f});
+    const float across = 1.0f / std::sqrt(std::max(dot(right_, right_), 1e-6f));
+    right_ = {right_[0] * across, right_[1] * across, right_[2] * across};
     up_ = cross(right_, look_);
     tan_y_ = std::tan(std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (std::numbers::pi_v<float> / 360.0f));
     tan_x_ = tan_y_ * aspect;
@@ -723,6 +726,10 @@ void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::Infinit
                 v = {cx - (v.z - cz), v.y, cz + (v.x - cx), -v.nz, v.ny, v.nx, v.u, v.v, v.r, v.g, v.b, v.a};
             }
         }
+    } else if (options_.fault == WalkFault::JumpingBodies && frame_ % 3 == 1) {
+        for (const auto& b : bodies_)
+            for (std::uint32_t i = walks(b.kind) ? b.first : b.last; i < b.last; ++i)
+                frame.world_vertices[i].x += 0.4f;
     } else if (options_.fault == WalkFault::MissingChunk && second == 30) {
         std::erase_if(frame.static_chunk_draws, [](const auto& d) {
             return std::fabs(d.offset_m[0]) < 1.0f && std::fabs(d.offset_m[1]) < 1.0f &&

@@ -126,6 +126,7 @@ jobs:
           ${{ fromJSON(github.event_name == 'pull_request' && '[
           {"seed": 42, "name": "first"}, {"seed": 42, "name": "again"},
           {"seed": 42, "name": "turned-bodies", "fault": "turned-bodies"},
+          {"seed": 42, "name": "jumping-bodies", "fault": "jumping-bodies"},
           {"seed": 42, "name": "missing-chunk", "fault": "missing-chunk"},
           {"seed": 42, "name": "weak-roofs", "fault": "weak-roofs"},
           {"seed": 42, "name": "stone-in-air", "fault": "stone-in-air"},
@@ -247,7 +248,7 @@ jobs:
 
       - name: Each fault that is put in on purpose is counted
         if: github.event_name == 'pull_request'
-        run: python3 scripts/walk_report.py faults walks turned-bodies missing-chunk weak-roofs stone-in-air paper-wall undrawn-wall
+        run: python3 scripts/walk_report.py faults walks turned-bodies jumping-bodies missing-chunk weak-roofs stone-in-air paper-wall undrawn-wall
 
       - name: All walks side by side
         if: github.event_name != 'pull_request'
