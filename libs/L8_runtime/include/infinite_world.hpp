@@ -898,8 +898,11 @@ public:
     [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
                                                      bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     // The distance for a route search that takes the figure of one place for a whole block (§12.3). `collision_mm` is
-    // what eval_collision_sdf_mm() says there. It knows a dripstone only from 200 mm on; this one knows it from afar.
-    [[nodiscard]] std::int64_t route_distance_mm(Vec3Mm g_mm, std::int64_t collision_mm);
+    // what eval_collision_sdf_mm() says there. It knows a dripstone only from 200 mm on; this one knows from afar all
+    // that dripstones_around() has found once for the room in which the search goes on.
+    [[nodiscard]] static std::int64_t route_distance_mm(const std::vector<AabbMm>& dripstones, Vec3Mm g_mm,
+                                                        std::int64_t collision_mm);
+    [[nodiscard]] std::vector<AabbMm> dripstones_around(ChunkCoord3D room);
     // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
     [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
                                                  std::uint16_t* hit_mat_out = nullptr,

@@ -702,6 +702,11 @@ void a_gate_stays_shut_after_loading(const std::filesystem::path& dir) {
                   " and " + std::to_string(leans(b)) + "; another moment:" + differ(a, b, kept, again));
 }
 
+std::size_t heaps_in_first_room(const Game& g) {
+    return static_cast<std::size_t>(
+        std::ranges::count(g.w.E.population.heaps, ChunkCoord3D{}, &world::RubbleHeap::chunk));
+}
+
 // 6.AN Rock comes down when the game is saved: in the step in which the world let the roof go, before anybody has
 // looked there, right after the player broke it, or half a second later. In the loaded game it goes on from there: the
 // pieces are in the same places after each step, and the heap lies there after the same step.
@@ -743,7 +748,7 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
         std::filesystem::remove(file);
         const std::vector<std::uint8_t> again = b.resumed ? b.save(file) : std::vector<std::uint8_t>{};
         std::filesystem::remove(file);
-        const std::size_t there = pieces(a).size(), heaps = a.w.E.population.heaps.size();
+        const std::size_t there = pieces(a).size(), heaps = heaps_in_first_room(a);
         const bool same = !kept.empty() && again == kept && pieces(a) == pieces(b) &&
                           a.w.compute_authoritative_hash() == b.w.compute_authoritative_hash();
         CHECK_MSG(there >= 2u && same, "6.AN " + std::to_string(later) + " steps after the roof broke, " +
@@ -751,13 +756,13 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
                                            " pieces come down; another moment:" + differ(a, b, kept, again));
         int steps = 0;
         bool alike = b.resumed;
-        for (; alike && steps < 240 && a.w.E.population.heaps.size() == heaps; ++steps) {
+        for (; alike && steps < 240 && heaps_in_first_room(a) == heaps; ++steps) {
             a.step({});
             b.step({});
             alike = pieces(a) == pieces(b) && a.feet() == b.feet() &&
                     a.w.compute_authoritative_hash() == b.w.compute_authoritative_hash();
         }
-        CHECK_MSG(alike && a.w.E.population.heaps.size() == heaps + 1u && pieces(a).empty(),
+        CHECK_MSG(alike && heaps_in_first_room(a) == heaps + 1u && pieces(a).empty(),
                   "6.AN " + std::to_string(later) + " steps after the roof broke, step " + std::to_string(steps) +
                       (alike ? " after loading: " : " after loading, no longer alike: ") +
                       std::to_string(pieces(a).size()) + " and " + std::to_string(pieces(b).size()) +
@@ -784,7 +789,7 @@ void rubble_is_there_when_the_player_digs_on(const std::filesystem::path& dir) {
             const auto in_room = a.w.Dcal.sdf_edits.find(kRoom);
             return in_room != a.w.Dcal.sdf_edits.end() ? in_room->second.size() : 0u;
         };
-        const std::size_t heaps = a.w.E.population.heaps.size(), before = changes();
+        const std::size_t heaps = heaps_in_first_room(a), before = changes();
         a.step({}); // The roof gives way at its end.
         const std::size_t edits = changes() - before, falls = a.w.Rho.falls.size();
         const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f, -0.82f, 0.0f, true, a.p.fps_ctrl);
@@ -792,13 +797,13 @@ void rubble_is_there_when_the_player_digs_on(const std::filesystem::path& dir) {
         do {
             a.step({});
             ++steps;
-        } while (in_pieces && steps < 240 && a.w.E.population.heaps.size() == heaps);
+        } while (in_pieces && steps < 240 && heaps_in_first_room(a) == heaps);
         CHECK_MSG((in_pieces ? edits == 0u && falls > 0u && steps > 5 : edits >= 2u && falls == 0u) &&
-                      hit.carved_voxel && a.w.E.population.heaps.size() == heaps + 1u,
+                      hit.carved_voxel && heaps_in_first_room(a) == heaps + 1u,
                   who + std::to_string(edits) + " changes of the rock by the roof, " + std::to_string(falls) +
                       " roofs to come down, dug " + std::to_string(hit.carved_voxel) + ", heaps of rubble " +
                       std::to_string(heaps) + " and " + std::to_string(steps) + " steps later " +
-                      std::to_string(a.w.E.population.heaps.size()));
+                      std::to_string(heaps_in_first_room(a)));
         const auto file = dir / "rubble.islwe";
         const bool saved = !a.save(file).empty();
         Game b(file, 2u, 0u);

@@ -1231,8 +1231,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 // The cell that holds the start must lie in the water, not only the start itself
                 const Vec3Mm from{e.pos_mm.x, swims ? std::min(e.pos_mm.y, water_mm - kRouteDepthMm) : e.pos_mm.y,
                                   e.pos_mm.z};
+                const std::vector<AabbMm> dripstones = dripstones_around(e.home_chunk);
                 auto route = navigation::NavigationRuntime::find_local_path_3d(
-                    from, goal, caps, [&](Vec3Mm p) { return route_distance_mm(p, fast_collision_sdf_mm(p, e.id)); },
+                    from, goal, caps,
+                    [&](Vec3Mm p) { return route_distance_mm(dripstones, p, fast_collision_sdf_mm(p, e.id)); },
                     water_mm, kMaxRouteCells, [&](ChunkCoord3D cc) { return cc == e.home_chunk; }, nullptr,
                     kSdfSteepness, [&](Vec3Mm p) { return fast_collision_sdf_mm_thresh(p, 0.11, e.id); });
                 if (route.found) {
