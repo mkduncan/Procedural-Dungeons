@@ -137,20 +137,26 @@ def notes(path: str, kind: str | None) -> int:
 
 
 def png(folder: str) -> int:
-    for ppm in sorted(Path(folder).glob("*.ppm")):
-        magic, size, most, pixels = ppm.read_bytes().split(b"\n", 3)
-        width, height = (int(n) for n in size.split())
-        if magic != b"P6" or most != b"255" or len(pixels) != width * height * 3:
-            print(f"{ppm}: not a picture of a walk", file=sys.stderr)
+    for bmp in sorted(Path(folder).glob("*.bmp")):
+        data = bmp.read_bytes()
+        first, width, height = (int.from_bytes(data[at : at + 4], "little") for at in (10, 18, 22))
+        line = (width * 3 + 3) // 4 * 4
+        if data[:2] != b"BM" or data[28] != 24 or len(data) < first + line * height:
+            print(f"{bmp}: not a screenshot of the game", file=sys.stderr)
             return 1
-        lines = b"".join(b"\0" + pixels[y * width * 3 : (y + 1) * width * 3] for y in range(height))
+        lines = bytearray()
+        for y in reversed(range(height)):
+            row = bytearray(data[first + y * line : first + y * line + width * 3])
+            row[0::3], row[2::3] = row[2::3], row[0::3]
+            lines += b"\0" + row
 
-        def chunk(tag: bytes, data: bytes) -> bytes:
-            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+        def chunk(tag: bytes, body: bytes) -> bytes:
+            return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
 
         header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-        ppm.with_suffix(".png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(lines, 9)) + chunk(b"IEND", b""))
-        ppm.unlink()
+        picture = chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(lines), 9)) + chunk(b"IEND", b"")
+        bmp.with_suffix(".png").write_bytes(b"\x89PNG\r\n\x1a\n" + picture)
+        bmp.unlink()
     return 0
 
 

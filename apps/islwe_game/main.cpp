@@ -1896,9 +1896,16 @@ Status render_walk_step(game::ScriptedWalk& walk, render::VulkanRenderer& vk, co
                                   jumps ? 1.0f : part, look_dx, look_dy, look_dz, {}, &vk, frame, 2u, &walk.bodies());
         walk.frame(part, frame, streamer, st);
         if (i < kFrames || (!walk.wants_picture() && st.frame_num > 0u)) continue;
+        // Once as the player sees it, and once in the view of the depth, in which each pixel tells how far away it is
         vk.upload_glyph_atlas(atlas);
+        frame.capture_screenshot_bmp_path = walk.picture_file();
         if (const Status drawn = vk.render_frame(frame); !drawn.ok()) return drawn;
-        walk.picture(vk, streamer, st);
+        frame.capture_screenshot_bmp_path = walk.depth_file();
+        frame.push.key_color_shade[3] = game::ScriptedWalk::kViewOfDepth;
+        frame.hud_vertices.clear();
+        frame.render_shadows = false;
+        if (const Status drawn = vk.render_frame(frame); !drawn.ok()) return drawn;
+        walk.picture(streamer);
     }
     return kStatusOk;
 }
@@ -2648,7 +2655,6 @@ int run_play(const tools::CliArgs& args) {
     ropts.width = offscreen ? req_w : plat.width();
     ropts.height = offscreen ? req_h : plat.height();
     ropts.offscreen = offscreen;
-    ropts.readable_depth = walking;
     ropts.vsync = st.user_settings.vsync;
     ropts.shadow_cubemap_size = rules_res->presentation.shadow_cubemap_size;
     ropts.render_scale_q8 = rules_res->presentation.render_scale_q8;

@@ -829,11 +829,8 @@ struct VulkanRenderer::Impl {
                 }
             }
         }
-        const VkImageUsageFlags depth_usage =
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-            (opts.readable_depth ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT) : 0u);
-        if (!create_image_2d(new_scene_extent.width, new_scene_extent.height, depth_format, depth_usage,
-                             VK_IMAGE_ASPECT_DEPTH_BIT, new_main_depth)) {
+        if (!create_image_2d(new_scene_extent.width, new_scene_extent.height, depth_format,
+                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, new_main_depth)) {
             cleanup_new();
             return false;
         }

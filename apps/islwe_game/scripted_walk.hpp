@@ -45,7 +45,7 @@ struct WalkOptions {
     std::int64_t picture_every{40};
     std::int64_t keep_picture_every{3'000};
     WalkFault fault{WalkFault::None};
-    std::filesystem::path out_dir; // For the report and the pictures
+    std::filesystem::path out_dir{"walk"}; // For the report and the pictures
 };
 
 // The triangles of the mesh of one chunk, by cells of half a metre
@@ -85,7 +85,11 @@ public:
                const PlayState& st);
     [[nodiscard]] std::vector<runtime::DrawnBody>& bodies() noexcept { return bodies_; }
     [[nodiscard]] bool wants_picture() const noexcept;
-    void picture(render::VulkanRenderer& vk, runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
+    static constexpr float kViewOfDepth = 3.0f; // As F6 switches it on: exp(-0.042 * metres), in grey
+    [[nodiscard]] std::filesystem::path picture_file() const { return options_.out_dir / "picture.bmp"; }
+    [[nodiscard]] std::filesystem::path depth_file() const { return options_.out_dir / "depth.bmp"; }
+    // Counts what these two files show
+    void picture(runtime::InfiniteWorldStreamer& streamer);
     void end_step(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
     // A report as JSON in the folder for it, and a short one on the screen
     [[nodiscard]] bool write_report(const Seed128& seed, std::string_view gpu, std::string_view tier) const;
@@ -147,6 +151,7 @@ private:
     void count_heaps(runtime::InfiniteWorldStreamer& streamer);
     void count_things_in_air(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet);
     void count_loose_parts(runtime::InfiniteWorldStreamer& streamer);
+    [[nodiscard]] std::array<float, 3> towards(float across, float up) const noexcept;
     void put_in_fault(render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
     void count_bodies(float part, const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer);
     void look_for_chunks(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,

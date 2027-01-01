@@ -8,8 +8,10 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <string>
 
 // What `--walk` counts, and its report.
@@ -21,9 +23,8 @@ using runtime::InteractiveKind;
 
 constexpr double kDegrees = 180.0 / std::numbers::pi;
 constexpr float kChunkM = 32.768f;
-constexpr float kNearM = 0.10f, kFarM = 256.0f; // As `make_vulkan_perspective` has them
-constexpr float kVeiledM = 96.0f;               // Farther away nothing differs from the haze.
-constexpr float kPlainM = 64.0f;                // Up to here nothing is veiled.
+constexpr float kVeiledM = 96.0f; // Farther away nothing differs from the haze.
+constexpr float kPlainM = 64.0f;  // Up to here nothing is veiled.
 constexpr int kRaysAcross = 16, kRaysDown = 9;
 constexpr std::int64_t kRaysEverySteps = 5;
 constexpr std::int64_t kNotesOfAKind = 60;
@@ -128,14 +129,38 @@ first_in_list(const std::vector<render::GpuPresentationVertex>& vertices, const 
            kind == InteractiveKind::HostilePredator;
 }
 
-void write_ppm(const std::filesystem::path& path, const render::PictureReadback& p) {
-    std::ofstream out(path, std::ios::binary);
-    out << "P6\n" << p.width << ' ' << p.height << "\n255\n";
-    out.write(reinterpret_cast<const char*>(p.rgb.data()), static_cast<std::streamsize>(p.rgb.size()));
+struct Bitmap {
+    std::size_t width{0}, height{0};
+    std::vector<std::uint8_t> rgb; // From the upper edge down
+};
+
+// A screenshot of the renderer: 24 bits, from the lower edge up
+[[nodiscard]] std::optional<Bitmap> read_bmp(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (bytes.size() < 54u) return std::nullopt;
+    const auto number = [&bytes](std::size_t at) {
+        std::uint32_t n = 0;
+        for (std::size_t i = 4; i-- > 0;)
+            n = n << 8u | static_cast<std::uint8_t>(bytes[at + i]);
+        return static_cast<std::size_t>(n);
+    };
+    Bitmap b{number(18), number(22), {}};
+    const std::size_t first = number(10), line = (b.width * 3u + 3u) / 4u * 4u;
+    if (b.width == 0u || b.width > 8'192u || b.height == 0u || b.height > 8'192u) return std::nullopt;
+    if (bytes.size() < first + line * b.height) return std::nullopt;
+    b.rgb.resize(b.width * b.height * 3u);
+    for (std::size_t y = 0; y < b.height; ++y)
+        for (std::size_t x = 0; x < b.width; ++x)
+            for (std::size_t k = 0; k < 3; ++k)
+                b.rgb[(y * b.width + x) * 3u + k] =
+                    static_cast<std::uint8_t>(bytes[first + (b.height - 1u - y) * line + x * 3u + 2u - k]);
+    return b;
 }
 
-[[nodiscard]] float distance_of(float depth) noexcept {
-    return kFarM * kNearM / (kFarM - depth * (kFarM - kNearM));
+// How far away something is in the view of the depth
+[[nodiscard]] float metres_of(int grey) noexcept {
+    return -std::log(std::max(static_cast<float>(grey), 0.5f) / 255.0f) / 0.042f;
 }
 
 } // namespace
@@ -458,6 +483,13 @@ void ScriptedWalk::frame(float part, render::RenderFrameDesc& frame, runtime::In
     ++frame_;
 }
 
+// From the eye through a point of the picture: -1 to 1, to the right and up
+Vec3 ScriptedWalk::towards(float across, float up) const noexcept {
+    const Vec3 d = along(along(look_, right_, across * tan_x_), up_, up * tan_y_);
+    const float n = 1.0f / std::sqrt(dot(d, d));
+    return {d[0] * n, d[1] * n, d[2] * n};
+}
+
 void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
                                 const PlayState& st) {
     const std::int64_t second = step_ / 20 % 60;
@@ -532,11 +564,8 @@ void ScriptedWalk::look_for_chunks(const render::RenderFrameDesc& frame, runtime
                       origin.z + std::lround(d.offset_m[2] / kChunkM)});
     in_view_.clear();
     for (int i = 0; i < kRaysAcross * kRaysDown; ++i) {
-        const float u = (2.0f * (static_cast<float>(i % kRaysAcross) + 0.5f) / kRaysAcross - 1.0f) * tan_x_;
-        const float v = (2.0f * (static_cast<float>(i / kRaysAcross) + 0.5f) / kRaysDown - 1.0f) * tan_y_;
-        Vec3 d = along(along(look_, right_, u), up_, v);
-        const float n = 1.0f / std::sqrt(dot(d, d));
-        d = {d[0] * n, d[1] * n, d[2] * n};
+        const Vec3 d = towards(2.0f * (static_cast<float>(i % kRaysAcross) + 0.5f) / kRaysAcross - 1.0f,
+                               2.0f * (static_cast<float>(i / kRaysAcross) + 0.5f) / kRaysDown - 1.0f);
         ChunkCoord3D c = origin;
         bool ends = false;
         float t = 0.2f;
@@ -773,92 +802,76 @@ bool ScriptedWalk::wants_picture() const noexcept {
     return every > 0 && step_ % every == every - 1;
 }
 
-void ScriptedWalk::picture(render::VulkanRenderer& vk, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
-    (void)st;
-    render::PictureReadback p;
-    if (const Status read = vk.read_picture(p); !read.ok()) {
-        note("no picture", last_eye_, read.message ? read.message : "");
+void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
+    const auto seen = read_bmp(picture_file());
+    const auto depth = read_bmp(depth_file());
+    if (!seen || !depth || seen->rgb.size() != depth->rgb.size()) {
+        note("no picture", last_eye_, "");
         return;
     }
     auto& f = now();
     ++f.pictures;
     const ChunkCoord3D origin = streamer.origin_chunk();
-    const auto away = [&](std::size_t px, std::size_t py) {
-        const float u = (2.0f * (static_cast<float>(px) + 0.5f) / static_cast<float>(p.depth_width) - 1.0f) * tan_x_;
-        const float v = (2.0f * (static_cast<float>(py) + 0.5f) / static_cast<float>(p.depth_height) - 1.0f) * tan_y_;
-        const float d = p.depth[py * p.depth_width + px];
-        return d >= 1.0f ? kFarM * 2.0f : distance_of(d) * std::sqrt(1.0f + u * u + v * v);
+    const std::size_t width = depth->width, height = depth->height;
+    const auto grey = [&](std::size_t x, std::size_t y) -> int { return depth->rgb[(y * width + x) * 3u]; };
+    // The colour that a picture is cleared with is bluish, and the view of the depth is grey.
+    const auto is_clear = [&](std::size_t x, std::size_t y) {
+        return depth->rgb[(y * width + x) * 3u + 2u] >= grey(x, y) + 5;
     };
-    std::int64_t clear = 0;
-    std::array<std::int64_t, 3> haze_sum{};
-    std::int64_t haze_count = 0;
-    const auto colour = [&](std::size_t px, std::size_t py) {
-        const std::size_t x = px * p.width / p.depth_width, y = py * p.height / p.depth_height;
-        const std::uint8_t* const c = &p.rgb[(y * p.width + x) * 3u];
-        return std::array<int, 3>{c[0], c[1], c[2]};
-    };
-    float farthest = 0.0f;
-    for (std::size_t py = 0; py < p.depth_height; ++py) {
-        for (std::size_t px = 0; px < p.depth_width; ++px) {
-            const float m = away(px, py);
-            if (m > kFarM) {
+    std::int64_t clear = 0, hazy = 0;
+    std::array<std::int64_t, 3> haze{};
+    int darkest = 255;
+    for (std::size_t y = 0; y < height; ++y)
+        for (std::size_t x = 0; x < width; ++x) {
+            if (is_clear(x, y)) {
                 ++clear;
                 continue;
             }
-            farthest = std::max(farthest, m);
-            if (m > kVeiledM + 2.0f) {
-                const auto c = colour(px, py);
-                for (std::size_t k = 0; k < 3; ++k)
-                    haze_sum[k] += c[k];
-                ++haze_count;
-            }
+            darkest = std::min(darkest, grey(x, y));
+            if (metres_of(grey(x, y)) < kVeiledM + 2.0f) continue;
+            ++hazy;
+            for (std::size_t k = 0; k < 3; ++k)
+                haze[k] += seen->rgb[(y * width + x) * 3u + k];
         }
-    }
-    f.pixels += static_cast<std::int64_t>(p.depth.size());
+    f.pixels += static_cast<std::int64_t>(width * height);
     f.clear_pixels += clear;
     f.pictures_with_clear += clear > 0 ? 1 : 0;
     f.most_clear_pixels = std::max(f.most_clear_pixels, clear);
-    f.farthest_drawn_m = std::max(f.farthest_drawn_m, static_cast<double>(farthest));
-    if (haze_count >= 60) {
-        haze_ = {static_cast<int>(haze_sum[0] / haze_count), static_cast<int>(haze_sum[1] / haze_count),
-                 static_cast<int>(haze_sum[2] / haze_count)};
-    }
+    f.farthest_drawn_m = std::max(f.farthest_drawn_m, static_cast<double>(metres_of(darkest)));
+    if (hazy >= 200)
+        haze_ = {
+            {static_cast<int>(haze[0] / hazy), static_cast<int>(haze[1] / hazy), static_cast<int>(haze[2] / hazy)}};
     if (haze_) {
         // The middle of the picture, where nothing is written on it
-        std::array<std::int64_t, 128> differs{};
-        for (std::size_t py = p.depth_height / 4u; py < p.depth_height * 3u / 4u; ++py)
-            for (std::size_t px = p.depth_width / 4u; px < p.depth_width * 3u / 4u; ++px) {
-                const float m = away(px, py);
-                if (m >= 256.0f) continue;
-                const auto c = colour(px, py);
+        std::array<std::int64_t, 80> differs{}; // By two metres
+        for (std::size_t y = height / 4u; y < height * 3u / 4u; ++y)
+            for (std::size_t x = width / 4u; x < width * 3u / 4u; ++x) {
+                if (is_clear(x, y)) continue;
                 int most = 0;
                 for (std::size_t k = 0; k < 3; ++k)
-                    most = std::max(most, std::abs(c[k] - (*haze_)[k]));
-                if (most > 3) ++differs[static_cast<std::size_t>(m * 0.5f)];
+                    most = std::max(most, std::abs(seen->rgb[(y * width + x) * 3u + k] - (*haze_)[k]));
+                if (most > 3) ++differs[static_cast<std::size_t>(metres_of(grey(x, y)) * 0.5f)];
             }
-        for (std::size_t i = differs.size(); i-- > 0;)
-            if (differs[i] >= 12) {
-                f.farthest_seen_m = std::max(f.farthest_seen_m, static_cast<double>(i) * 2.0 + 2.0);
-                break;
-            }
+        for (std::size_t i = differs.size(); i-- > 0;) {
+            if (differs[i] < 20) continue;
+            f.farthest_seen_m = std::max(f.farthest_seen_m, static_cast<double>(i) * 2.0 + 1.0);
+            break;
+        }
     }
 
     // Lines through the rock against how far away the picture is
     std::int64_t through = 0;
-    for (int i = 0; i < kRaysAcross * kRaysDown * 4; ++i) {
-        const int across = kRaysAcross * 2, down = kRaysDown * 2;
-        const auto px = static_cast<std::size_t>((static_cast<float>(i % across) + 0.5f) / static_cast<float>(across) *
-                                                 static_cast<float>(p.depth_width));
-        const auto py = static_cast<std::size_t>((static_cast<float>(i / across) + 0.5f) / static_cast<float>(down) *
-                                                 static_cast<float>(p.depth_height));
-        const float drawn_at = std::min(away(px, py), kVeiledM);
-        const float u = (2.0f * (static_cast<float>(px) + 0.5f) / static_cast<float>(p.depth_width) - 1.0f) * tan_x_;
-        const float v = (1.0f - 2.0f * (static_cast<float>(py) + 0.5f) / static_cast<float>(p.depth_height)) * tan_y_;
-        Vec3 d = along(along(look_, right_, u), up_, v);
-        const float n = 1.0f / std::sqrt(dot(d, d));
-        d = {d[0] * n, d[1] * n, d[2] * n};
+    constexpr int kAcross = kRaysAcross * 2, kDown = kRaysDown * 2;
+    for (int i = 0; i < kAcross * kDown; ++i) {
+        const float u = (2.0f * (static_cast<float>(i % kAcross) + 0.5f) / kAcross - 1.0f);
+        const float v = (1.0f - 2.0f * (static_cast<float>(i / kAcross) + 0.5f) / kDown);
+        const auto x = static_cast<std::size_t>((u + 1.0f) * 0.5f * static_cast<float>(width));
+        const auto y = static_cast<std::size_t>((1.0f - v) * 0.5f * static_cast<float>(height));
+        const float shown = is_clear(x, y) ? kVeiledM : std::min(metres_of(grey(x, y)), kVeiledM);
+        const float unsure = is_clear(x, y) ? 0.0f : 1.5f / (0.042f * static_cast<float>(std::max(grey(x, y), 1)));
+        const Vec3 d = towards(u, v);
         ++f.rays;
-        const float allowed = drawn_at - std::max(1.5f, drawn_at * 0.10f);
+        const float allowed = shown - std::max({1.5f, shown * 0.10f, unsure});
         float t = 0.2f;
         bool rock = false;
         for (int k = 0; k < 120 && t < allowed && !rock; ++k) {
@@ -869,27 +882,28 @@ void ScriptedWalk::picture(render::VulkanRenderer& vk, runtime::InfiniteWorldStr
             t += std::max(open * 0.9f, 0.10f);
         }
         if (!rock) continue;
-        ++through;
-        if (through == 1) {
-            char what[100];
-            std::snprintf(what, sizeof(what), "rock at %.1f m, the picture shows %.1f m", static_cast<double>(t),
-                          static_cast<double>(away(px, py)));
-            note("sees through rock", world_mm(along(eye_, d, t), origin), what);
-        }
+        if (++through != 1) continue;
+        char what[100];
+        std::snprintf(what, sizeof(what), "rock at %.1f m, the picture shows %s%.1f m", static_cast<double>(t),
+                      is_clear(x, y) ? "nothing within " : "", static_cast<double>(shown));
+        note("sees through rock", world_mm(along(eye_, d, t), origin), what);
     }
     f.rays_through_rock += through;
 
-    if (options_.out_dir.empty()) return;
-    char name[64];
-    if (clear > most_clear_kept_) {
-        most_clear_kept_ = std::max(clear, most_clear_kept_ * 5 / 4);
-        std::snprintf(name, sizeof(name), "clear-%06lld.ppm", static_cast<long long>(step_));
-        write_ppm(options_.out_dir / name, p);
-    }
     const std::int64_t every = paced() ? options_.paced_picture_every : options_.picture_every;
+    const auto keep = [&](const char* kind) {
+        char name[64];
+        std::snprintf(name, sizeof(name), "%s-%06lld.bmp", kind, static_cast<long long>(step_));
+        std::error_code ec;
+        std::filesystem::copy_file(picture_file(), options_.out_dir / name,
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+    };
+    if (clear > most_clear_kept_) {
+        most_clear_kept_ = clear * 5 / 4;
+        keep("clear");
+    }
     if (options_.keep_picture_every > 0 && step_ % options_.keep_picture_every >= options_.keep_picture_every - every) {
-        std::snprintf(name, sizeof(name), "walk-%06lld.ppm", static_cast<long long>(step_));
-        write_ppm(options_.out_dir / name, p);
+        keep("walk");
     }
 }
 
