@@ -339,6 +339,7 @@ struct LaidThing {
     std::size_t tpl{0};
     float lx{}, ly{}, lz{}, yaw{}, scale{1.0f};
     float tint_r{1.0f}, tint_g{1.0f}, tint_b{1.0f};
+    bool of_the_rock{false}; // Looks like the rock of its room
 };
 
 // What has held up a roof that is too weak for its room since long before anybody came

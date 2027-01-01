@@ -202,9 +202,9 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
         while (by > bed - 0.5f && rock_at(bx, by, bz) > 0.0)
             by -= 0.05f;
         if (by <= bed - 0.5f || rock_at(bx, by + 0.6f, bz) <= 0.0) continue;
-        // The ready-made block is of pale limestone.
+        // The ready-made block is of pale limestone, hewn for a wall.
         plan.laid_things.push_back({kTplDamagedLimestone, bx, by, bz, 0.0f, 1.0f, plan.rock_r / 0.62f,
-                                    plan.rock_g / 0.58f, plan.rock_b / 0.50f});
+                                    plan.rock_g / 0.58f, plan.rock_b / 0.50f, true});
         SolidColliderMm body{};
         body.shape = ColliderShape::Box;
         body.local_mm = chunk_local_f_to_mm({}, bx, by, bz);
