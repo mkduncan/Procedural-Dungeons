@@ -1,8 +1,11 @@
 #include "infinite_world_internal.hpp"
+#include "infinite_world_places.hpp"
+#include "infinite_world_roofs.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -11,6 +14,35 @@ namespace islwe::runtime {
 using namespace detail;
 
 namespace {
+
+// The steward and the smith of a settlement of 3.7.0 name what stands there, and nothing else
+std::string steward_words(const ChunkPlan& p) {
+    std::string words = "Welcome to Khar-Vael Hold!";
+    const bool bridge = (p.settlement_district_role == 1u) ? stands(p, kMarketBridge) : stands(p, 0);
+    if (bridge) words += " Our arched bridge spans the mill river.";
+    if (wheel_drives_hammer(p) && has_wheel(p)) {
+        words += " The waterwheel drives the trip-hammer of our forge.";
+    } else if (has_wheel(p)) {
+        words += " Our waterwheel turns day and night.";
+    }
+    if (p.settlement_district_role == 0u && stands(p, kHoldSiphon)) words += " The siphon fills the cistern.";
+    if (p.settlement_district_role == 1u) words += " You will find the stalls of our market beside the pillars.";
+    return words;
+}
+
+std::string smith_words(const ChunkPlan& p) {
+    if (has_wheel(p) && wheel_drives_hammer(p))
+        return "The undershot cavern wheel turns day and night on subterranean river head, driving our iron "
+               "trip-hammer "
+               "without burning scarce timber!";
+    const auto& plots = p.city_plan_v3.districts;
+    const bool forge = (p.settlement_district_role == 0u && stands(p, kHoldForge)) ||
+                       (p.settlement_district_role == 2u && std::ranges::any_of(plots, [](const auto& d) {
+                            return d.kind == generation::constructed::CityDistrictKind::HydraulicForge;
+                        }));
+    return forge ? "No river drives our hammer, so we swing it by hand and let no coal go to waste."
+                 : "I sell my iron here. My forge stands in another hall, where the river turns a wheel.";
+}
 
 [[nodiscard]] constexpr std::int64_t abs64(std::int64_t v) noexcept {
     return v < 0 ? -v : v;
@@ -84,14 +116,22 @@ template <typename T, typename Cmp> void merge_appended_canonical(std::vector<T>
 } // namespace
 
 void InfiniteWorldStreamer::set_attached_world(world::World* w) {
+    if (w && w->generator() != generator()) {
+        std::fprintf(stderr, "[InfiniteWorldStreamer] other generators made this world: build the streamer from it\n");
+        std::abort();
+    }
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (w == nullptr) {
-            if (attached_world_ != nullptr) own_population_ = attached_world_->E.population;
+            if (attached_world_ != nullptr) {
+                own_population_ = attached_world_->E.population;
+                attached_world_->Rho.rooms_take_falls = false;
+            }
             attached_world_ = nullptr;
         } else {
             const bool own_moves_in = attached_world_ == nullptr && w->E.population.empty();
             attached_world_ = w;
+            w->Rho.rooms_take_falls = generator() >= config::WorldGenerator::V370;
             if (own_moves_in) {
                 w->E.population = std::move(own_population_);
             } else {
@@ -556,6 +596,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             npc.name = "Hold-Steward Brenna of Khar-Vael";
             npc.speech_or_lore = "Welcome to Khar-Vael Hold! Our arched bridge spans the mill river, the waterwheel "
                                  "drives our trip-hammer forge, and the siphon fills the cistern.";
+            if (generator() >= config::WorldGenerator::V370) npc.speech_or_lore = steward_words(plan);
         } else {
             npc.subtype = 1u; // Deepfolk
             npc.name = "Deepfolk Cartographer Sael-Nai";
@@ -979,7 +1020,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             rail_lx = plan.down_shaft_lx +
                       ((plan.hub_lx >= plan.down_shaft_lx) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
         }
-        if (!plan.has_mine_plan || plan.mine_plan_v3.base.has_minecart_rails) {
+        const bool as_drawn = generator() >= config::WorldGenerator::V370;
+        if (as_drawn ? stands(plan, kMineRails) : (!plan.has_mine_plan || plan.mine_plan_v3.base.has_minecart_rails)) {
             WorldInteractiveEntity cart{};
             cart.id = StableId{0xC100ull, id_base + 50u};
             cart.home_chunk = c;
@@ -993,6 +1035,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             cart.rail_max_mm =
                 c.z * kChunkExtentMm +
                 static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
+            if (as_drawn) {
+                const MineLane& lane = plan.mine_lanes[0];
+                const float z0 = lane.z0 + 0.8f, z1 = lane.z1 - 0.8f;
+                cart.pos_mm = cart.base_mm =
+                    chunk_local_f_to_mm(c, rail_lx, lane.floor_ly + 0.285f, std::clamp(plan.hub_lz - 1.8f, z0, z1));
+                cart.rail_min_mm = chunk_local_f_to_mm(c, 0.0f, 0.0f, z0).z;
+                cart.rail_max_mm = chunk_local_f_to_mm(c, 0.0f, 0.0f, z1).z;
+            }
             cart.radius_mm = 720;
             cart.half_h_mm = 550;
             inhabitants.push_back(cart);
@@ -1066,6 +1116,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
         smith.name = "Hydraulic Forge-Wright Torin";
         smith.speech_or_lore = "The undershot cavern wheel turns day and night on subterranean river head, driving our "
                                "iron trip-hammer without burning scarce timber!";
+        if (generator() >= config::WorldGenerator::V370) smith.speech_or_lore = smith_words(plan);
         smith.pos_mm = smith.base_mm = chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly, plan.hub_lz + 4.0f);
         smith.yaw = -1.2f;
         inhabitants.push_back(smith);
@@ -1122,6 +1173,47 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
         inhabitants.push_back(sluice);
     }
 
+    // What drawn_thing_mm_d() knows reaches as far as this.
+    for (std::size_t ei = first_new_entity; generator() >= config::WorldGenerator::V370 && ei < inhabitants.size();
+         ++ei) {
+        auto& e = inhabitants[ei];
+        if (e.kind == InteractiveKind::SluiceWheel) {
+            e.radius_mm = 500;
+            e.half_h_mm = 670;
+        } else if (e.kind == InteractiveKind::Minecart) {
+            e.radius_mm = 790;
+            e.half_h_mm = 610;
+        }
+    }
+
+    // In a settlement of 3.7.0 and later nobody and nothing stands in a wall: it goes to the next free floor or plinth.
+    const bool on_free_ground =
+        generator() >= config::WorldGenerator::V370 && plan.archetype == ChunkArchetype::SubterraneanSettlement;
+    for (std::size_t ei = first_new_entity; on_free_ground && ei < inhabitants.size(); ++ei) {
+        auto& e = inhabitants[ei];
+        const bool person = e.kind == InteractiveKind::NpcExplorer;
+        if (!(e.home_chunk == c) || !(person || lies_in_place(e.kind))) continue;
+        const Vec3Mm in{e.pos_mm.x - c.x * kChunkExtentMm, 0LL, e.pos_mm.z - c.z * kChunkExtentMm};
+        const auto at =
+            free_place_mm(plan, in, person ? 450LL : ((e.kind == InteractiveKind::SluiceWheel) ? 520LL : 300LL));
+        if (!at) continue;
+        // What lay on the plinth of a building that has none here lies on the floor.
+        const std::int64_t floor_mm = std::llround(static_cast<double>(plan.floor_ly) * 1000.0);
+        const std::int64_t above = std::min<std::int64_t>(e.pos_mm.y - c.y * kChunkExtentMm - floor_mm, 60LL);
+        e.pos_mm = e.base_mm =
+            Vec3Mm{c.x * kChunkExtentMm + at->x, c.y * kChunkExtentMm + at->y + above, c.z * kChunkExtentMm + at->z};
+    }
+
+    // Nor in the pillar or on the heap that holds the roof.
+    for (std::size_t ei = first_new_entity; plan.roof_care != RoofCare::None && ei < inhabitants.size(); ++ei) {
+        auto& e = inhabitants[ei];
+        const auto at = mm_to_chunk_local_f(e.base_mm, c);
+        if (!(e.home_chunk == c) || e.kind == InteractiveKind::Minecart || at[1] > plan.floor_ly + 2.5f) continue;
+        const auto free = beside_roof_care(plan, at[0], at[2], static_cast<float>(e.radius_mm) * 0.001f);
+        if (free[0] == at[0] && free[1] == at[2]) continue;
+        e.pos_mm = e.base_mm = chunk_local_f_to_mm(c, free[0], at[1], free[1]);
+    }
+
     // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§9.3.2)
     {
         auto safe_alcove = [&](float& px, float& pz) {
@@ -1172,8 +1264,19 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             float cx_l = plan.hub_lx - 5.15f;
             float cz_l = plan.hub_lz + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -5.8f : 2.15f);
             safe_alcove(cx_l, cz_l);
-            const float fl_c =
+            {
+                const auto free = beside_roof_care(plan, cx_l, cz_l, 0.5f);
+                cx_l = free[0], cz_l = free[1];
+            }
+            float fl_c =
                 std::max(eval_chamber_floor_ly(plan, cx_l, cz_l), plan.has_water ? (plan.water_ly + 0.05f) : -10000.0f);
+            if (on_free_ground) {
+                if (const auto at = free_place_mm(plan, chunk_local_f_to_mm({}, cx_l, 0.0f, cz_l), 460LL)) {
+                    cx_l = static_cast<float>(at->x) * 0.001f;
+                    fl_c = static_cast<float>(at->y) * 0.001f;
+                    cz_l = static_cast<float>(at->z) * 0.001f;
+                }
+            }
             for (int st_i = 0; st_i < 2; ++st_i) {
                 LivePhysicsProp crate{};
                 crate.home_chunk = c;
@@ -1196,6 +1299,10 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             float bx_l = plan.hub_lx + 4.85f;
             float bz_l = plan.hub_lz - 2.65f;
             safe_alcove(bx_l, bz_l);
+            {
+                const auto free = beside_roof_care(plan, bx_l, bz_l, 0.3f);
+                bx_l = free[0], bz_l = free[1];
+            }
             const float fl_b = eval_chamber_floor_ly(plan, bx_l, bz_l);
             const Vec3Mm base_b = chunk_local_f_to_mm(c, bx_l, fl_b, bz_l);
             LivePhysicsProp bld{};

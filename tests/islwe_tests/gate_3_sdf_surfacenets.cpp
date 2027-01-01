@@ -3100,13 +3100,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "2.4: surge_drag_mN argument was overwritten/dead in step_fps_controller (z1=" +
                               std::to_string(z1) + " z0=" + std::to_string(z0) + ")");
 
-                // 2.12 append_parabolic_arched_bridge MUST orient span along (span_dir_x, span_dir_z)
+                // 2.12 build_parabolic_arched_bridge MUST orient span along (span_dir_x, span_dir_z)
                 std::vector<render::GpuPresentationVertex> bv_z, bv_x;
                 std::vector<std::uint32_t> bi_z, bi_x;
-                runtime::detail::append_parabolic_arched_bridge(bv_z, bi_z, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f,
-                                                                0u, 0.0f, 1.0f);
-                runtime::detail::append_parabolic_arched_bridge(bv_x, bi_x, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f,
-                                                                0u, 1.0f, 0.0f);
+                runtime::detail::DrawnParts parts_z{bv_z, bi_z}, parts_x{bv_x, bi_x};
+                runtime::detail::build_parabolic_arched_bridge(parts_z, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f, 0u,
+                                                               0.0f, 1.0f);
+                runtime::detail::build_parabolic_arched_bridge(parts_x, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f, 0u,
+                                                               1.0f, 0.0f);
                 auto extent_xz = [](const std::vector<render::GpuPresentationVertex>& vs) {
                     float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
                     for (const auto& v : vs) {

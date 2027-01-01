@@ -1,6 +1,7 @@
 #pragma once
 
 #include "islwe/core/job_system.hpp"
+#include "islwe/generation/geology.hpp"
 #include "islwe/geometry/manifold_adapter.hpp"
 #include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/world/channels.hpp"
@@ -15,6 +16,20 @@ namespace islwe::simulation::structure {
 // Exact deterministic Hoek-Brown / Voussoir Arch Safety Factor in Q16.16 (§9.3)
 // Returns SF_q16 (65536 == 1.00). Uses math::exp_q16 (zero <cmath>).
 [[nodiscard]] std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexcept;
+
+// The roof over the middle of a room, as the rock around it makes it (§9.3). Its depth plays no part in whether it
+// stands, only in whether a wall bursts.
+[[nodiscard]] world::StructuralSpan span_of_room(const generation::geology::GeologySample& geo, std::int32_t span_mm,
+                                                 std::int32_t shoring_mm, std::int32_t depth_m) noexcept;
+
+// The roof over a room that joins the world: how wide it spans, and how much of that its timber carries.
+[[nodiscard]] constexpr std::int32_t timber_of_room_mm(bool is_mine) noexcept {
+    return is_mine ? 1'200 : 600;
+}
+
+// What a roof needs besides its timber to have stood until somebody comes: nothing when not even a tremor loosens it
+// (SF >= 1.08), otherwise the least that makes it stand well (SF >= 1.25), in steps of 100 mm.
+[[nodiscard]] std::int32_t support_needed_mm(const world::StructuralSpan& span) noexcept;
 
 // Evaluates deep-crustal tangential wall stress (sigma_theta = 2.4 * rho * g * Z_depth > 0.45 * sigma_ci) (§9.3)
 [[nodiscard]] bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept;
@@ -90,10 +105,12 @@ struct RockMechanicsStepReport {
     std::uint32_t semantic_commits_applied{0};
 };
 
-// Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§9.3.1, AP4-A4)
+// Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§9.3.1, AP4-A4). In a world of
+// 3.7.0 and later a wall that had burst before anybody came can burst again where somebody digs.
 void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int32_t radius_mm);
 
-// Applies Stage-8 accepted roof-collapse StateProposals to Rho, Theta, Dcal, and Psi (§4.2, §9.3)
+// Applies Stage-8 accepted roof-collapse StateProposals to Rho, Theta, Dcal, and Psi (§4.2, §9.3). With
+// `Rho.rooms_take_falls` the rock stays where it is and the fall is added to `Rho.falls`.
 void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const world::StateProposal> accepted,
                                             RockMechanicsStepReport* rep_out = nullptr, bool bump_epochs = true);
 

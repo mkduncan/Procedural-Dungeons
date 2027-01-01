@@ -590,7 +590,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double qh = std::sqrt(dx * dx + dz * dz) - r_mm;
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
-            const double de_mm = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
+            const bool is_drawn_thing =
+                generator() >= config::WorldGenerator::V370 &&
+                (se.kind == InteractiveKind::Minecart || se.kind == InteractiveKind::SluiceWheel);
+            const double de_mm = is_drawn_thing ? drawn_thing_mm_d(se.kind, Vec3Mm{dx_mm, dy_mm, dz_mm})
+                                                : std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
             if (de_mm < d_mm) {
                 d_mm = de_mm;
                 if (stop_on_solid && d_mm <= 0.0) return static_cast<std::int64_t>(std::llround(d_mm));
@@ -2415,6 +2419,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         }
+        if (generator() >= config::WorldGenerator::V370) fall_on_player(player_mm, ctrl, dt, out_events);
         for (const auto& bb : baked_batches) {
             commit_baked_talus_to_world(bb.chunk, bb.collapse_id, bb.talus_edit, bb.talus_world_mm, bb.cluster_id,
                                         true);
