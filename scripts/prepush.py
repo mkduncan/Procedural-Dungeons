@@ -55,6 +55,7 @@ SCRIPT_CHECKS = (
     "verify_packaged_start_options.py --self-test",
     "verify_packaged_wounds_stay.py --self-test",
     "walk_report.py --self-test",
+    "walk_page.py check",
 )
 
 PS_PARSE = (

@@ -140,7 +140,8 @@ def table(paths: list[str]) -> int:
 
 def same(a: str, b: str) -> int:
     """All but what follows the clock: how soon a mesh is there in the part at its pace, and how bright a lamp flickers.
-    The flicker can also move a pixel over the limit to the clear colour: ten of them in a walk are no difference."""
+    Lamps that flicker and plants that sway follow the clock too, and can move a pixel over a limit: ten of them in a
+    walk of an hour (1.4 thousand million pixels) are no difference."""
     x, y = load(a), load(b)
     figures = []
     for walk in (x, y):
@@ -150,7 +151,7 @@ def same(a: str, b: str) -> int:
         figures.append(flat(kept))
     def differs(k: str) -> bool:
         one, other = figures[0].get(k), figures[1].get(k)
-        if k.endswith("clear_pixels") and isinstance(one, int) and isinstance(other, int):
+        if k.endswith(("clear_pixels", "lines_through_rock")) and isinstance(one, int) and isinstance(other, int):
             return abs(one - other) > 10
         return one != other
 
@@ -337,6 +338,8 @@ def self_test() -> int:
         assert same(first, write("walk-42-again", changed("paced/chunks/missing", 5))) == 0, "the speed of the machine counts"
         assert same(first, write("walk-42-again", changed("settled/pictures/clear_pixels", 9))) == 0, "a flicker counts"
         assert same(first, write("walk-42-again", changed("settled/pictures/clear_pixels", 99))) == 1, "a hole passed"
+        assert same(first, write("walk-42-again", changed("settled/pictures/lines_through_rock", 9))) == 0, "a plant that sways counts"
+        assert same(first, write("walk-42-again", changed("settled/pictures/lines_through_rock", 99))) == 1, "a wall that one sees through passed"
         for fault, path, value in (
             ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
             ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
