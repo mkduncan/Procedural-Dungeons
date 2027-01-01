@@ -2419,6 +2419,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         }
+        if (generator() >= config::WorldGenerator::V370) fall_on_player(player_mm, ctrl, dt, out_events);
         for (const auto& bb : baked_batches) {
             commit_baked_talus_to_world(bb.chunk, bb.collapse_id, bb.talus_edit, bb.talus_world_mm, bb.cluster_id,
                                         true);

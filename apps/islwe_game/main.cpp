@@ -1529,6 +1529,20 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_mycelium, 0.55f, 0.0f, lp_cut);
         st.push_caption("[ROCK-STRESS] Stepped on conductive rhizomorph web — seismic pulse sent 20 m!");
     }
+    if (ev.roof_fell) {
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.95f,
+                                   96.0f, ev.roof_fell_mm, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.92f, 90.0f, ev.roof_fell_mm, lp_cut);
+        st.push_caption("[COLLAPSE!] A part of the roof crashes down, heard " +
+                        game::side_of(ev.roof_fell_mm, game::player_mm(streamer, st), st.yaw) + "!");
+    }
+    if (ev.hit_by_rock) {
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.90f, 0.0f, lp_cut);
+        const std::string side =
+            game::new_hit_side(st.fps_ctrl, runtime::HitKind::FallingRock, game::player_mm(streamer, st), st.yaw);
+        st.push_caption("[COLLAPSE!] Falling rock hit you" + (side.empty() ? side : ", " + side) + "!");
+    }
     if (ev.talus_baked_this_frame) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.72f, 0.0f, lp_cut);
         st.push_caption("[COLLAPSE] Settled Voronoi rubble baked into permanent Dcal talus bed!");

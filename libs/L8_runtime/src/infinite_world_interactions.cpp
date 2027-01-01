@@ -1403,121 +1403,50 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             const std::int64_t slab_cy_loc = std::clamp<std::int64_t>(breakout_loc_y_mm, fl_ly_mm + 500LL + kSlabHalfY,
                                                                       kChunkExtentMm - 1'000LL - kSlabHalfY);
 
-            const std::int64_t gx0 = hc.x * kChunkExtentMm;
-            const std::int64_t gy0 = hc.y * kChunkExtentMm;
-            const std::int64_t gz0 = hc.z * kChunkExtentMm;
-            const std::int64_t floor_world_y_mm = gy0 + fl_ly_mm;
-            const AabbMm detached_slab_mm{Vec3Mm{gx0 + slab_cx_loc - kSlabHalfXZ, gy0 + slab_cy_loc - kSlabHalfY,
-                                                 gz0 + slab_cz_loc - kSlabHalfXZ},
-                                          Vec3Mm{gx0 + slab_cx_loc + kSlabHalfXZ, gy0 + slab_cy_loc + kSlabHalfY,
-                                                 gz0 + slab_cz_loc + kSlabHalfXZ}};
-            const std::int64_t slab_vol_mm3 = (kSlabHalfXZ * 2LL) * (kSlabHalfY * 2LL) * (kSlabHalfXZ * 2LL);
-            const std::int32_t r_breakout_mm = simulation::structure::volume_conserved_dome_radius_mm(slab_vol_mm3);
-
-            geometry::SdfEditDelta breakout{};
-            breakout.kind = geometry::SdfEditKind::CarveSphere;
-            breakout.local_center_mm = Vec3Mm{slab_cx_loc, slab_cy_loc, slab_cz_loc};
-            breakout.radius_mm = r_breakout_mm;
-            breakout.tick = carve.tick;
-            apply_chunk_edit(hc, breakout);
-
-            // Spawn deterministic Manifold Voronoi fracture shards (<= 24) into JoltDebrisWorld;
-            // permanent volume-conserved DepositTalus bakes once shards settle (< 50 mJ for 60,000 ticks, §9.3.2).
-            simulation::structure::ActiveFractureEvent fev{};
+            // Its pieces fall, and a volume-conserved heap stays when they lie still (<= 24 pieces, < 50 mJ for 60,000
+            // ticks, §9.3.2).
+            LooseRock rock{};
+            rock.chunk = hc;
+            rock.middle_mm = Vec3Mm{slab_cx_loc, slab_cy_loc, slab_cz_loc};
+            rock.half_mm = Vec3Mm{kSlabHalfXZ, kSlabHalfY, kSlabHalfXZ};
+            rock.target_mm = Vec3Mm{hc.x * kChunkExtentMm + slab_cx_loc, hc.y * kChunkExtentMm + fl_ly_mm,
+                                    hc.z * kChunkExtentMm + slab_cz_loc};
+            if (generator() >= config::WorldGenerator::V370) {
+                // The roof and the floor as they are, over the strike or a little nearer to whoever struck it
+                CollisionSurroundings around;
+                around.may_use_prepared = true;
+                const double back = std::max(static_cast<double>(det_hypot_f(static_cast<float>(player_mm.x - g_mm.x),
+                                                                             static_cast<float>(player_mm.z - g_mm.z))),
+                                             1.0);
+                for (const double nearer_mm : {0.0, 700.0, 1'400.0, -900.0}) {
+                    const double part = nearer_mm / back;
+                    const Vec3Mm at{g_mm.x + std::llround(static_cast<double>(player_mm.x - g_mm.x) * part),
+                                    (nearer_mm > 0.0) ? player_mm.y - 300LL : g_mm.y,
+                                    g_mm.z + std::llround(static_cast<double>(player_mm.z - g_mm.z) * part)};
+                    if (floor_div(at.x, kChunkExtentMm) != hc.x || floor_div(at.y, kChunkExtentMm) != hc.y ||
+                        floor_div(at.z, kChunkExtentMm) != hc.z)
+                        continue;
+                    if (const auto place = fall_place(*hplan, at, 1'900LL, around)) {
+                        set_roof_slab(rock, *place);
+                        break;
+                    }
+                }
+            }
             std::array<std::uint8_t, 24> fscope{};
             encode_u64_le(fscope.data(), static_cast<std::uint64_t>(hc.x));
             encode_u64_le(fscope.data() + 8, static_cast<std::uint64_t>(hc.y));
             encode_u64_le(fscope.data() + 16, static_cast<std::uint64_t>(hc.z));
-            fev.span_id = derive_stable_id(world_key_, "ISLWE/HAMMER/COLLAPSE", fscope,
-                                           static_cast<std::uint64_t>(combat_now.ticks));
-            fev.chunk = hc;
-            fev.detached_slab_mm = detached_slab_mm;
-            fev.floor_target_mm = Vec3Mm{gx0 + slab_cx_loc, floor_world_y_mm, gz0 + slab_cz_loc};
-            fev.density_kg_m3 = generation::geology::rock_unit_by_id(hplan->geo.rock_id).density_kg_m3;
-            fev.requested_shards = 12u;
-            fev.is_rockburst = false;
+            rock.id = derive_stable_id(world_key_, "ISLWE/HAMMER/COLLAPSE", fscope,
+                                       static_cast<std::uint64_t>(combat_now.ticks));
+            rock.density_kg_m3 = generation::geology::rock_unit_by_id(hplan->geo.rock_id).density_kg_m3;
+            rock.undermined = true;
+            const FallingPieces pieces = let_fall(rock, combat_now);
+            out.fracture_shard_count = pieces.count;
+            out.fracture_source_volume_mm3 = pieces.source_volume_mm3;
+            out.fracture_shard_volume_mm3 = pieces.volume_mm3;
+            out.fracture_all_watertight = pieces.all_watertight;
 
-            auto debris = simulation::structure::LiveFractureDebris::spawn(world_key_, fev, combat_now);
-            const auto initial_shards = debris ? debris->snapshot_shards() : std::vector<physics::JoltShardState>{};
-            out.fracture_shard_count = debris ? static_cast<std::uint32_t>(debris->fracture.shards.size()) : 0u;
-            out.fracture_source_volume_mm3 = debris ? debris->fracture.source_volume_mm3 : 0LL;
-            out.fracture_shard_volume_mm3 = debris ? debris->fracture.shard_volume_sum_mm3 : 0LL;
-            out.fracture_all_watertight = debris ? debris->fracture.all_watertight : false;
-
-            // Immediately persist the roof breakout CarveSphere (and pending falling debris record) so a save taken
-            // mid-fall keeps the broken roof and resumes Jolt shard settling on reload (§9.3.2).
-            if (attached_world_ != nullptr) {
-                simulation::RecordedCommand bcmd{};
-                bcmd.command_type = "collapse_breakout";
-                bcmd.chunk = hc;
-                bcmd.arg0 = breakout.local_center_mm.x;
-                bcmd.arg1 = breakout.local_center_mm.y;
-                bcmd.arg2 = breakout.local_center_mm.z;
-                bcmd.arg3 = breakout.radius_mm;
-                if (debris && !debris->fracture.shards.empty()) {
-                    bcmd.tag =
-                        std::to_string(fev.span_id.hi) + "," + std::to_string(fev.span_id.lo) + "," +
-                        std::to_string(fev.detached_slab_mm.min.x) + "," + std::to_string(fev.detached_slab_mm.min.y) +
-                        "," + std::to_string(fev.detached_slab_mm.min.z) + "," +
-                        std::to_string(fev.detached_slab_mm.max.x) + "," + std::to_string(fev.detached_slab_mm.max.y) +
-                        "," + std::to_string(fev.detached_slab_mm.max.z) + "," + std::to_string(fev.floor_target_mm.x) +
-                        "," + std::to_string(fev.floor_target_mm.y) + "," + std::to_string(fev.floor_target_mm.z) +
-                        "," + std::to_string(fev.density_kg_m3) + "," + std::to_string(fev.requested_shards) + "," +
-                        std::to_string(combat_now.ticks) + "," + std::to_string(fev.is_rockburst ? 1 : 0);
-                }
-                dispatch_world_command(*attached_world_, std::move(bcmd));
-                ++attached_world_->Omega.snapshot.geom_rev;
-                ++attached_world_->N.version;
-                {
-                    std::lock_guard<std::mutex> lk(cache_mtx_);
-                    applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
-                }
-                if (attached_world_->Dcal.sdf_edits[hc].size() > geometry::kMaxDeltaChainLength) {
-                    (void)compact_chunk_deltas(*attached_world_, hc);
-                }
-            }
-
-            std::uint32_t cluster_id = 0u;
-            LiveClusterEntry evicted{};
-            if (debris && !debris->fracture.shards.empty()) {
-                std::lock_guard<std::mutex> flk(fracture_mtx_);
-                cluster_id = next_fracture_cluster_id_++;
-                if (active_fracture_debris_.size() >= 8u) {
-                    evicted = std::move(active_fracture_debris_.front());
-                    active_fracture_debris_.erase(active_fracture_debris_.begin());
-                }
-                LiveClusterEntry entry{};
-                entry.cluster_id = cluster_id;
-                entry.collapse_id = fev.span_id;
-                entry.chunk = hc;
-                entry.breakout_local_mm = breakout.local_center_mm;
-                entry.breakout_radius_mm = breakout.radius_mm;
-                entry.debris = std::move(debris);
-                active_fracture_debris_.push_back(std::move(entry));
-            }
-            if (evicted.debris) {
-                const auto ev_talus = evicted.debris->build_conserved_talus_edit(combat_now, 0u);
-                const Vec3Mm ev_world_mm{evicted.chunk.x * kChunkExtentMm + ev_talus.local_center_mm.x,
-                                         evicted.chunk.y * kChunkExtentMm + ev_talus.local_center_mm.y,
-                                         evicted.chunk.z * kChunkExtentMm + ev_talus.local_center_mm.z};
-                const std::int64_t ev_vol = evicted.debris->baked_volume_mm3 > 0LL
-                                                ? evicted.debris->baked_volume_mm3
-                                                : evicted.debris->fracture.shard_volume_sum_mm3;
-                {
-                    std::lock_guard<std::mutex> flk(fracture_mtx_);
-                    ++baked_talus_count_;
-                    last_baked_talus_volume_mm3_ = ev_vol;
-                    last_baked_talus_radius_mm_ = ev_talus.radius_mm;
-                }
-                commit_baked_talus_to_world(evicted.chunk, evicted.collapse_id, ev_talus, ev_world_mm,
-                                            evicted.cluster_id, true);
-            }
-
-            const std::int64_t breakout_world_y_mm = gy0 + breakout.local_center_mm.y;
-            {
-                std::lock_guard<std::mutex> lk(cache_mtx_);
-                spawn_fracture_shard_props_locked(hc, cluster_id, initial_shards);
-            }
+            const std::int64_t breakout_world_y_mm = hc.y * kChunkExtentMm + rock.middle_mm.y;
             // Falling stone ONLY strikes the player when overhead ceiling rock collapses directly above the player's
             // horizontal footprint — never from digging floors, breaking walls, or distant ceiling collapses.
             const float horiz_dist_m = det_hypot_f(static_cast<float>(g_mm.x - player_mm.x) * 0.001f,
@@ -1532,6 +1461,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 ctrl.camera_dip_vel += 3.6f;
                 ctrl.camera_roll_rad = 0.15f;
                 collapse_hit_player = true;
+                std::lock_guard<std::mutex> flk(fracture_mtx_);
+                for (auto& falling : active_fracture_debris_)
+                    if (falling.cluster_id == pieces.cluster_id) falling.hit_player = true;
             } else {
                 ctrl.camera_dip_vel += 0.85f;
             }

@@ -1,0 +1,19 @@
+#pragma once
+
+#include "infinite_world.hpp"
+
+#include <array>
+#include <vector>
+
+namespace islwe::runtime::detail {
+
+// What holds up the weak roof of a room in worlds of 3.7.0 and later (§6.3, §9.3): ChunkPlan::roof_care says what it
+// is and where. Rock Mechanics gives the span the same support when the room joins the world.
+
+// The pillar, or the heap of an old fall, as solid rock of the room. Empty when there is neither.
+[[nodiscard]] std::vector<SdfCapsule3f> roof_care_capsules(const ChunkPlan& plan);
+
+// The next place to (lx, lz) in the room where something `radius_m` wide stands beside the pillar or the heap
+[[nodiscard]] std::array<float, 2> beside_roof_care(const ChunkPlan& plan, float lx, float lz, float radius_m);
+
+} // namespace islwe::runtime::detail

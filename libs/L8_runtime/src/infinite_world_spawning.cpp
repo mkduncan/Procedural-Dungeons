@@ -1,5 +1,6 @@
 #include "infinite_world_internal.hpp"
 #include "infinite_world_places.hpp"
+#include "infinite_world_roofs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -122,11 +123,15 @@ void InfiniteWorldStreamer::set_attached_world(world::World* w) {
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (w == nullptr) {
-            if (attached_world_ != nullptr) own_population_ = attached_world_->E.population;
+            if (attached_world_ != nullptr) {
+                own_population_ = attached_world_->E.population;
+                attached_world_->Rho.rooms_take_falls = false;
+            }
             attached_world_ = nullptr;
         } else {
             const bool own_moves_in = attached_world_ == nullptr && w->E.population.empty();
             attached_world_ = w;
+            w->Rho.rooms_take_falls = generator() >= config::WorldGenerator::V370;
             if (own_moves_in) {
                 w->E.population = std::move(own_population_);
             } else {
@@ -1199,6 +1204,16 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             Vec3Mm{c.x * kChunkExtentMm + at->x, c.y * kChunkExtentMm + at->y + above, c.z * kChunkExtentMm + at->z};
     }
 
+    // Nor in the pillar or on the heap that holds the roof.
+    for (std::size_t ei = first_new_entity; plan.roof_care != RoofCare::None && ei < inhabitants.size(); ++ei) {
+        auto& e = inhabitants[ei];
+        const auto at = mm_to_chunk_local_f(e.base_mm, c);
+        if (!(e.home_chunk == c) || e.kind == InteractiveKind::Minecart || at[1] > plan.floor_ly + 2.5f) continue;
+        const auto free = beside_roof_care(plan, at[0], at[2], static_cast<float>(e.radius_mm) * 0.001f);
+        if (free[0] == at[0] && free[1] == at[2]) continue;
+        e.pos_mm = e.base_mm = chunk_local_f_to_mm(c, free[0], at[1], free[1]);
+    }
+
     // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§9.3.2)
     {
         auto safe_alcove = [&](float& px, float& pz) {
@@ -1249,6 +1264,10 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             float cx_l = plan.hub_lx - 5.15f;
             float cz_l = plan.hub_lz + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -5.8f : 2.15f);
             safe_alcove(cx_l, cz_l);
+            {
+                const auto free = beside_roof_care(plan, cx_l, cz_l, 0.5f);
+                cx_l = free[0], cz_l = free[1];
+            }
             float fl_c =
                 std::max(eval_chamber_floor_ly(plan, cx_l, cz_l), plan.has_water ? (plan.water_ly + 0.05f) : -10000.0f);
             if (on_free_ground) {
@@ -1280,6 +1299,10 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             float bx_l = plan.hub_lx + 4.85f;
             float bz_l = plan.hub_lz - 2.65f;
             safe_alcove(bx_l, bz_l);
+            {
+                const auto free = beside_roof_care(plan, bx_l, bz_l, 0.3f);
+                bx_l = free[0], bz_l = free[1];
+            }
             const float fl_b = eval_chamber_floor_ly(plan, bx_l, bz_l);
             const Vec3Mm base_b = chunk_local_f_to_mm(c, bx_l, fl_b, bz_l);
             LivePhysicsProp bld{};

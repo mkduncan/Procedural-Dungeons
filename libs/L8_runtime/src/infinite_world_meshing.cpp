@@ -993,7 +993,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             if (lod != 0) break;
             const auto& tpl = subject_templates_[thing.tpl];
             append_transformed_template(out.vertices, out.indices, tpl.verts, tpl.indices, thing.lx, thing.ly, thing.lz,
-                                        thing.yaw, 0.0f, thing.scale);
+                                        thing.yaw, 0.0f, thing.scale, thing.tint_r, thing.tint_g, thing.tint_b);
             record_template_instance(thing.tpl, &out.template_mask);
         }
 
@@ -3088,6 +3088,7 @@ void InfiniteWorldStreamer::catch_up_with_edits(ChunkCoord3D c) {
 
 void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bool force_reset, std::uint64_t sim_tick,
                                                        bool deterministic_defer, bool far_too) {
+    if (!force_reset && &w == attached_world_) bring_down_roofs();
     if (force_reset) {
         flush_streaming();
         forget_walk_tiles();
@@ -3138,6 +3139,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             chunk_excavations_.clear();
             chunk_shoring_count_.clear();
             chunk_collapsed_.clear();
+            fall_dust_.clear();
             std::erase_if(population().things, [](const LivePhysicsProp& pp) { return pp.jolt_driven; });
             for (const auto& sp : w.Rho.spans) {
                 if (sp.collapsed) chunk_collapsed_[sp.chunk] = true;
@@ -3531,6 +3533,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             fev.density_kg_m3 = pc.density_kg_m3;
             fev.requested_shards = pc.requested_shards;
             fev.is_rockburst = pc.is_rockburst;
+            if (fev.is_rockburst) fev.initial_vel_mm_s = burst_velocity_mm_s(pc.detached_slab_mm, pc.floor_target_mm);
             auto debris =
                 simulation::structure::LiveFractureDebris::spawn(w.Omega.world_key, fev, WorldTime{pc.spawn_tick});
             if (!debris || debris->fracture.shards.empty()) continue;

@@ -1,5 +1,6 @@
 #include "infinite_world_internal.hpp"
 #include "infinite_world_places.hpp"
+#include "infinite_world_roofs.hpp"
 #include "islwe/math/predicates.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/text/text_shaper.hpp"
@@ -599,6 +600,21 @@ namespace {
             ly1 = std::max<std::int64_t>(ly1, ty1);
             lz1 = std::max<std::int64_t>(lz1, 29'100);
         }
+    }
+    for (const SdfCapsule3f& c : roof_care_capsules(plan)) {
+        if (!have) {
+            lx0 = ly0 = lz0 = kChunkExtentMm;
+            lx1 = ly1 = lz1 = 0;
+            have = true;
+        }
+        const auto low = [](float m) { return math::fast_floor_i64(static_cast<double>(m) * 1000.0); };
+        const auto high = [](float m) { return math::fast_ceil_i64(static_cast<double>(m) * 1000.0); };
+        lx0 = std::min(lx0, low(c.bounds.min_x));
+        ly0 = std::min(ly0, low(c.bounds.min_y));
+        lz0 = std::min(lz0, low(c.bounds.min_z));
+        lx1 = std::max(lx1, high(c.bounds.max_x));
+        ly1 = std::max(ly1, high(c.bounds.max_y));
+        lz1 = std::max(lz1, high(c.bounds.max_z));
     }
     if (!have) return empty;
     return AabbMm{Vec3Mm{orig.x + lx0, orig.y + ly0, orig.z + lz0}, Vec3Mm{orig.x + lx1, orig.y + ly1, orig.z + lz1}};
@@ -2258,6 +2274,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
     }
 
+    if (generator() >= config::WorldGenerator::V370) plan_roof_care(*plan);
+
     // =========================================================================
     // Register Solid Physical Colliders for All Props, Columns, Timbers & Gates.
     // =========================================================================
@@ -3105,6 +3123,7 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
                        std::max(sc.ax, sc.bx) + r_pad, std::max(sc.ay, sc.by) + r_pad, std::max(sc.az, sc.bz) + r_pad};
             plan->solid_speleothems.push_back(sc);
         };
+        plan->solid_speleothems = roof_care_capsules(*plan);
         std::array<bool, 8> class_covered{};
         std::vector<std::size_t> pushed_indices;
         for (std::size_t si = 0; si < plan->speleothems.size() && plan->solid_speleothems.size() < 12u; ++si) {
@@ -3648,8 +3667,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             static_cast<std::int64_t>(std::llround(std::max(4.5, static_cast<double>(plan->hub_ry) * 2.0) * 1000.0));
         const std::uint64_t rad_mm = static_cast<std::uint64_t>(
             std::clamp(std::llround(static_cast<double>(plan->hub_rx) * 1000.0), 4000LL, 14000LL));
-        const std::uint64_t span_mm = static_cast<std::uint64_t>(
-            std::clamp(std::llround(static_cast<double>(plan->hub_rx) * 650.0), 5200LL, 9200LL));
+        const std::uint64_t span_mm = static_cast<std::uint64_t>(room_span_mm(*plan));
         const std::uint64_t hub_lx_cm = static_cast<std::uint64_t>(
             std::clamp(std::llround(static_cast<double>(plan->hub_lx) * 100.0), 0LL, 3276LL));
         const std::uint64_t hub_lz_cm = static_cast<std::uint64_t>(
@@ -3674,6 +3692,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             flags |= (static_cast<std::uint64_t>(plan->grammar_historical_event) & 0x7ull) << 15u;
             flags |= (static_cast<std::uint64_t>(plan->grammar_plan.nodes[0].motif.culture) & 0x3ull) << 18u;
         }
+        if (w.Rho.rooms_take_falls) flags |= (1ull << 20u);
         flags |= (static_cast<std::uint64_t>(hub_lx_cm & 0xFFFFu) << 29u);
         flags |= (static_cast<std::uint64_t>(hub_lz_cm & 0xFFFFu) << 45u);
 

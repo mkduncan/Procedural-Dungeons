@@ -737,6 +737,12 @@ struct PendingCollapseDebris {
     bool is_rockburst{false};
 };
 
+// A roof that gave way, or a wall that burst, and whose rock nobody has moved yet.
+struct RoofFall {
+    std::size_t span_index{0};
+    bool is_rockburst{false};
+};
+
 struct StructureChannel {
     std::vector<StructuralSpan> spans;
     std::vector<ActiveFire> fires;
@@ -744,6 +750,10 @@ struct StructureChannel {
     std::uint64_t last_tick_accepted_proposals{0};
     std::uint64_t last_tick_rejected_proposals{0};
     std::vector<PendingCollapseDebris> pending_collapses;
+    // Where the rooms are really built, they know their roof and their floor better than a span does. Then a fall is
+    // only written down here, and the rooms bring the rock down. Neither is saved.
+    bool rooms_take_falls{false};
+    std::vector<RoofFall> falls;
 };
 
 // 16. N — 3D Navigation Cache (Derivable)

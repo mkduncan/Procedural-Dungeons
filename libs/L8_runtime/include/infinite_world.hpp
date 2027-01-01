@@ -244,6 +244,9 @@ struct LivingWorldAudioEvents {
     bool talus_baked_this_frame{false};
     std::int64_t talus_baked_volume_mL{0};
     std::int32_t talus_baked_radius_mm{0};
+    bool roof_fell{false};
+    Vec3Mm roof_fell_mm{};
+    bool hit_by_rock{false};
 };
 
 // Hashes of the state that live play keeps outside the World, to compare two runs step by step
@@ -334,6 +337,14 @@ struct MineLane {
 struct LaidThing {
     std::size_t tpl{0};
     float lx{}, ly{}, lz{}, yaw{}, scale{1.0f};
+    float tint_r{1.0f}, tint_g{1.0f}, tint_b{1.0f};
+};
+
+// What has held up a roof that is too weak for its room since long before anybody came
+enum class RoofCare : std::uint8_t {
+    None,
+    Pillar,  // Rock that nature left standing between floor and roof
+    OldFall, // A heap under the open dome that it fell out of
 };
 
 struct ChunkPlan {
@@ -389,6 +400,11 @@ struct ChunkPlan {
     std::array<MineLane, 2> mine_lanes{};
     std::array<float, 2> brazier_ly{}; // The floor under the two braziers of a dungeon
     std::vector<LaidThing> laid_things;
+    // Worlds of 3.7.0 and later: what the roof needs besides its timber, and what nature gave it, in metres in the
+    // chunk
+    std::int32_t roof_support_mm{0};
+    RoofCare roof_care{RoofCare::None};
+    float roof_care_lx{0.0f}, roof_care_lz{0.0f}, roof_care_r{0.0f}, roof_care_roof_ly{0.0f};
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};
@@ -444,6 +460,9 @@ struct ChunkPlan {
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
 };
+
+// How wide the roof over the middle of a room spans (§9.3)
+[[nodiscard]] std::int32_t room_span_mm(const ChunkPlan& plan) noexcept;
 
 // What can change about the ground of a chunk and around it, at one moment, to build its walkable tile on any thread
 // (§12.3.1)
@@ -1201,6 +1220,7 @@ private:
                                                       bool register_pending_spawn = true);
     void maybe_delay_async_worker(ChunkCoord3D c) const noexcept;
     void populate_plan_speleothems(ChunkPlan& plan) const;
+    void plan_roof_care(ChunkPlan& plan) const;
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3_for_domain(std::int64_t cx, std::int64_t cy,
@@ -1237,6 +1257,37 @@ private:
                                            std::size_t most_things = 512u);
     void apply_edits_from(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits, std::size_t first);
     void catch_up_with_edits(ChunkCoord3D c);
+    // A slab that has come loose in a room
+    struct LooseRock {
+        StableId id{};
+        ChunkCoord3D chunk{};
+        Vec3Mm middle_mm{}; // In the chunk
+        Vec3Mm half_mm{};
+        Vec3Mm target_mm{}; // In the world, on the floor
+        std::int32_t density_kg_m3{2600};
+        bool is_rockburst{false};
+        bool undermined{false}; // By the hammer, in this step
+    };
+    struct FallingPieces {
+        std::uint32_t cluster_id{0}, count{0};
+        std::int64_t source_volume_mm3{0}, volume_mm3{0};
+        bool all_watertight{false};
+    };
+    struct FallPlace {
+        Vec3Mm roof_mm{};
+        std::int64_t floor_mm{0};
+    };
+    [[nodiscard]] std::optional<std::int64_t> rock_along_y(Vec3Mm from_mm, std::int64_t to, std::int64_t reach_mm,
+                                                           CollisionSurroundings& around);
+    [[nodiscard]] std::optional<FallPlace> fall_place(const ChunkPlan& plan, Vec3Mm air_mm,
+                                                      std::int64_t least_height_mm, CollisionSurroundings& around);
+    void set_roof_slab(LooseRock& rock, const FallPlace& place) const noexcept;
+    [[nodiscard]] static Vec3Mm burst_velocity_mm_s(const AabbMm& slab_mm, Vec3Mm target_mm) noexcept;
+    FallingPieces let_fall(const LooseRock& rock, WorldTime now);
+    void lay_down(const LooseRock& rock, WorldTime now);
+    void bring_down_roofs();
+    // A piece that is still falling hurts whoever is under it, and the cloud of a fall settles.
+    void fall_on_player(Vec3Mm player_mm, FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* out_events);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
     void commit_baked_talus_to_world(ChunkCoord3D chunk, StableId collapse_id, const geometry::SdfEditDelta& talus_edit,
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
@@ -1412,7 +1463,17 @@ private:
         std::int32_t breakout_radius_mm{0};
         std::unique_ptr<simulation::structure::LiveFractureDebris> debris;
         std::uint32_t steps{0}; // That it has been falling for
+        bool hit_player{false}; // Once at most
     };
+    // The cloud under a fall, in worlds of 3.7.0 and later. It is only a picture, and no save has it.
+    struct FallDust {
+        Vec3Mm roof_mm{};
+        std::int64_t floor_mm{0};
+        float age_s{0.0f};
+        bool heard{false};
+    };
+    static constexpr float kFallDustSeconds = 6.0f;
+    std::vector<FallDust> fall_dust_;
     std::vector<LiveClusterEntry> active_fracture_debris_;
     std::uint32_t next_fracture_cluster_id_{1};
     std::uint64_t baked_talus_count_{0};

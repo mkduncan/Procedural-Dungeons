@@ -930,6 +930,25 @@ void InfiniteWorldStreamer::build_render_scene(
         record_template_instance(kTplSurveyHammer, &scene_tpl_mask);
     }
 
+    // Grit that trickles from a roof for a while after a piece of it has come down
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& cloud : fall_dust_) {
+            const auto roof = mm_to_chunk_local_f(cloud.roof_mm, cur_origin);
+            const float high = static_cast<float>(cloud.roof_mm.y - cloud.floor_mm) * 0.001f;
+            for (int k = 0; k < 40; ++k) {
+                const float late = 0.11f * static_cast<float>(k), fall_s = cloud.age_s - late;
+                const float down = 0.2f + 4.9f * fall_s * fall_s;
+                if (fall_s < 0.0f || down > high) continue;
+                const float angle = 2.4f * static_cast<float>(k), out = 0.18f * std::sqrt(static_cast<float>(k));
+                const float size = 0.012f + 0.006f * static_cast<float>(k % 4);
+                append_box_mesh(verts_out, indices_out, roof[0] + std::cos(angle) * out, roof[1] - down,
+                                roof[2] + std::sin(angle) * out, size, size * 2.0f, size, 1u, 0.46f, 0.43f, 0.40f,
+                                0.1f);
+            }
+        }
+    }
+
     last_scene_template_mask_ = scene_tpl_mask;
     stats.total_triangles = static_cast<std::uint32_t>(indices_out.size() / 3u) + static_total_tris;
     stats.shadow_triangles += static_shadow_tris;
@@ -941,8 +960,16 @@ void InfiniteWorldStreamer::build_render_scene(
     const std::size_t n_lights = std::min(max_lights, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const bool dust_enabled = !pres_opts || pres_opts->volumetric_dust_enabled;
-    const float dust =
-        dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
+    float dust = dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
+    if (dust_enabled) { // The air near a fall is thick with it, and clears again.
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& cloud : fall_dust_) {
+            const auto at = mm_to_chunk_local_f(cloud.roof_mm, cur_origin);
+            const float far = det_hypot_f(at[0] - cam_lx, at[2] - cam_lz);
+            dust = std::max(dust, 0.32f + 0.60f * std::clamp(1.0f - far / 16.0f, 0.0f, 1.0f) *
+                                              std::clamp(1.0f - cloud.age_s / kFallDustSeconds, 0.0f, 1.0f));
+        }
+    }
     // Do not double-count dynamic_silt_turbidity when caller already passes silt_turbidity (AP5-B8, AP7-B8)
     const float eff_silt =
         (silt_turbidity > 0.0f) ? silt_turbidity : (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);
