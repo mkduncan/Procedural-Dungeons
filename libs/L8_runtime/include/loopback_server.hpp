@@ -31,7 +31,6 @@ struct QaDispatchContext {
     float* look_dz{nullptr};
     bool* paused{nullptr};
     bool menu_open{false};
-    bool startup_continue_prompt{false};
     std::uint64_t frame_num{0};
     std::uint64_t autosave_count{0};
     bool mouse_captured{false};

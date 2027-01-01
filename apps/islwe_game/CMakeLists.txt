@@ -4,6 +4,7 @@ add_executable(islwe_game
     main.cpp
     game_saves.cpp
     game_settings.cpp
+    main_menu.cpp
     game_hud.cpp
     frame_time_overlay.cpp
     hit_marks.cpp

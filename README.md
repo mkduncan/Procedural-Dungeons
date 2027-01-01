@@ -33,7 +33,7 @@ Get the archive for **Windows x64** or **Linux x64** from the [releases](https:/
 - **Windows 10 or 11, x64:** You need a graphics driver with Vulkan 1.2 or 1.3, and nothing else. Unpack the `.zip` and start `play_game.cmd`. If the game cannot start, a message box says why, and `%LOCALAPPDATA%\ProceduralDungeons\startup.log` says more.
 - **Linux, x64:** You need glibc 2.39 or newer (Ubuntu 24.04), `libvulkan1` with a driver, `libwayland-client0` or `libxcb1`, and `libasound2`. Unpack the `.tar.gz` and start `./play_game.sh`.
 
-The first steps are shown in the game. A new expedition begins in the same world each time; `play_game.cmd --seed 7` makes another. The game saves by itself every 30 seconds and when you quit, and offers **Continue** at the next start. Each expedition has saves of its own.
+The game begins with a menu: **Continue**, if there is a save, and **New Expedition**, which makes a world of its own each time. The seed of that world stands in the menu, where you can also type one, and later in the pause menu; the same seed makes the same world. The first steps are shown in the game. It saves by itself every 30 seconds and when you quit. Each expedition has saves of its own.
 
 ### What You Can Do
 

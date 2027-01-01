@@ -61,7 +61,7 @@ struct UserSettings {
 // Remembers the player's own value of every setting that differs from `before`, the settings without the command line.
 void keep_own_settings(const UserSettings& before, UserSettings& settings);
 
-// One row of the start screen's list of expeditions.
+// One row of the main menu's list of expeditions.
 struct ExpeditionChoice {
     std::filesystem::path dir;
     std::string label;
@@ -72,7 +72,7 @@ struct PauseMenuState {
     static constexpr std::size_t kMaxExpeditionRows = 10u;
     static constexpr int kNewExpeditionPage = 4;
     bool open{false};
-    bool startup_prompt{false};
+    bool main_menu{false};                     // Before there is a world: the choice decides which
     std::vector<ExpeditionChoice> expeditions; // Last played first
     std::filesystem::path continue_dir;        // The chosen expedition; empty for the last played
     int page{0};                               // 0=Main, 1=Settings, 2=Controls, 3=Expeditions, 4=New expedition?
@@ -80,12 +80,17 @@ struct PauseMenuState {
     int rebind_slot{-1};                       // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
     bool trigger_continue{false};
+    bool trigger_new_expedition{false};
+    std::uint64_t new_seed{0}; // Of the world of a new expedition
+    bool new_seed_typed{false};
+    std::string seed_text; // Of the world that is played
     bool trigger_quicksave{false};
     bool trigger_quickload{false};
     bool renderer_dirty{false};
     bool bindings_dirty{false};
     bool gpu_restart_required{false};
     bool mouse_pos_initialized{false};
+    int last_stick_x{0}, last_stick_y{0}; // Of the gamepad: a step of the menu for each time that it is pushed
     float last_mouse_x{0.0f};
     float last_mouse_y{0.0f};
     std::vector<std::string> available_gpus;
@@ -115,7 +120,6 @@ struct MouseCapturePauseInput {
     bool pause_menu_open{false};
     int pause_menu_page{0};
     int pause_menu_rebind_slot{-1};
-    bool startup_prompt{false};
 };
 
 struct MouseCapturePauseAction {
@@ -125,7 +129,6 @@ struct MouseCapturePauseAction {
     bool open_pause_menu{false};
     bool close_pause_menu{false};
     bool return_to_pause_main_page{false};
-    bool ask_new_expedition{false};
     bool released_by_escape{false};
 };
 
@@ -205,6 +208,11 @@ void apply_user_settings_to_mixer(const UserSettings& settings, audio::Mixer& mi
                                                               render::VulkanInitFailureKind vk_failure,
                                                               std::uint32_t detected_api_version,
                                                               std::string_view log_path);
+
+// A seed that one can copy down: twelve digits, from the random numbers of the system
+[[nodiscard]] std::uint64_t random_seed();
+// As `--seed` takes it
+[[nodiscard]] std::string format_seed(const Seed128& seed);
 
 // Pure HudCanvas Pause & Settings & Key-Rebinding overlay (NEVER links ImmediateDeck, §2.2 #7, Part A §10)
 void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,

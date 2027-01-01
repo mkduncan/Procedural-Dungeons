@@ -6,9 +6,9 @@ Four sessions share one empty saves folder. Keys are real OS key events.
      The newest autosave is then damaged.
   2. "Continue" must skip it, name it, and come back from the other one, at most 60 seconds behind.
      The game is closed normally.
-  3. A new expedition is started from the start screen, played for ten autosaves (as many as five
+  3. A new expedition is started from the main menu, played for ten autosaves (as many as five
      minutes write at the default interval) and killed. The first expedition's files must not change.
-  4. The first expedition is chosen from the start screen's list. It must come back where session 2 left it.
+  4. The first expedition is chosen from the main menu's list. It must come back where session 2 left it.
 """
 
 from __future__ import annotations
@@ -60,7 +60,9 @@ class Game:
         with open(out_dir / f"stdout_{name}.log", "wb") as out, open(out_dir / f"stderr_{name}.log", "wb") as err:
             self.proc = subprocess.Popen(cmd, cwd=str(pathlib.Path(args.workdir).resolve()), env=env, stdout=out, stderr=err)
         try:
-            qs._wait_for_log_phase(self.log, self.proc, "phase=first_frame status=ok", timeout_s=90.0)
+            playing = {"--seed", "--continue", "--world"} & set(flags)
+            began = "first_frame" if playing else "main_menu"
+            qs._wait_for_log_phase(self.log, self.proc, f"phase={began} status=ok", timeout_s=90.0)
             self.keys = qs._Win32KeySender(self.proc.pid) if sys.platform == "win32" else qs._XcbKeySender()
             self.qa = qs._QaClient(port)
             qs._wait_for_frames(self.qa, 3)
@@ -83,12 +85,20 @@ class Game:
         assert self.qa is not None and self.keys is not None
         for name in names:
             frame = int(self.status()["frame"])
-            if not getattr(self.keys, f"tap_{name}")():
+            tapped = self.keys.tap_digit(int(name[-1])) if name.startswith("digit_") else getattr(self.keys, f"tap_{name}")()
+            if not tapped:
                 raise RuntimeError(f"could not send the {name} key")
             qs._wait_for_frames(self.qa, frame + 3)
 
+    def begin(self, name: str) -> None:
+        """Press the key that leaves the main menu: the world is made then, and no frame comes until it is there."""
+        assert self.keys is not None
+        if not getattr(self.keys, f"tap_{name}")():
+            raise RuntimeError(f"could not send the {name} key")
+
     def wait_for_play(self) -> Dict[str, object]:
         """Wait until the menu is closed and two more frames were shown."""
+        qs._wait_for_log_phase(self.log, self.proc, "phase=first_frame status=ok", timeout_s=90.0)
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             st = self.status()
@@ -96,7 +106,7 @@ class Game:
                 assert self.qa is not None
                 return qs._wait_for_frames(self.qa, int(st["frame"]) + 2)
             time.sleep(0.1)
-        raise RuntimeError("the start screen did not close")
+        raise RuntimeError("the main menu did not close")
 
     def walk_until_saved(self, count: int, timeout_s: float) -> List[Dict[str, int]]:
         """Walk, turning at obstacles, until `count` autosaves are written. Returns where the player was."""
@@ -241,7 +251,7 @@ def run_live_check(args: argparse.Namespace) -> int:
         os.utime(damaged, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
 
         with Game(args, data_root, "2_continue", []) as game:
-            game.press("enter")
+            game.begin("enter")
             st = game.wait_for_play()
             pose = qs._pose_dict(st)
             report["crash"] = {
@@ -260,7 +270,8 @@ def run_live_check(args: argparse.Namespace) -> int:
         before = _hashes(first)
 
         with Game(args, data_root, "3_new", ["--autosave-interval-s", "5"]) as game:
-            game.press("down", "enter")
+            game.press("down", "enter")  # The page with the seed
+            game.begin("enter")
             game.wait_for_play()
             game.walk_until_saved(NEW_EXPEDITION_AUTOSAVES, timeout_s=300.0)
             autosaves = int(game.status()["autosave_count"])
@@ -273,13 +284,14 @@ def run_live_check(args: argparse.Namespace) -> int:
         }
 
         with Game(args, data_root, "4_return", []) as game:
-            game.press("down", "down", "enter", "down", "enter")
+            game.press("down", "down", "enter", "down")
+            game.begin("enter")
             st = game.wait_for_play()
             pose = qs._pose_dict(st)
             log = game.log.read_text(encoding="utf-8", errors="replace")
             report["return"] = {
                 "message": st.get("continue_message", ""),
-                "listed": log.partition("phase=continue_prompt")[2].partition("expeditions=")[2].split()[0],
+                "listed": log.partition("phase=main_menu")[2].partition("expeditions=")[2].split()[0],
                 "dist_m": round(qs._dist_after_loading_m(stopped, qs._placed_pose(game.log), pose), 3),
                 "stopped": stopped,
                 "placed": qs._placed_pose(game.log),

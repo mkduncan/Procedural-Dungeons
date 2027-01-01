@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Each expedition is a world of its own.** The game now begins with a main menu (continue, new expedition, expeditions, settings, controls, leave), and makes the world after your choice. A new expedition takes a random seed, which the menu shows; you can type another. The pause menu shows the seed of the world you are in, so that you can write it down. Until now every new expedition began in the same world, unless `--seed` named another.
+- **A gamepad reaches the menus:** the left stick moves, and the south button selects.
+
+### Changed behaviour
+- **A start without options waits in the main menu,** also when there is no save. `--seed`, `--world`, `--continue`, `--frames`, `--screenshot` and `--record-replay` play at once, as before.
+
 ### Changed (specification)
 - **`SPECIFICATION.md` 3.0.21 takes back what the revisions since `3.0.2` had softened,** and says again what its base document `3.0.2` asks for. Where a revision had put what the game does in place of a requirement, the requirement stands again; where it had made a rule clearer or stricter, the rule stays. It also says from where a creature decides, that a passage is at least 680 mm wide, how long a gate remembers a receipt (§4.2), and that a world keeps the generators that made it (§16.1.3 item 8).
 

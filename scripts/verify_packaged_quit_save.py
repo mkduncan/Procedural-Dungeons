@@ -6,10 +6,10 @@ Runs two interactive sessions against the same isolated saves directory:
              walks forward with real OS key events ('W') until moved >= min_walk_m, settles
              2 frames, records pre-quit pose & tick, sends normal close (WM_CLOSE / SIGTERM),
              and checks exit_code=0, phase=quit_save status=ok, and non-empty autosave_0.islwe.
-  Session 2: relaunches without --continue, waits for startup_continue_prompt == True, sends
-             one real Return key event, waits until the prompt closes and >= 2 frames advance,
+  Session 2: relaunches without --continue, waits for the main menu, whose first row is Continue, sends
+             one real Return key event, waits until the menu closes and >= 2 frames advance,
              checks restored pose/tick match within max_pos_err_m and max_tick_diff_s, and
-             exits cleanly with phase=continue_prompt status=ok and phase=continue_save status=ok.
+             exits cleanly with phase=main_menu status=ok and phase=continue_save status=ok.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ VK_RETURN = 0x0D
 SCAN_RETURN = 0x1C
 VK_ESCAPE = 0x1B
 SCAN_ESCAPE = 0x01
+SCAN_1 = 0x02
 VK_DOWN = 0x28
 SCAN_DOWN = 0x150  # The arrow keys carry the extended-key bit
 
@@ -55,6 +56,7 @@ EVDEV_KEY_W_X11 = 17 + 8
 EVDEV_KEY_RETURN_X11 = 28 + 8
 EVDEV_KEY_DOWN_X11 = 108 + 8
 EVDEV_KEY_ESCAPE_X11 = 1 + 8
+EVDEV_KEY_1_X11 = 2 + 8
 
 
 def _pick_free_port() -> int:
@@ -213,6 +215,9 @@ class _Win32KeySender:
     def tap_escape(self) -> bool:
         return self._tap(VK_ESCAPE, SCAN_ESCAPE)
 
+    def tap_digit(self, digit: int) -> bool:
+        return self._tap(ord("0") + digit, SCAN_1 + (digit + 9) % 10)
+
     def close_window(self) -> None:
         self._user32.PostMessageW(self._wt.HWND(self.hwnd), WM_CLOSE, 0, 0)
 
@@ -347,6 +352,9 @@ class _XcbKeySender:
 
     def tap_escape(self) -> bool:
         return self._tap(EVDEV_KEY_ESCAPE_X11)
+
+    def tap_digit(self, digit: int) -> bool:
+        return self._tap(EVDEV_KEY_1_X11 + (digit + 9) % 10)
 
     def close(self) -> None:
         if self._conn:
@@ -488,9 +496,9 @@ def evaluate_quit_save_report(
         if int(s2.get("exit_code", -1)) != 0:
             errors.append(f"session2: expected exit_code=0, got {s2.get('exit_code')!r}")
         if not s2.get("continue_prompt_opened"):
-            errors.append("session2: continue_prompt did not open on relaunch")
+            errors.append("session2: the main menu did not open on relaunch")
         if not s2.get("continue_prompt_log_ok"):
-            errors.append("session2: missing phase=continue_prompt status=ok in startup log")
+            errors.append("session2: missing phase=main_menu status=ok in startup log")
         if not s2.get("continue_save_log_ok"):
             errors.append("session2: missing phase=continue_save status=ok in startup log")
         if not s2.get("continue_menu_closed"):
@@ -806,8 +814,7 @@ def run_live_check(args: argparse.Namespace) -> int:
                 stderr=ferr,
             )
             try:
-                _wait_for_log_phase(s2_log, p2, "phase=continue_prompt status=ok", timeout_s=90.0)
-                _wait_for_log_phase(s2_log, p2, "phase=first_frame status=ok", timeout_s=90.0)
+                _wait_for_log_phase(s2_log, p2, "phase=main_menu status=ok", timeout_s=90.0)
                 if sys.platform == "win32":
                     win_s2 = _Win32KeySender(p2.pid)
                     sender2 = win_s2
@@ -816,17 +823,18 @@ def run_live_check(args: argparse.Namespace) -> int:
                     sender2 = xcb_s2
                 qa2 = _QaClient(port2)
                 st_prompt = qa2.send({"op": "status"})
-                continue_prompt_opened = bool(st_prompt.get("startup_continue_prompt") is True)
+                continue_prompt_opened = bool(st_prompt.get("main_menu") is True and st_prompt.get("menu_row") == 0)
                 if continue_prompt_opened:
                     time.sleep(0.2)
                     if not sender2.tap_enter():
                         raise RuntimeError("Failed to send Return key event to Session 2")
+                    _wait_for_log_phase(s2_log, p2, "phase=first_frame status=ok", timeout_s=90.0)
                     deadline = time.monotonic() + 25.0
                     st_closed: Optional[Dict[str, object]] = None
                     while time.monotonic() < deadline:
                         time.sleep(0.1)
                         st_cur = qa2.send({"op": "status"})
-                        if not st_cur.get("startup_continue_prompt") and not st_cur.get("menu_open"):
+                        if not st_cur.get("main_menu") and not st_cur.get("menu_open"):
                             st_closed = st_cur
                             break
                     if st_closed is not None:
@@ -866,7 +874,7 @@ def run_live_check(args: argparse.Namespace) -> int:
             "session2": {
                 "exit_code": rc2,
                 "continue_prompt_opened": continue_prompt_opened,
-                "continue_prompt_log_ok": "phase=continue_prompt status=ok" in s2_log_txt,
+                "continue_prompt_log_ok": "phase=main_menu status=ok" in s2_log_txt,
                 "continue_save_log_ok": "phase=continue_save status=ok" in s2_log_txt,
                 "continue_menu_closed": continue_menu_closed,
                 "placed_pose": placed_pose,
