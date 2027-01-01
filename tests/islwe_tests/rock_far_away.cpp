@@ -75,7 +75,7 @@ void dug_rock_lies_packed_far_away() {
     for (int i = 0; i < 8; ++i) {
         SdfEditDelta dig{};
         dig.kind = i % 3 == 2 ? SdfEditKind::DepositTalus : SdfEditKind::CarveSphere;
-        dig.local_center_mm = {2'000 + 4'000 * i, 10'500,
+        dig.local_center_mm = {2'000 + 4'300 * i, 10'500,
                                14'000 + 500 * i}; // The last one reaches into the next chunk.
         dig.radius_mm = 1'500;
         dig.mat_id = dig.kind == SdfEditKind::DepositTalus ? std::uint16_t{1} : std::uint16_t{0};
