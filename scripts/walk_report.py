@@ -168,7 +168,7 @@ FAULTS = {
     "jumping-bodies": (("settled.bodies.frames_with_a_jump",), 10_000),
     "missing-chunk": (("settled.chunks.missing_around_the_player",), 60),
     "weak-roofs": (("rock.fell_when_they_joined", "rock.fell_later_by_themselves"), 20),
-    "stone-in-air": (("rock.small_pieces_in_the_air",), 2),
+    "stone-in-air": (("rock.small_pieces_in_the_air", "rock.heaps_in_the_air"), 2),  # In the mesh, or in the rock
     "paper-wall": (("settled.walked_through.", "settled.drawn_not_solid."), 2),
     "undrawn-wall": (("settled.solid_not_drawn",), 5),
 }
