@@ -100,6 +100,7 @@
   7. **§14.3, §16.6:** Height-correlated Smith term and probes that know the direction of light, as the text of the base document asked for.
   8. **§15.6.1, §16.1.3, §16.1.5, §16.5:** Buttons for pause, radar and sprint; water and locks have one owner; a world keeps the generators that made it, and a program leaves a save alone whose generators it does not know; a replay of a played game has its creatures; light may be built before Phase 10.
   9. **§4.2:** A gate forgets receipts after one second of the world, and refuses an old one by its `tick`.
+  10. **§10.3 item 3:** What is drawn of a place is what stops a body.
 
 - **`3.0.20` (Work Item 4 of `3.6.0` — Part 12 Layers of Rooms Amendment under Decisions 1 & 2):**
   1. **§12.3 `ALG-NAV-WALK-RECAST-v3`:** Tiles of chunks above each other had no passage, so a slope through the level between two layers of rooms had none either, and scene `S02` asks for one. Now stated which tile a floor belongs to, how a step between two of them joins their polygons, and what becomes of ground too small for `Recast`.
@@ -1372,6 +1373,7 @@ A place `MUST` have a reason that the world gives: an ore body, a river, a road,
    - Generates **Vertical Hoist Shafts** with operable counterweight `HoistLift` cages, graded haulage galleries with **Iron Minecart Rails** (`MinecartEntity` momentum + mechanical brakes), **Gravity Drainage Soughs**, **Wooden Ventilation Brattices** sweeping `CH4` away from coal faces, and **Oak Timber Shoring**. Unpumpable aquifer breaches, firedamp explosions, or vein exhaustion transition workings to `abandoned = true` with authentic industrial archaeology.
 2. **Hydraulic Engineering & Multi-Chunk Terraced Cities (`ALG-SETTLEMENT-GROWTH-v3`):**
    - Settlements grow across historical epochs along $G_{\text{walk}}$ and underground rivers inside District/Region envelopes (`ResidentialTerraces`, `CommonsHall`, `HydraulicForge`, `MushroomFarms`, `CisternWaterworks`, `MarketQuay`, `WatchBastion`, `LiftHeadframe`), linked by **Parabolic Arched Stone Bridges**, **Operable Capstan Sluice Gates**, **Pressurized Siphon Aqueducts**, and **Undershot Cavern Waterwheels** driving forge trip-hammers, ore stamp mills, and ventilation bellows.
+3. **Drawn Is Solid:** Whatever stands in a dungeon, a mine or a settlement has one shape for the eye and for the body. What is drawn of it stops a body, and nothing stops a body where nothing is drawn; only what a foot passes over, as rails and gutters do, needs no body. Nothing is built on a shaft, on a stair or in the mouth of a passage, and what stands on the floor stands on the floor that was cut.
 
 ---
 
