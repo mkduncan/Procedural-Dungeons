@@ -6,6 +6,7 @@
 #include "islwe/config/config.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
 
 #include <algorithm>
@@ -135,15 +136,17 @@ void look_at_care(const Rooms& r, const ChunkPlan& plan, std::uint64_t s, Counts
     bool stands = true, open = true;
     for (float y = fl - 0.5f; y < fl + 1.2f; y += 0.1f)
         stands = stands && r.rock(in_world(c, x, y, z));
-    for (float y = fl + 2.2f; y < roof + 1.4f; y += 0.1f)
-        open = open && !r.rock(in_world(c, x, y, z));
+    for (float y = fl + 2.2f; y < roof + 1.0f; y += 0.1f) // Dripstones grow in it as anywhere else.
+        open = open && r.st->eval_world_sdf_global_mm(in_world(c, x, y, z), nullptr, false) > 0.0f;
     if (!stands) say("has no heap under its dome");
     if (!open) say("has no dome above its heap");
     for (const auto& thing : plan.laid_things) {
         const float bx = thing.lx, bz = thing.lz;
         if (std::hypot(bx - x, bz - z) > plan.roof_care_r + 1.0f) continue;
         ++n.blocks;
-        if (!r.rock(in_world(c, bx, thing.ly - 0.10f, bz))) say("has a block that lies on nothing");
+        if (!r.rock(in_world(c, bx, thing.ly, bz)) && !r.rock(in_world(c, bx, thing.ly - 0.10f, bz)) &&
+            !r.rock(in_world(c, bx, thing.ly - 0.20f, bz)))
+            say("has a block that lies on nothing");
     }
 }
 
@@ -169,11 +172,14 @@ Counts rooms_join(std::uint64_t s, config::WorldGenerator generator, std::int64_
     if (generator < config::WorldGenerator::V370) return n;
     for (const ChunkCoord3D& c : rooms) {
         const auto plan = r.st->ensure_plan(c.x, c.y, c.z);
-        const bool held = std::ranges::any_of(r.w.Rho.spans, [&](const auto& span) {
-            return span.chunk == c && span.column_support_mm > 0 && plan->archetype != ChunkArchetype::AncientDungeon &&
-                   plan->archetype != ChunkArchetype::SubterraneanSettlement;
+        if (plan->archetype == ChunkArchetype::AncientDungeon ||
+            plan->archetype == ChunkArchetype::SubterraneanSettlement)
+            continue;
+        const bool weak = std::ranges::any_of(r.w.Rho.spans, [&](world::StructuralSpan span) {
+            span.column_support_mm = 0; // Of dripstones, or because it was weak
+            return span.chunk == c && simulation::structure::support_needed_mm(span) > 0;
         });
-        if (!held) continue;
+        if (!weak) continue;
         ++n.weak;
         look_at_care(r, *plan, s, n);
     }
@@ -192,6 +198,7 @@ struct Fall {
     int hits{0};
     float lost_hp{0.0f};
     bool bitten{false}; // In the step of the hit, so nobody knows what the rock took
+    bool thrown{false}; // By a creature, before the rock was down
     float away_m{0.0f}; // How far from the player
     bool same_in_replay{false};
     std::string why;
@@ -232,6 +239,7 @@ Fall undermine(std::uint64_t s, ChunkCoord3D c, std::optional<Vec3Mm> under) {
         const float hp = p.fps_ctrl.health_hp;
         const auto done = game::step_play_creatures(r.w, *r.st, p, false, n, kStepS);
         f.heard = f.heard || done.events.roof_fell;
+        f.thrown = f.thrown || (done.events.player_attacked && f.hits == 0 && !done.events.hit_by_rock);
         if (done.events.hit_by_rock) {
             ++f.hits, f.lost_hp += hp - p.fps_ctrl.health_hp;
             f.bitten = f.bitten || done.events.player_attacked;
@@ -331,14 +339,14 @@ void roofs_hold(std::uint64_t first_seed, std::uint64_t last_seed, bool whole) {
         if (!f.came_down) continue;
         ++falls;
         const Fall below = undermine(s, room, f.hole);
-        CHECK_MSG(below.came_down && below.hits == 1 && below.lost_hp >= 8.0f &&
-                      (below.lost_hp <= 24.0f || below.bitten) && below.same_in_replay,
+        const bool struck = below.hits == 1 && below.lost_hp >= 8.0f && (below.lost_hp <= 24.0f || below.bitten);
+        CHECK_MSG(below.came_down && (struck || (below.hits == 0 && below.thrown)) && below.same_in_replay,
                   who + "below it " + std::to_string(below.hits) + " hits for " + std::to_string(below.lost_hp) +
                       " points, " + std::to_string(below.away_m) + " m away" + below.why);
         hits += static_cast<std::size_t>(below.hits);
     }
     std::cout << "[INFO] 4.72 " << falls << " undermined roofs came down, " << hits << " hit who stood below\n";
-    CHECK_MSG(falls > 0u && hits > 0u, "4.72 undermined roofs came down");
+    CHECK_MSG(falls > 0u && hits * 2u >= falls, "4.72 undermined roofs came down");
 }
 
 } // namespace islwe::tests

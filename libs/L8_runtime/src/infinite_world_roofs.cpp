@@ -61,7 +61,7 @@ std::vector<SdfCapsule3f> roof_care_capsules(const ChunkPlan& plan) {
     if (plan.roof_care == RoofCare::Pillar) { // Wide where it meets the floor and the roof, narrow between
         const float wide = plan.roof_care_r, waist_y = fl + 0.45f * (roof - fl);
         add(x, bed(x, z) - 0.6f, z, wide, x, waist_y, z, 0.64f * wide);
-        add(x, waist_y, z, 0.64f * wide, x, roof + 0.6f, z, 1.08f * wide);
+        add(x, roof + 0.6f, z, 1.08f * wide, x, waist_y, z, 0.64f * wide); // Each grows out of the rock.
     } else if (plan.roof_care == RoofCare::OldFall) { // A cone of rubble with two lesser ones at its foot
         const float wide = plan.roof_care_r;
         add(x, bed(x, z) - 0.9f, z, wide, x, fl + 1.0f, z, 0.32f * wide);
@@ -202,9 +202,9 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
         while (by > bed - 0.5f && rock_at(bx, by, bz) > 0.0)
             by -= 0.05f;
         if (by <= bed - 0.5f || rock_at(bx, by + 0.6f, bz) <= 0.0) continue;
-        // The ready-made block is of pale limestone.
+        // The ready-made block is of pale limestone, hewn for a wall.
         plan.laid_things.push_back({kTplDamagedLimestone, bx, by, bz, 0.0f, 1.0f, plan.rock_r / 0.62f,
-                                    plan.rock_g / 0.58f, plan.rock_b / 0.50f});
+                                    plan.rock_g / 0.58f, plan.rock_b / 0.50f, true});
         SolidColliderMm body{};
         body.shape = ColliderShape::Box;
         body.local_mm = chunk_local_f_to_mm({}, bx, by, bz);

@@ -86,10 +86,20 @@ template <class Parts> void build_wheel_piers(Parts& out, float x, float floor_y
     }
 }
 
-// The rails of a mine keep away from its shaft.
+// The rails of a mine keep away from its shafts, its gutter, its brattice and the posts of its frames.
 [[nodiscard]] inline float mine_rail_x(const ChunkPlan& p) noexcept {
-    if (!p.portal_down || std::fabs(p.hub_lx - p.down_shaft_lx) >= p.down_shaft_r + 1.4f) return p.hub_lx;
-    return p.down_shaft_lx + ((p.hub_lx >= p.down_shaft_lx) ? p.down_shaft_r + 1.5f : -p.down_shaft_r - 1.5f);
+    const auto free = [&](float off) {
+        const float x = p.hub_lx + off;
+        return (!p.portal_down || std::fabs(x - p.down_shaft_lx) >= p.down_shaft_r + 1.4f) &&
+               (!p.portal_up || std::fabs(x - p.up_shaft_lx) >= p.up_shaft_r + 1.4f) &&
+               std::fabs(std::fabs(off) - 3.5f) >= 1.3f && std::fabs(off + 1.45f) >= 1.2f &&
+               std::fabs(off - 2.65f) >= 1.1f;
+    };
+    for (int i = 0; i <= 52; ++i) { // Up to 6.5 m to each side
+        const float off = ((i % 2 == 0) ? 0.25f : -0.25f) * static_cast<float>((i + 1) / 2);
+        if (free(off)) return p.hub_lx + off;
+    }
+    return p.hub_lx;
 }
 
 template <class Parts> void build_mine_piece(Parts& out, const ChunkPlan& p, int piece, std::uint8_t lod) {

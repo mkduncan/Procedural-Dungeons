@@ -992,8 +992,11 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         for (const LaidThing& thing : self_plan->laid_things) {
             if (lod != 0) break;
             const auto& tpl = subject_templates_[thing.tpl];
+            const std::size_t v0 = out.vertices.size();
             append_transformed_template(out.vertices, out.indices, tpl.verts, tpl.indices, thing.lx, thing.ly, thing.lz,
                                         thing.yaw, 0.0f, thing.scale, thing.tint_r, thing.tint_g, thing.tint_b);
+            for (std::size_t v = v0; thing.of_the_rock && v < out.vertices.size(); ++v)
+                out.vertices[v].u = 100.0f + static_cast<float>(self_plan->primary_mat_id);
             record_template_instance(thing.tpl, &out.template_mask);
         }
 

@@ -567,7 +567,7 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
         const Seed128 seed = seed128_from_u64(0x1517E2026ull, s); // As `--seed s` in the game
         const auto old_world =
             world::World::create(seed, *config::resolve_rule_stack("default", seed, config::WorldGenerator::V300));
-        InfiniteWorldStreamer before(old_world, 1u, 0u, 1'024u);
+        InfiniteWorldStreamer before(old_world, 1u, 64u, 1'024u);
         InfiniteWorldStreamer st(seed, 1u, 64u, 1'024u);
         std::array<std::optional<ChunkCoord3D>, 5> places{};
         for (const ChunkCoord3D& c : near) {
