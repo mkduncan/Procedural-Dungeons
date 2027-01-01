@@ -196,16 +196,28 @@ std::optional<Ground> put(ChunkPlan& p, const Ways& ways, int piece) {
 
 // The bridge crosses the canal in the middle of the plaza, or at the next place along it that no shaft, no stair and
 // nothing in `taken` has. Returns its ground with the feet of both its ends.
-std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, const std::vector<Ground>& taken) {
+std::optional<Ground> put_bridge(ChunkPlan& p, const Ways& ways, int piece, const std::vector<Ground>& taken,
+                                 const RockMm& rock_mm) {
     auto& shift = p.hold_shift_m[kHoldBridge][0];
     const Ground middle = ground_of(bodies_of(p, piece));
-    for (int i = 0; i < 41; ++i) {
+    const auto ends_on_the_floor = [&](const Ground& g) {
+        for (const float z : {g.z0 - 0.5f, g.z1 + 0.5f})
+            for (const float side : {-0.5f, 0.5f}) {
+                const auto floor = rock_from(rock_mm, 0.5f * (g.x0 + g.x1) + side, p.floor_ly + 1.5f, z, -1.0, 3.0);
+                if (!floor || std::fabs(*floor - p.floor_ly) > 0.3f) return false;
+            }
+        return true;
+    };
+    constexpr int kPlaces = 41;
+    for (int k = 0; k < 2 * kPlaces; ++k) { // At first only where both its feet stand on the level floor
+        const int i = k % kPlaces;
         const float dx = ((i % 2 == 0) ? 0.4f : -0.4f) * static_cast<float>((i + 1) / 2);
         const Ground g{middle.x0 + dx, middle.z0, middle.x1 + dx, middle.z1};
         const Ground with_feet{g.x0, g.z0 - 0.8f, g.x1, g.z1 + 0.8f};
         const auto in_reach = [&](const auto& other) { return gap_m(with_feet, other) < 0.0f; };
         if (on_a_way(ways, g) || std::ranges::any_of(ways.shafts, in_reach) ||
-            std::ranges::any_of(ways.stairs, in_reach) || std::ranges::any_of(taken, in_reach))
+            std::ranges::any_of(ways.stairs, in_reach) || std::ranges::any_of(taken, in_reach) ||
+            (k < kPlaces && !ends_on_the_floor(g)))
             continue;
         shift = dx;
         set_stands(p, piece);
@@ -221,12 +233,13 @@ void put_low(ChunkPlan& p, const Ways& ways, int piece, std::initializer_list<Gr
     set_stands(p, piece);
 }
 
-void put_hold(ChunkPlan& p, const Ways& ways) {
+void put_hold(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     std::vector<Ground> taken;
     const bool wheel = p.city_plan_v3.hydraulics.has_undershot_waterwheel;
     std::optional<Ground> bridge;
     if (p.city_plan_v3.hydraulics.has_arched_bridge)
-        bridge = put_bridge(p, ways, kHoldBridge, wheel ? std::vector{ground_of(bodies_of(p, kHoldWheel))} : taken);
+        bridge =
+            put_bridge(p, ways, kHoldBridge, wheel ? std::vector{ground_of(bodies_of(p, kHoldWheel))} : taken, rock_mm);
     if (bridge) taken.push_back(*bridge);
     if (p.city_plan_v3.hydraulics.has_inverted_u_siphon) set_stands(p, kHoldSiphon);
     std::vector<int> crowded;
@@ -255,9 +268,9 @@ void put_hold(ChunkPlan& p, const Ways& ways) {
     }
 }
 
-void put_market(ChunkPlan& p, const Ways& ways) {
+void put_market(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     const bool planned = p.city_plan_v3.hydraulics.has_arched_bridge;
-    const auto bridge = planned ? put_bridge(p, ways, kMarketBridge, {}) : std::nullopt;
+    const auto bridge = planned ? put_bridge(p, ways, kMarketBridge, {}, rock_mm) : std::nullopt;
     const bool in_the_middle = p.hold_shift_m[kHoldBridge][0] == 0.0f;
     put_low(p, ways, kMarketPaving,
             {around(p.hub_lx, p.hub_lz - 3.6f, 6.2f, 1.6f), around(p.hub_lx, p.hub_lz + 3.6f, 6.2f, 1.6f)});
@@ -271,7 +284,7 @@ void put_market(ChunkPlan& p, const Ways& ways) {
 
 // A town on its own grew before its rooms, stairs and canal were cut. A plot that is in the way goes to the next free
 // place, a little smaller where it is narrow, and is given up when there is none.
-void put_town(ChunkPlan& p, const Ways& ways) {
+void put_town(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     std::vector<Ground> taken;
     const auto& works = p.city_plan_v3.hydraulics;
     if (works.has_undershot_waterwheel) {
@@ -281,7 +294,7 @@ void put_town(ChunkPlan& p, const Ways& ways) {
         if (const auto g = put(p, ways, kTownSluice)) taken.push_back(*g);
     }
     if (works.has_arched_bridge) {
-        if (const auto g = put_bridge(p, ways, kTownBridge, taken)) taken.push_back(*g);
+        if (const auto g = put_bridge(p, ways, kTownBridge, taken, rock_mm)) taken.push_back(*g);
     }
     auto& plots = p.city_plan_v3.districts;
     const Vec3Mm origin{
@@ -465,11 +478,11 @@ void build_places(ChunkPlan& plan, const RockMm& rock_mm) {
     } else if (plan.archetype == ChunkArchetype::AncientDungeon) {
         put_dungeon(plan, ways, rock_mm);
     } else if (plan.settlement_district_role == 0u) {
-        put_hold(plan, ways);
+        put_hold(plan, ways, rock_mm);
     } else if (plan.settlement_district_role == 1u) {
-        put_market(plan, ways);
+        put_market(plan, ways, rock_mm);
     } else {
-        put_town(plan, ways);
+        put_town(plan, ways, rock_mm);
     }
     std::vector<SolidColliderMm> bodies;
     SolidParts parts{bodies};
