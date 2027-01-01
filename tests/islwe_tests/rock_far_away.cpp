@@ -167,12 +167,10 @@ void free_memory_goes_back() {
     const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - from;
     const std::uint64_t after = release_support::process_working_set_bytes();
     std::cout << "[INFO] 5.23c of " << kBlocks * kBlockBytes / 1024u << " KiB that were let go of "
-              << (kept - std::min(kept, after)) / 1024u << " go back in " << took.count()
-              << " ms
-                 ";
-        CHECK_MSG(stay.size() == kBlocks && after + kBlocks * kBlockBytes * 3u / 4u < kept,
-                  "5.23c the process holds " + std::to_string(kept / 1024u) + " KiB, and " +
-                      std::to_string(after / 1024u) + " after free memory went back");
+              << (kept - std::min(kept, after)) / 1024u << " go back in " << took.count() << " ms\n";
+    CHECK_MSG(stay.size() == kBlocks && after + kBlocks * kBlockBytes * 3u / 4u < kept,
+              "5.23c the process holds " + std::to_string(kept / 1024u) + " KiB, and " + std::to_string(after / 1024u) +
+                  " after free memory went back");
 #endif
 }
 
