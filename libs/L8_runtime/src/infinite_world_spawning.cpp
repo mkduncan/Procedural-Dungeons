@@ -1207,12 +1207,27 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
             Vec3Mm{c.x * kChunkExtentMm + at->x, c.y * kChunkExtentMm + at->y + above, c.z * kChunkExtentMm + at->z};
     }
 
+    // Whether another thing that is taken or used where it lies is so near to a place that one reaches both
+    const auto beside_another = [&](const WorldInteractiveEntity& e, Vec3Mm place) {
+        return std::any_of(inhabitants.begin() + static_cast<std::ptrdiff_t>(first_new_entity), inhabitants.end(),
+                           [&](const auto& o) {
+                               const std::int64_t dx = o.pos_mm.x - place.x, dz = o.pos_mm.z - place.z;
+                               return &o != &e &&
+                                      (lies_in_place(o.kind) || o.kind == InteractiveKind::HoistLift ||
+                                       o.kind == InteractiveKind::PortcullisLever) &&
+                                      dx * dx + dz * dz < 1'600LL * 1'600LL;
+                           });
+    };
+
     // Nor in the pillar or on the heap that holds the roof.
     for (std::size_t ei = first_new_entity; plan.roof_care != RoofCare::None && ei < inhabitants.size(); ++ei) {
         auto& e = inhabitants[ei];
         const auto at = mm_to_chunk_local_f(e.base_mm, c);
         if (!(e.home_chunk == c) || e.kind == InteractiveKind::Minecart || at[1] > plan.floor_ly + 2.5f) continue;
-        const auto free = beside_roof_care(plan, at[0], at[2], static_cast<float>(e.radius_mm) * 0.001f);
+        const auto taken = [&](float x, float z) {
+            return lies_in_place(e.kind) && beside_another(e, chunk_local_f_to_mm(c, x, at[1], z));
+        };
+        const auto free = beside_roof_care(plan, at[0], at[2], static_cast<float>(e.radius_mm) * 0.001f, taken);
         if (free[0] == at[0] && free[1] == at[2]) continue;
         e.pos_mm = e.base_mm = chunk_local_f_to_mm(c, free[0], at[1], free[1]);
     }
@@ -1352,16 +1367,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
                 const float nx = plan.down_shaft_lx + (ux * ca - uz * sa) * (plan.down_shaft_r + 0.9f);
                 const float nz = plan.down_shaft_lz + (ux * sa + uz * ca) * (plan.down_shaft_r + 0.9f);
                 const Vec3Mm place = chunk_local_f_to_mm(c, nx, eval_chamber_floor_ly(plan, nx, nz) + above_floor, nz);
-                const bool beside_another =
-                    std::any_of(inhabitants.begin() + static_cast<std::ptrdiff_t>(first_new_entity), inhabitants.end(),
-                                [&](const auto& o) {
-                                    const std::int64_t dx = o.pos_mm.x - place.x, dz = o.pos_mm.z - place.z;
-                                    return &o != &e &&
-                                           (lies_in_place(o.kind) || o.kind == InteractiveKind::HoistLift ||
-                                            o.kind == InteractiveKind::PortcullisLever) &&
-                                           dx * dx + dz * dz < 1'600LL * 1'600LL;
-                                });
-                if (beside_another || !is_open(Vec3Mm{place.x, place.y + 700LL, place.z})) continue;
+                if (beside_another(e, place) || !is_open(Vec3Mm{place.x, place.y + 700LL, place.z})) continue;
                 e.pos_mm = e.base_mm = place;
                 break;
             }

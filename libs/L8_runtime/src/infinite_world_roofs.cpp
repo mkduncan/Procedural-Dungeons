@@ -78,7 +78,8 @@ std::vector<SdfCapsule3f> roof_care_capsules(const ChunkPlan& plan) {
     return rock;
 }
 
-std::array<float, 2> beside_roof_care(const ChunkPlan& plan, float lx, float lz, float radius_m) {
+std::array<float, 2> beside_roof_care(const ChunkPlan& plan, float lx, float lz, float radius_m,
+                                      const std::function<bool(float, float)>& taken) {
     if (plan.roof_care == RoofCare::None) return {lx, lz};
     const float dx = lx - plan.roof_care_lx, dz = lz - plan.roof_care_lz;
     const float away = plan.roof_care_r + radius_m + 0.25f;
@@ -94,13 +95,16 @@ std::array<float, 2> beside_roof_care(const ChunkPlan& plan, float lx, float lz,
                off_shaft(plan.portal_down, plan.down_shaft_lx, plan.down_shaft_lz, plan.down_shaft_r) &&
                off_shaft(plan.portal_up, plan.up_shaft_lx, plan.up_shaft_lz, plan.up_shaft_r);
     };
+    std::optional<std::array<float, 2>> beside_others;
     for (int turn = 0; turn < 24; ++turn) { // To its own side first, then further round on both
         const int out = (turn + 1) / 2;
         const float angle = first + ((turn % 2 == 0) ? 1.0f : -1.0f) * static_cast<float>(out) * kPiF / 12.0f;
         const float x = plan.roof_care_lx + det_cos_f(angle) * away, z = plan.roof_care_lz + det_sin_f(angle) * away;
-        if (free(x, z)) return {x, z};
+        if (!free(x, z)) continue;
+        if (!taken || !taken(x, z)) return {x, z};
+        if (!beside_others) beside_others = {x, z};
     }
-    return {lx, lz};
+    return beside_others.value_or(std::array<float, 2>{lx, lz});
 }
 
 } // namespace detail
