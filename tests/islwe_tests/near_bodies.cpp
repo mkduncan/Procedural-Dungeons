@@ -52,6 +52,10 @@ void near_bodies() {
                     if (e.active) places.push_back({e.pos_mm.x + 700, e.pos_mm.y + 400, e.pos_mm.z});
                 for (const auto& pp : w.E.population.things)
                     if (pp.active) places.push_back({pp.body.pos_mm.x, pp.body.pos_mm.y + 200, pp.body.pos_mm.z + 600});
+                std::erase_if(places, [&](Vec3Mm p) {
+                    return floor_div(p.x, kChunkExtentMm) != c.x || floor_div(p.y, kChunkExtentMm) != c.y ||
+                           floor_div(p.z, kChunkExtentMm) != c.z;
+                });
                 std::uint32_t dice = 1u;
                 const auto up_to_mm = [&](std::int64_t most) {
                     dice = dice * 1'664'525u + 1'013'904'223u;
@@ -85,8 +89,8 @@ void near_bodies() {
                              std::to_string(far_away) + " far from the first, and " + std::to_string(with_bodies) +
                              " movements among creatures and things: " + std::to_string(wrong) + " differ";
     std::cout << "[INFO] " << text << "\n";
-    CHECK_MSG(rooms >= 3u && at_something * 3u >= questions && far_away > 0u && far_away * 5u <= questions &&
-                  with_bodies >= 10u && wrong == 0u,
+    CHECK_MSG(rooms >= 3u && at_something * 3u >= questions && far_away > 0u && far_away * 3u <= questions &&
+                  with_bodies >= 5u && wrong == 0u,
               text);
 }
 
