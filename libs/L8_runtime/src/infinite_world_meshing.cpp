@@ -3,6 +3,8 @@
 
 #include "islwe/persistence/zstd_codec.hpp"
 
+#include <atomic>
+std::atomic<unsigned long long> probe_unpacked{0}, probe_unpacked_mesh{0};
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -1323,6 +1325,7 @@ std::shared_ptr<const geometry::SparseChunkVolume> InfiniteWorldStreamer::edits_
     if (const auto it = sparse_edits_.find(c); it != sparse_edits_.end()) return it->second;
     const auto packed = packed_edits_.find(c);
     if (packed == packed_edits_.end()) return nullptr;
+    ++probe_unpacked;
     auto edits = unpack_edits(*packed->second);
     unpacked_locked(c, edits);
     return edits;
@@ -1348,6 +1351,7 @@ EditsAround InfiniteWorldStreamer::edits_around_locked(ChunkCoord3D c) const {
 bool InfiniteWorldStreamer::unpack_around(EditsAround& around) {
     bool any = false;
     for (std::size_t i = 0; i < around.whole.size(); ++i) {
+        if (around.packed[i]) ++probe_unpacked_mesh;
         if (around.packed[i]) around.whole[i] = unpack_edits(*around.packed[i]);
         any |= around.whole[i] != nullptr;
     }
