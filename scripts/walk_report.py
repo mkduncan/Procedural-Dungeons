@@ -97,7 +97,7 @@ def table(paths: list[str]) -> int:
     walks = [load(p) for p in paths]
     columns = [dict(rows(w)) for w in walks]
     names = list(dict.fromkeys(name for c in columns for name in c))
-    print("| What a player meets | " + " | ".join(f"{int(w['seed'][-16:], 16)} ({w['version']})" for w in walks) + " |")
+    print("| What a player meets | " + " | ".join(f"{int.from_bytes(bytes.fromhex(w['seed'])[8:], 'little')} ({w['version']})" for w in walks) + " |")
     print("|---|" + "---|" * len(walks))
     for name in names:
         print(f"| {name} | " + " | ".join(c.get(name, "-") for c in columns) + " |")

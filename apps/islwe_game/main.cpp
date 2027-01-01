@@ -2484,7 +2484,7 @@ int run_play(const tools::CliArgs& args) {
         walk.emplace(wopts);
     }
     const bool suppress_dialog = offscreen || args.has("no-messagebox");
-    const auto max_frames_res = args.try_get_i64("frames", offscreen ? 4 : 0);
+    const auto max_frames_res = args.try_get_i64("frames", offscreen && !walking ? 4 : 0);
     if (!max_frames_res || *max_frames_res < 0) {
         return game::emit_game_cli_error(!max_frames_res ? max_frames_res.error().message : "frames must be >= 0");
     }

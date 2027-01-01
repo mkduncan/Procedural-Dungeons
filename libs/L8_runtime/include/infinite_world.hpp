@@ -234,6 +234,18 @@ struct MeshPresence {
     std::uint8_t in_work{0}; // A worker builds it, or it waits for its turn
 };
 
+// The rock of a chunk as the game evaluates it, without edits and without what is built of planks and bars: a cell is
+// 1.024 m by 1.024 m, and 0.512 m high, and its value belongs to its middle.
+struct RockCells {
+    static constexpr int kAcross = 32, kUp = 64;
+    std::vector<float> open_m; // Negative in rock
+    std::optional<float> water_ly_m;
+
+    [[nodiscard]] float at(int x, int y, int z) const {
+        return open_m[static_cast<std::size_t>((y * kAcross + z) * kAcross + x)];
+    }
+};
+
 struct LivingWorldAudioEvents {
     bool player_attacked{false};
     float attack_damage{0.0f};
@@ -1023,6 +1035,9 @@ public:
     [[nodiscard]] std::shared_ptr<const ChunkMeshEntry> resident_mesh(ChunkCoord3D c, std::uint8_t lod) const;
     [[nodiscard]] std::vector<render::GpuPresentationVertex> body_at_rest(InteractiveKind kind, std::uint8_t subtype);
     [[nodiscard]] std::vector<world::RubbleHeap> snapshot_rubble_heaps() const;
+    [[nodiscard]] RockCells rock_cells(ChunkCoord3D c);
+    // Who and what a chunk begins with. Only for a streamer in which nobody plays: it goes there for it.
+    [[nodiscard]] std::vector<WorldInteractiveEntity> planned_inhabitants(ChunkCoord3D c);
     [[nodiscard]] std::size_t cached_plan_count() const;
     [[nodiscard]] std::size_t active_entity_count() const;
     [[nodiscard]] std::size_t talus_mound_count() const {
