@@ -28,7 +28,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (cross-config-determinism)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -89,7 +89,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (linux-gcc)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -161,7 +161,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (linux-clang)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -234,7 +234,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (linux-arm64)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -305,7 +305,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (linux-sanitizers)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -378,7 +378,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (linux-tsan)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -446,7 +446,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 113ac2654ea37ef2021f43799948f9a2deebc494
+          git checkout -q 7b2c145faba28f78502e523be63cfdc1619b7f94
           python3 "$RUNNER_TEMP/alone_main.py" 'receipts_come_once(); rock_far_away()'
       - name: Cache apt archives (linux-gcc)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
