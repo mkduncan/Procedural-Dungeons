@@ -406,7 +406,7 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
         latest_.from_tick = tick;
     } else if (tick - latest_.from_tick >= kReceiptKnownTicks) {
         std::swap(before_, latest_);
-        latest_.ids.clear();
+        latest_.ids.clear_for(before_.ids.count);
         latest_.from_tick = tick;
     }
     for (const FluxReceipt& r : receipts)
@@ -433,8 +433,8 @@ void ConservationGate::keep_receipts_from(std::int64_t tick) {
 
 void ConservationGate::restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev,
                                                 std::int64_t now_tick) {
-    before_.ids.clear();
-    latest_.ids.clear();
+    before_.ids.clear_for(0u);
+    latest_.ids.clear_for(receipts.size());
     kept_.clear();
     for (const auto& r : receipts) {
         if (r.transaction_id.is_null()) continue;

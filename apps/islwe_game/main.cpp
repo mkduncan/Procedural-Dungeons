@@ -1810,11 +1810,11 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     const float bob_y = (st.fps_ctrl.grounded && !st.fps_ctrl.free_fly)
                             ? game_det_sin_f(st.fps_ctrl.walk_bob_phase) * std::min(0.038f, horiz_spd * 0.008f)
                             : 0.0f;
-    const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
+    const auto [cam_x, cam_y, cam_z] = streamer.view_from(r_lx, r_ly - st.fps_ctrl.camera_dip_m + bob_y, r_lz);
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
     const auto proj = render::make_vulkan_perspective(fov_rad, static_cast<float>(width) / static_cast<float>(height),
                                                       render::kPlayerNearPlaneM);
-    const auto view = render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
+    const auto view = render::make_look_at(cam_x, cam_y, cam_z, cam_x + look_dx, cam_y + look_dy, cam_z + look_dz,
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
@@ -1835,16 +1835,16 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
 
     const float ch4_halo = env.ch4_halo;
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
-    streamer.build_render_scene(time_s, r_lx, cam_y, r_lz, ch4_halo, st.piezo_flash, total_silt,
+    streamer.build_render_scene(time_s, cam_x, cam_y, cam_z, ch4_halo, st.piezo_flash, total_silt,
                                 static_cast<float>(st.shade_mode), frame.world_vertices, frame.world_indices,
                                 frame.lights, &frame.shadow_index_count, &mvp,
                                 st.fps_ctrl.free_fly ? nullptr : &st.fps_ctrl, st.yaw, st.pitch, &sopts);
 
     frame.push.mvp = mvp;
-    frame.push.camera_pos_mode = {r_lx, cam_y, r_lz, 1.0f};
+    frame.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
     const float lamp_r = st.fps_ctrl.lantern_lit ? (st.fps_ctrl.diving ? 13.5f : 18.5f) : 2.8f;
-    frame.push.light_pos_radius = {r_lx + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f,
-                                   r_lz + 0.28f * game_det_sin_f(st.yaw), lamp_r};
+    frame.push.light_pos_radius = {cam_x + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f,
+                                   cam_z + 0.28f * game_det_sin_f(st.yaw), lamp_r};
     if (st.fps_ctrl.diving) {
         const std::int32_t silt_q16 = static_cast<std::int32_t>(std::lround(total_silt * 121242.0f));
         const float fog_d = physics::silt_turbidity_to_underwater_fog_density(silt_q16);
@@ -3476,7 +3476,7 @@ int run_play(const tools::CliArgs& args) {
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
             since_memory_went_back_s += static_cast<double>(frame_dt_s);
-            if (since_memory_went_back_s >= 60.0) {
+            if (since_memory_went_back_s >= 10.0) {
                 since_memory_went_back_s = 0.0;
                 memory_job.enqueue([] { release_support::give_free_memory_back(); });
             }

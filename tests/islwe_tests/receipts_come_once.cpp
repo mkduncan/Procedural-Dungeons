@@ -71,6 +71,28 @@ void receipts_come_once() {
                                                                  " receipts, and a step makes " + std::to_string(most) +
                                                                  " at most");
 
+    // After a step with many more than usual, the gate goes back to the room that it needs.
+    tx::ConservationGate gate;
+    std::uint64_t ordinal = 0;
+    const auto commit = [&](std::int64_t tick, std::size_t n) {
+        std::vector<tx::FluxReceipt> batch(n);
+        for (auto& r : batch) {
+            r.transaction_id = {7u, ++ordinal};
+            r.interface_id = {7u, 1u};
+            r.to_owner = {7u, 2u};
+            r.tick = tick;
+            r.amount = 1;
+        }
+        return gate.commit_batch(batch, gate.revision()).has_value();
+    };
+    bool committed = commit(0, 50'000u);
+    const std::size_t room_then = gate.room_for_ids();
+    for (std::int64_t step = 1; step <= 60; ++step)
+        committed = commit(step * kEnvStepTicks20Hz, 100u) && committed;
+    CHECK_MSG(committed && room_then >= 50'000u && gate.room_for_ids() <= 8'192u,
+              "5.20 after 50,000 receipts in one step the gate has room for " + std::to_string(room_then) +
+                  " ids, and three seconds later for " + std::to_string(gate.room_for_ids()));
+
     // A creature that is taken out of its herd between the last step and the save
     const auto promote = [](world::World& in, ChunkCoord3D room) {
         const simulation::RealizationMove m{room, 0u, {5, 0}, {4, 1}, 0};

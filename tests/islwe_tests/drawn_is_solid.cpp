@@ -122,6 +122,7 @@ struct Room {
     std::vector<DrawnPart> parts;                // What stands in its mesh, and what turns
     std::vector<std::vector<DrawnPart>> moments; // What the scene adds to it, at eight times of one turn of a spoke
     std::vector<Hull> wheels;
+    Point arrives{}; // Where somebody stands who is put into the room
     InfiniteWorldStreamer::CollisionSurroundings around{};
 
     Room(InfiniteWorldStreamer& streamer, ChunkCoord3D c) : st(streamer), chunk(c) {
@@ -134,6 +135,7 @@ struct Room {
         parts = parts_of(mesh.vertices, mesh.indices, rock);
         float lx = plan->hub_lx, ly = plan->floor_ly + 1.9f, lz = plan->hub_lz;
         st.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true, true);
+        arrives = {lx, ly - 1.68f, lz};
         MeshesElsewhere meshes;
         std::vector<render::StaticChunkDraw> draws;
         runtime::ScenePresentationOptions options{};
@@ -311,6 +313,7 @@ bool is_built(const Room& room, const DrawnPart& part) {
 struct Counts {
     std::size_t rooms{0}, parts{0}, low_parts{0}, walks{0}, through{0}, soft{0}, samples{0}, felt{0}, unseen{0};
     std::size_t ways{0}, open{0}, lost{0};
+    std::size_t on_top{0}; // Rooms into which one is put on a beam or a roof
     std::string wrong;
 };
 
@@ -622,6 +625,12 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             Room room(st, c);
             (void)room.solid(16.384f, 16.384f, 16.384f); // Gathers the plans around it, which rock() reads
             ++n[kind].rooms;
+            if (room.arrives[1] > room.plan->floor_ly + 1.05f &&
+                room.rock(room.arrives[0], room.arrives[1] - 0.12f, room.arrives[2]) > 0.0f) {
+                ++n[kind].on_top;
+                n[kind].wrong += "\n  " + who + " one is put on top of something, at " + at(room.arrives) + ", floor " +
+                                 std::to_string(room.plan->floor_ly);
+            }
             compare_drawn_and_solid(room, who, every_part ? 0.2f : 0.5f, n[kind]);
             walk_against_parts(room, who, every_part ? 1u : 4u, n[kind]);
             if (every_part) compare_ways(room, before, who, n[kind]);
@@ -636,11 +645,12 @@ void drawn_is_solid(std::uint64_t first_seed, std::uint64_t last_seed, bool ever
             std::to_string(k.felt) + " places that stop a body show nothing; " + std::to_string(k.through) + " of " +
             std::to_string(k.walks) + " walks against " + std::to_string(k.parts) + " parts go through; " +
             std::to_string(k.open) + " of " + std::to_string(k.ways) + " ways from a side to another opening, " +
-            std::to_string(k.lost) + " fewer than in 3.6.0";
+            std::to_string(k.lost) + " fewer than in 3.6.0; " + std::to_string(k.on_top) +
+            " times put on top of something";
         std::cout << "[INFO] 4.71 seeds " << first_seed << " to " << last_seed << " " << summary << k.wrong << "\n";
         // A mine may have a floor and a roof on which no frame stands, so one room alone need not show a part.
         CHECK_MSG(k.rooms > 0u && (!every_part || (k.samples > 0u && k.walks > 0u)) && k.soft == 0u && k.unseen == 0u &&
-                      k.through == 0u && k.lost == 0u,
+                      k.through == 0u && k.lost == 0u && k.on_top == 0u,
                   "4.71 " + summary);
         samples += k.samples;
         walks += k.walks;
