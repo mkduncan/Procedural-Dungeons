@@ -182,7 +182,9 @@ void dug_chunks_stay_in_the_picture() {
 }
 
 // 5.22b The player goes through the world. What comes next to them is in the picture as it was seen from afar until its
-// finer rock is there, on a machine that is slow to make it too.
+// finer rock is there, on a machine that is slow to make it too. Each of the four borders on the way brings nine
+// chunks, and between two borders the player waits until they are in the picture, however long this machine takes for
+// them.
 void chunks_stay_when_they_come_near() {
     for (const std::uint32_t slow_us : {0u, 20'000u}) {
         Play p(42u);
@@ -190,23 +192,28 @@ void chunks_stay_when_they_come_near() {
         for (int i = 0; i < 30; ++i)
             p.frame();
         p.st.set_async_worker_delay_us(slow_us);
-        std::size_t finer = 0;
-        std::set<ChunkCoord3D> been{p.st.origin_chunk()};
-        for (int i = 0; i < 400; ++i) {
-            p.lx += i < 200 ? 0.4f : 0.0f;
-            p.lz += i < 200 ? 0.0f : 0.4f;
-            const auto before = p.drawn;
+        const ChunkCoord3D first = p.st.origin_chunk();
+        std::set<ChunkCoord3D> been{first}, came;
+        const auto picture = [&] {
             p.frame();
             been.insert(p.st.origin_chunk());
             for (const auto& [c, state] : p.drawn)
-                finer += !before.contains(c);
+                if (!next_to(c, first)) came.insert(c);
+        };
+        for (std::size_t i = 0; i < 400u; ++i) {
+            p.lx += i < 200u ? 0.4f : 0.0f;
+            p.lz += i < 200u ? 0.0f : 0.4f;
+            picture();
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            while (i % 100u == 99u && came.size() < 9u * (i / 100u + 1u) && std::chrono::steady_clock::now() < until)
+                picture();
         }
-        std::cout << "[INFO] 5.22b " << been.size() << " chunks, " << p.frames << " pictures, " << finer
+        std::cout << "[INFO] 5.22b " << been.size() << " chunks, " << p.frames << " pictures, " << came.size()
                   << " chunks come next to the player, " << p.coarse << " times one is drawn as from afar\n";
-        CHECK_MSG(been.size() >= 4u && finer >= 20u && p.missing == 0u && (slow_us == 0u || p.coarse >= 20u),
-                  "5.22b on a way through " + std::to_string(been.size()) + " chunks, " + std::to_string(p.missing) +
-                      " times one next to the player vanishes, " + std::to_string(p.coarse) +
-                      " times one is drawn as from afar");
+        CHECK_MSG(been.size() == 5u && came.size() == 36u && p.missing == 0u && (slow_us == 0u || p.coarse >= 20u),
+                  "5.22b on a way through " + std::to_string(been.size()) + " chunks " + std::to_string(came.size()) +
+                      " come next to the player, " + std::to_string(p.missing) + " times one vanishes, " +
+                      std::to_string(p.coarse) + " times one is drawn as from afar");
     }
 
     // The same when all the finer rock is ready at once and waits for the graphics card, and there is no place for what
