@@ -400,9 +400,7 @@ struct ChunkPlan {
     std::array<MineLane, 2> mine_lanes{};
     std::array<float, 2> brazier_ly{}; // The floor under the two braziers of a dungeon
     std::vector<LaidThing> laid_things;
-    // Worlds of 3.7.0 and later: what the roof needs besides its timber, and what nature gave it, in metres in the
-    // chunk
-    std::int32_t roof_support_mm{0};
+    // Worlds of 3.7.0 and later: what nature gave a roof that needs more than its timber, in metres in the chunk
     RoofCare roof_care{RoofCare::None};
     float roof_care_lx{0.0f}, roof_care_lz{0.0f}, roof_care_r{0.0f}, roof_care_roof_ly{0.0f};
     bool has_dungeon_plan{false};
@@ -1286,6 +1284,9 @@ private:
     FallingPieces let_fall(const LooseRock& rock, WorldTime now);
     void lay_down(const LooseRock& rock, WorldTime now);
     void bring_down_roofs();
+    // History knows the rooms that a roof fell in or that were stormed, but not their floors. From edit `first` on its
+    // heaps come to lie in them, beside the ways (§6.3, §10.1.1).
+    void lay_heaps_down(world::World& w, ChunkCoord3D c, std::size_t first);
     // A piece that is still falling hurts whoever is under it, and the cloud of a fall settles.
     void fall_on_player(Vec3Mm player_mm, FpsControllerState& ctrl, float dt, LivingWorldAudioEvents* out_events);
     void add_heap_locked(ChunkCoord3D chunk, Vec3Mm at_mm, std::int64_t radius_mm);
@@ -1293,6 +1294,7 @@ private:
                                      Vec3Mm talus_world_mm, std::uint32_t cluster_id, bool enqueue_rebuilds = true);
 
     WorldSource source_;
+    bool history_lies_{true}; // False from when a world is attached until its first room joins
     WorldKey world_key_{};
     generation::geology::GeologyContext geo_ctx_{};
     JobSystem jobs_;

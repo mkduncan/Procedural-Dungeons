@@ -7462,11 +7462,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 mesh_diff_out = !surface_meshes_equal(m0, m1);
             };
 
-            world::World gw = world::World::create(gseed, config::RuleStack{});
+            // In a world from before 3.7.0: since then the heaps lie on the floor, and no masonry hangs there (4.72).
+            config::RuleStack old_rules{};
+            old_rules.identity.generator_epoch = static_cast<std::uint32_t>(config::WorldGenerator::V300);
+            world::World gw = world::World::create(gseed, old_rules);
             simulation::run_world_genesis(gw, 120u);
 
-            runtime::InfiniteWorldStreamer streamer_raw(gseed, 0u);
-            runtime::InfiniteWorldStreamer streamer_terrain(gseed, 0u);
+            runtime::InfiniteWorldStreamer streamer_raw(gw, 0u);
+            runtime::InfiniteWorldStreamer streamer_terrain(gw, 0u);
             world::World gw_terrain = gw;
 
             // 1. Live sync_chunk_to_world grammar_plan -> terrain SDF & mesh delta on fixed settlement & mine chunks
@@ -7496,7 +7499,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // 2. Genesis i==0u SettlementGrowth -> terrain SDF & mesh delta on fixed hold chunk (0,0,0)
             // (isolate against a world with only SettlementGrowth edits on (0,0,0) applied via normal Dcal sync)
             {
-                runtime::InfiniteWorldStreamer streamer_gen(gseed, 0u);
+                runtime::InfiniteWorldStreamer streamer_gen(gw, 0u);
                 world::World gw_no_gen_masonry = gw;
                 if (auto it = gw_no_gen_masonry.Dcal.sdf_edits.find(kFixedGrammarSettlement0);
                     it != gw_no_gen_masonry.Dcal.sdf_edits.end()) {
@@ -7504,7 +7507,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                         return e.kind == geometry::SdfEditKind::PlaceMasonry;
                     });
                 }
-                runtime::InfiniteWorldStreamer streamer_gen_base(gseed, 0u);
+                runtime::InfiniteWorldStreamer streamer_gen_base(gw, 0u);
                 streamer_gen_base.sync_world_edits_from_dcal(gw_no_gen_masonry, false);
                 streamer_gen.sync_world_edits_from_dcal(gw, false);
                 std::size_t sd = 0u, cd = 0u, v0 = 0u, v1 = 0u;
@@ -7533,7 +7536,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK(saw_grammar_anchor && saw_solver_lock && gw.Dcal.shoring_posts.empty());
 
-            runtime::InfiniteWorldStreamer streamer(gseed, 0u);
+            runtime::InfiniteWorldStreamer streamer(gw, 0u);
             const auto cp0 = streamer.ensure_plan(kFixedGrammarSettlement0.x, kFixedGrammarSettlement0.y,
                                                   kFixedGrammarSettlement0.z);
             CHECK(cp0 && cp0->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&

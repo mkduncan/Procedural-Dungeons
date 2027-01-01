@@ -1,4 +1,5 @@
 #include "infinite_world_internal.hpp"
+#include "infinite_world_roofs.hpp"
 
 #include "islwe/core/crypto.hpp"
 
@@ -150,8 +151,6 @@ InfiniteWorldStreamer::FallingPieces InfiniteWorldStreamer::let_fall(const Loose
                 bcmd.tag += "," + std::to_string(v);
         }
         dispatch_world_command(*attached_world_, std::move(bcmd));
-        ++attached_world_->Omega.snapshot.geom_rev;
-        ++attached_world_->N.version;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             applied_dcal_counts_[c] = attached_world_->Dcal.sdf_edits[c].size();
@@ -231,6 +230,52 @@ void InfiniteWorldStreamer::lay_down(const LooseRock& rock, WorldTime now) {
     edit.kind = geometry::SdfEditKind::DepositTalus;
     edit.local_center_mm = in_chunk(rock.chunk, rock.target_mm);
     commit_baked_talus_to_world(rock.chunk, rock.id, edit, rock.target_mm, 0u, true);
+}
+
+void InfiniteWorldStreamer::lay_heaps_down(world::World& w, ChunkCoord3D c, std::size_t first) {
+    const auto found = w.Dcal.sdf_edits.find(c);
+    if (generator() < config::WorldGenerator::V370 || found == w.Dcal.sdf_edits.end()) return;
+    const auto plan = ensure_plan(c.x, c.y, c.z);
+    std::vector<simulation::RecordedCommand> moves;
+    for (std::size_t i = found->second.size(); i-- > first;) {
+        const auto& heap = found->second[i];
+        // What fell in play has neither a time before the world began nor a motif.
+        if (heap.kind != geometry::SdfEditKind::DepositTalus || (heap.tick >= 0 && heap.flags == 0u) ||
+            (heap.flags & simulation::kHeapLies) != 0u)
+            continue;
+        simulation::RecordedCommand move{};
+        move.command_type = "lay_heap";
+        move.chunk = c;
+        move.arg0 = -1; // Cleared away, when the room has no place for it
+        move.arg3 = static_cast<std::int64_t>(i);
+        const std::int64_t foot_mm = static_cast<std::int64_t>(heap.radius_mm) * 6 / 10;
+        Vec3Mm start = heap.local_center_mm;
+        start.y = std::llround(static_cast<double>(plan->floor_ly) * 1000.0) + 1'200LL;
+        (void)try_around(start, 7, 1'200LL, [&](Vec3Mm at) {
+            const float x = static_cast<float>(at.x) * 0.001f, z = static_cast<float>(at.z) * 0.001f;
+            if (room_for_care_m(*plan, x, z) < static_cast<float>(foot_mm) * 0.001f) return false;
+            std::int64_t lowest = start.y, highest = 0LL;
+            for (const auto& [dx, dz] :
+                 std::array<std::array<std::int64_t, 2>, 5>{{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}}) {
+                Vec3Mm p{at.x + dx * foot_mm, at.y, at.z + dz * foot_mm};
+                while (p.y > start.y - 3'500LL && eval_world_sdf_global_mm(from_chunk(c, p)) > 0.0f)
+                    p.y -= 50LL;
+                lowest = std::min(lowest, p.y);
+                highest = std::max(highest, p.y);
+            }
+            if (highest == start.y || lowest <= start.y - 3'500LL || highest - lowest > 600LL) return false;
+            const Vec3Mm lies{at.x, lowest, at.z};
+            if (std::ranges::any_of(plan->prop_colliders, [&](const SolidColliderMm& s) {
+                    return eval_collider_mm_d(s, lies) < static_cast<double>(heap.radius_mm);
+                }))
+                return false;
+            move.arg0 = lies.x, move.arg1 = lies.y, move.arg2 = lies.z;
+            return true;
+        });
+        moves.push_back(std::move(move));
+    }
+    for (auto& move : moves)
+        dispatch_world_command(w, std::move(move));
 }
 
 // The roofs that gave way and the walls that burst since the last step come down where the rooms have them: as pieces
@@ -340,7 +385,7 @@ void InfiniteWorldStreamer::fall_on_player(Vec3Mm player_mm, FpsControllerState&
                 const float mps =
                     std::sqrt(v(piece.vel_mm_s.x) * v(piece.vel_mm_s.x) + v(piece.vel_mm_s.y) * v(piece.vel_mm_s.y) +
                               v(piece.vel_mm_s.z) * v(piece.vel_mm_s.z));
-                if (mps < 4.0f || mps <= hit_mps) continue;
+                if (mps < 2.5f || mps <= hit_mps) continue;
                 const std::int64_t half = std::clamp<std::int64_t>(
                     simulation::structure::volume_conserved_dome_radius_mm(piece.volume_mm3), 120LL, 480LL);
                 const std::int64_t dx = piece.pos_mm.x - player_mm.x, dz = piece.pos_mm.z - player_mm.z;

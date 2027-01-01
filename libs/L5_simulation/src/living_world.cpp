@@ -250,8 +250,8 @@ inline void credit_recipe_completion(world::World& w, std::size_t hold_index, co
 
 // What was too weak to stand fell or was held up long before anybody came (§6.3, §9.3). So no roof comes down and no
 // wall bursts of itself because a room joins the world.
-void stand_since_long_ago(world::StructuralSpan& sp) {
-    sp.column_support_mm = structure::support_needed_mm(sp);
+void stand_since_long_ago(world::StructuralSpan& sp, bool has_water) {
+    sp.column_support_mm = structure::support_needed_mm(sp, has_water);
     sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
     sp.rockburst_triggered = structure::check_deep_rockburst_risk(sp);
 }
@@ -764,7 +764,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         sp.chunk = hc;
         sp.center_mm =
             Vec3Mm{hc.x * kChunkExtentMm + 16'384, hc.y * kChunkExtentMm + 18'000, hc.z * kChunkExtentMm + 16'384};
-        if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp);
+        if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp, true);
         w.Rho.spans.push_back(sp);
 
         // Sunlight-free troglomorphic RegionEcology scaled by local geochemistry (ZERO solar)
@@ -2641,7 +2641,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             sp.id = derive_stable_id(w.Omega.world_key, "RHO_SPAN", scope, 0u);
             sp.chunk = c;
             sp.center_mm = center_mm;
-            if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp);
+            if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp, has_water);
             w.Rho.spans.push_back(sp);
         }
 
@@ -2927,6 +2927,22 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
+    } else if (cmd.command_type == "lay_heap") {
+        // A heap that history left comes to lie at arg0, arg1, arg2 in its room, or was cleared away.
+        const auto room = w.Dcal.sdf_edits.find(cmd.chunk);
+        if (room == w.Dcal.sdf_edits.end() || cmd.arg3 < 0 ||
+            cmd.arg3 >= static_cast<std::int64_t>(room->second.size()))
+            return;
+        auto& heap = room->second[static_cast<std::size_t>(cmd.arg3)];
+        if (heap.kind != geometry::SdfEditKind::DepositTalus) return;
+        if (cmd.arg0 < 0) {
+            room->second.erase(room->second.begin() + static_cast<std::ptrdiff_t>(cmd.arg3));
+            return;
+        }
+        heap.local_center_mm = Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2};
+        heap.flags |= kHeapLies;
     } else if (cmd.command_type == "collapse_talus") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 1LL, 8000LL));
@@ -2955,6 +2971,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
     } else if (cmd.command_type == "collapse_pair") {
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));

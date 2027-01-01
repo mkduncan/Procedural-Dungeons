@@ -2928,8 +2928,6 @@ void InfiniteWorldStreamer::commit_baked_talus_to_world(ChunkCoord3D chunk, Stab
             ccmd.tag = std::to_string(collapse_id.hi) + "," + std::to_string(collapse_id.lo);
         }
         dispatch_world_command(*attached_world_, std::move(ccmd));
-        ++attached_world_->Omega.snapshot.geom_rev;
-        ++attached_world_->N.version;
         auto& surf = attached_world_->M.chunks[chunk];
         surf.chunk = chunk;
         surf.soot_u16 = static_cast<std::uint16_t>(std::min<std::uint32_t>(65'535u, surf.soot_u16 + 4'096u));

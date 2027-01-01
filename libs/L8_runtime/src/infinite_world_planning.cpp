@@ -2274,6 +2274,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
     }
 
+    plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
+    plan->expanded_bounds_mm =
+        AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
+               Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
+
     if (generator() >= config::WorldGenerator::V370) plan_roof_care(*plan);
 
     // =========================================================================
@@ -2429,11 +2434,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             }
         }
     }
-
-    plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
-    plan->expanded_bounds_mm =
-        AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
-               Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
     if (places_as_drawn || (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon)) {
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
@@ -3234,6 +3234,18 @@ void InfiniteWorldStreamer::refresh_route_graph(world::World& w) {
 
 void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c) {
     const auto plan = ensure_plan(c.x, c.y, c.z);
+    if (!history_lies_) {
+        history_lies_ = true;
+        std::vector<ChunkCoord3D> rooms;
+        for (const auto& [room, edits] : w.Dcal.sdf_edits)
+            if (std::ranges::any_of(edits, [](const auto& e) {
+                    return e.kind == geometry::SdfEditKind::DepositTalus && e.tick < 0 &&
+                           (e.flags & simulation::kHeapLies) == 0u;
+                }))
+                rooms.push_back(room);
+        for (const ChunkCoord3D& room : rooms)
+            lay_heaps_down(w, room, 0u);
+    }
 
     // 1. Gcal — Geology & Crust Cache
     world::GeologySummaryEntry g{};
@@ -3705,6 +3717,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         scmd.arg3 = static_cast<std::int64_t>(flags);
         const std::size_t dcal_before = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
         dispatch_world_command(w, std::move(scmd));
+        lay_heaps_down(w, c, dcal_before);
         const std::size_t dcal_after = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
         if (dcal_after > dcal_before) {
             bool defer_dcal = false;

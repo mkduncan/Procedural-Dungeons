@@ -82,6 +82,9 @@ void invalidate_collapse_epoch(world::World& w, ChunkCoord3D cc, bool bump_epoch
 // Below this a tremor loosens a roof further.
 constexpr std::int64_t kMarginalSfQ16 = 70'779LL; // 1.08 * 65536
 
+// What water takes from a rock that it soaks (§9.3)
+constexpr std::int32_t kSoakedGsi = 6;
+
 } // namespace
 
 std::int64_t dome_volume_mm3(std::int32_t radius_mm) noexcept {
@@ -463,11 +466,15 @@ world::StructuralSpan span_of_room(const generation::geology::GeologySample& geo
     return sp;
 }
 
-std::int32_t support_needed_mm(const world::StructuralSpan& span) noexcept {
+std::int32_t support_needed_mm(const world::StructuralSpan& span, bool has_water) noexcept {
     constexpr std::int64_t kStandsWellSfQ16 = 81'920LL; // 1.25, from where no precursor is heard
-    if (compute_hoek_brown_sf_q16(span) >= kMarginalSfQ16) return 0;
     world::StructuralSpan held = span;
     held.column_support_mm = 0;
+    if (has_water && !held.pore_water_saturated) {
+        held.pore_water_saturated = true;
+        held.gsi = std::max<std::int32_t>(15, held.gsi - kSoakedGsi);
+    }
+    if (compute_hoek_brown_sf_q16(held) >= kMarginalSfQ16) return 0;
     const std::int32_t most = std::max(0, span.span_mm - 500 - std::max(0, span.shoring_support_mm));
     while (held.column_support_mm < most && compute_hoek_brown_sf_q16(held) < kStandsWellSfQ16)
         held.column_support_mm = std::min(most, held.column_support_mm + 100);
@@ -676,7 +683,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (sat == 1 && !sp.pore_water_saturated) {
             ev.sat_enter = true;
             eff.pore_water_saturated = true;
-            eff.gsi = std::max<std::int32_t>(15, eff.gsi - 6);
+            eff.gsi = std::max<std::int32_t>(15, eff.gsi - kSoakedGsi);
         } else if (sat == -1 && sp.pore_water_saturated) {
             ev.sat_exit = true;
             eff.pore_water_saturated = false;
@@ -696,7 +703,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (sp.collapsed) return;
         if (ev.sat_enter) {
             sp.pore_water_saturated = true;
-            sp.gsi = std::max<std::int32_t>(15, sp.gsi - 6);
+            sp.gsi = std::max<std::int32_t>(15, sp.gsi - kSoakedGsi);
             ++rep.pore_water_degraded_spans;
         } else if (ev.sat_exit) {
             sp.pore_water_saturated = false;

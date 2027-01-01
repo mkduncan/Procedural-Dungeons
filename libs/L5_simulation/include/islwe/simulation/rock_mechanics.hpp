@@ -28,8 +28,9 @@ namespace islwe::simulation::structure {
 }
 
 // What a roof needs besides its timber to have stood until somebody comes: nothing when not even a tremor loosens it
-// (SF >= 1.08), otherwise the least that makes it stand well (SF >= 1.25), in steps of 100 mm.
-[[nodiscard]] std::int32_t support_needed_mm(const world::StructuralSpan& span) noexcept;
+// (SF >= 1.08), otherwise the least that makes it stand well (SF >= 1.25), in steps of 100 mm. Water that may fill the
+// room soaks the rock above it too.
+[[nodiscard]] std::int32_t support_needed_mm(const world::StructuralSpan& span, bool has_water) noexcept;
 
 // Evaluates deep-crustal tangential wall stress (sigma_theta = 2.4 * rho * g * Z_depth > 0.45 * sigma_ci) (§9.3)
 [[nodiscard]] bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept;

@@ -129,6 +129,9 @@ enum class ClockDriverKind : std::uint8_t {
     Replay = 2,    // Deterministic recorded input playback
 };
 
+// Of a heap that history left: it lies on the floor of its room.
+inline constexpr std::uint32_t kHeapLies = 1u << 31u;
+
 struct RecordedCommand {
     WorldTime at_tick{};
     std::string command_type{};

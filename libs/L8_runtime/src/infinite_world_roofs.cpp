@@ -23,7 +23,8 @@ float to_axis_m(const SdfCapsule3f& c, float x, float z) noexcept {
     return det_hypot_f(x - c.ax - t * dx, z - c.az - t * dz);
 }
 
-// How wide rock may stand at (x, z) without coming into a way, a shaft, a stair, the frames of a mine or a crystal
+} // namespace
+
 float room_for_care_m(const ChunkPlan& p, float x, float z) noexcept {
     float room = std::min({x, z, kChunkM - x, kChunkM - z}) - kInsideM;
     for (const auto& c : p.horiz_capsules)
@@ -41,8 +42,6 @@ float room_for_care_m(const ChunkPlan& p, float x, float z) noexcept {
     }
     return room;
 }
-
-} // namespace
 
 std::vector<SdfCapsule3f> roof_care_capsules(const ChunkPlan& plan) {
     std::vector<SdfCapsule3f> rock;
@@ -118,9 +117,9 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
     const bool mine = plan.archetype == ChunkArchetype::DelverMine;
     const std::int32_t span_mm = room_span_mm(plan);
     const std::int32_t need_mm = simulation::structure::support_needed_mm(
-        simulation::structure::span_of_room(plan.geo, span_mm, simulation::structure::timber_of_room_mm(mine), 80));
+        simulation::structure::span_of_room(plan.geo, span_mm, simulation::structure::timber_of_room_mm(mine), 80),
+        plan.has_water);
     if (need_mm == 0) return;
-    plan.roof_support_mm = need_mm;
 
     const ChunkCoord3D c = plan.coord;
     const auto dice = [&](std::uint32_t salt) { return keyed_unit(world_key_, plan.macro_shift, c.x, c.y, c.z, salt); };
