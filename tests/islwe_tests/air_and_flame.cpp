@@ -332,6 +332,21 @@ void sparks_and_braziers(std::uint64_t first_seed) {
         });
         if (!hall) continue;
         ++halls;
+        if (halls == 1u) { // While the player has gone to the room next door
+            Play beside(s);
+            beside.enter(*hall);
+            beside.enter({hall->x + 1, hall->y, hall->z});
+            beside.room = *hall;
+            const bool has_cells = beside.w.Hcal.gas_grids.contains(*hall);
+            CHECK_MSG(has_cells, "4.73: the air of the hall next door is not known cell by cell");
+            const std::size_t none_yet = beside.blasts();
+            if (has_cells) beside.fill(190, 90, everywhere);
+            for (int i = 0; i < 25; ++i)
+                beside.creatures();
+            CHECK_MSG(beside.blasts() == none_yet + 1u, "4.73 seed " + std::to_string(s) +
+                                                            ": a brazier in firedamp next door made " +
+                                                            std::to_string(beside.blasts() - none_yet) + " explosions");
+        }
         h.enter(*hall);
         const std::size_t quiet = h.blasts();
         for (int i = 0; i < 25; ++i)

@@ -2178,11 +2178,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Once a second the open fires of the room meet what has reached them
+    // Once a second the open fires of the room meet what has reached them, and those of the rooms around whose air is
+    // known cell by cell. Where it is known only as a whole, a fire asks that itself.
     if (attached_world_ != nullptr && senses_step_ % 20u == 0u) {
-        const auto room = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
-        for (const auto& light : room->lights)
-            if (light.flame && set_off_firedamp(chunk_local_f_to_mm(cur_origin, light.lx, light.ly, light.lz))) break;
+        for (std::int64_t i = 0; i < 27; ++i) {
+            const ChunkCoord3D c{cur_origin.x + i % 3 - 1, cur_origin.y + i / 9 - 1, cur_origin.z + i / 3 % 3 - 1};
+            if (!(c == cur_origin) && !attached_world_->Hcal.gas_grids.contains(c)) continue;
+            const auto room = ensure_plan(c.x, c.y, c.z);
+            for (const auto& light : room->lights)
+                if (light.flame && set_off_firedamp(chunk_local_f_to_mm(c, light.lx, light.ly, light.lz))) break;
+        }
     }
 
     feel_blasts(player_body_mm, ctrl, out_events);
