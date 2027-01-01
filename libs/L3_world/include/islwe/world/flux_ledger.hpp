@@ -86,6 +86,9 @@ public:
     void keep_receipts_from(std::int64_t tick);
     // How many it knows by their ids: those of the last one to two kReceiptKnownTicks
     [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.ids.count + latest_.ids.count; }
+    [[nodiscard]] std::size_t room_for_ids() const noexcept {
+        return (before_.ids.slots.size() + latest_.ids.slots.size()) / 2u;
+    }
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
@@ -152,7 +155,10 @@ private:
             slots[idx] = id;
             ++count;
         }
-        void clear() noexcept { // Keeps its slots for the next ones
+        // Empty, for about as many as `next`. It keeps its slots unless they are far more than that, after a second in
+        // which the world booked much more than usual.
+        void clear_for(std::size_t next) noexcept {
+            if (slots.size() > 4'096u && slots.size() > next * 16u) slots = {};
             std::fill(slots.begin(), slots.end(), StableId{});
             count = 0u;
         }

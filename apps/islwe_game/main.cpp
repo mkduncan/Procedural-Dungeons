@@ -3358,7 +3358,7 @@ int run_play(const tools::CliArgs& args) {
             const std::uint64_t accounted_us = f_sim_movement_us + f_sim_creatures_us + cb_audio_us;
             f_sim_world_us = (clock_total_us > accounted_us) ? (clock_total_us - accounted_us) : 0u;
             since_memory_went_back_s += static_cast<double>(frame_dt_s);
-            if (since_memory_went_back_s >= 60.0) {
+            if (since_memory_went_back_s >= 10.0) {
                 since_memory_went_back_s = 0.0;
                 memory_job.enqueue([] { release_support::give_free_memory_back(); });
             }
