@@ -156,6 +156,7 @@ void free_memory_goes_back() {
 #if defined(__GLIBC__) && !defined(ISLWE_TEST_UNDER_SANITIZER)
     constexpr std::size_t kBlocks = 2'000u, kBlockBytes = 48u * 1024u;
     constexpr std::uint64_t kMiB = 1024u * 1024u;
+    release_support::give_free_memory_back(); // What the tests before this one left
     const std::uint64_t before = release_support::process_working_set_bytes();
     std::vector<std::vector<std::uint8_t>> go, stay;
     for (std::size_t i = 0; i < kBlocks; ++i) {

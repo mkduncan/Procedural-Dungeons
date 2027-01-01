@@ -1738,6 +1738,8 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     }
     if (timing_out) add_elapsed(timing_out->audio_us, aud1_t0);
 
+    streamer.look_along(game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch), game_det_sin_f(st.pitch),
+                        -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch));
     game::step_play_rooms(w, streamer, st, offscreen, recording_replay, allow_async_chunk_sync, sim_step_index,
                           timing_out);
     const ChunkCoord3D post_oc = streamer.origin_chunk();
@@ -1818,7 +1820,6 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
-    streamer.look_along(look_dx, look_dy, look_dz);
 
     const auto& pres = w.Omega.rules.presentation;
     const float flicker_cap = std::clamp(static_cast<float>(pres.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);
@@ -1923,6 +1924,7 @@ constexpr std::int64_t kFightDecisionSteps = 3;
 constexpr std::int64_t kFightHuntSteps = 240;
 constexpr std::int64_t kFightDigSteps = 60;        // Digs for at most this long before it leaves
 constexpr std::int64_t kFightGiveUpDecisions = 40; // Without progress; then the next open portal
+constexpr std::int64_t kFightLeaveBeDecisions = 6; // Without progress; then it turns to no creature
 constexpr std::int64_t kFightDigs = 2;
 
 struct ScriptedFight {
@@ -1982,13 +1984,43 @@ struct ScriptedFight {
         }
     }
 
+    // Says how far it is on the level
+    static std::int64_t turn_to(Vec3Mm target, Vec3Mm eye, PlayState& st) {
+        const std::int64_t dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+        const std::int64_t horiz = isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz));
+        st.yaw = static_cast<float>(math::atan2_q16(dx, -dz)) * (1.0f / 65536.0f);
+        st.pitch = std::clamp(static_cast<float>(math::atan2_q16(dy, horiz)) * (1.0f / 65536.0f), -1.2f, 1.2f);
+        return horiz;
+    }
+
+    // Around the obstacle, or a wider hole through it
+    void turn_aside(std::int64_t horiz, PlayState& st) {
+        if (horiz + 300LL < nearest_mm) {
+            nearest_mm = horiz;
+            without_progress = 0;
+        } else {
+            ++without_progress;
+        }
+        constexpr std::array<float, 5> kAside{0.0f, 0.7f, -0.7f, 1.4f, -1.4f};
+        st.yaw += kAside[static_cast<std::size_t>(without_progress / 4 % 5)];
+    }
+
+    void head_for_way_out(runtime::InfiniteWorldStreamer& streamer, PlayState& st) {
+        const Vec3Mm eye = eye_of(streamer, st);
+        turn_aside(turn_to(next_waypoint(streamer, eye), eye, st), st);
+    }
+
+    static Vec3Mm eye_of(const runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+        const ChunkCoord3D oc = streamer.origin_chunk();
+        return Vec3Mm{oc.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
+                      oc.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
+                      oc.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+    }
+
     void decide(std::int64_t step, const world::World& w, runtime::InfiniteWorldStreamer& streamer, PlayState& st,
                 platform::InputState& in) {
         const auto& bind = w.Omega.rules.presentation.bindings;
-        const ChunkCoord3D oc = streamer.origin_chunk();
-        const Vec3Mm eye{oc.x * kChunkExtentMm + std::llround(static_cast<double>(st.lx) * 1000.0),
-                         oc.y * kChunkExtentMm + std::llround(static_cast<double>(st.ly) * 1000.0),
-                         oc.z * kChunkExtentMm + std::llround(static_cast<double>(st.lz) * 1000.0)};
+        const Vec3Mm eye = eye_of(streamer, st);
         auto dist2 = [](Vec3Mm a, Vec3Mm b) noexcept -> std::int64_t {
             const Vec3Mm d{a.x - b.x, a.y - b.y, a.z - b.z};
             return d.x * d.x + d.y * d.y + d.z * d.z;
@@ -2004,12 +2036,13 @@ struct ScriptedFight {
             return;
         }
 
-        // The nearest creature; on the way out only one within reach, and only at every other decision
+        // The nearest creature; on the way out only one within reach, only at every other decision, and none while the
+        // player gets no further
         const std::int64_t max_d2 = hunting ? std::numeric_limits<std::int64_t>::max() : 3'000LL * 3'000LL;
         Vec3Mm target{};
         std::int64_t target_d2 = -1;
         StableId target_id{};
-        if (hunting || decision % 2 == 0) {
+        if (hunting || (decision % 2 == 0 && without_progress < kFightLeaveBeDecisions)) {
             for (const auto& e : streamer.snapshot_entities()) {
                 const bool is_creature = e.kind == runtime::InteractiveKind::FaunaCreature ||
                                          e.kind == runtime::InteractiveKind::HostilePredator;
@@ -2028,21 +2061,8 @@ struct ScriptedFight {
         const bool on_the_way = target_d2 < 0;
         if (on_the_way) target = next_waypoint(streamer, eye);
 
-        const std::int64_t dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
-        const std::int64_t horiz = isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz));
-        st.yaw = static_cast<float>(math::atan2_q16(dx, -dz)) * (1.0f / 65536.0f);
-        st.pitch = std::clamp(static_cast<float>(math::atan2_q16(dy, horiz)) * (1.0f / 65536.0f), -1.2f, 1.2f);
-        if (on_the_way) {
-            if (horiz + 300LL < nearest_mm) {
-                nearest_mm = horiz;
-                without_progress = 0;
-            } else {
-                ++without_progress;
-            }
-            // Around the obstacle, or a wider hole through it
-            constexpr std::array<float, 5> kAside{0.0f, 0.7f, -0.7f, 1.4f, -1.4f};
-            st.yaw += kAside[static_cast<std::size_t>(without_progress / 4 % 5)];
-        }
+        const std::int64_t horiz = turn_to(target, eye, st);
+        if (on_the_way) turn_aside(horiz, st);
         if (horiz > 1'200LL) in.keys[bind.key_forward] = true;
         if (!hunting) in.keys[bind.key_sprint] = true;
         if (in_reach) {
@@ -2264,6 +2284,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
             in.raw_mouse_dy = ((f % 80) < 40) ? 0.5f : -0.5f;
             const std::int64_t seg = f % 100;
             if (seg < 55) {
+                if (seg % 5 == 0) fight.head_for_way_out(streamer, st);
                 in.keys[bind.key_forward] = true;
             } else if (seg < 75) {
                 in.keys[bind.key_right] = true;
