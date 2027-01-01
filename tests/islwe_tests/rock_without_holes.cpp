@@ -34,6 +34,11 @@ using geometry::SurfaceNetMesh;
 using runtime::InfiniteWorldStreamer;
 
 constexpr std::uint32_t kUploadsPerFrame = 2u; // As in the game
+constexpr std::size_t kFewMeshes = 48u;        // The places of the weakest tier
+
+bool next_to(ChunkCoord3D c, ChunkCoord3D o) {
+    return std::max({std::llabs(c.x - o.x), std::llabs(c.y - o.y), std::llabs(c.z - o.z)}) <= 1;
+}
 
 // Stands in for the graphics card: it knows which state of which chunk it has.
 struct Card final : render::StaticGpuMeshSink {
@@ -68,12 +73,12 @@ struct Play {
     std::set<ChunkCoord3D> seen;                 // Those that were in one since they are next to the player
     std::set<ChunkCoord3D> everywhere;           // All chunks in the last picture
     std::size_t frames = 0, missing = 0, coarse = 0;
-    std::uint32_t most_uploads = 0;
+    std::uint32_t most_uploads = 0, uploads_per_frame;
 
-    explicit Play(std::uint64_t seed)
+    explicit Play(std::uint64_t seed, std::size_t meshes = kFewMeshes, std::uint32_t uploads = kUploadsPerFrame)
         : w(world::World::create(seed128_from_u64(0ull, seed),
                                  *config::resolve_rule_stack("default", seed128_from_u64(0ull, seed)))),
-          st(w, 2u, 48u, 256u) {
+          st(w, 2u, meshes, 256u), uploads_per_frame(uploads) {
         st.set_attached_world(&w);
         ctrl.free_fly = true;
     }
@@ -86,7 +91,7 @@ struct Play {
         std::vector<render::StaticChunkDraw> draws;
         render::SceneLightsUbo lights{};
         runtime::ScenePresentationOptions options{};
-        options.max_static_gpu_uploads_per_frame = kUploadsPerFrame;
+        options.max_static_gpu_uploads_per_frame = uploads_per_frame;
         options.static_gpu_renderer = &card;
         options.static_chunk_draws_out = &draws;
         card.uploads = 0u;
@@ -96,9 +101,6 @@ struct Play {
         ++frames;
 
         const ChunkCoord3D o = st.origin_chunk();
-        const auto next_to = [&](ChunkCoord3D c) {
-            return std::max({std::llabs(c.x - o.x), std::llabs(c.y - o.y), std::llabs(c.z - o.z)}) <= 1;
-        };
         drawn.clear();
         everywhere.clear();
         for (const auto& d : draws) {
@@ -106,11 +108,11 @@ struct Play {
             const auto there = card.has.find(d.key);
             if (there == card.has.end()) continue;
             everywhere.insert(c);
-            if (!next_to(c)) continue;
+            if (!next_to(c, o)) continue;
             drawn[c] = there->second;
             coarse += d.key.lod != 0u;
         }
-        std::erase_if(seen, [&](ChunkCoord3D c) { return !next_to(c); });
+        std::erase_if(seen, [&](ChunkCoord3D c) { return !next_to(c, o); });
         for (const ChunkCoord3D c : seen)
             missing += !drawn.contains(c);
         for (const auto& [c, state] : drawn)
@@ -177,54 +179,64 @@ void dug_chunks_stay_in_the_picture() {
 }
 
 // 5.22b The player goes through the world. What comes next to them is in the picture as it was seen from afar until its
-// finer rock is there.
+// finer rock is there, on a machine that is slow to make it too.
 void chunks_stay_when_they_come_near() {
-    Play p(42u);
-    p.st.teleport_to_chunk(0, 0, 0, p.lx, p.ly, p.lz, true);
-    for (int i = 0; i < 30; ++i)
-        p.frame();
-    std::size_t finer = 0;
-    std::set<ChunkCoord3D> been{p.st.origin_chunk()};
-    for (int i = 0; i < 400; ++i) {
-        p.lx += i < 200 ? 0.4f : 0.0f;
-        p.lz += i < 200 ? 0.0f : 0.4f;
-        const auto before = p.drawn;
-        p.frame();
-        been.insert(p.st.origin_chunk());
-        for (const auto& [c, state] : p.drawn)
-            finer += !before.contains(c);
-    }
-    std::cout << "[INFO] 5.22b " << been.size() << " chunks, " << p.frames << " pictures, " << finer
-              << " chunks come next to the player\n";
-    CHECK_MSG(been.size() >= 4u && finer >= 20u && p.missing == 0u,
-              "5.22b on a way through " + std::to_string(been.size()) + " chunks, " + std::to_string(p.missing) +
-                  " times one next to the player vanishes");
-
-    // The same when all the finer rock is ready at once and waits for the graphics card.
-    Play q(42u);
-    q.st.teleport_to_chunk(0, 0, 0, q.lx, q.ly, q.lz, true);
-    for (int i = 0; i < 200; ++i)
-        q.frame();
-    const auto before = q.everywhere;
-    q.st.teleport_to_chunk(-1, 0, 0, q.lx, q.ly, q.lz, true);
-    q.coarse = 0;
-    std::size_t came = 0, gone = 0;
-    for (int i = 0; i < 60; ++i) {
-        q.frame();
-        const ChunkCoord3D o = q.st.origin_chunk();
-        for (std::int64_t n = 0; n < 9; ++n) {
-            const ChunkCoord3D c{o.x - 1, o.y + n / 3 - 1, o.z + n % 3 - 1};
-            if (!before.contains(c)) continue;
-            came += i == 0;
-            gone += !q.drawn.contains(c);
+    for (const std::uint32_t slow_us : {0u, 20'000u}) {
+        Play p(42u);
+        p.st.teleport_to_chunk(0, 0, 0, p.lx, p.ly, p.lz, true);
+        for (int i = 0; i < 30; ++i)
+            p.frame();
+        p.st.set_async_worker_delay_us(slow_us);
+        std::size_t finer = 0;
+        std::set<ChunkCoord3D> been{p.st.origin_chunk()};
+        for (int i = 0; i < 400; ++i) {
+            p.lx += i < 200 ? 0.4f : 0.0f;
+            p.lz += i < 200 ? 0.0f : 0.4f;
+            const auto before = p.drawn;
+            p.frame();
+            been.insert(p.st.origin_chunk());
+            for (const auto& [c, state] : p.drawn)
+                finer += !before.contains(c);
         }
+        std::cout << "[INFO] 5.22b " << been.size() << " chunks, " << p.frames << " pictures, " << finer
+                  << " chunks come next to the player, " << p.coarse << " times one is drawn as from afar\n";
+        CHECK_MSG(been.size() >= 4u && finer >= 20u && p.missing == 0u && (slow_us == 0u || p.coarse >= 20u),
+                  "5.22b on a way through " + std::to_string(been.size()) + " chunks, " + std::to_string(p.missing) +
+                      " times one next to the player vanishes, " + std::to_string(p.coarse) +
+                      " times one is drawn as from afar");
     }
-    std::cout << "[INFO] 5.22b " << came << " chunks come next to the player at once, " << q.coarse
-              << " times one is drawn as from afar\n";
-    CHECK_MSG(came >= 5u && q.coarse >= 5u && gone == 0u,
-              "5.22b of " + std::to_string(came) + " chunks that come next to the player at once, one vanishes " +
-                  std::to_string(gone) + " times, and " + std::to_string(q.coarse) +
-                  " times one is drawn as from afar");
+
+    // The same when all the finer rock is ready at once and waits for the graphics card, and there is no place for what
+    // it replaces.
+    std::size_t places = 256u;
+    for (const bool full : {false, true}) {
+        Play p(42u, places, 1u);
+        p.st.teleport_to_chunk(0, 0, 0, p.lx, p.ly, p.lz, true);
+        for (int i = 0; i < 300; ++i)
+            p.frame();
+        places = p.everywhere.size();
+        std::size_t came = 0, gone = 0;
+        p.coarse = 0;
+        for (const ChunkCoord3D to : {ChunkCoord3D{-1, 0, 0}, {0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, -1}, {0, 0, 0}}) {
+            const auto before = p.everywhere;
+            const ChunkCoord3D from = p.st.origin_chunk();
+            p.st.teleport_to_chunk(to.x, to.y, to.z, p.lx, p.ly, p.lz, true);
+            for (int i = 0; i < 40; ++i) {
+                p.frame();
+                for (const ChunkCoord3D c : before) {
+                    if (!next_to(c, to)) continue;
+                    came += i == 0 && !next_to(c, from);
+                    gone += !p.drawn.contains(c);
+                }
+            }
+        }
+        std::cout << "[INFO] 5.22b " << places << " chunks, " << came << " come next to the player at once, "
+                  << p.coarse << " times one is drawn as from afar\n";
+        CHECK_MSG(came >= 10u && p.coarse >= 10u && gone == 0u,
+                  "5.22b of " + std::to_string(came) + " chunks that come next to the player at once, one vanishes " +
+                      std::to_string(gone) + " times, and " + std::to_string(p.coarse) +
+                      " times one is drawn as from afar" + (full ? ", with all places taken" : ""));
+    }
 }
 
 using Point = std::array<float, 3>;

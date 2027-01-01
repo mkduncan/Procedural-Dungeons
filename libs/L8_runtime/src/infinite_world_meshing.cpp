@@ -1366,12 +1366,12 @@ std::shared_ptr<ChunkMeshEntry> InfiniteWorldStreamer::mesh_to_draw_locked(Chunk
 
 void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes,
                                              std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans) {
+    // Next to the player a chunk keeps what shows it, be it LOD0 or what stands in for it.
     auto is_protected = [&](const MeshKey& mk) -> bool {
-        if (mk.lod != 0u) return false;
         const std::int64_t adx = std::llabs(mk.c.x - origin_chunk_.x);
         const std::int64_t ady = std::llabs(mk.c.y - origin_chunk_.y);
         const std::int64_t adz = std::llabs(mk.c.z - origin_chunk_.z);
-        return std::max({adx, ady, adz}) <= 1;
+        return std::max({adx, ady, adz}) <= 1 && (mk.lod == 0u || in_use_locked(mk));
     };
 
     drop_outdated_meshes_locked();
@@ -2053,18 +2053,21 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             std::size_t active_lod1 = 0u;
             std::size_t active_lod2 = 0u;
 
-            // Pin ONLY inner 3x3x3 LOD0 cube; outer LOD1/LOD2 stay non-pinned for LRU ordering (§7.4 #1)
+            // Pin ONLY the inner 3x3x3 cube, LOD0 and what stands in for it; outer LOD1/LOD2 stay non-pinned for LRU
+            // ordering (§7.4 #1)
             for (const auto& [mk, mptr] : meshes_) {
                 if (!mptr) continue;
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
-                const bool pin = (mk.lod == 0u && r <= 1);
-                if (in_use_locked(mk)) {
+                const bool in_use = in_use_locked(mk);
+                if (in_use) {
                     mptr->last_used_frame = fnum;
                     ++(mk.lod == 0u ? active_lod0 : (mk.lod == 1u ? active_lod1 : active_lod2));
                 }
                 if (is_current_shell_mesh(mk, r)) mesh_last_request_frame_[mk] = fnum;
-                director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
+                const auto skey = mesh_stream_key(mk.c, mk.lod);
+                director_.set_pinned(skey, r <= 1 && (mk.lod == 0u || in_use));
+                if (in_use) director_.touch(skey);
             }
             for (const auto& entry : in_flight_) {
                 const MeshKey& mk = entry.first;

@@ -27,6 +27,10 @@ void StreamDirector::set_pinned(const StreamItemKey& key, bool pin) {
     }
 }
 
+void StreamDirector::touch(const StreamItemKey& key) {
+    if (auto it = slots_.find(key); it != slots_.end()) it->second.last_touch_frame = frame_;
+}
+
 void StreamDirector::invalidate(const StreamItemKey& key) {
     auto it = slots_.find(key);
     if (it != slots_.end()) {

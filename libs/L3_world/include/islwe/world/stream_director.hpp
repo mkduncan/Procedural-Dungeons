@@ -96,6 +96,7 @@ public:
     [[nodiscard]] bool in_view(ChunkCoord3D c) const noexcept;
     void request(const StreamItemKey& key, bool pin = false);
     void set_pinned(const StreamItemKey& key, bool pin);
+    void touch(const StreamItemKey& key); // It is in use in this step.
     void invalidate(const StreamItemKey& key);
     void clear();
 
