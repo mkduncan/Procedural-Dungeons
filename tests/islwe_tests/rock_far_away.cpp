@@ -155,6 +155,8 @@ void dug_rock_lies_packed_far_away() {
 void free_memory_goes_back() {
 #if defined(__GLIBC__) && !defined(ISLWE_TEST_UNDER_SANITIZER)
     constexpr std::size_t kBlocks = 2'000u, kBlockBytes = 48u * 1024u;
+    constexpr std::uint64_t kMiB = 1024u * 1024u;
+    const std::uint64_t before = release_support::process_working_set_bytes();
     std::vector<std::vector<std::uint8_t>> go, stay;
     for (std::size_t i = 0; i < kBlocks; ++i) {
         go.emplace_back(kBlockBytes, std::uint8_t{1});
@@ -168,8 +170,9 @@ void free_memory_goes_back() {
     const std::uint64_t after = release_support::process_working_set_bytes();
     std::cout << "[INFO] 5.23c of " << kBlocks * kBlockBytes / 1024u << " KiB that were let go of "
               << (kept - std::min(kept, after)) / 1024u << " go back in " << took.count() << " ms\n";
-    CHECK_MSG(stay.size() == kBlocks && after + kBlocks * kBlockBytes * 3u / 4u < kept,
-              "5.23c the process holds " + std::to_string(kept / 1024u) + " KiB, and " + std::to_string(after / 1024u) +
+    CHECK_MSG(stay.size() == kBlocks && kept > before + 24u * kMiB && after < before + 8u * kMiB,
+              "5.23c the process held " + std::to_string(before / 1024u) + " KiB, holds " +
+                  std::to_string(kept / 1024u) + " KiB, and " + std::to_string(after / 1024u) +
                   " after free memory went back");
 #endif
 }
