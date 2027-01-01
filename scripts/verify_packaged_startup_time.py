@@ -178,7 +178,7 @@ def _run_once(package_dir: pathlib.Path, timeout_s: float) -> Dict[str, Any]:
             env["XDG_DATA_HOME"] = str(data_dir)
 
         proc = subprocess.Popen(
-            [str(exe)],
+            [str(exe), "--seed", "42"],  # Without a world it waits in the main menu
             cwd=str(pkg_root),
             env=env,
             stdout=subprocess.DEVNULL,

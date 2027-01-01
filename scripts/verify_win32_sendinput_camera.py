@@ -624,6 +624,8 @@ def _run_live_windows_probe(
             proc = subprocess.Popen(
                 [
                     str(exe),
+                    "--seed",
+                    "42",
                     "--input-listen",
                     str(port),
                     "--startup-log",

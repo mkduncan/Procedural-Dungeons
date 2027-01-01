@@ -1,5 +1,6 @@
 #include "game_settings.hpp"
 
+#include "islwe/core/types.hpp"
 #include "islwe/core/utf8_json.hpp"
 
 #include <algorithm>
@@ -9,7 +10,11 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <random>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace islwe::game {
 
@@ -378,6 +383,38 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     return static_cast<bool>(ofs);
 }
 
+std::uint64_t random_seed() {
+    std::random_device device;
+    const std::uint64_t high = device(), low = device();
+    return (high << 32u | low) % 1'000'000'000'000u;
+}
+
+std::string format_seed(const Seed128& seed) {
+    std::uint64_t low = 0;
+    for (std::size_t i = 16; i-- > 8;)
+        low = low << 8u | seed[i];
+    return seed == seed128_from_u64(0x1517E2026ull, low) ? std::to_string(low) : "0x" + hex_encode(seed);
+}
+
+namespace {
+
+// Digits replace the seed that the system gave, and then go behind each other, in the order in which they were typed.
+void type_seed(const platform::InputState& in, PauseMenuState& menu) {
+    for (std::size_t i = 0; i < in.pressed_count; ++i) {
+        const std::uint64_t key = in.pressed_in_order[i],
+                            digit = key - (key < 0x60u ? '0' : 0x60u); // Or the number pad
+        if (key != 0x08u && digit > 9u) continue;
+        const std::uint64_t before = menu.new_seed_typed || key == 0x08u ? menu.new_seed : 0u;
+        menu.new_seed_typed = true;
+        if (key == 0x08u)
+            menu.new_seed = before / 10u;
+        else if (before <= (std::numeric_limits<std::uint64_t>::max() - digit) / 10u)
+            menu.new_seed = before * 10u + digit;
+    }
+}
+
+} // namespace
+
 void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,
                               const platform::InputState& in, UserSettings& settings, PauseMenuState& menu,
                               const std::filesystem::path& settings_path) {
@@ -397,11 +434,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
 
     const char* title =
         (menu.page == 0)
-            ? (menu.startup_prompt ? "PROCEDURAL DUNGEONS — CONTINUE EXPEDITION" : "PROCEDURAL DUNGEONS — PAUSED")
-            : ((menu.page == 1)
-                   ? "SETTINGS (SAVED TO USER CONFIG)"
-                   : ((menu.page == 2) ? "CONTROLS & KEY REBINDING"
-                                       : ((menu.page == 3) ? "CHOOSE AN EXPEDITION" : "START A NEW EXPEDITION?")));
+            ? (menu.main_menu ? "PROCEDURAL DUNGEONS" : "PROCEDURAL DUNGEONS — PAUSED")
+            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)"
+                                : ((menu.page == 2) ? "CONTROLS & KEY REBINDING"
+                                                    : ((menu.page == 3) ? "CHOOSE AN EXPEDITION" : "NEW EXPEDITION")));
     hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
     hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
 
@@ -433,13 +469,13 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     menu.last_mouse_x = in.mouse_x;
     menu.last_mouse_y = in.mouse_y;
 
-    // The start screen has one row more when there are several expeditions to choose from.
-    const int choose_rows = (menu.startup_prompt && menu.expeditions.size() > 1u) ? 1 : 0;
+    // The main menu offers to continue only when there is something to continue.
+    const int saved_rows = menu.main_menu && !menu.expeditions.empty() ? 1 : 0;
     const std::size_t expedition_rows = std::min(menu.expeditions.size(), PauseMenuState::kMaxExpeditionRows);
     int item_count = 0;
     switch (menu.page) {
     case 0:
-        item_count = menu.startup_prompt ? 5 + choose_rows : 7;
+        item_count = menu.main_menu ? 4 + 2 * saved_rows : 7;
         break;
     case 1:
         item_count = 17;
@@ -448,15 +484,20 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         item_count = static_cast<int>(kRebindSlots.size()) + 3;
         break;
     case PauseMenuState::kNewExpeditionPage:
-        item_count = 2;
+        item_count = 4;
         break;
     default:
         item_count = static_cast<int>(expedition_rows) + 1;
         break;
     }
+    const auto pushed = [](float axis, int& last) {
+        const int now = axis > 0.5f ? 1 : (axis < -0.5f ? -1 : 0);
+        return now == std::exchange(last, now) ? 0 : now;
+    };
+    const int stick_x = pushed(in.pad_lx, menu.last_stick_x), stick_y = pushed(in.pad_ly, menu.last_stick_y);
     if (menu.rebind_slot < 0) {
-        if (in.keys_pressed[0x26]) menu.cursor = (menu.cursor + item_count - 1) % item_count;
-        if (in.keys_pressed[0x28]) menu.cursor = (menu.cursor + 1) % item_count;
+        if (in.keys_pressed[0x26] || stick_y > 0) menu.cursor = (menu.cursor + item_count - 1) % item_count;
+        if (in.keys_pressed[0x28] || stick_y < 0) menu.cursor = (menu.cursor + 1) % item_count;
     }
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
@@ -488,8 +529,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
         if (menu.rebind_slot < 0) {
             if (hover && in.lmb_pressed) activate_out = true;
             if (sel && (in.keys_pressed[platform::Platform::kKeyEnter] || in.keys_pressed[0x20])) activate_out = true;
-            if (sel && in.keys_pressed[0x25]) delta_out = -1;
-            if (sel && in.keys_pressed[0x27]) delta_out = +1;
+            if (sel && (in.keys_pressed[0x25] || stick_x < 0)) delta_out = -1;
+            if (sel && (in.keys_pressed[0x27] || stick_x > 0)) delta_out = +1;
         }
         cur_y += row_h;
     };
@@ -497,41 +538,43 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     if (menu.page == 0) {
         bool act = false;
         int d = 0;
-        if (menu.startup_prompt) {
-            const std::string last_played = menu.expeditions.empty()
-                                                ? "[ENTER]"
-                                                : menu.expeditions.front().label + ", " + menu.expeditions.front().age;
-            draw_row(0, "Continue", last_played, act, d);
-            if (act) {
-                menu.trigger_continue = true;
-                menu.continue_dir.clear();
-                menu.open = false;
-                menu.startup_prompt = false;
+        if (menu.main_menu) {
+            int row = 0;
+            if (saved_rows > 0) {
+                draw_row(row++, "Continue", menu.expeditions.front().label + ", " + menu.expeditions.front().age, act,
+                         d);
+                if (act) {
+                    menu.trigger_continue = true;
+                    menu.continue_dir.clear();
+                    menu.open = false;
+                }
             }
-            draw_row(1, "Start New Expedition", "[NEW]", act, d);
+            draw_row(row++, "New Expedition", "[NEW]", act, d);
             if (act) {
-                menu.open = false;
-                menu.startup_prompt = false;
+                menu.page = PauseMenuState::kNewExpeditionPage;
+                menu.cursor = 0;
+                menu.new_seed = random_seed();
+                menu.new_seed_typed = false;
             }
-            if (choose_rows > 0) {
-                draw_row(2, "Continue Another Expedition", ">>", act, d);
+            if (saved_rows > 0) {
+                draw_row(row++, "Expeditions", std::to_string(menu.expeditions.size()), act, d);
                 if (act) {
                     menu.page = 3;
                     menu.cursor = 0;
                 }
             }
-            draw_row(2 + choose_rows, "Settings (Video, Audio, Accessibility)", ">>", act, d);
+            draw_row(row++, "Settings (Video, Audio, Accessibility)", ">>", act, d);
             if (act) {
                 menu.page = 1;
                 menu.cursor = 0;
             }
-            draw_row(3 + choose_rows, "Controls & Key Rebinding", ">>", act, d);
+            draw_row(row++, "Controls & Key Rebinding", ">>", act, d);
             if (act) {
                 menu.page = 2;
                 menu.cursor = 0;
                 menu.rebind_slot = -1;
             }
-            draw_row(4 + choose_rows, "Quit to Desktop", "[QUIT]", act, d);
+            draw_row(row++, "Leave", "[QUIT]", act, d);
             if (act) {
                 (void)save_user_settings(settings_path, settings);
                 menu.quit_requested = true;
@@ -571,6 +614,8 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 (void)save_user_settings(settings_path, settings);
                 menu.quit_requested = true;
             }
+            hud.add_text(px + 24.0f, cur_y + 8.0f * sc, sc, "Seed of this world: " + menu.seed_text, 0.92f, 0.95f,
+                         0.98f, 1.0f);
         }
     } else if (menu.page == 1) {
         bool act = false;
@@ -682,10 +727,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                                      ? ("Saved " + settings_path.filename().string())
                                      : "Failed to save settings.json";
         }
-        draw_row(16, "Back to Pause Menu", "<<", act, d);
+        draw_row(16, "Back", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = menu.startup_prompt ? 2 + choose_rows : 4;
+            menu.cursor = menu.main_menu ? 1 + 2 * saved_rows : 4;
         }
     } else if (menu.page == 3) {
         bool act = false;
@@ -696,7 +741,6 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 menu.trigger_continue = true;
                 menu.continue_dir = menu.expeditions[i].dir;
                 menu.open = false;
-                menu.startup_prompt = false;
                 menu.page = 0;
             }
         }
@@ -706,7 +750,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             menu.cursor = 2;
         }
         if (menu.expeditions.size() > expedition_rows) {
-            hud.add_text(px + 24.0f, py + ph - 50.0f * sc, 0.90f * sc,
+            hud.add_text(px + 24.0f, py + ph - 50.0f * sc, sc,
                          "The " + std::to_string(expedition_rows) + " played last, of " +
                              std::to_string(menu.expeditions.size()) + ". The others stay in the saves folder.",
                          0.92f, 0.95f, 0.98f, 1.0f);
@@ -714,19 +758,26 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     } else if (menu.page == PauseMenuState::kNewExpeditionPage) {
         bool act = false;
         int d = 0;
-        draw_row(0, "Start New Expedition", "[NEW]", act, d);
+        type_seed(in, menu);
+        draw_row(0, "Begin", "[NEW]", act, d);
         if (act) {
+            menu.trigger_new_expedition = true;
             menu.open = false;
-            menu.startup_prompt = false;
             menu.page = 0;
         }
-        draw_row(1, "Back", "<<", act, d);
+        draw_row(1, "Seed", std::to_string(menu.new_seed), act, d);
+        draw_row(2, "Another Random Seed", "", act, d);
+        if (act) {
+            menu.new_seed = random_seed();
+            menu.new_seed_typed = false;
+        }
+        draw_row(3, "Back", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = 0;
+            menu.cursor = saved_rows;
         }
-        hud.add_text(px + 24.0f, cur_y + 8.0f * sc, 0.90f * sc, "The expeditions you have keep their own saves.", 0.92f,
-                     0.95f, 0.98f, 1.0f);
+        hud.add_text(px + 24.0f, cur_y + 8.0f * sc, sc,
+                     "The seed decides what the world is like. Type digits for your own.", 0.92f, 0.95f, 0.98f, 1.0f);
     } else {
         bool act = false;
         int d = 0;
@@ -754,16 +805,16 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                                      ? ("Saved bindings to " + settings_path.filename().string())
                                      : "Failed to save settings.json";
         }
-        draw_row(base + 2, "Back to Pause Menu", "<<", act, d);
+        draw_row(base + 2, "Back", "<<", act, d);
         if (act) {
             menu.page = 0;
-            menu.cursor = menu.startup_prompt ? 3 + choose_rows : 5;
+            menu.cursor = menu.main_menu ? 2 + 2 * saved_rows : 5;
             menu.rebind_slot = -1;
         }
     }
 
     if (!menu.status_banner.empty()) {
-        hud.add_text(px + 24.0f, py + ph - 26.0f * sc, 0.90f * sc, menu.status_banner, 0.56f, 0.96f, 0.78f, 1.0f);
+        hud.add_text(px + 24.0f, py + ph - 26.0f * sc, sc, menu.status_banner, 0.56f, 0.96f, 0.78f, 1.0f);
     }
 }
 
@@ -787,8 +838,6 @@ MouseCapturePauseAction evaluate_mouse_capture_and_pause(const MouseCapturePause
             if (in.pause_menu_rebind_slot < 0) {
                 if (in.pause_menu_page != 0) {
                     act.return_to_pause_main_page = true;
-                } else if (in.startup_prompt) {
-                    act.ask_new_expedition = true;
                 } else {
                     act.close_pause_menu = true;
                 }

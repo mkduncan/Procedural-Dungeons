@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Check on an unpacked package what the start screen, the start options and a world file do for a player.
+"""Check on an unpacked package what the main menu, the start options and a world file do for a player.
 
 Six sessions share one data folder with the settings of a player who has played before. Keys are real OS key events,
 except F7 and F8, which go to the game's own key handling ("press_key").
   1. Options for one start (--tier, --ui-scale, --locale, --flicker-cap, --toggle-crouch) apply. The frame time display
      is on F8 for this player: F7 does nothing, F8 shows it, and that saves the settings. They still hold the player's
      own values, not the options.
-  2. Esc on the start screen asks. Enter goes back to the start screen, and only "Start New Expedition" starts one.
+  2. Esc in the main menu goes to "Leave" and leaves nothing behind. "New Expedition" shows a seed first; only "Begin"
+     on that page starts one.
   3. A world is created with --world, and the player walks and quits. No expedition folder appears.
   4. The same world file goes on where the player stopped, still without an expedition folder.
   5. The world file is played until an autosave makes a folder, and that folder is taken away. On quitting, the
@@ -63,7 +64,7 @@ def _expeditions(data_root: pathlib.Path) -> List[str]:
 
 def _start_screen(game: Game) -> Dict[str, object]:
     st = game.status()
-    return {"menu_open": st.get("menu_open"), "start_screen": st.get("startup_continue_prompt")}
+    return {"menu_open": st.get("menu_open"), "start_screen": st.get("main_menu"), "page": st.get("menu_page")}
 
 
 def _press_function_key(game: Game, key: str) -> object:
@@ -120,9 +121,8 @@ def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
     need("options", low_tier=True, frame_times_after_f7=False, frame_times_after_f8=True)
     own = {k: v for k, v in OWN_SETTINGS.items() if k != "bindings"}
     need("saved_settings", **{**own, "show_frame_times": True, "key_frame_times": 0x77, "toggle_crouch": False})
-    need("start_screen_before", menu_open=True, start_screen=True)
-    need("start_screen_after_esc", menu_open=True, start_screen=True)
-    need("start_screen_after_back", menu_open=True, start_screen=True)
+    for name, page in (("before", 0), ("after_esc", 0), ("new", 4), ("after_back", 0)):
+        need(f"start_screen_{name}", menu_open=True, start_screen=True, page=page)
     need("expeditions", after_question=["expedition_0001"], after_start=["expedition_0001", "expedition_0002"],
          after_new_world=["expedition_0001", "expedition_0002"], after_world_again=["expedition_0001", "expedition_0002"])
     if float(report["world_file"]["dist_m"]) > MAX_RETURN_DIST_M:
@@ -141,13 +141,14 @@ def evaluate(report: Dict[str, Dict[str, object]]) -> List[str]:
 
 
 def run_self_test() -> int:
-    asked = {"menu_open": True, "start_screen": True}
+    asked = {"menu_open": True, "start_screen": True, "page": 0}
     both = ["expedition_0001", "expedition_0002"]
     good: Dict[str, Dict[str, object]] = {
         "options": {"low_tier": True, "frame_times_after_f7": False, "frame_times_after_f8": True},
         "saved_settings": {**OWN_SETTINGS, "show_frame_times": True, "key_frame_times": 0x77, "toggle_crouch": False},
         "start_screen_before": dict(asked),
         "start_screen_after_esc": dict(asked),
+        "start_screen_new": {**asked, "page": 4},
         "start_screen_after_back": dict(asked),
         "expeditions": {"after_question": both[:1], "after_start": both, "after_new_world": both, "after_world_again": both},
         "world_file": {"dist_m": 0.1, "ahead_s": 1.1, "ran_s": 9.0},
@@ -169,6 +170,7 @@ def run_self_test() -> int:
         ("saved_settings", "toggle_crouch", True),
         ("saved_settings", "key_frame_times", 0x76),
         ("start_screen_after_esc", "menu_open", False),
+        ("start_screen_new", "page", 0),
         ("start_screen_after_back", "start_screen", False),
         ("expeditions", "after_question", both),
         ("expeditions", "after_new_world", [*both, "expedition_0003"]),
@@ -220,10 +222,13 @@ def run_live_check(args: argparse.Namespace) -> int:
             report["start_screen_before"] = _start_screen(game)
             game.press("escape")
             report["start_screen_after_esc"] = _start_screen(game)
-            game.press("enter")
+            game.press("down", "down", "enter")  # From "Leave" over "Continue" to "New Expedition"
+            report["start_screen_new"] = _start_screen(game)
+            game.press("escape")
             report["start_screen_after_back"] = _start_screen(game)
             folders["after_question"] = _expeditions(data_root)
-            game.press("escape", "down", "enter")  # From "Back" to "Start New Expedition"
+            game.press("down", "enter")
+            game.begin("enter")
             game.wait_for_play()
             exits["start_screen"] = game.close_normally()
         folders["after_start"] = _expeditions(data_root)
