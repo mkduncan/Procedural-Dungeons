@@ -35,7 +35,7 @@ Phases 5 to 12 of §16.5 are open. Parts of Phases 5, 6, 7 and 9 were built befo
 
 ## Tests
 
-The last full run before the pull request of release 3.7.0 is run [`53115814178`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53115814178) on commit `e886576` (`15` of `15` jobs). With the tests that came after it, a run executes **`249,880`** assertions at `4,391` places in the tests:
+The full run of release 3.7.0 is run [`53187455687`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53187455687) on commit `c69f530`, whose files are those of `v3.7.0` (`15` of `15` jobs). It executed **`249,880`** assertions at `4,391` places in the tests:
 
 - Gate 1 (`1,126` at `382`), Gate 2 (`722` at `84`), Gate 3 (`124,638` at `653`), Gate 4 (`117,700` at `1,256`)
 - Gate 5 (`1,337` at `459`), Gate 6 (`1,993` at `713`), Gate 7 (`1,941` at `656`), Gate 8 (`423` at `188`)
