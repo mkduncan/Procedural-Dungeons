@@ -1,0 +1,15 @@
+fall1 1 -2 -1 -2 -7.4 0.0 90 14 130 EXP_FALL=1
+fall4 4 -2 -1 -2 0.7 -8.2 180 14 130 EXP_FALL=1
+fall102 102 -2 -1 -2 -7.6 0.0 90 14 130 EXP_FALL=1
+old1 1 0 -1 0 - - 0 14 8 EXP_CARE=2
+old2 2 0 -1 0 - - 0 14 8 EXP_CARE=2
+old2b 2 0 -1 0 - - 0 14 8 EXP_CARE=2 EXP_NTH=1
+old42 42 0 -1 0 - - 0 14 8 EXP_CARE=2
+old777 777 0 -1 0 - - 0 14 8 EXP_CARE=2
+pillar1 1 0 -1 0 - - 0 8 8 EXP_CARE=1
+pillar2 2 0 -1 0 - - 0 8 8 EXP_CARE=1
+pillar42 42 0 -1 0 - - 0 8 8 EXP_CARE=1
+pillar777 777 0 -1 0 - - 0 8 8 EXP_CARE=1
+mine1 1 0 -1 0 - - 0 -8 8 EXP_CARE=3
+mine2 2 0 -1 0 - - 0 -8 8 EXP_CARE=3
+mine7 7 0 -1 0 - - 0 -8 8 EXP_CARE=3
