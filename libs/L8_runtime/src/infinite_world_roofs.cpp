@@ -46,6 +46,7 @@ float room_for_care_m(const ChunkPlan& p, float x, float z) noexcept {
 std::vector<SdfCapsule3f> roof_care_capsules(const ChunkPlan& plan) {
     std::vector<SdfCapsule3f> rock;
     const float x = plan.roof_care_lx, z = plan.roof_care_lz, fl = plan.floor_ly, roof = plan.roof_care_roof_ly;
+    const auto bed = [&](float at_x, float at_z) { return eval_chamber_floor_ly(plan, at_x, at_z); }; // Of a lake too
     const auto add = [&](float ax, float ay, float az, float ra, float bx, float by, float bz, float rb) {
         SdfCapsule3f c{};
         c.ax = ax, c.ay = ay, c.az = az, c.ra = ra;
@@ -59,17 +60,20 @@ std::vector<SdfCapsule3f> roof_care_capsules(const ChunkPlan& plan) {
     };
     if (plan.roof_care == RoofCare::Pillar) { // Wide where it meets the floor and the roof, narrow between
         const float wide = plan.roof_care_r, waist_y = fl + 0.45f * (roof - fl);
-        add(x, fl - 0.6f, z, wide, x, waist_y, z, 0.64f * wide);
+        add(x, bed(x, z) - 0.6f, z, wide, x, waist_y, z, 0.64f * wide);
         add(x, waist_y, z, 0.64f * wide, x, roof + 0.6f, z, 1.08f * wide);
     } else if (plan.roof_care == RoofCare::OldFall) { // A cone of rubble with two lesser ones at its foot
         const float wide = plan.roof_care_r;
-        add(x, fl - 0.9f, z, wide, x, fl + 1.0f, z, 0.32f * wide);
+        add(x, bed(x, z) - 0.9f, z, wide, x, fl + 1.0f, z, 0.32f * wide);
         const float to_x = plan.hub_lx - x, to_z = plan.hub_lz - z, far = std::max(det_hypot_f(to_x, to_z), 0.01f);
         const float side_x = -to_z / far, side_z = to_x / far;
-        add(x + 0.50f * wide * side_x, fl - 0.5f, z + 0.50f * wide * side_z, 0.50f * wide, x + 0.45f * wide * side_x,
-            fl + 0.45f, z + 0.45f * wide * side_z, 0.20f * wide);
-        add(x - 0.46f * wide * side_x, fl - 0.5f, z - 0.46f * wide * side_z, 0.54f * wide, x - 0.40f * wide * side_x,
-            fl + 0.25f, z - 0.40f * wide * side_z, 0.24f * wide);
+        const auto lesser = [&](float out_m, float top_m, float up_m, float foot_r, float top_r) {
+            const float foot_x = x + out_m * wide * side_x, foot_z = z + out_m * wide * side_z;
+            add(foot_x, bed(foot_x, foot_z) - 0.5f, foot_z, foot_r * wide, x + top_m * wide * side_x, fl + up_m,
+                z + top_m * wide * side_z, top_r * wide);
+        };
+        lesser(0.50f, 0.45f, 0.45f, 0.50f, 0.20f);
+        lesser(-0.46f, -0.40f, 0.25f, 0.54f, 0.24f);
     }
     return rock;
 }
@@ -117,8 +121,7 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
     const bool mine = plan.archetype == ChunkArchetype::DelverMine;
     const std::int32_t span_mm = room_span_mm(plan);
     const std::int32_t need_mm = simulation::structure::support_needed_mm(
-        simulation::structure::span_of_room(plan.geo, span_mm, simulation::structure::timber_of_room_mm(mine), 80),
-        plan.has_water);
+        simulation::structure::span_of_room(plan.geo, span_mm, simulation::structure::timber_of_room_mm(mine), 80));
     if (need_mm == 0) return;
 
     const ChunkCoord3D c = plan.coord;
@@ -130,10 +133,11 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
         const Vec3Mm at = chunk_local_f_to_mm(c, x, y, z);
         return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, plan.macro_shift, at, only_this, nullptr, {}, false);
     };
-    // On level ground, with the roof of this room above it and not that of a shaft or a great cavern
+    // On the floor or in the lake of this room, with its roof above it and not that of a shaft or a great cavern
     const auto roof_above = [&](float x, float z) -> float {
         constexpr float kStepM = 0.2f;
-        if (rock_at(x, plan.floor_ly - 0.5f, z) > 0.0 || rock_at(x, plan.floor_ly + 0.5f, z) <= 0.0) return 0.0f;
+        const float bed = eval_chamber_floor_ly(plan, x, z);
+        if (rock_at(x, bed - 0.5f, z) > 0.0 || rock_at(x, bed + 0.5f, z) <= 0.0) return 0.0f;
         for (float y = plan.floor_ly + 1.0f; y < kChunkM - 4.0f; y += kStepM)
             if (rock_at(x, y, z) <= 0.0) return (y - plan.floor_ly > 2.6f) ? y : 0.0f;
         return 0.0f;
@@ -193,10 +197,11 @@ void InfiniteWorldStreamer::plan_roof_care(ChunkPlan& plan) const {
         const float out_m = plan.roof_care_r + 0.35f + 0.5f * dice(880u + i);
         const float bx = x + det_cos_f(angle) * out_m, bz = z + det_sin_f(angle) * out_m;
         if (room_for_care_m(plan, bx, bz) < 0.35f) continue;
-        float by = plan.floor_ly + 0.5f;
-        while (by > plan.floor_ly - 0.5f && rock_at(bx, by, bz) > 0.0)
+        const float bed = eval_chamber_floor_ly(plan, bx, bz);
+        float by = bed + 0.5f;
+        while (by > bed - 0.5f && rock_at(bx, by, bz) > 0.0)
             by -= 0.05f;
-        if (by <= plan.floor_ly - 0.5f || rock_at(bx, by + 0.6f, bz) <= 0.0) continue;
+        if (by <= bed - 0.5f || rock_at(bx, by + 0.6f, bz) <= 0.0) continue;
         // The ready-made block is of pale limestone.
         plan.laid_things.push_back({kTplDamagedLimestone, bx, by, bz, 0.0f, 1.0f, plan.rock_r / 0.62f,
                                     plan.rock_g / 0.58f, plan.rock_b / 0.50f});

@@ -250,8 +250,8 @@ inline void credit_recipe_completion(world::World& w, std::size_t hold_index, co
 
 // What was too weak to stand fell or was held up long before anybody came (§6.3, §9.3). So no roof comes down and no
 // wall bursts of itself because a room joins the world.
-void stand_since_long_ago(world::StructuralSpan& sp, bool has_water) {
-    sp.column_support_mm = structure::support_needed_mm(sp, has_water);
+void stand_since_long_ago(world::StructuralSpan& sp) {
+    sp.column_support_mm = structure::support_needed_mm(sp);
     sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
     sp.rockburst_triggered = structure::check_deep_rockburst_risk(sp);
 }
@@ -764,7 +764,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         sp.chunk = hc;
         sp.center_mm =
             Vec3Mm{hc.x * kChunkExtentMm + 16'384, hc.y * kChunkExtentMm + 18'000, hc.z * kChunkExtentMm + 16'384};
-        if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp, true);
+        if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp);
         w.Rho.spans.push_back(sp);
 
         // Sunlight-free troglomorphic RegionEcology scaled by local geochemistry (ZERO solar)
@@ -2641,7 +2641,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             sp.id = derive_stable_id(w.Omega.world_key, "RHO_SPAN", scope, 0u);
             sp.chunk = c;
             sp.center_mm = center_mm;
-            if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp, has_water);
+            if (w.generator() >= config::WorldGenerator::V370) stand_since_long_ago(sp);
             w.Rho.spans.push_back(sp);
         }
 

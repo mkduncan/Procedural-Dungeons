@@ -89,10 +89,13 @@ struct Rooms {
         return n;
     }
 
-    [[nodiscard]] std::size_t falls(std::string& wrong) const { // Of roofs and of walls
+    // Of roofs and of walls. What people found in a passage is written down under the same head, but with no roof.
+    [[nodiscard]] std::size_t falls(std::string& wrong) const {
         std::size_t n = 0;
         for (const auto& e : w.Theta.events) {
-            if (e.type != world::WorldEventType::RoofCollapse || e.timestamp.ticks < 0) continue;
+            if (e.type != world::WorldEventType::RoofCollapse || e.timestamp.ticks < 0 ||
+                std::ranges::none_of(w.Rho.spans, [&](const auto& span) { return span.id == e.actor_id; }))
+                continue;
             ++n;
             if (wrong.size() < 4'000u) wrong += "\n  " + name_of(e.location_chunk) + " " + e.summary;
         }
