@@ -30,6 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Nothing stands in your way any more where a passage, a stair or a shaft begins.** Buildings that did have moved to free ground beside it, and a bridge moves along its canal.
 - **Mines stand on their own floor.** Frames stand on the floor with both their posts and end under the roof, rails lie on the ground or on a bank of stone where it is uneven or under water, and the cart stands on them. In `3.6.0` much of it hung in the air or was sunk in the rock.
 - **Fish, bats and crickets no longer plan a way through a dripstone,** in new worlds.
+- **No roof falls because you come near, in new worlds.** In `3.6.0` about one roof in eleven came down as soon as its room was loaded, mostly before you saw it. Now a roof that is too wide for its rock rests on a pillar, or it fell long ago and left an open dome above its heap.
+- **Heaps lie on the floor, in new worlds.** In `3.6.0` more than a third of them hung in the air of their room.
+- **A roof that you undermine comes down as one that you strike with the hammer does, in new worlds:** in pieces that you hear and see fall, with grit and dust, and it hurts you when you stand below. In `3.6.0` a ball of rock appeared in the air instead.
 
 ### Regressions and known limitations (compared with 3.6.0)
 - **Some things are missing in new worlds that `3.6.0` drew across a passage, a stair or a shaft, or in the air:** about a quarter of the frames in mines, more than a third of their gutters, a quarter of the pillars and stalls in markets, and one bridge in sixteen.
