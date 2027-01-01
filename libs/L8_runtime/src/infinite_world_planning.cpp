@@ -3248,8 +3248,14 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
                            (e.flags & simulation::kHeapLies) == 0u;
                 }))
                 rooms.push_back(room);
+        bool built = false; // With a heap where it was before
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            built = std::ranges::any_of(rooms, [&](const auto& room) { return applied_dcal_counts_.contains(room); });
+        }
         for (const ChunkCoord3D& room : rooms)
             lay_heaps_down(w, room, 0u);
+        if (built) sync_world_edits_from_dcal(w, true);
     }
 
     // 1. Gcal — Geology & Crust Cache
