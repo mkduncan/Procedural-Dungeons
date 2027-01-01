@@ -21,6 +21,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import signal
 import socket
 import struct
@@ -368,6 +369,27 @@ def _wait_for_log_phase(log_path: pathlib.Path, proc: subprocess.Popen, needle: 
     raise RuntimeError(f"Timed out waiting for {needle!r} after {timeout_s}s\n{txt}")
 
 
+def _placed_pose(log_path: pathlib.Path) -> Dict[str, int]:
+    """Where the game put the player when it took up a save, before its first step."""
+    lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if "phase=placed " in ln]
+    if not lines:
+        raise RuntimeError(f"{log_path.name} does not say where the player was put")
+    return {k: int(v) for k, v in re.findall(r"(\w+)=(-?\d+)", lines[-1])}
+
+
+def _places_to_judge(placed: Dict[str, int], seen: Dict[str, int]) -> List[Dict[str, int]]:
+    """Where the game put the player, and where the player was seen some frames later if nothing moved them since.
+
+    A loaded game goes on at once, with the creatures around the player too. One that bites throws the player about
+    1.6 m back, and a player who was dead comes back to life elsewhere. Then only the first place counts.
+    """
+    return [placed] if seen["hp"] < placed["hp"] or placed["hp"] <= 0 else [placed, seen]
+
+
+def _dist_after_loading_m(saved: Dict[str, int], placed: Dict[str, int], seen: Dict[str, int]) -> float:
+    return max(_dist_3d_m(saved, place) for place in _places_to_judge(placed, seen))
+
+
 def _wait_for_frames(qa: _QaClient, target_frame: int, timeout_s: float = 45.0) -> Dict[str, object]:
     deadline = time.monotonic() + timeout_s
     last_st: Dict[str, object] = {}
@@ -385,10 +407,13 @@ def _wait_until_still(qa: _QaClient, timeout_s: float = 30.0) -> Dict[str, objec
     The keys are up, but the player may still be falling from the last step of the walk. Still means one
     position over 10 frames and 0.5 s of game time. Only in water, where a current carries the player along, may
     it change, and no faster than MAX_CURRENT_M_S. The pause keeps a creature from biting the player, who is
-    thrown back by it, between this answer and the save.
+    thrown back by it, between this answer and the save. A player who was just bitten is about to be thrown, and a
+    dead one comes back to life elsewhere, so neither is still.
     """
 
     def moved(since: Dict[str, object], st: Dict[str, object]) -> bool:
+        if int(st["hp"]) < int(since["hp"]) or int(st["hp"]) <= 0:
+            return True
         elapsed_s = (int(st["tick"]) - int(since["tick"])) / TICKS_PER_SECOND
         allowed_m = MAX_CURRENT_M_S * elapsed_s if st.get("in_water") else 0.0
         return _dist_3d_m(_pose_dict(st), _pose_dict(since)) > allowed_m
@@ -535,6 +560,28 @@ def run_self_test() -> int:
     errs = evaluate_quit_save_report(bad_cmp)
     assert len(errs) == 2, errs
 
+    # The place of the load counts, and that of some frames later unless the player was bitten or dead
+    at = {"cx": 0, "cy": 0, "cz": 0, "lx_mm": 1000, "ly_mm": 0, "lz_mm": 0, "tick": 0, "hp": 80}
+    for placed_mm, placed_hp, seen_mm, seen_hp, want_m in (
+        (1000, 80, 1000, 80, 0.0),
+        (1000, 80, 3000, 80, 2.0),
+        (1000, 80, 3000, 81, 2.0),
+        (1000, 80, 3000, 60, 0.0),
+        (1000, 0, 3000, 100, 0.0),
+        (2000, 80, 1000, 80, 1.0),
+        (2000, 80, 1000, 60, 1.0),
+        (2000, 0, 1000, 100, 1.0),
+    ):
+        placed, seen = {**at, "lx_mm": placed_mm, "hp": placed_hp}, {**at, "lx_mm": seen_mm, "hp": seen_hp}
+        assert _dist_after_loading_m(at, placed, seen) == want_m, (placed, seen)
+
+    with tempfile.TemporaryDirectory(prefix="islwe-placed-") as td:
+        log = pathlib.Path(td) / "startup.log"
+        line = "[+12ms] phase=placed status=ok cx=0 cy=-1 cz=2 lx_mm=1000 ly_mm=0 lz_mm=5 tick=6000 hp=80"
+        earlier = line.replace("hp=80", "hp=9")
+        log.write_text("\n".join((earlier, line, "[+13ms] phase=first_frame status=ok")), encoding="utf-8")
+        assert _placed_pose(log) == {**at, "cy": -1, "cz": 2, "lz_mm": 5, "tick": 6000}, _placed_pose(log)
+
     # Non-zero exits
     bad_rc = json.loads(json.dumps(ok_rep))
     bad_rc["session1"]["exit_code"] = 1
@@ -562,6 +609,7 @@ def run_self_test() -> int:
         def __init__(self, lands_at: int, mm_per_frame: int = 10, in_water: bool = False, bites: int = 0) -> None:
             self.frame, self.lands_at, self.mm_per_frame, self.in_water = 0, lands_at, mm_per_frame, in_water
             self.paused, self.bites, self.lx_mm = False, bites, 0
+            self.hp_from: Dict[int, int] = {0: 100}  # By frame
 
         def send(self, payload: Dict[str, object]) -> Dict[str, object]:
             if payload["op"] == "pause":
@@ -573,7 +621,8 @@ def run_self_test() -> int:
                 self.frame += 1
             lz = 21000 - self.mm_per_frame * min(self.frame, self.lands_at)
             return {
-                "cx": 0, "cy": 0, "cz": 0, "lx_mm": self.lx_mm, "ly_mm": 0, "lz_mm": lz, "hp": 100,
+                "cx": 0, "cy": 0, "cz": 0, "lx_mm": self.lx_mm, "ly_mm": 0, "lz_mm": lz,
+                "hp": [hp for frame, hp in self.hp_from.items() if frame <= self.frame][-1],
                 "frame": self.frame, "tick": self.frame * TICKS_PER_SECOND // 10, "in_water": self.in_water,
             }  # fmt: skip
 
@@ -584,6 +633,12 @@ def run_self_test() -> int:
     bitten = _FallingPlayer(4, bites=1)
     still = _wait_until_still(bitten)  # type: ignore[arg-type]
     assert still["lx_mm"] == 700 and int(still["frame"]) >= 24 and bitten.paused, still
+    # Bitten but not thrown yet, or dead: neither is still
+    for hp_from, first_frame in (({0: 100, 12: 75}, 22), ({0: 100, 2: 0, 20: 100}, 29)):
+        hurt = _FallingPlayer(4)
+        hurt.hp_from = hp_from
+        still = _wait_until_still(hurt)  # type: ignore[arg-type]
+        assert still["frame"] == first_frame and hurt.paused, still
     try:
         _wait_until_still(_FallingPlayer(10**6), timeout_s=0.3)  # type: ignore[arg-type]
     except RuntimeError as exc:
@@ -786,7 +841,12 @@ def run_live_check(args: argparse.Namespace) -> int:
                     xcb_s2.close()
 
         s2_log_txt = s2_log.read_text(encoding="utf-8", errors="replace") if s2_log.is_file() else ""
-        dist_err_m = _dist_3d_m(pre_quit_pose, restored_pose) if pre_quit_pose and restored_pose else float("inf")
+        placed_pose = _placed_pose(s2_log) if restored_pose else {}
+        dist_err_m = (
+            _dist_after_loading_m(pre_quit_pose, placed_pose, restored_pose)
+            if pre_quit_pose and restored_pose
+            else float("inf")
+        )
         tick_diff_s = (
             abs(int(restored_pose["tick"]) - int(pre_quit_pose["tick"])) / float(TICKS_PER_SECOND)
             if pre_quit_pose and restored_pose
@@ -809,6 +869,7 @@ def run_live_check(args: argparse.Namespace) -> int:
                 "continue_prompt_log_ok": "phase=continue_prompt status=ok" in s2_log_txt,
                 "continue_save_log_ok": "phase=continue_save status=ok" in s2_log_txt,
                 "continue_menu_closed": continue_menu_closed,
+                "placed_pose": placed_pose,
                 "restored_pose": restored_pose,
             },
             "comparison": {

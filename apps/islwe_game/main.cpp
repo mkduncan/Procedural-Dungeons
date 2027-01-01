@@ -935,6 +935,18 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
     st.autosave_timer_s = 0.0;
 }
 
+// Where the player is before the first step after a save was taken up
+void log_place(StartupLogger& startup_log, const world::World& w, const runtime::InfiniteWorldStreamer& streamer,
+               const PlayState& st) {
+    const ChunkCoord3D room = streamer.origin_chunk();
+    const auto mm = [](float m) { return std::to_string(static_cast<std::int64_t>(m * 1000.0f)); };
+    startup_log.log_phase("placed", "ok",
+                          "cx=" + std::to_string(room.x) + " cy=" + std::to_string(room.y) +
+                              " cz=" + std::to_string(room.z) + " lx_mm=" + mm(st.lx) + " ly_mm=" + mm(st.ly) +
+                              " lz_mm=" + mm(st.lz) + " tick=" + std::to_string(w.Omega.now.ticks) +
+                              " hp=" + std::to_string(static_cast<int>(st.fps_ctrl.health_hp)));
+}
+
 void log_continue_resolution(StartupLogger& startup_log, const game::ContinueSaveResolution& cres) {
     std::string skipped_files;
     for (std::size_t i = 0; i < cres.skipped_corrupt.size(); ++i) {
@@ -973,6 +985,7 @@ void execute_continue(StartupLogger& startup_log, world::World& w,
     }
     apply_loaded_world_and_player(std::move(cres.world), cres.has_player_state, cres.player_state, streamer_ptr,
                                   sim_threads, recording_replay, replay_rec, vk, no_gpu, last_pbr_size, w, st);
+    log_place(startup_log, w, *streamer_ptr, st);
     enter_expedition_dir(st, autosaver, game::expedition_dir_of_save(cres.chosen_path));
     st.world_loaded_this_frame = true;
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
@@ -2891,6 +2904,7 @@ int run_play(const tools::CliArgs& args) {
                       static_cast<int>(arch.size()), arch.data(), fast_live_startup ? 1 : 0, force_fast_start ? 1 : 0,
                       static_cast<unsigned>(stream_threads));
         startup_log.log_phase("first_chunk", "ok", chunk_buf);
+        if (loaded_existing_world) log_place(startup_log, w, *streamer_ptr, st);
     }
     {
         const auto now = std::filesystem::file_time_type::clock::now();

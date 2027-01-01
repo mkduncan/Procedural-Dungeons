@@ -240,7 +240,7 @@ def run_live_check(args: argparse.Namespace) -> int:
         with Game(args, data_root, "4_world_again", world) as game:
             pose = qs._pose_dict(game.wait_for_play())
             report["world_file"] = {
-                "dist_m": round(qs._dist_3d_m(stopped, pose), 3),
+                "dist_m": round(qs._dist_after_loading_m(stopped, qs._placed_pose(game.log), pose), 3),
                 "ahead_s": round((pose["tick"] - stopped["tick"]) / qs.TICKS_PER_SECOND, 2),
                 "ran_s": round(time.monotonic() - started, 2),
             }
