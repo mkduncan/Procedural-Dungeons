@@ -1,6 +1,6 @@
-# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`)
+# Part 12 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.21`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.20`).
+> Requirements of [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.21`), one to a row. What the statuses mean stands in [`CONFORMANCE.md`](../CONFORMANCE.md#status-taxonomy).
 
 ## §12.1 Six-Mode Millimetre Character Controller, Siphon Diving & Thermoregulation (`L4_physics`)
 
@@ -18,7 +18,7 @@
 |---|---|---|---|---|---|
 | `12.2-R1` | `§12.2` | 4-bone LBS/dual-quat skinning (`sum == 65535`) with pose LOD (`60/20 Hz`) & TAAU prev-frame motion vectors, 2-bone terrain IK vs `LOD0` collider, locomotion blending & Jolt ragdoll transitions (`PhysicsSemanticCommit`) | `libs/L5_media/src/geometry_assets.cpp`, `libs/L8_runtime/src/infinite_world_entities.cpp` | `gate_7` verifies bone weight sums on static rigs; runtime poses remain mostly rigid, no terrain IK, no prev-frame skinned motion vectors, no Jolt ragdoll (Phase 7) | `open` |
 
-## §12.3 Diegetic Surveying, Echolocation, Non-Cheating Return Beacon & 4-Tier `Recast/Detour` + 3D Navigation
+## §12.3 Diegetic Surveying, Echolocation, Non-Cheating Return Beacon & 4-Tier `Recast` + 3D Navigation
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
