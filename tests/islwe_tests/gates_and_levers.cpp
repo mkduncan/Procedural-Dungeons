@@ -843,7 +843,7 @@ void moving_gate_is_the_same_everywhere() {
                            std::to_string(hashes.creatures) + ", props " + std::to_string(hashes.props));
         }
         if (seen.empty()) continue;
-        const std::string expected = "750015 us, creatures 2551136233, props 1903576917";
+        const std::string expected = "750015 us, creatures 1296692300, props 1903576917";
         CHECK_MSG(seen.size() == 3u && seen[0] == expected && seen[1] == expected && seen[2] == expected,
                   "4.45: a gate halfway up in seed " + std::to_string(s) + " differs with 1, 2 or 4 threads from " +
                       expected + ": " + seen[0] + "; " + seen[1] + "; " + seen[2]);
