@@ -122,11 +122,10 @@ public:
 
     // Writes the save as the automatic one is written, and returns the moment that went into it
     std::vector<std::uint8_t> save(const std::filesystem::path& file) {
-        const world::World copy = game::clone_world_for_async_save(w);
-        const auto ps = game::build_player_state_snapshot(w, *st, p);
-        auto moment = ps.write_moment();
-        auto sc = persistence::SaveContainer::create_new(file, copy);
-        if (!sc || !sc->save_world_snapshot(copy, true, &ps, OperatingProfile::ULive)) return {};
+        const game::MomentToSave now = game::moment_to_save(w, *st, p);
+        auto moment = now.player.write_moment();
+        auto sc = persistence::SaveContainer::create_new(file, now.world);
+        if (!sc || !sc->save_world_snapshot(now.world, true, &now.player, OperatingProfile::ULive)) return {};
         return moment;
     }
 
@@ -703,8 +702,9 @@ void a_gate_stays_shut_after_loading(const std::filesystem::path& dir) {
                   " and " + std::to_string(leans(b)) + "; another moment:" + differ(a, b, kept, again));
 }
 
-// 6.AN Rock comes down when the game is saved, right after the roof broke or half a second later. In the loaded game it
-// goes on from there: the pieces are in the same places after each step, and the heap lies there after the same step.
+// 6.AN Rock comes down when the game is saved: in the step in which the world let the roof go, before anybody has
+// looked there, right after the player broke it, or half a second later. In the loaded game it goes on from there: the
+// pieces are in the same places after each step, and the heap lies there after the same step.
 void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
     const auto pieces = [](const Game& g) {
         std::vector<std::tuple<std::uint32_t, Vec3Mm, Vec3Mm, world::RealizationTier>> all;
@@ -712,9 +712,20 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
             if (t.jolt_driven) all.emplace_back(t.body.id, t.body.pos_mm, t.body.prev_pos_mm, t.level);
         return all;
     };
-    for (const int later : {0, 10}) {
-        Game a(63ull, 1u, 0u); // In most worlds the roof of the first room has come down before the player digs there.
-        for (int i = 0; i < 12; ++i) {
+    for (const int later : {-1, 0, 10}) {
+        const bool by_itself = later < 0;
+        Game a(by_itself ? 42ull : 63ull, 1u, 0u); // In both the roof of the first room holds until then.
+        for (auto& roof : a.w.Rho.spans) {
+            if (!by_itself || roof.chunk != ChunkCoord3D{}) continue;
+            roof.span_mm = 32'000;
+            roof.arch_thickness_mm = 350;
+            roof.gsi = 15;
+        }
+        if (by_itself) a.step({});
+        CHECK_MSG(a.w.Rho.falls.empty() != by_itself, "6.AN " + std::to_string(a.w.Rho.falls.size()) +
+                                                          " roofs that gave way wait for the room, " +
+                                                          std::to_string(later));
+        for (int i = 0; i < 12 && !by_itself; ++i) {
             const float turn = static_cast<float>(i) * 0.785f;
             const auto hit = a.st->strike_survey_hammer(a.p.lx, a.p.ly, a.p.lz, 0.55f * std::cos(turn), -0.82f,
                                                         0.55f * std::sin(turn), true, a.p.fps_ctrl);

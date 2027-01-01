@@ -1,5 +1,6 @@
 #include "play_core.hpp"
 
+#include "game_saves.hpp"
 #include "play_moment.hpp"
 
 #include "islwe/platform/platform.hpp"
@@ -220,6 +221,11 @@ build_player_state_snapshot(const world::World& w, runtime::InfiniteWorldStreame
     m->joined_around = st.prev_acoustics_chunk;
     ps.write_moment = [m] { return runtime::serialize_moment(*m); };
     return ps;
+}
+
+MomentToSave moment_to_save(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayCore& st) {
+    persistence::PlayerStateSnapshot player = build_player_state_snapshot(w, streamer, st);
+    return {std::move(player), clone_world_for_async_save(w)};
 }
 
 bool restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,

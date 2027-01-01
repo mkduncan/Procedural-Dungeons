@@ -3515,10 +3515,9 @@ int run_play(const tools::CliArgs& args) {
                     st.autosave_timer_s = 0.0;
                     if (const auto claimed = claim_expedition_dir(st, autosaver); claimed) {
                         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
-                        world::World world_snap = game::clone_world_for_async_save(w);
-                        persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+                        game::MomentToSave now = game::moment_to_save(w, *streamer_ptr, st);
                         const std::uint64_t snap_us = elapsed_since(snap_t0);
-                        (void)autosaver.submit(std::move(world_snap), std::move(ps_snap), st.operating_profile,
+                        (void)autosaver.submit(std::move(now.world), std::move(now.player), st.operating_profile,
                                                snap_us);
                     } else {
                         startup_log.log_phase("autosave", "error",
@@ -3747,8 +3746,7 @@ int run_play(const tools::CliArgs& args) {
     };
     const auto save_to_expedition = [&]() -> std::string {
         const std::uint64_t snap_t0 = platform::Platform::monotonic_time_us();
-        world::World world_snap = game::clone_world_for_async_save(w);
-        const persistence::PlayerStateSnapshot ps_snap = build_player_state_snapshot(w, *streamer_ptr, st);
+        game::MomentToSave now = game::moment_to_save(w, *streamer_ptr, st);
         const std::uint64_t snap_us = elapsed_since(snap_t0);
         if (const auto claimed = claim_expedition_dir(st, autosaver); !claimed) {
             startup_log.log_phase("quit_save", "error",
@@ -3756,7 +3754,7 @@ int run_play(const tools::CliArgs& args) {
             return claimed.error().message;
         }
         const game::AutosaveCompletion qres =
-            autosaver.save_sync(std::move(world_snap), ps_snap, st.operating_profile, snap_us);
+            autosaver.save_sync(std::move(now.world), now.player, st.operating_profile, snap_us);
         st.autosave_count = qres.completed_count;
         startup_log.log_phase("quit_save", qres.ok ? "ok" : "error", autosave_log_detail(qres));
         return qres.ok ? std::string{} : qres.error;
