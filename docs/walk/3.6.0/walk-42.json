@@ -565,7 +565,6 @@
   },
   "chunks": {
    "frames_with_a_missing_chunk": 1934,
-   "longest_gap_frames": 9870,
    "missing": 1943,
    "missing_around_the_player": 123,
    "missing_in_work": 176,
@@ -660,7 +659,6 @@
   },
   "chunks": {
    "frames_with_a_missing_chunk": 7453,
-   "longest_gap_frames": 33435,
    "missing": 7453,
    "missing_around_the_player": 0,
    "missing_in_work": 0,

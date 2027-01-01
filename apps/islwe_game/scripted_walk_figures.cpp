@@ -823,7 +823,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
     for (const auto& d : frame.static_chunk_draws)
         drawn.insert({origin.x + std::lround(d.offset_m[0] / kChunkM), origin.y + std::lround(d.offset_m[1] / kChunkM),
                       origin.z + std::lround(d.offset_m[2] / kChunkM)});
-    std::int64_t missing = 0;
+    std::set<ChunkCoord3D> missing;
     bool plain_missing = false;
     for (const auto& [c, seen] : in_view_) {
         const bool in_picture = std::ranges::any_of(seen.towards, [&](const Vec3& d) {
@@ -831,10 +831,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
             return ahead > 0.0f && std::fabs(dot(d, right_)) < ahead * tan_x_ &&
                    std::fabs(dot(d, up_)) < ahead * tan_y_;
         });
-        if (!in_picture || drawn.contains(c)) {
-            if (drawn.contains(c)) missing_since_.erase(c);
-            continue;
-        }
+        if (!in_picture || drawn.contains(c)) continue;
         const auto mesh = streamer.mesh_presence(c);
         if (mesh.resident != 0u) {
             bool empty = true; // Solid rock, or nothing but air: there is nothing to draw
@@ -842,7 +839,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
                 if (const auto m = streamer.resident_mesh(c, lod)) empty = m->indices.empty();
             if (empty) continue;
         }
-        ++missing;
+        missing.insert(c);
         plain_missing = plain_missing || seen.distance_m < static_cast<double>(kPlainM);
         const bool vanished = drawn_before_.contains(c);
         f.vanished += vanished ? 1 : 0;
@@ -865,8 +862,9 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
                                           : (mesh.in_work != 0u ? "a worker builds it" : "nobody builds it")));
         }
     }
-    f.missing += missing;
-    f.frames_with_missing += missing > 0 ? 1 : 0;
+    std::erase_if(missing_since_, [&](const auto& gap) { return !missing.contains(gap.first); });
+    f.missing += static_cast<std::int64_t>(missing.size());
+    f.frames_with_missing += missing.empty() ? 0 : 1;
     if (!plain_missing && !in_view_.empty() && complete_after_frames_ < 0) {
         complete_after_frames_ = frame_;
         complete_after_s_ = static_cast<double>(platform::Platform::monotonic_time_us() - start_us_) * 1e-6;

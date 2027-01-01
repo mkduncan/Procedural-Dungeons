@@ -83,8 +83,8 @@ def rows(walk: dict) -> list[tuple[str, str]]:
             continue
         c, p, b = f["chunks"], f["pictures"], f["bodies"]
         out.append((f"{name}: frames with a chunk missing in view",
-                    f"{c['frames_with_a_missing_chunk']} of {f['frames']} ({share(c['frames_with_a_missing_chunk'], f['frames'])}); "
-                    f"longest gap {c['longest_gap_frames']} frames"))
+                    f"{c['frames_with_a_missing_chunk']} of {f['frames']} ({share(c['frames_with_a_missing_chunk'], f['frames'])})"
+                    + (f"; longest gap {c['longest_gap_frames']} frames" if "longest_gap_frames" in c else "")))
         out.append((f"{name}: chunks missing, by reason",
                     f"upload {c['missing_waits_for_upload']}, in work {c['missing_in_work']}, not asked for {c['missing_not_asked_for']}; "
                     f"around the player {c['missing_around_the_player']}, vanished {c['vanished']}"

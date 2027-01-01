@@ -58,7 +58,7 @@ How they came about:
 | persons met | 80, with 5 names and 5 sentences; at most 2 of one name in sight | 62, with 5 names and 5 sentences; at most 2 of one name in sight | 83, with 5 names and 5 sentences; at most 2 of one name in sight |
 | echo | 4.80 to 4.80 s under 4 m wide (1118 times), 4.80 to 4.80 s in halls (5294 times), 4.80 to 4.80 s elsewhere (788 times) | 2.16 to 4.80 s under 4 m wide (1597 times), 2.78 to 4.80 s in halls (4681 times), 2.78 to 4.80 s elsewhere (922 times) | 2.16 to 4.80 s under 4 m wide (668 times), 2.16 to 4.80 s in halls (5984 times), 2.16 to 4.80 s elsewhere (548 times) |
 | lamp off: the darkest of the pictures | mean 64.0 of 255; at least 100.0 % of the pixels not black (50 pictures) | mean 22.6 of 255; at least 100.0 % of the pixels not black (50 pictures) | mean 34.3 of 255; at least 100.0 % of the pixels not black (50 pictures) |
-| paced: frames with a chunk missing in view | 1934 of 37800 (5.12 %); longest gap 9870 frames | 1299 of 37800 (3.44 %); longest gap 4005 frames | 1759 of 37800 (4.65 %); longest gap 3013 frames |
+| paced: frames with a chunk missing in view | 1934 of 37800 (5.12 %) | 1299 of 37800 (3.44 %) | 1759 of 37800 (4.65 %) |
 | paced: chunks missing, by reason | upload 6, in work 176, not asked for 1761; around the player 123, vanished 35; to the west 842, to the east 294 | upload 91, in work 237, not asked for 1003; around the player 162, vanished 65; to the west 150, to the east 759 | upload 137, in work 390, not asked for 1308; around the player 240, vanished 89; to the west 396, to the east 414 |
 | paced: clear pixels | 255914 in 4 of 127 pictures, at most 255898 (27.77 %) | 106 in 5 of 127 pictures, at most 58 (0.01 %) | 638830 in 8 of 127 pictures, at most 378644 (41.09 %) |
 | paced: lines of sight that go through rock | 40 of 73152 | 18 of 73152 | 84 of 73152 |
@@ -71,7 +71,7 @@ How they came about:
 | paced: places solid within 6 m, where nothing is drawn | 21 (630 looks) | 68 (630 looks) | 108 (630 looks) |
 | paced: places drawn within 6 m, where nothing is solid | built or grown 63, rock 4 | built or grown 110, rock 7 | built or grown 242, rock 10 |
 | paced: deaths | 0 | 0 | 0 |
-| settled: frames with a chunk missing in view | 7453 of 178200 (4.18 %); longest gap 33435 frames | 5751 of 178200 (3.23 %); longest gap 11951 frames | 6971 of 178200 (3.91 %); longest gap 16348 frames |
+| settled: frames with a chunk missing in view | 7453 of 178200 (4.18 %) | 5751 of 178200 (3.23 %) | 6971 of 178200 (3.91 %) |
 | settled: chunks missing, by reason | upload 175, in work 0, not asked for 7278; around the player 0, vanished 1; to the west 2830, to the east 1748 | upload 229, in work 0, not asked for 5522; around the player 0, vanished 0; to the west 1621, to the east 1576 | upload 853, in work 0, not asked for 6118; around the player 0, vanished 0; to the west 2718, to the east 1444 |
 | settled: clear pixels | 26316 in 47 of 1485 pictures, at most 23635 (2.56 %) | 3698778 in 81 of 1485 pictures, at most 531668 (57.69 %) | 1583981 in 94 of 1485 pictures, at most 359702 (39.03 %) |
 | settled: lines of sight that go through rock | 800 of 855360 | 6081 of 855360 | 3742 of 855360 |
