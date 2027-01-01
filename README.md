@@ -22,7 +22,7 @@ What works well is what you do there: dig anywhere and find it as you left it, b
 
 [`SPECIFICATION.md`](SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version 3.0.21) describes the game that this is to become: caves that wind for kilometres as water and rock would make them, caverns seen from end to end, dungeons, mines and cities across many chunks, real darkness and real light, and peoples and animals that live without you. The project targets this specification and does **not** claim to conform to it. Of its 121 units 4 are verified, 111 are open, 3 need hardware and people to judge, and 3 are put off. [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) lists them one by one and says what is missing.
 
-![First-person view of a settlement: a stone bridge, a wooden wheel, water, and the head-up display with the radar](docs/images/08_gameplay_hud_settlement.png)
+![First-person view of a settlement: a forge under a roof, stalls of stone, glowing fungi, water, and the head-up display with the radar](docs/images/08_gameplay_hud_settlement.png)
 
 ---
 
@@ -77,17 +77,17 @@ These are the gaps that you notice first. The complete list is in [`docs/CONFORM
 
 ## Pictures
 
-All nine are 1280×720 and were taken by [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) from version 2.3.2 (December 2026). The worlds have changed since, so these places look different today.
+All nine are 1280×720 and were taken by [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) from a world of version 3.7.0 (January 2027).
 
-| A dungeon with a warden | A mine with rails and a post |
+| A dungeon with a warden | A mine with a rock-lurker |
 | :---: | :---: |
-| ![A dungeon hall with a guard in a red coat, the lamp, the hammer and the radar](docs/images/01_gameplay_hud_dungeon.png) | ![A mine with rails, a post, glowing fungi and veins of ore](docs/images/09_gameplay_hud_delver_mine.png) |
+| ![A dungeon hall with a guard in a red coat, a lever, the lamp, the hammer and the radar](docs/images/01_gameplay_hud_dungeon.png) | ![A mine with a red rock-lurker, glowing fungi and veins of ore](docs/images/09_gameplay_hud_delver_mine.png) |
 | **A settlement** | **A waystone and the arrows that lead back to it** |
 | ![A settlement with a stone bridge and a wheel](docs/images/07_subterranean_settlement.png) | ![A glowing waystone and a row of arrows](docs/images/02_breadcrumb_return_beacon.png) |
 | **The cage of a hoist over its shaft** | **Crystals** |
 | ![A hoist cage in a mine](docs/images/03_delver_mine_hoist.png) | ![Glowing crystals in a cavern](docs/images/04_crystal_rift_cavern.png) |
 | **The workbench** | **The editor** |
-| ![The workbench with its tabs and a map of 7 by 7 chunks](docs/images/05_qa_showcase_workbench.png) | ![The editor with the plan of a dungeon](docs/images/06_causal_world_editor.png) |
+| ![The workbench with its tabs and a map of 7 by 7 chunks](docs/images/05_qa_showcase_workbench.png) | ![The editor, which says why the rock of a cavern is as it is](docs/images/06_causal_world_editor.png) |
 
 ---
 
