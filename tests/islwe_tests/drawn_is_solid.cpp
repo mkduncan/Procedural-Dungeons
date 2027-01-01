@@ -490,16 +490,18 @@ std::array<bool, 6> openings_on_foot(Room& room, const std::array<Opening, 6>& o
         if (seen.try_emplace({ix, iz, static_cast<int>(std::floor(y / 0.5f))}, true).second)
             queue.push_back({ix, iz, y});
     };
-    for (int ring = 0; ring < 24 && queue.empty(); ++ring)
-        for (int i = -ring; i <= ring && queue.empty(); ++i)
-            for (int k = -ring; k <= ring && queue.empty(); ++k) {
-                if (std::max(std::abs(i), std::abs(k)) != ring) continue;
-                const int ix = static_cast<int>(plan.hub_lx / kCell) + i,
-                          iz = static_cast<int>(plan.hub_lz / kCell) + k;
-                if (const auto y = floor_under(room, static_cast<float>(ix) * kCell, plan.floor_ly + 1.2f,
-                                               static_cast<float>(iz) * kCell, 2.4f))
-                    enter(ix, iz, *y);
-            }
+    // From the floor in the middle, and not from the parapet of a bridge or the bed of a canal, where there is one
+    for (const float beside_m : {0.3f, 3.0f})
+        for (int ring = 0; ring < 24 && queue.empty(); ++ring)
+            for (int i = -ring; i <= ring && queue.empty(); ++i)
+                for (int k = -ring; k <= ring && queue.empty(); ++k) {
+                    if (std::max(std::abs(i), std::abs(k)) != ring) continue;
+                    const int ix = static_cast<int>(plan.hub_lx / kCell) + i,
+                              iz = static_cast<int>(plan.hub_lz / kCell) + k;
+                    const auto y = floor_under(room, static_cast<float>(ix) * kCell, plan.floor_ly + 1.2f,
+                                               static_cast<float>(iz) * kCell, 2.4f);
+                    if (y && std::fabs(*y - plan.floor_ly) <= beside_m) enter(ix, iz, *y);
+                }
     std::array<bool, 6> reached{};
     for (std::size_t q = 0; q < queue.size(); ++q) {
         const auto [ix, iz, y] = queue[q];
