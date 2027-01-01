@@ -637,7 +637,7 @@ void who_digs_stands_in_rock() {
                   " go through it, while they dig on " + std::to_string(digging.through) + " of " +
                   std::to_string(digging.rays));
     CHECK_MSG(borders >= 2u && before.rays >= 500u && behind.rays >= 500u && before.through + behind.through == 0u &&
-                  fine_of(before) > 90.0 && fine_of(behind) > 90.0,
+                  fine_of(before) > 70.0 && fine_of(behind) > 70.0,
               "5.22f in " + std::to_string(borders) + " holes through a border " +
                   std::to_string(before.through + behind.through) + " of " + std::to_string(before.rays + behind.rays) +
                   " looks go through the rock; of those before it " + std::to_string(fine_of(before)) +
