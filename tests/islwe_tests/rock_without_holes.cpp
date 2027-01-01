@@ -687,19 +687,20 @@ void who_digs_stands_in_rock() {
     std::cout << "[INFO] 5.22f in " << holes << " holes, of " << settled.rays << " looks at the rock from "
               << settled.eyes << " places " << settled.through << " go through it, " << fine_of(settled)
               << " % meet it where it is; of " << beside.rays << " from " << beside.eyes << " places beside them "
-              << beside.through << " go through it, of " << close_by.rays << " from " << close_by.eyes
-              << " places close to the rock " << close_by.through << "; while digging on " << digging.through << " of "
-              << digging.rays << "; before a border " << before.through << " of " << before.rays << ", "
-              << fine_of(before) << " %, behind it " << behind.through << " of " << behind.rays << ", "
-              << fine_of(behind) << " %; the rock is there after " << slowest_ms << " ms\n";
+              << beside.through << " go through it, " << fine_of(beside) << " %, of " << close_by.rays << " from "
+              << close_by.eyes << " places close to the rock " << close_by.through << "; while digging on "
+              << digging.through << " of " << digging.rays << "; before a border " << before.through << " of "
+              << before.rays << ", " << fine_of(before) << " %, behind it " << behind.through << " of " << behind.rays
+              << ", " << fine_of(behind) << " %; the rock is there after " << slowest_ms << " ms\n";
     CHECK_MSG(holes >= 8u && settled.rays >= 6'000u && settled.through == 0u && digging.rays >= 2'000u &&
-                  digging.through == 0u && beside.rays >= 2'000u && beside.through == 0u && close_by.rays >= 5'000u &&
-                  close_by.through == 0u,
+                  digging.through == 0u && beside.rays >= 2'000u && beside.through == 0u && fine_of(beside) > 70.0 &&
+                  close_by.rays >= 5'000u && close_by.through == 0u,
               "5.22f in " + std::to_string(holes) + " holes that the player dug, of " + std::to_string(settled.rays) +
                   " looks at the rock around " + std::to_string(settled.through) + " go through it, of " +
-                  std::to_string(beside.rays) + " beside them " + std::to_string(beside.through) + ", of " +
-                  std::to_string(close_by.rays) + " close to the rock " + std::to_string(close_by.through) +
-                  ", while they dig on " + std::to_string(digging.through) + " of " + std::to_string(digging.rays));
+                  std::to_string(beside.rays) + " beside them " + std::to_string(beside.through) + " (" +
+                  std::to_string(fine_of(beside)) + " % meet it where it is), of " + std::to_string(close_by.rays) +
+                  " close to the rock " + std::to_string(close_by.through) + ", while they dig on " +
+                  std::to_string(digging.through) + " of " + std::to_string(digging.rays));
     CHECK_MSG(borders >= 2u && before.rays >= 500u && behind.rays >= 500u && before.through + behind.through == 0u &&
                   fine_of(before) > 70.0 && fine_of(behind) > 70.0,
               "5.22f in " + std::to_string(borders) + " holes through a border " +
