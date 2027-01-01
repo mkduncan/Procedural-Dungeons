@@ -81,6 +81,26 @@ std::vector<DrawnPart> parts_of(const Vertices& vertices, const std::vector<std:
     return parts;
 }
 
+// What a wheel passes through in one turn, about the axis along which it is thinnest
+struct Hull {
+    Point low, high;
+
+    [[nodiscard]] bool near(Point p, float within_m) const {
+        Point half{};
+        for (std::size_t a = 0; a < 3u; ++a)
+            half[a] = 0.5f * (high[a] - low[a]);
+        const auto axis = static_cast<std::size_t>(std::ranges::min_element(half) - half.begin());
+        float d2 = 0.0f;
+        for (std::size_t a = 0; a < 3u; ++a) {
+            const float d = p[a] - low[a] - half[a];
+            if (a == axis && std::fabs(d) > half[a] + within_m) return false;
+            if (a != axis) d2 += d * d;
+        }
+        const float reach = std::ranges::max(half) + within_m;
+        return d2 <= reach * reach;
+    }
+};
+
 // Keeps the chunks' meshes out of the scene, as the renderer does that has them already
 struct MeshesElsewhere final : render::StaticGpuMeshSink {
     bool initialized() const noexcept override { return true; }
@@ -100,6 +120,7 @@ struct Room {
     std::shared_ptr<const ChunkPlan> plan;
     std::vector<DrawnPart> parts;                // What stands in its mesh, and what turns
     std::vector<std::vector<DrawnPart>> moments; // What the scene adds to it, at eight times of one turn of a spoke
+    std::vector<Hull> wheels;
     InfiniteWorldStreamer::CollisionSurroundings around{};
 
     Room(InfiniteWorldStreamer& streamer, ChunkCoord3D c) : st(streamer), chunk(c) {
@@ -136,12 +157,54 @@ struct Room {
             if (rests || std::max({p.high[0] - p.low[0], p.high[1] - p.low[1], p.high[2] - p.low[2]}) < 0.9f) continue;
             parts.push_back(p);
             parts.back().turns = true;
+            Hull whole{p.low, p.high};
+            std::erase_if(wheels, [&](const Hull& h) {
+                for (std::size_t a = 0; a < 3u; ++a)
+                    if (whole.low[a] > h.high[a] || whole.high[a] < h.low[a]) return false;
+                for (std::size_t a = 0; a < 3u; ++a) {
+                    whole.low[a] = std::min(whole.low[a], h.low[a]);
+                    whole.high[a] = std::max(whole.high[a], h.high[a]);
+                }
+                return true;
+            });
+            wheels.push_back(whole);
+        }
+        // A cart and a capstan are as solid as what stands in the mesh.
+        for (const auto& e : st.snapshot_entities()) {
+            if (!e.active || !(e.home_chunk == chunk) ||
+                (e.kind != runtime::InteractiveKind::Minecart && e.kind != runtime::InteractiveKind::SluiceWheel))
+                continue;
+            const Point at = local(e.pos_mm);
+            for (const DrawnPart& p : moments[0]) {
+                const Point mid{0.5f * (p.low[0] + p.high[0]), 0.5f * (p.low[1] + p.high[1]),
+                                0.5f * (p.low[2] + p.high[2])};
+                if (p.low[0] > at[0] - 1.0f && p.high[0] < at[0] + 1.0f && p.low[2] > at[2] - 1.0f &&
+                    p.high[2] < at[2] + 1.0f && p.low[1] > at[1] - 0.2f && p.high[1] < at[1] + 1.6f &&
+                    !in_somebody(mid))
+                    parts.push_back(p);
+            }
         }
     }
 
     [[nodiscard]] Vec3Mm global(Point p) const {
         return {chunk.x * kChunkExtentMm + mm(p[0]), chunk.y * kChunkExtentMm + mm(p[1]),
                 chunk.z * kChunkExtentMm + mm(p[2])};
+    }
+    [[nodiscard]] Point local(Vec3Mm g) const {
+        const Vec3Mm o = global({0.0f, 0.0f, 0.0f});
+        return {static_cast<float>(g.x - o.x) * 0.001f, static_cast<float>(g.y - o.y) * 0.001f,
+                static_cast<float>(g.z - o.z) * 0.001f};
+    }
+    // People and animals walk about, each with room for its limbs around it, and are no part of what is built.
+    [[nodiscard]] bool in_somebody(Point p) const {
+        return std::ranges::any_of(st.snapshot_entities(), [&](const auto& e) {
+            if (!e.active || (e.kind != runtime::InteractiveKind::NpcExplorer &&
+                              e.kind != runtime::InteractiveKind::HostilePredator))
+                return false;
+            const Point at = local(e.pos_mm);
+            const float r = static_cast<float>(e.radius_mm) * 0.001f, h = static_cast<float>(e.half_h_mm) * 0.002f;
+            return std::hypot(p[0] - at[0], p[2] - at[2]) <= r && p[1] >= at[1] && p[1] <= at[1] + h;
+        });
     }
     // Metres from everything that stops a body
     [[nodiscard]] float solid(float x, float y, float z) {
@@ -346,8 +409,10 @@ void compare_drawn_and_solid(Room& room, const std::string& who, float cell, Cou
                 if (deep < 0.03f || deep > 0.16f || room.rock(x, y, z) < 0.2f) continue;
                 ++n.felt;
                 if (drawn_near(room.parts, {x, y, z}, 0.15f) ||
+                    std::ranges::any_of(room.wheels, [&](const Hull& h) { return h.near({x, y, z}, 0.15f); }) ||
                     std::ranges::any_of(room.moments,
-                                        [&](const auto& seen) { return drawn_near(seen, {x, y, z}, 0.15f); }))
+                                        [&](const auto& seen) { return drawn_near(seen, {x, y, z}, 0.15f); }) ||
+                    room.in_somebody({x, y, z}))
                     continue;
                 ++n.unseen;
                 const Point p{x, y, z};

@@ -288,17 +288,40 @@ void put_town(ChunkPlan& p, const Ways& ways) {
         set_stands(p, kTownPlot + static_cast<int>(i));
 }
 
-void put_mine(ChunkPlan& p, const Ways& ways, const std::function<double(double, double, double)>& rock_mm) {
+using RockMm = std::function<double(double, double, double)>;
+
+// Where the rock is above or below a place in the air
+std::optional<float> rock_from(const RockMm& rock_mm, float x, float y, float z, double to, double reach) {
+    for (double way = 0.0; way < reach;) {
+        const double free_m =
+            rock_mm(static_cast<double>(x), static_cast<double>(y) + to * way, static_cast<double>(z)) * 0.001;
+        if (free_m <= 0.005) return (way > 0.0) ? std::optional{y + static_cast<float>(to * way)} : std::nullopt;
+        way += std::clamp(free_m * 0.5, 0.01, 0.5);
+    }
+    return std::nullopt;
+}
+
+void put_dungeon(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
+    constexpr std::array<std::array<float, 5>, 2> kFires = {
+        {{18.0f, 1.00f, 0.56f, 0.22f, 2.5f}, {18.0f, 1.00f, 0.52f, 0.20f, 2.3f}}};
+    for (const int piece : {kDungeonBrazier, kDungeonBrazier + 1}) {
+        const auto i = static_cast<std::size_t>(piece);
+        const auto [x, z] = dungeon_brazier_at(p, piece);
+        const Ground stand = around(x, z, 0.0f, 0.0f);
+        if (std::ranges::any_of(ways.shafts, [&](const Round& r) { return gap_m(stand, r) < 0.1f; })) continue;
+        const auto floor = rock_from(rock_mm, x, p.floor_ly + 2.5f, z, -1.0, 4.0);
+        if (!floor) continue;
+        p.brazier_ly[i] = *floor;
+        set_stands(p, piece);
+        const auto& l = kFires[i];
+        p.lights.push_back({x, *floor + 2.2f, z, l[0], l[1], l[2], l[3], l[4]});
+    }
+}
+
+void put_mine(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     const auto& mine = p.mine_plan_v3.base;
-    // How far the rock is above or below a place in the air
-    const auto rock_at = [&](float x, float y, float z, double to, double reach) -> std::optional<float> {
-        for (double way = 0.0; way < reach;) {
-            const double free_m =
-                rock_mm(static_cast<double>(x), static_cast<double>(y) + to * way, static_cast<double>(z)) * 0.001;
-            if (free_m <= 0.005) return (way > 0.0) ? std::optional{y + static_cast<float>(to * way)} : std::nullopt;
-            way += std::clamp(free_m * 0.5, 0.01, 0.5);
-        }
-        return std::nullopt;
+    const auto rock_at = [&](float x, float y, float z, double to, double reach) {
+        return rock_from(rock_mm, x, y, z, to, reach);
     };
     // Something that stands on the floor at both ends and has its middle under the roof
     const auto stand = [&](int piece, std::size_t frame, Ground ends, float most_m) {
@@ -396,6 +419,8 @@ void build_places(ChunkPlan& plan, const std::function<double(double, double, do
     const Ways ways = ways_of(plan);
     if (plan.archetype == ChunkArchetype::DelverMine) {
         put_mine(plan, ways, rock_mm);
+    } else if (plan.archetype == ChunkArchetype::AncientDungeon) {
+        put_dungeon(plan, ways, rock_mm);
     } else if (plan.settlement_district_role == 0u) {
         put_hold(plan, ways);
     } else if (plan.settlement_district_role == 1u) {

@@ -10,9 +10,10 @@
 
 namespace islwe::runtime::detail {
 
-// The buildings of a settlement and the frames of a mine, in worlds of 3.7.0 and later (§10.3, §12.1). A place is made
-// of numbered pieces. build_places() decides once, in the plan, which of them stand and where; the mesh, the wheel that
-// turns in every picture and the bodies that stop a player all go through build_place_piece().
+// The buildings of a settlement, the frames of a mine and the braziers of a dungeon, in worlds of 3.7.0 and later
+// (§10.3, §12.1). A place is made of numbered pieces. build_places() decides once, in the plan, which of them stand and
+// where; the mesh, the wheel that turns in every picture and the bodies that stop a player all go through
+// build_place_piece().
 
 constexpr float kWheelAxleM = 0.58f; // Above the floor
 constexpr float kWheelX = 5.8f;      // From the middle of the plaza
@@ -45,6 +46,8 @@ enum : int {
     kMineRails = 3,
     kMineBrattice = 4,
     kMineGutter = 5,
+
+    kDungeonBrazier = 0, // and one more
 
     kPlacePieces = 16,
 };
@@ -98,7 +101,7 @@ template <class Parts> void build_mine_piece(Parts& out, const ChunkPlan& p, int
     } else if (piece == kMineRails) {
         const MineLane& lane = p.mine_lanes[0];
         const float rail_x = mine_rail_x(p), fl = lane.floor_ly, half = 0.5f * (lane.z1 - lane.z0);
-        for (float side : {-0.56f, 0.56f})
+        for (float side : {-0.49f, 0.49f}) // As far apart as the wheels of a cart
             out.underfoot(rail_x + side, fl + 0.22f, lane.z0 + half, 0.045f, 0.065f, half, 3u, 0.58f, 0.61f, 0.66f,
                           0.14f, lod);
         for (int tie = 0; lod == 0 && lane.z0 + 0.2f + 0.95f * static_cast<float>(tie) < lane.z1; ++tie) {
@@ -115,6 +118,11 @@ template <class Parts> void build_mine_piece(Parts& out, const ChunkPlan& p, int
         out.underfoot(cx - 1.45f, lane.floor_ly + 0.09f, lane.z0 + half, 0.18f, 0.12f, half, 2u, 0.34f, 0.25f, 0.16f,
                       0.32f, lod);
     }
+}
+
+[[nodiscard]] inline std::array<float, 2> dungeon_brazier_at(const ChunkPlan& p, int piece) noexcept {
+    const float side = (piece == kDungeonBrazier) ? -1.0f : 1.0f;
+    return {p.hub_lx + side * 3.4f, p.hub_lz + side * 3.2f};
 }
 
 // The bridge of a market ends between its stalls, which stand a little further out then.
@@ -159,6 +167,9 @@ template <class Parts> void build_place_piece(Parts& out, const ChunkPlan& p, in
     const auto& works = p.city_plan_v3.hydraulics;
     if (p.archetype == ChunkArchetype::DelverMine) {
         build_mine_piece(out, p, piece, lod);
+    } else if (p.archetype == ChunkArchetype::AncientDungeon) {
+        const auto at = dungeon_brazier_at(p, piece);
+        if (lod == 0) out.brazier(at[0], p.brazier_ly[static_cast<std::size_t>(piece)], at[1]);
     } else if (p.settlement_district_role == 1u) {
         build_market_piece(out, p, piece, lod);
     } else if (p.settlement_district_role == 0u && piece < kHoldWheel) {

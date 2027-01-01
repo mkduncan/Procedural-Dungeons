@@ -723,10 +723,16 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
             if (lod == 0) {
+                const bool as_planned = generator() >= config::WorldGenerator::V370;
+                if (as_planned) {
+                    DrawnParts parts{out.vertices, out.indices};
+                    build_place(parts, *self_plan, lod);
+                }
                 for (auto [bx_off, bz_off] : std::array<std::pair<float, float>, 2>{{{-3.4f, -3.2f}, {3.4f, 3.2f}}}) {
                     const float x = cx_l + bx_off, z = cz_l + bz_off;
                     float fy = loc_fl;
-                    if (!near_drop_shaft(x, z, 1.2f) && find_surface_y(x, z, loc_fl + 2.5f, -1.0f, 4.0f, fy)) {
+                    if (!as_planned && !near_drop_shaft(x, z, 1.2f) &&
+                        find_surface_y(x, z, loc_fl + 2.5f, -1.0f, 4.0f, fy)) {
                         append_brazier(out.vertices, out.indices, x, fy, z, true);
                     }
                 }

@@ -629,6 +629,17 @@ void InfiniteWorldStreamer::build_render_scene(
             append_transformed_template(verts_out, indices_out, tpl_mc.verts, tpl_mc.indices, lx, ly, lz, kPiF * 0.5f,
                                         0.0f, 1.35f);
             record_template_instance(kTplMinecart, &scene_tpl_mask);
+            if (generator() >= config::WorldGenerator::V370) { // Laden with ore up to a hand below its rim
+                append_box_mesh(verts_out, indices_out, lx, ly + 1.0f, lz, 0.45f, 0.08f, 0.72f, 1u, 0.34f, 0.31f, 0.29f,
+                                0.3f);
+                const auto& tpl_ore = subject_templates_[kTplOreLump];
+                for (int k = 0; k < 8; ++k)
+                    append_transformed_template(verts_out, indices_out, tpl_ore.verts, tpl_ore.indices,
+                                                lx + ((k % 2 == 0) ? -0.21f : 0.21f), ly + 0.98f,
+                                                lz - 0.51f + 0.34f * static_cast<float>(k / 2),
+                                                1.7f * static_cast<float>(k), 0.0f, 1.15f);
+                record_template_instance(kTplOreLump, &scene_tpl_mask);
+            }
         } else if (e.kind == InteractiveKind::SluiceWheel) {
             if (!should_emit(lx, ly + 0.5f, lz, 3.0f, true)) continue;
             const auto& tpl_sw = subject_templates_[kTplSluiceWheel];

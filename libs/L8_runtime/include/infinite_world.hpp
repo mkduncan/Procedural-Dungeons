@@ -387,6 +387,7 @@ struct ChunkPlan {
     std::array<std::array<float, 2>, 7> hold_shift_m{};
     std::array<MineFrame, 4> mine_frames{};
     std::array<MineLane, 2> mine_lanes{};
+    std::array<float, 2> brazier_ly{}; // The floor under the two braziers of a dungeon
     std::vector<LaidThing> laid_things;
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};

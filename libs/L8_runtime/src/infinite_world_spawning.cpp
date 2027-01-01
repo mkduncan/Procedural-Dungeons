@@ -1034,7 +1034,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
                 const MineLane& lane = plan.mine_lanes[0];
                 const float z0 = lane.z0 + 0.8f, z1 = lane.z1 - 0.8f;
                 cart.pos_mm = cart.base_mm =
-                    chunk_local_f_to_mm(c, rail_lx, lane.floor_ly + 0.42f, std::clamp(plan.hub_lz - 1.8f, z0, z1));
+                    chunk_local_f_to_mm(c, rail_lx, lane.floor_ly + 0.285f, std::clamp(plan.hub_lz - 1.8f, z0, z1));
                 cart.rail_min_mm = chunk_local_f_to_mm(c, 0.0f, 0.0f, z0).z;
                 cart.rail_max_mm = chunk_local_f_to_mm(c, 0.0f, 0.0f, z1).z;
             }
@@ -1168,6 +1168,19 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
         inhabitants.push_back(sluice);
     }
 
+    // What drawn_thing_mm_d() knows reaches as far as this.
+    for (std::size_t ei = first_new_entity; generator() >= config::WorldGenerator::V370 && ei < inhabitants.size();
+         ++ei) {
+        auto& e = inhabitants[ei];
+        if (e.kind == InteractiveKind::SluiceWheel) {
+            e.radius_mm = 500;
+            e.half_h_mm = 585;
+        } else if (e.kind == InteractiveKind::Minecart) {
+            e.radius_mm = 790;
+            e.half_h_mm = 610;
+        }
+    }
+
     // In a settlement of 3.7.0 and later nobody and nothing stands in a wall: it goes to the next free floor or plinth.
     const bool on_free_ground =
         generator() >= config::WorldGenerator::V370 && plan.archetype == ChunkArchetype::SubterraneanSettlement;
@@ -1176,7 +1189,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(std::shared_ptr<const Ch
         const bool person = e.kind == InteractiveKind::NpcExplorer;
         if (!(e.home_chunk == c) || !(person || lies_in_place(e.kind))) continue;
         const Vec3Mm in{e.pos_mm.x - c.x * kChunkExtentMm, 0LL, e.pos_mm.z - c.z * kChunkExtentMm};
-        const auto at = free_place_mm(plan, in, (person || e.kind == InteractiveKind::SluiceWheel) ? 450LL : 300LL);
+        const auto at =
+            free_place_mm(plan, in, person ? 450LL : ((e.kind == InteractiveKind::SluiceWheel) ? 520LL : 300LL));
         if (!at) continue;
         // What lay on the plinth of a building that has none here lies on the floor.
         const std::int64_t floor_mm = std::llround(static_cast<double>(plan.floor_ly) * 1000.0);

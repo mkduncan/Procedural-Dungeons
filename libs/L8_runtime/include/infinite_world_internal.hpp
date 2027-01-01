@@ -280,6 +280,18 @@ inline double eval_collider_mm_d(const SolidColliderMm& c, Vec3Mm rel_mm) noexce
     return eval_box_d(dx, dy, dz, 0.0, 0.0, 0.0, hx, hy, hz);
 }
 
+// The body of a laden cart or of a sluice capstan, as they are drawn in worlds of 3.7.0 and later. `rel_mm` is from
+// where it stands.
+inline double drawn_thing_mm_d(InteractiveKind kind, Vec3Mm rel_mm) noexcept {
+    const auto part = [&](ColliderShape shape, std::int64_t up_mm, Vec3Mm half_mm) {
+        return eval_collider_mm_d(SolidColliderMm{shape, Vec3Mm{0LL, up_mm, 0LL}, half_mm}, rel_mm);
+    };
+    if (kind == InteractiveKind::Minecart) return part(ColliderShape::Box, 610LL, Vec3Mm{530LL, 610LL, 790LL});
+    // The pedestal and the hand wheel, which begins where a body is asked at its middle whether it stands free
+    return std::min(part(ColliderShape::CylinderY, 500LL, Vec3Mm{200LL, 500LL, 200LL}),
+                    part(ColliderShape::CylinderY, 1'055LL, Vec3Mm{500LL, 115LL, 500LL}));
+}
+
 constexpr std::int64_t kGateWayUs = 1'500'000; // From shut to fully open
 
 // How far a portcullis hangs above its shut place. A part of it stays in sight at the top when it is open.

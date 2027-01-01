@@ -305,7 +305,10 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
             const double qh = std::sqrt(dx * dx + dz * dz) - r_mm;
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
-            const double de_mm = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
+            const bool is_drawn_thing = generator() >= config::WorldGenerator::V370 &&
+                                        (e.kind == InteractiveKind::Minecart || e.kind == InteractiveKind::SluiceWheel);
+            const double de_mm = is_drawn_thing ? drawn_thing_mm_d(e.kind, Vec3Mm{dx_mm, g_mm.y - e.pos_mm.y, dz_mm})
+                                                : std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
             if (de_mm < d_mm) {
                 d_mm = de_mm;
                 best_mat = (e.kind == InteractiveKind::HostilePredator)

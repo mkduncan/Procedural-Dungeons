@@ -2284,8 +2284,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             SolidColliderMm::from_local_meters(ColliderShape::Box, lx, plan->floor_ly + up + half[1], lz, half[0],
                                                half[1], half[2], (tpl == kTplDamagedMetal) ? 3u : 1u));
     };
-    constexpr std::array<float, 3> kSlabHalfM = {0.49f, 0.31f, 0.38f};
-    constexpr std::array<float, 3> kBlockHalfM = {0.25f, 0.22f, 0.25f};
+    constexpr std::array<float, 3> kSlabHalfM = {0.48f, 0.18f, 0.37f};
+    constexpr std::array<float, 3> kBlockHalfM = {0.38f, 0.20f, 0.25f};
     constexpr std::array<float, 3> kPlateHalfM = {0.37f, 0.35f, 0.04f};
     const bool as_drawn = generator() >= config::WorldGenerator::V370;
     const bool places_as_drawn = as_drawn && (plan->archetype == ChunkArchetype::DelverMine ||
@@ -2306,7 +2306,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
         for (auto [bx_off, bz_off] : std::array<std::pair<float, float>, 2>{{{-3.4f, -3.2f}, {3.4f, 3.2f}}}) {
             const float lx_p = plan->hub_lx + bx_off, lz_p = plan->hub_lz + bz_off;
-            if (!near_shaft_plan(lx_p, lz_p, 1.2f)) {
+            if (!as_drawn && !near_shaft_plan(lx_p, lz_p, 1.2f)) {
                 plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(ColliderShape::CylinderY, lx_p,
                                                                                   plan->floor_ly + 0.72f, lz_p, 0.58f,
                                                                                   0.72f, 0.58f, 3u, false, false));
@@ -2417,7 +2417,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
-    if (places_as_drawn) {
+    if (places_as_drawn || (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon)) {
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
         only_this[13] = plan;
         build_places(*plan, [&](double lx, double ly, double lz) {
@@ -2606,7 +2606,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         plan->speleothems_ready = false;
     }
 
-    if (plan->archetype == ChunkArchetype::AncientDungeon) {
+    if (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon) {
+        // build_places() has put a light where something burns
+    } else if (plan->archetype == ChunkArchetype::AncientDungeon) {
         plan->lights.push_back(
             {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f});
         plan->lights.push_back(
