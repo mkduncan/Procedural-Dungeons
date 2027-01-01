@@ -100,9 +100,7 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm, std::uin
     std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
-            chunk_edit = it->second;
-        }
+        chunk_edit = edits_of_locked(ChunkCoord3D{cx, cy, cz});
     }
     SdfEditEvalHook edit_hook{};
     struct SingleEditCtx {
@@ -190,8 +188,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, Collision
         }
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            const auto it = sparse_edits_.find(around.chunk);
-            around.edit = (it != sparse_edits_.end()) ? it->second : nullptr;
+            around.edit = edits_of_locked(around.chunk);
         }
         if (around.may_use_prepared && around.serves_whole_chunk) {
             around.prepared = find_terrain_accel(around.chunk, macro_shift_, around.plans);

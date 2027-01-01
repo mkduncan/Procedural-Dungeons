@@ -1441,7 +1441,7 @@ void gate_1_crypto_math_config() {
             {
                 const Seed128 ts3 = seed128_from_u64(42ull, 99ull);
                 auto st = *config::resolve_rule_stack("default", ts3);
-                CHECK(st.identity.generator_epoch == 3u);
+                CHECK(st.identity.generator_epoch == 4u);
                 const auto id0 = st.identity_hash;
                 const auto gp0 = st.gameplay_hash;
                 const auto pr0 = st.presentation_hash;

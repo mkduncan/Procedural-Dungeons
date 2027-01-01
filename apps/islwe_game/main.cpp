@@ -686,6 +686,7 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
             }
             auto loaded = sc->load_world_snapshot();
             if (!loaded) {
+                open_error_out = "failed to open world: " + loaded.error().message;
                 (void)game::emit_game_cli_error("failed to load world snapshot: " + loaded.error().message);
                 return false;
             }
@@ -706,7 +707,7 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
                 std::filesystem::create_directories(parent, ec);
             }
             simulation::run_world_genesis(w, rules.identity.history_years);
-            auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, w.Omega.master_seed);
+            auto sc = persistence::SaveContainer::create_new(world_path, w);
             if (!sc || !sc->save_world_snapshot(w, true, nullptr, profile)) {
                 (void)game::emit_game_cli_error("failed to save new world snapshot: " + world_path);
                 return false;
@@ -797,9 +798,8 @@ Result<SaveFileWrite> write_save_file(world::World& w, runtime::InfiniteWorldStr
     }
 
     const bool file_exists = std::filesystem::exists(st.save_file_path);
-    auto sc = file_exists
-                  ? persistence::SaveContainer::open_existing(st.save_file_path)
-                  : persistence::SaveContainer::create_new(st.save_file_path, w.Omega.world_id, w.Omega.master_seed);
+    auto sc = file_exists ? persistence::SaveContainer::open_existing(st.save_file_path)
+                          : persistence::SaveContainer::create_new(st.save_file_path, w);
     if (!sc) return std::unexpected(sc.error());
     if (file_exists) {
         StableId file_world_id{};
@@ -859,19 +859,17 @@ void apply_loaded_world_and_player(world::World&& loaded_world, bool has_player_
                                    std::uint32_t last_pbr_size, world::World& w, PlayState& st) {
     const auto saved_pres = w.Omega.rules.presentation;
     const Blake3Hash saved_pres_hash = w.Omega.rules.presentation_hash;
-    const bool seed_changed = (loaded_world.Omega.master_seed != w.Omega.master_seed);
     const bool world_key_changed = (loaded_world.Omega.world_key != w.Omega.world_key);
 
     w = std::move(loaded_world);
     w.Omega.rules.presentation = saved_pres;
     w.Omega.rules.presentation_hash = saved_pres_hash;
 
-    if (seed_changed || !streamer_ptr) {
+    if (!streamer_ptr || !streamer_ptr->makes(w)) {
         const std::size_t mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
         const std::size_t plan_cap = std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, mesh_cap);
         streamer_ptr.reset();
-        streamer_ptr =
-            std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, sim_threads, mesh_cap, plan_cap);
+        streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w, sim_threads, mesh_cap, plan_cap);
         streamer_ptr->set_walk_tiles(true);
         streamer_ptr->set_attached_world(&w);
         if (recording_replay) {
@@ -1814,6 +1812,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
                                            game_det_sin_f(st.fps_ctrl.camera_roll_rad),
                                            game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
+    streamer.look_along(look_dx, look_dy, look_dz);
 
     const auto& pres = w.Omega.rules.presentation;
     const float flicker_cap = std::clamp(static_cast<float>(pres.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);
@@ -1826,6 +1825,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     sopts.static_chunk_draws_out = &frame.static_chunk_draws;
     sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
     sopts.drawn_bodies_out = drawn_bodies;
+    sopts.between_steps = a;
 
     const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
@@ -2168,7 +2168,7 @@ int run_play_loop_bench(const tools::CliArgs& args) {
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
+    runtime::InfiniteWorldStreamer streamer(w, sim_threads, init_mesh_cap, init_plan_cap);
     streamer.set_walk_tiles(true);
     streamer.set_attached_world(&w);
     streamer.set_async_worker_delay_us(worker_delay_us);
@@ -2889,8 +2889,8 @@ int run_play(const tools::CliArgs& args) {
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     const std::size_t init_plan_cap =
         std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
-    auto streamer_ptr = std::make_unique<runtime::InfiniteWorldStreamer>(w.Omega.master_seed, stream_threads,
-                                                                         init_mesh_cap, init_plan_cap);
+    auto streamer_ptr =
+        std::make_unique<runtime::InfiniteWorldStreamer>(w, stream_threads, init_mesh_cap, init_plan_cap);
     streamer_ptr->set_walk_tiles(true);
     streamer_ptr->set_attached_world(&w);
     if (recording_replay) {

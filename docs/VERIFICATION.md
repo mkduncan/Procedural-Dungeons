@@ -768,6 +768,11 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-main-006622a` | 2027-01-01 | `006622a` (`main`) | `ci.yml` push on `main` | Linux | PASS: the same tree as `29ee77d`, so `ci-plan` leaves the other jobs out | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53081117799 | - |
 | `FUZZ-25` | 2027-01-01 | `006622a` (`main`) | `fuzz.yml` manual | Clang 18 | PASS, ten targets | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53081126510 | - |
 | `REL-360b` | 2027-01-01 | `006622a` (`main`) | `release.yml` manual, publishes nothing | Win + Linux | PASS: the gate and both packages | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53081164960 | - |
+| `PROBE-360m24` | 2027-01-01 | `29ee77d` | `exp-bite2.yml` (never merged) | Linux | PASS: 112 games left in the middle of a fight; each player is put 0.000 m from where they were, with the same health. The test of expeditions passes 16 of 16 times | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53067965572 | - |
+| `PROBE-360m25` | 2027-01-01 | `29ee77d` | `exp-often2.yml` (never merged) | Linux | PASS: 64 worlds saved every seven steps, 18,224 saves: all are taken up with the same moment and take the same 21 steps | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53073818788 | - |
+| `REL-360` | 2027-01-01 | `006622a` | `release.yml` tag `v3.6.0` | Win + Linux | PASS 4/4; `v3.6.0` published | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53084500822 | Both digests equal `SHA256SUMS`. |
+| `CI-196` | 2027-01-01 | `42c9887` | `ci.yml` PR #196 | Linux | PASS: documents only, so `ci-plan` leaves the builds out | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53087495845 | - |
+| `CI-196m` | 2027-01-01 | `286b14d` | `ci.yml` push to `main` | Linux | PASS: documents only | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53088032090 | - |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
@@ -913,6 +918,13 @@ Checked read-only against `mkduncan/Procedural-Dungeons` on `2026-12-19`: after 
 | `feat/3.5.0-walkers` | `e74d44c` | #186 | Merged into `main` as `87667f8` (`CI-186` `52816912644`); deleted. |
 | `release/3.5.0-table` | `e6a3c3c` | #188 | Merged into `main` as `a7226f1` (`v3.5.0`, `CI-188` `52830396171`); deleted. |
 | `feature/world-population` | `1e6c570` | #189 | Merged into `main` as `a881650` (`CI-189` `52928872773`); deleted. |
+| `experiment/3.6.0-population-size` | `refs/pull/190/head` | #190 | Closed unmerged; what creatures and things cost in the world and in a save (`PROBE-360a`, `PROBE-360b`). Deleted. |
+| `feature/world-owns-creatures` | `7d16d2b` | #191 | Merged into `main` as `f0d01d0` (`CI-191h`); deleted. |
+| `feature/play-moment` | `ed39b8e` | #192 | Merged into `main` with #194; deleted. |
+| `feature/realization-levels` | `cd8aaae` | #193 | Merged into `main` with #194; deleted. |
+| `feature/walk-between-layers` | `29ee77d` | #194 | Merged into `main` as `006622a` (`v3.6.0`, `CI-194s` `53073441268`); deleted. |
+| `proof/3.6.0` (contains `experiment/3.6.0-asan`, `-fights`, `-fights4`, `-fights5`, `-final`, `-late`, `-low`, `-low2`, `-memory`, `-mut2`, `-often2`, `-replay`, `-slopes`) | `refs/pull/195/head` | #195 | Closed unmerged; experiments of 3.6.0 (the other rows `PROBE-360`). Deleted. |
+| `feature/measured-by-what-a-player-meets` | `42c9887` | #196 | Merged into `main` as `286b14d` (`CI-196` `53087495845`); deleted. |
 ---
 
 ## Architectural Notes & Deferrals
