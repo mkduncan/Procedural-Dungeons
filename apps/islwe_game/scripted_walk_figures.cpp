@@ -931,6 +931,20 @@ void ScriptedWalk::count_bodies(float part, const render::RenderFrameDesc& frame
         constexpr std::array<double, 6> kTo{10.0, 30.0, 60.0, 90.0, 120.0, 150.0};
         ++f.body_error[static_cast<std::size_t>(std::ranges::lower_bound(kTo, off) - kTo.begin())];
         ++f.body_way[eighth];
+        {
+            static std::map<std::string, std::array<long, 4>> probe;
+            auto& p = probe[kind_name(b.kind, b.subtype)];
+            ++p[0];
+            p[1] += off > 10.0;
+            if (const auto at = streamer.body_in_picture(b.id, 1.0f)) {
+                const double d = std::fabs(std::remainder(static_cast<double>(at->front) - std::atan2(wx, -wz), 6.283185307179586)) * kDegrees;
+                p[2] += d > 10.0;
+                p[3] = std::max(p[3], std::lround(d));
+            }
+            if (f.body_steps % 5000 == 0)
+                for (const auto& [name, v] : probe)
+                    std::printf("FRONT %s: %ld steps, shape off %ld, turn off %ld, worst turn %ld\n", name.c_str(), v[0], v[1], v[2], v[3]);
+        }
         if (off <= 10.0) continue;
         ++f.body_steps_wrong;
         ++f.body_way_wrong[eighth];
