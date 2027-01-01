@@ -276,6 +276,7 @@ void ScriptedWalk::note(const std::string& kind, Vec3Mm at, std::string what) {
 
 void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st,
                               float echo_s) {
+    probe("step done");
     auto& f = now();
     ++f.steps;
     const Vec3Mm eye = player_mm(streamer, st);
@@ -652,6 +653,7 @@ void ScriptedWalk::count_loose_parts(runtime::InfiniteWorldStreamer& streamer) {
 
 void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& frame,
                          runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+    probe(part < 0.5f ? "gathered 1" : (part < 0.9f ? "gathered 2" : "gathered 3"));
     eye_ = {frame.push.camera_pos_mode[0], frame.push.camera_pos_mode[1], frame.push.camera_pos_mode[2]};
     const float cp = std::cos(st.pitch);
     look_ = {std::sin(st.yaw) * cp, std::sin(st.pitch), -std::cos(st.yaw) * cp};
@@ -670,6 +672,8 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
     count_bodies(part, frame, streamer);
     if (part >= 1.0f) count_obstacles(frame, streamer, st);
     if (part >= 1.0f && step_ % 20 == 15) compare_solid_and_drawn(frame, streamer, st);
+    std::printf("DRAWS %zu of chunks, in view %zu, missing: wait %d, in work %d, nobody %d\n", frame.static_chunk_draws.size(), in_view_.size(), probe_resident_, probe_work_, probe_nobody_);
+    probe("counted");
     ++frame_;
 }
 
@@ -828,6 +832,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
                       origin.z + std::lround(d.offset_m[2] / kChunkM)});
     std::set<ChunkCoord3D> missing;
     bool plain_missing = false;
+    probe_resident_ = probe_work_ = probe_nobody_ = 0;
     for (const auto& [c, seen] : in_view_) {
         const bool in_picture = std::ranges::any_of(seen.towards, [&](const Vec3& d) {
             const float ahead = dot(d, look_);
@@ -843,6 +848,7 @@ void ScriptedWalk::count_chunks(const render::RenderFrameDesc& frame, runtime::I
             if (empty) continue;
         }
         missing.insert(c);
+        ++(mesh.resident != 0u ? probe_resident_ : (mesh.in_work != 0u ? probe_work_ : probe_nobody_));
         plain_missing = plain_missing || seen.distance_m < static_cast<double>(kPlainM);
         const bool vanished = drawn_before_.contains(c);
         f.vanished += vanished ? 1 : 0;
@@ -1407,4 +1413,11 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     return static_cast<bool>(out);
 }
 
+} // namespace islwe::game
+
+namespace islwe::game {
+void ScriptedWalk::probe(const char* what) const {
+    if (complete_after_frames_ >= 0 && frame_ > complete_after_frames_ + 1) return;
+    std::printf("AT %.2f ms step %lld frame %lld %s\n", static_cast<double>(platform::Platform::monotonic_time_us() - start_us_) * 1e-3, static_cast<long long>(step_), static_cast<long long>(frame_), what);
+}
 } // namespace islwe::game
