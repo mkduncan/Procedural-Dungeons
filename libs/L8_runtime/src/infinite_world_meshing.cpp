@@ -1681,6 +1681,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
     // 1. Commit any worker-finished meshes & plans through StreamDirector barrier
     bool dispatch_hero_async = false;
     std::uint64_t hero_dispatch_ep = 0u;
+    std::optional<Vec3Mm> hero_around_mm;
     std::shared_ptr<CancellationToken> hero_tok;
     {
         std::vector<std::shared_ptr<ChunkMeshEntry>> retired_meshes;
@@ -1742,9 +1743,10 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             hero_lod_in_flight_ = false;
         }
         const std::uint64_t cur_hero_ep = chunk_self_epoch(chunk_edit_epoch_, cur_origin);
-        const bool need_hero =
-            (!hero_lod_mesh_ || hero_lod_mesh_->coord != cur_origin || hero_lod_mesh_->edit_epoch != cur_hero_ep ||
-             hero_lod_requested_chunk_ != cur_origin || hero_lod_requested_epoch_ != cur_hero_ep);
+        changed_around_mm_ = changed_rock_around_locked(lx_m, ly_m, lz_m);
+        hero_around_mm = changed_around_mm_;
+        const bool need_hero = !has_fine_patch_locked() || hero_lod_requested_chunk_ != cur_origin ||
+                               hero_lod_requested_epoch_ != cur_hero_ep;
         if (!synchronous_fill && need_hero) {
             hero_lod_desired_ = true;
             if (!hero_lod_in_flight_) {
@@ -1766,7 +1768,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         }
     }
     if (dispatch_hero_async) {
-        jobs_.enqueue([this, cur_origin, hero_dispatch_ep, hero_tok]() {
+        jobs_.enqueue([this, cur_origin, hero_dispatch_ep, hero_around_mm, hero_tok]() {
             ScopedAsyncJobFlag async_guard;
             maybe_delay_async_worker(cur_origin);
             if (hero_tok && hero_tok->stop_requested()) {
@@ -1774,7 +1776,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 hero_lod_in_flight_ = false;
                 return;
             }
-            auto entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin));
+            auto entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin, hero_around_mm));
             std::shared_ptr<HeroLodMeshEntry> prev_hero;
             std::lock_guard<std::mutex> lk(cache_mtx_);
             if ((hero_tok && hero_tok->stop_requested()) || entry->edit_epoch != hero_dispatch_ep) {
@@ -2074,12 +2076,9 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             }
         }
         bool need_sync_hero = false;
-        std::uint64_t sync_hero_ep = 0u;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            sync_hero_ep = chunk_self_epoch(chunk_edit_epoch_, cur_origin);
-            need_sync_hero = (max_cached_meshes_ > 0u) && (!hero_lod_mesh_ || hero_lod_mesh_->coord != cur_origin ||
-                                                           hero_lod_mesh_->edit_epoch != sync_hero_ep);
+            need_sync_hero = max_cached_meshes_ > 0u && !has_fine_patch_locked();
         }
         const std::size_t total_jobs = to_build.size() + (need_sync_hero ? 1u : 0u);
         if (total_jobs > 0u) {
@@ -2092,7 +2091,8 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                     built_meshes[idx] =
                         std::make_shared<ChunkMeshEntry>(build_chunk_mesh(mk.c.x, mk.c.y, mk.c.z, mk.lod));
                 } else {
-                    built_hero = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin));
+                    built_hero =
+                        std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(cur_origin, hero_around_mm));
                 }
             };
             if (!detail::g_in_async_job_dispatch && jobs_.worker_count() > 1u && total_jobs > 1u) {
@@ -2338,6 +2338,7 @@ void InfiniteWorldStreamer::flush_streaming() {
     jobs_.wait_idle();
     bool build_hero_sync = false;
     ChunkCoord3D hero_origin{};
+    std::optional<Vec3Mm> hero_around_mm;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         in_flight_.clear();
@@ -2389,15 +2390,14 @@ void InfiniteWorldStreamer::flush_streaming() {
             }
             ready_hero_lod_mesh_.reset();
         }
-        const std::uint64_t cur_hero_ep = chunk_self_epoch(chunk_edit_epoch_, origin_chunk_);
-        if (max_cached_meshes_ > 0u && hero_lod_desired_ &&
-            (!hero_lod_mesh_ || hero_lod_mesh_->coord != origin_chunk_ || hero_lod_mesh_->edit_epoch != cur_hero_ep)) {
+        if (max_cached_meshes_ > 0u && hero_lod_desired_ && !has_fine_patch_locked()) {
             build_hero_sync = true;
             hero_origin = origin_chunk_;
+            hero_around_mm = changed_around_mm_;
         }
     }
     if (build_hero_sync) {
-        auto h_entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(hero_origin));
+        auto h_entry = std::make_shared<HeroLodMeshEntry>(build_hero_lod_mesh_entry(hero_origin, hero_around_mm));
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (origin_chunk_ == hero_origin && h_entry->edit_epoch == chunk_self_epoch(chunk_edit_epoch_, hero_origin)) {
             hero_lod_mesh_ = std::move(h_entry);
@@ -4144,9 +4144,28 @@ bool InfiniteWorldStreamer::compact_overflowing_dcal_chunks(world::World& w) {
     return compacted_any;
 }
 
-InfiniteWorldStreamer::HeroLodMeshEntry InfiniteWorldStreamer::build_hero_lod_mesh_entry(ChunkCoord3D c) {
+std::optional<Vec3Mm> InfiniteWorldStreamer::changed_rock_around_locked(float lx_m, float ly_m, float lz_m) const {
+    constexpr std::int64_t kStepMm = 2LL * geometry::kHeroLodCellMm;
+    const auto edits = edits_of_locked(origin_chunk_);
+    const Vec3Mm eye{std::llround(static_cast<double>(lx_m) * 1000.0), std::llround(static_cast<double>(ly_m) * 1000.0),
+                     std::llround(static_cast<double>(lz_m) * 1000.0)};
+    std::int64_t d_mm = 0;
+    if (!edits || !edits->try_sample_override_mm(eye, d_mm)) return std::nullopt;
+    const auto step = [](std::int64_t at) { return floor_div(at + kStepMm / 2LL, kStepMm) * kStepMm; };
+    return Vec3Mm{step(eye.x), step(eye.y), step(eye.z)};
+}
+
+bool InfiniteWorldStreamer::has_fine_patch_locked() const {
+    return hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_ &&
+           hero_lod_mesh_->edit_epoch == chunk_self_epoch(chunk_edit_epoch_, origin_chunk_) &&
+           hero_lod_mesh_->changed_around_mm == changed_around_mm_;
+}
+
+InfiniteWorldStreamer::HeroLodMeshEntry
+InfiniteWorldStreamer::build_hero_lod_mesh_entry(ChunkCoord3D c, std::optional<Vec3Mm> changed_around_mm) {
     HeroLodMeshEntry entry{};
     entry.coord = c;
+    entry.changed_around_mm = changed_around_mm;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         entry.edit_epoch = chunk_self_epoch(chunk_edit_epoch_, c);
@@ -4155,8 +4174,10 @@ InfiniteWorldStreamer::HeroLodMeshEntry InfiniteWorldStreamer::build_hero_lod_me
     if (!plan) return entry;
 
     Vec3Mm focus_mm{};
-    bool has_focus = false;
-    if (!plan->solid_speleothems.empty()) {
+    bool has_focus = changed_around_mm.has_value();
+    if (has_focus) {
+        focus_mm = *changed_around_mm;
+    } else if (!plan->solid_speleothems.empty()) {
         const auto& sp = plan->solid_speleothems.front();
         focus_mm = Vec3Mm{math::fast_llround_i64(static_cast<double>(sp.ax) * 1000.0),
                           math::fast_llround_i64(static_cast<double>(sp.ay) * 1000.0),
@@ -4172,9 +4193,10 @@ InfiniteWorldStreamer::HeroLodMeshEntry InfiniteWorldStreamer::build_hero_lod_me
 
     constexpr int kHeroCells = 16;
     constexpr std::int64_t kHalfSpanMm = (kHeroCells * geometry::kHeroLodCellMm) / 2LL;
-    auto snap_origin_axis = [](std::int64_t center_mm) noexcept -> std::int64_t {
+    auto snap_origin_axis = [&](std::int64_t center_mm) noexcept -> std::int64_t {
         const std::int64_t snapped =
             floor_div(center_mm - kHalfSpanMm, geometry::kHeroLodCellMm) * geometry::kHeroLodCellMm;
+        if (changed_around_mm) return snapped; // It may reach into the next chunk, as what the player digs does.
         return std::clamp<std::int64_t>(snapped, 2'048LL,
                                         kChunkExtentMm - kHeroCells * geometry::kHeroLodCellMm - 2'048LL);
     };

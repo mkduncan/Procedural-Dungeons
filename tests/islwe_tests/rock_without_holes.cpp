@@ -434,6 +434,169 @@ void dug_rock_shows_what_is_inside() {
                   std::to_string(changed_around) + " show another material than before");
 }
 
+// What a picture shows of the rock around the eyes: triangles that turn their front to them
+struct AroundTheEyes {
+    std::vector<Triangle> near;
+
+    AroundTheEyes(Play& p, float reach_m) {
+        std::vector<render::GpuPresentationVertex> verts;
+        std::vector<std::uint32_t> indices;
+        render::SceneLightsUbo lights{};
+        p.st.build_render_scene(2.5f, p.lx, p.ly, p.lz, 0.0f, 0.0f, 0.0f, 0.0f, verts, indices, lights);
+        const Point eye{p.lx, p.ly, p.lz};
+        for (std::size_t i = 0; i + 2u < indices.size(); i += 3u) {
+            Triangle t{};
+            for (std::size_t k = 0; k < 3u; ++k) {
+                const auto& v = verts[indices[i + k]];
+                t[k] = {v.x - eye[0], v.y - eye[1], v.z - eye[2]};
+            }
+            bool beside = false;
+            for (std::size_t a = 0; a < 3u; ++a)
+                beside = beside || std::min({t[0][a], t[1][a], t[2][a]}) > reach_m ||
+                         std::max({t[0][a], t[1][a], t[2][a]}) < -reach_m;
+            if (!beside) near.push_back(t);
+        }
+    }
+
+    // How far away the first of them is, or `reach_m` when none is nearer
+    float first(Point way, float reach_m) const {
+        float nearest = reach_m;
+        for (const auto& [a, b, c] : near) {
+            const Point e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+            const Point p{way[1] * e2[2] - way[2] * e2[1], way[2] * e2[0] - way[0] * e2[2],
+                          way[0] * e2[1] - way[1] * e2[0]};
+            const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+            if (det < 1e-7f) continue; // From behind, or along it
+            const float u = -(a[0] * p[0] + a[1] * p[1] + a[2] * p[2]) / det;
+            const Point q{a[2] * e1[1] - a[1] * e1[2], a[0] * e1[2] - a[2] * e1[0], a[1] * e1[0] - a[0] * e1[1]};
+            const float v = (way[0] * q[0] + way[1] * q[1] + way[2] * q[2]) / det;
+            const float far = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+            if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f && far > 0.0f) nearest = std::min(nearest, far);
+        }
+        return nearest;
+    }
+};
+
+// Looks from the eyes to all sides, and how many of them go through the rock
+struct Looks {
+    static constexpr float kNear = 1.7f, kReach = 9.0f;
+    std::size_t rays = 0, through = 0, far_rays = 0, far_through = 0;
+
+    void around(Play& p, int count = 400) {
+        const AroundTheEyes picture(p, kReach);
+        for (int i = 0; i < count; ++i) {
+            const float h = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+            const float r = std::sqrt(1.0f - h * h), turn = 2.3999632f * static_cast<float>(i);
+            const Point look{r * std::cos(turn), h, r * std::sin(turn)};
+            float rock = 0.0f, open = 1.0f;
+            while (rock < kReach - 2.0f && open > 0.01f) {
+                open = p.st.eval_local_sdf(p.lx + rock * look[0], p.ly + rock * look[1], p.lz + rock * look[2]);
+                rock += std::max(0.8f * open, 0.005f);
+            }
+            if (open > 0.01f) continue;
+            const bool beyond = picture.first(look, kReach) > rock + 0.5f;
+            (rock < kNear ? rays : far_rays) += 1u;
+            (rock < kNear ? through : far_through) += beyond;
+        }
+    }
+};
+
+// 5.22f Who stands in a hole that they dug sees its rock all around, and not through it into the next room: when all is
+// there, while they dig on, and on the way from one chunk into the next.
+void who_digs_stands_in_rock() {
+    Looks settled, digging, crossing;
+    std::size_t holes = 0, borders = 0;
+    double slowest_ms = 0.0;
+    for (const std::uint64_t seed : {42ull, 777ull, 2026ull}) {
+        Play p(seed);
+        InfiniteWorldStreamer untouched(seed128_from_u64(0ull, seed), 0u);
+        const auto go_on = [&] { p.st.update_player(p.lx, p.ly, p.lz, 0.0f, 0.0f, 0.0f, false); };
+        const auto settle = [&] {
+            go_on();
+            const auto from = std::chrono::steady_clock::now();
+            p.st.flush_streaming();
+            const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - from;
+            slowest_ms = std::max(slowest_ms, took.count());
+        };
+        for (const float yaw : {0.3f, 1.9f, 3.5f, 5.1f}) {
+            p.st.teleport_to_chunk(0, 0, 0, p.lx, p.ly, p.lz, true);
+            const Point from{p.lx, p.ly, p.lz};
+            const Point way{std::cos(0.1f) * std::cos(yaw), std::sin(0.1f), std::cos(0.1f) * std::sin(yaw)};
+            const auto stand = [&](float at) {
+                p.lx = from[0] + at * way[0];
+                p.ly = from[1] + at * way[1];
+                p.lz = from[2] + at * way[2];
+            };
+            ChunkCoord3D c{};
+            for (int digs = 0; digs < 4 && p.dig(yaw, 0.1f, c);)
+                ++digs;
+            // As deep in what was rock as the player can stand
+            float deep = 0.0f;
+            for (float at = 0.5f; at < 26.0f; at += 0.1f) {
+                const Point x{from[0] + at * way[0], from[1] + at * way[1], from[2] + at * way[2]};
+                if (std::min({x[0], x[1], x[2]}) < 0.5f || std::max({x[0], x[1], x[2]}) > 32.2f) break;
+                if (p.st.eval_local_sdf(x[0], x[1], x[2]) < 0.35f) {
+                    if (deep > 0.0f) break;
+                    continue;
+                }
+                const Vec3Mm mm{std::llround(1000.0f * x[0]), std::llround(1000.0f * x[1]),
+                                std::llround(1000.0f * x[2])};
+                if (untouched.eval_world_sdf_global_mm(mm) < -0.4f) deep = at;
+            }
+            if (deep == 0.0f) continue;
+            ++holes;
+            for (const float back : {0.7f, 0.0f}) {
+                stand(deep - back);
+                settle();
+                settled.around(p);
+            }
+            if (!p.dig(yaw + 1.0f, 0.1f, c)) continue;
+            for (int i = 0; i < 12; ++i) {
+                go_on();
+                digging.around(p, 100);
+                std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            }
+        }
+
+        // A hole through the border to the next chunk, in rock that is whole for two metres around it
+        for (std::int64_t i = 0; i < 81; ++i) {
+            const Vec3Mm mid{kChunkExtentMm, 4'000 + 3'000 * (i % 9), 4'000 + 3'000 * (i / 9)};
+            if (untouched.eval_world_sdf_global_mm(mid) > -3.2f) continue;
+            ++borders;
+            p.st.teleport_to_chunk(0, 0, 0, p.lx, p.ly, p.lz, true);
+            geometry::SdfEditDelta dig{};
+            dig.kind = geometry::SdfEditKind::CarveSphere;
+            dig.radius_mm = 1150;
+            dig.local_center_mm = {kChunkExtentMm - 500, mid.y, mid.z};
+            p.st.apply_chunk_edit({0, 0, 0}, dig);
+            dig.local_center_mm = {500, mid.y, mid.z};
+            p.st.apply_chunk_edit({1, 0, 0}, dig);
+            p.lx = static_cast<float>(kChunkExtentMm) * 0.001f - 0.2f;
+            p.ly = static_cast<float>(mid.y) * 0.001f;
+            p.lz = static_cast<float>(mid.z) * 0.001f;
+            settle();
+            crossing.around(p);
+            p.lx += 0.4f;
+            go_on();
+            CHECK(p.st.origin_chunk().x == 1);
+            crossing.around(p);
+            break;
+        }
+    }
+    std::cout << "[INFO] 5.22f in " << holes << " holes, of " << settled.rays << " looks at the rock around "
+              << settled.through << " go through it, and of " << settled.far_rays << " at rock farther away "
+              << settled.far_through << "; while digging on " << digging.through << " of " << digging.rays
+              << ", at a border " << crossing.through << " of " << crossing.rays << "; the rock is there after "
+              << slowest_ms << " ms\n";
+    CHECK_MSG(holes >= 8u && settled.rays >= 4'000u && settled.through == 0u && digging.rays >= 4'000u &&
+                  digging.through == 0u && borders >= 2u && crossing.rays >= 1'000u && crossing.through == 0u,
+              "5.22f in " + std::to_string(holes) + " holes that the player dug, of " + std::to_string(settled.rays) +
+                  " looks at the rock around " + std::to_string(settled.through) +
+                  " go through it, while they dig on " + std::to_string(digging.through) + " of " +
+                  std::to_string(digging.rays) + ", and in " + std::to_string(borders) + " holes through a border " +
+                  std::to_string(crossing.through) + " of " + std::to_string(crossing.rays));
+}
+
 } // namespace
 
 // 5.22 The player sees no holes in the rock: not where they dig, not where levels of detail meet, and not while the
@@ -444,6 +607,7 @@ void rock_without_holes() {
     levels_meet_without_a_gap();
     near_and_in_view_first();
     dug_rock_shows_what_is_inside();
+    who_digs_stands_in_rock();
 }
 
 } // namespace islwe::tests

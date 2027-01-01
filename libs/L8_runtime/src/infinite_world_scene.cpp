@@ -135,6 +135,7 @@ void InfiniteWorldStreamer::build_render_scene(
     bool drain_gpu_clear = false;
     std::vector<render::RenderChunkMeshKey> drain_gpu_evictions;
     std::shared_ptr<HeroLodMeshEntry> hero_snap;
+    std::array<float, 3> hero_move{}; // From its chunk to that of the player
 
     struct SelectedChunk {
         int dx{}, dy{}, dz{}, r{};
@@ -186,10 +187,20 @@ void InfiniteWorldStreamer::build_render_scene(
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
         for (const auto& [gc, open] : gate_open_states_)
             gate_ways_snap[gc] = gate_way_us_locked(gc);
-        // The fine patch lies on the rock of its chunk, so it is drawn with that state of the rock only.
-        if (hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_ && !hero_lod_mesh_->indices.empty()) {
-            const auto under = mesh_to_draw_locked(origin_chunk_, 0);
-            if (!under || under->edit_epoch == hero_lod_mesh_->edit_epoch) hero_snap = hero_lod_mesh_;
+        // The fine patch lies on the rock of its chunk, so it is drawn with that state of the rock only. Around a
+        // player in changed rock it stays until the next one is there: without it they see through the rock.
+        if (hero_lod_mesh_ && !hero_lod_mesh_->indices.empty()) {
+            const ChunkCoord3D at{hero_lod_mesh_->coord.x - origin_chunk_.x, hero_lod_mesh_->coord.y - origin_chunk_.y,
+                                  hero_lod_mesh_->coord.z - origin_chunk_.z};
+            const auto shell = std::max({std::llabs(at.x), std::llabs(at.y), std::llabs(at.z)});
+            const auto under = shell == 0 ? mesh_to_draw_locked(origin_chunk_, 0) : nullptr;
+            if (hero_lod_mesh_->changed_around_mm
+                    ? shell <= 1
+                    : shell == 0 && (!under || under->edit_epoch == hero_lod_mesh_->edit_epoch)) {
+                hero_snap = hero_lod_mesh_;
+                hero_move = {static_cast<float>(at.x) * kChunkM, static_cast<float>(at.y) * kChunkM,
+                             static_cast<float>(at.z) * kChunkM};
+            }
         }
 
         for (int dz = -max_shell; dz <= max_shell; ++dz) {
@@ -485,7 +496,12 @@ void InfiniteWorldStreamer::build_render_scene(
     // Render near-field 256 mm HeroLOD surface patch for active origin chunk (§7.2 #1)
     if (hero_snap && !hero_snap->indices.empty()) {
         const auto hbase = static_cast<std::uint32_t>(verts_out.size());
-        verts_out.insert(verts_out.end(), hero_snap->vertices.begin(), hero_snap->vertices.end());
+        for (auto v : hero_snap->vertices) {
+            v.x += hero_move[0];
+            v.y += hero_move[1];
+            v.z += hero_move[2];
+            verts_out.push_back(v);
+        }
         for (std::uint32_t idx : hero_snap->indices) {
             indices_out.push_back(hbase + idx);
         }

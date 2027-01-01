@@ -948,6 +948,7 @@ public:
         ChunkCoord3D coord{};
         Vec3Mm local_origin_mm{};
         std::uint64_t edit_epoch{0};
+        std::optional<Vec3Mm> changed_around_mm; // In changed rock the patch lies around the player, and here is where
         std::vector<render::GpuPresentationVertex> vertices;
         std::vector<std::uint32_t> indices;
     };
@@ -955,7 +956,7 @@ public:
     // Compacts a chunk's Dcal edit chain into authoritative SparseChunkVolume bricks when chain length > 64 (§7.1 #2)
     bool compact_chunk_deltas(world::World& w, ChunkCoord3D c);
     bool compact_overflowing_dcal_chunks(world::World& w);
-    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
+    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c, std::optional<Vec3Mm> changed_around_mm);
     [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
     // In frames, workers prepare what later steps need; otherwise each step has all of it done before it goes on.
@@ -1201,6 +1202,11 @@ private:
     void unpacked_locked(ChunkCoord3D c, std::shared_ptr<const geometry::SparseChunkVolume> edits) const;
     [[nodiscard]] static std::shared_ptr<const geometry::SparseChunkVolume> unpack_edits(const PackedEdits& packed);
     void pack_far_edits();
+
+    // Where the player is, when the rock there was changed. In cells of a metre the hole in which they stand is not as
+    // wide as it is, so that they would look through the rock from inside it. The fine patch lies there instead.
+    [[nodiscard]] std::optional<Vec3Mm> changed_rock_around_locked(float lx_m, float ly_m, float lz_m) const;
+    [[nodiscard]] bool has_fine_patch_locked() const; // The one that belongs to where the player is
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<const ChunkPlan>>* deferred_plans = nullptr);
     std::shared_ptr<const ChunkPlan> build_plan_core(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -1491,6 +1497,7 @@ private:
     bool hero_lod_desired_{false};
     ChunkCoord3D hero_lod_requested_chunk_{};
     std::uint64_t hero_lod_requested_epoch_{0};
+    std::optional<Vec3Mm> changed_around_mm_; // Where the player is, to half a metre, while the rock there was changed
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
 
     std::atomic<std::uint64_t> frame_counter_{1};
