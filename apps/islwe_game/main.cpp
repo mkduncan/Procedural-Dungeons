@@ -3801,7 +3801,7 @@ int main(int argc, char** argv) {
 #if defined(__GLIBC__)
     // Meshes and rock of whole chunks go back to the system when they are let go of. Left to itself, glibc comes to
     // keep them between small things that stay, and the game grows by 100 MiB more.
-    (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+    if (!std::getenv("PROBE_NO_MALLOPT")) (void)mallopt(M_MMAP_THRESHOLD, 256 * 1024);
 #endif
     bool allow_fatal_dialog = true;
     try {
