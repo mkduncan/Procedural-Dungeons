@@ -28,7 +28,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (cross-config-determinism)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -89,7 +89,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (linux-gcc)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -161,7 +161,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (linux-clang)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -234,7 +234,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (linux-arm64)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -305,7 +305,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (linux-sanitizers)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -378,7 +378,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (linux-tsan)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -446,7 +446,7 @@ jobs:
       - name: The commit to look at, with a program for these tests only
         run: |
           cp scripts/alone_main.py "$RUNNER_TEMP/"; [ ! -f scripts/put_fault.py ] || cp scripts/put_fault.py "$RUNNER_TEMP/"
-          git checkout -q 5c034fb21d30ceeb74b82d4c5e7b031bccce1392
+          git checkout -q bdf0c7736fab1ef059f3a9a39d0ebe2dd45e5751
           python3 "$RUNNER_TEMP/alone_main.py" 'bodies_face_their_way()'
       - name: Cache apt archives (linux-gcc)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
