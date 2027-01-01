@@ -112,13 +112,15 @@ void dug_rock_lies_packed_far_away() {
     };
     const std::vector<float> dug = rock();
     const auto drawn = st.extract_chunk_raw_surface({0, 0, 0});
+    const auto walkable = st.build_walk_tile(st.walk_ground_of({0, 0, 0}))->hash();
     const auto here = st.edit_memory();
     const bool goes = go_until({9, 0, 0}, true);
     const auto away = st.edit_memory();
-    // A worker that builds its mesh there unpacks it for itself.
+    // A worker that builds its mesh or its walkable tile there unpacks it for itself.
     const bool same_drawn = same_surface(st.extract_chunk_raw_surface({0, 0, 0}), drawn);
+    const bool same_walkable = st.build_walk_tile(st.walk_ground_of({0, 0, 0}))->hash() == walkable;
     const bool stays_packed = st.edit_memory().packed_chunks == away.packed_chunks;
-    const bool comes = go_until({3, 0, 0}, false);
+    const bool comes = go_until({2, 0, 0}, false);
     const bool same_near = rock() == dug;
     const bool goes_again = go_until({9, 0, 0}, true);
     const bool same_from_afar = rock() == dug;
@@ -129,9 +131,10 @@ void dug_rock_lies_packed_far_away() {
               "5.23b changed rock of " + std::to_string(here.chunks) + " chunks takes " + std::to_string(here.bytes) +
                   " bytes, and far away " + std::to_string(away.packed_bytes) + " for " +
                   std::to_string(away.packed_chunks));
-    CHECK_MSG(!drawn.indices.empty() && same_drawn && stays_packed,
-              "5.23b a mesh of dug rock far away: the same as near by " + std::to_string(same_drawn) +
-                  ", the rock stays packed " + std::to_string(stays_packed));
+    CHECK_MSG(!drawn.indices.empty() && same_drawn && same_walkable && stays_packed,
+              "5.23b dug rock far away: its mesh is the same as near by " + std::to_string(same_drawn) +
+                  ", its walkable tile " + std::to_string(same_walkable) + ", and the rock stays packed " +
+                  std::to_string(stays_packed));
     CHECK_MSG(comes && same_near && goes_again && same_from_afar,
               "5.23b dug rock is another one after the player was away: unpacked " + std::to_string(comes) +
                   ", the same near by " + std::to_string(same_near) + ", packed again " + std::to_string(goes_again) +

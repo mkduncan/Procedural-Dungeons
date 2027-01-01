@@ -387,9 +387,10 @@ private:
             step(0.0f, 0.0f, false);
         const auto& mesh = st_.walk_mesh();
         for (const ChunkCoord3D c : mesh.chunks()) {
-            if (st_.walk_ground_of(c).edits[13] == nullptr) continue;
+            const auto ground = st_.walk_ground_of(c);
+            if (!ground.edits.whole[13] && !ground.edits.packed[13]) continue;
             ++n_.rebuilt;
-            if (st_.build_walk_tile(st_.walk_ground_of(c))->hash() == mesh.tile(c)->hash())
+            if (st_.build_walk_tile(ground)->hash() == mesh.tile(c)->hash())
                 ++n_.same;
             else
                 n_.wrong += "\n  seed " + std::to_string(seed_) + ": the tile of " + text_of(corner_of(c)) +
