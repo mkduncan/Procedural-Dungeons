@@ -716,11 +716,12 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
         const bool by_itself = later < 0;
         Game a(by_itself ? 42ull : 63ull, 1u, 0u); // In both the roof of the first room holds until then.
         if (by_itself) {
-            for (auto& roof : a.w.Rho.spans) {
-                if (roof.chunk != ChunkCoord3D{}) continue;
-                roof.span_mm = 32'000;
-                roof.arch_thickness_mm = 350;
-                roof.gsi = 15;
+            // One of the roofs there, so that one heap lies there at the end
+            const auto roof = std::ranges::find(a.w.Rho.spans, ChunkCoord3D{}, &world::StructuralSpan::chunk);
+            if (roof != a.w.Rho.spans.end()) {
+                roof->span_mm = 32'000;
+                roof->arch_thickness_mm = 350;
+                roof->gsi = 15;
             }
             a.step({});
         } else {
@@ -758,8 +759,9 @@ void a_fall_of_rock_goes_on(const std::filesystem::path& dir) {
         }
         CHECK_MSG(alike && a.w.E.population.heaps.size() == heaps + 1u && pieces(a).empty(),
                   "6.AN " + std::to_string(later) + " steps after the roof broke, step " + std::to_string(steps) +
-                      " after loading: " + std::to_string(pieces(a).size()) + " and " +
-                      std::to_string(pieces(b).size()) + " pieces come down;" + what_differs(a, b));
+                      (alike ? " after loading: " : " after loading, no longer alike: ") +
+                      std::to_string(pieces(a).size()) + " and " + std::to_string(pieces(b).size()) +
+                      " pieces come down;" + what_differs(a, b));
     }
 }
 
