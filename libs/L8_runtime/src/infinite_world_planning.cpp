@@ -3433,9 +3433,12 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         dit_v = w.Dcal.sdf_edits.find(c);
     }
     const bool has_live_dcal = (dit_v != w.Dcal.sdf_edits.end() && !dit_v->second.empty());
-    // Only what is compacted cannot be had again. Of the rest the world holds the chunk that comes now.
-    std::erase_if(w.V.chunks,
-                  [&](const auto& kv) { return kv.first != c && (!kv.second || kv.second->compaction_count() == 0u); });
+    // Only what is compacted cannot be had again. Of the rest the world holds what is near.
+    std::erase_if(w.V.chunks, [&](const auto& kv) {
+        const bool far =
+            std::max({std::llabs(kv.first.x - c.x), std::llabs(kv.first.y - c.y), std::llabs(kv.first.z - c.z)}) > 2;
+        return far && (!kv.second || kv.second->compaction_count() == 0u);
+    });
     {
         std::shared_ptr<const geometry::SparseChunkVolume> vol_to_clone;
         if (!has_live_dcal) {
