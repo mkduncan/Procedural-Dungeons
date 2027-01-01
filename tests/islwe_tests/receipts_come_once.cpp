@@ -86,11 +86,11 @@ void receipts_come_once() {
         return gate.commit_batch(batch, gate.revision()).has_value();
     };
     bool committed = commit(0, 50'000u);
-    const std::size_t room = gate.room_for_ids();
+    const std::size_t room_then = gate.room_for_ids();
     for (std::int64_t step = 1; step <= 60; ++step)
         committed = commit(step * kEnvStepTicks20Hz, 100u) && committed;
-    CHECK_MSG(committed && room >= 50'000u && gate.room_for_ids() <= 8'192u,
-              "5.20 after 50,000 receipts in one step the gate has room for " + std::to_string(room) +
+    CHECK_MSG(committed && room_then >= 50'000u && gate.room_for_ids() <= 8'192u,
+              "5.20 after 50,000 receipts in one step the gate has room for " + std::to_string(room_then) +
                   " ids, and three seconds later for " + std::to_string(gate.room_for_ids()));
 
     // A creature that is taken out of its herd between the last step and the save
