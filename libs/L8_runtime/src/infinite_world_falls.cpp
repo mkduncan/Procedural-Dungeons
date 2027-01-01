@@ -237,6 +237,11 @@ void InfiniteWorldStreamer::lay_heaps_down(world::World& w, ChunkCoord3D c, std:
     const auto found = w.Dcal.sdf_edits.find(c);
     if (generator() < config::WorldGenerator::V370 || found == w.Dcal.sdf_edits.end()) return;
     const auto plan = ensure_plan(c.x, c.y, c.z);
+    std::shared_ptr<const geometry::SparseChunkVolume> dug;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        dug = edits_of_locked(c);
+    }
     std::vector<simulation::RecordedCommand> moves;
     for (std::size_t i = found->second.size(); i-- > first;) {
         const auto& heap = found->second[i];
@@ -252,19 +257,28 @@ void InfiniteWorldStreamer::lay_heaps_down(world::World& w, ChunkCoord3D c, std:
         const std::int64_t foot_mm = static_cast<std::int64_t>(heap.radius_mm) * 6 / 10;
         Vec3Mm start = heap.local_center_mm;
         start.y = std::llround(static_cast<double>(plan->floor_ly) * 1000.0) + 1'200LL;
-        (void)try_around(start, 7, 1'200LL, [&](Vec3Mm at) {
+        constexpr int kRings = 7;
+        constexpr std::int64_t kRingMm = 1'200LL;
+        const std::int64_t deepest = start.y - 3'500LL, out = kRings * kRingMm + foot_mm;
+        const AabbMm asked{from_chunk(c, {start.x - out, deepest, start.z - out}),
+                           from_chunk(c, {start.x + out, start.y, start.z + out})};
+        const auto plans = gather_neighbors_3x3x3_for_domain(c.x, c.y, c.z, &asked, false);
+        (void)try_around(start, kRings, kRingMm, [&](Vec3Mm at) {
             const float x = static_cast<float>(at.x) * 0.001f, z = static_cast<float>(at.z) * 0.001f;
             if (room_for_care_m(*plan, x, z) < static_cast<float>(foot_mm) * 0.001f) return false;
             std::int64_t lowest = start.y, highest = 0LL;
             for (const auto& [dx, dz] :
                  std::array<std::array<std::int64_t, 2>, 5>{{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}}) {
                 Vec3Mm p{at.x + dx * foot_mm, at.y, at.z + dz * foot_mm};
-                while (p.y > start.y - 3'500LL && eval_world_sdf_global_mm(from_chunk(c, p)) > 0.0f)
-                    p.y -= 50LL;
+                while (p.y > deepest) { // By 50 mm, and while there is room by half of it
+                    const double free_mm = rock_distance_mm(from_chunk(c, p), c, plans, dug.get());
+                    if (free_mm <= 0.0) break;
+                    p.y -= 50LL * std::max<std::int64_t>(static_cast<std::int64_t>(free_mm) / 100LL, 1LL);
+                }
                 lowest = std::min(lowest, p.y);
                 highest = std::max(highest, p.y);
+                if (highest == start.y || lowest <= deepest || highest - lowest > 600LL) return false;
             }
-            if (highest == start.y || lowest <= start.y - 3'500LL || highest - lowest > 600LL) return false;
             const Vec3Mm lies{at.x, lowest, at.z};
             if (std::ranges::any_of(plan->prop_colliders, [&](const SolidColliderMm& s) {
                     return eval_collider_mm_d(s, lies) < static_cast<double>(heap.radius_mm);

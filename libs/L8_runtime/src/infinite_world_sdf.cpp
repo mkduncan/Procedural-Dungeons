@@ -89,25 +89,16 @@ float InfiniteWorldStreamer::eval_world_sdf_3d(double gx_m, double gy_m, double 
     return eval_world_sdf_mm(global_mm, neighbors, mat_id_out);
 }
 
-float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm, std::uint16_t* mat_id_out,
-                                                      bool include_speleothems) {
-    const std::int64_t cx = floor_div(global_mm.x, kChunkExtentMm);
-    const std::int64_t cy = floor_div(global_mm.y, kChunkExtentMm);
-    const std::int64_t cz = floor_div(global_mm.z, kChunkExtentMm);
-    const AabbMm probe_dom =
-        include_speleothems ? AabbMm{global_mm, global_mm} : AabbMm{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
-    const auto nb = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
-    std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
-    {
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        chunk_edit = edits_of_locked(ChunkCoord3D{cx, cy, cz});
-    }
+double InfiniteWorldStreamer::rock_distance_mm(Vec3Mm global_mm, ChunkCoord3D room,
+                                               const std::array<std::shared_ptr<const ChunkPlan>, 27>& plans,
+                                               const geometry::SparseChunkVolume* dug, std::uint16_t* mat_id_out,
+                                               bool include_speleothems) const noexcept {
     SdfEditEvalHook edit_hook{};
     struct SingleEditCtx {
         const geometry::SparseChunkVolume* vol;
         std::int64_t cx, cy, cz;
-    } edit_ctx{chunk_edit.get(), cx, cy, cz};
-    if (chunk_edit) {
+    } edit_ctx{dug, room.x, room.y, room.z};
+    if (dug != nullptr) {
         edit_hook.ctx = &edit_ctx;
         edit_hook.fn = [](void* ctx, Vec3Mm p_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept -> bool {
             const auto* ec = static_cast<const SingleEditCtx*>(ctx);
@@ -123,9 +114,24 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm, std::uin
             return true;
         };
     }
-    const double d_mm = ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, global_mm, nb, mat_id_out,
-                                                              edit_hook, include_speleothems);
-    return static_cast<float>(d_mm * 0.001);
+    return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, global_mm, plans, mat_id_out, edit_hook,
+                                                 include_speleothems);
+}
+
+float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm, std::uint16_t* mat_id_out,
+                                                      bool include_speleothems) {
+    const ChunkCoord3D c{floor_div(global_mm.x, kChunkExtentMm), floor_div(global_mm.y, kChunkExtentMm),
+                         floor_div(global_mm.z, kChunkExtentMm)};
+    const AabbMm probe_dom =
+        include_speleothems ? AabbMm{global_mm, global_mm} : AabbMm{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+    const auto nb = gather_neighbors_3x3x3_for_domain(c.x, c.y, c.z, &probe_dom, false);
+    std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        chunk_edit = edits_of_locked(c);
+    }
+    return static_cast<float>(rock_distance_mm(global_mm, c, nb, chunk_edit.get(), mat_id_out, include_speleothems) *
+                              0.001);
 }
 
 float InfiniteWorldStreamer::eval_local_sdf(float lx_m, float ly_m, float lz_m) {
