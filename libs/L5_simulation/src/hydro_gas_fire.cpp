@@ -3225,11 +3225,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         psi.blast_overpressure_Pa = 0;
     }
 
-    // A flame that has just met firedamp, which is the last one, burns it before the fires that stand in the layer do.
-    const std::size_t n_fires = w.Rho.fires.size();
-    const std::size_t first = (n_fires > 0u && w.Rho.fires.back().met_firedamp_mm) ? n_fires - 1u : 0u;
-    for (std::size_t k = 0; k < n_fires; ++k) {
-        auto& fire = w.Rho.fires[(first + k) % n_fires];
+    for (auto& fire : w.Rho.fires) {
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
         auto& ch = w.Hcal.chambers[fire.chamber_index];
         world::SpatialGasGrid* fg = find_active_gas_grid_for_chamber(w, fire.chamber_index);
@@ -3302,8 +3298,9 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
 
         // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration.
         // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§9.2, §9.2.1).
+        // Where the air is known cell by cell, the mean of a layer lights nothing: a flame has to meet firedamp.
         if (!fire.shielded_safety_lamp && w.Omega.rules.gameplay.enable_firedamp_deflagration &&
-            (!pocket.empty() || (ch4_permille >= 50 && ch4_permille <= 150 && o2_permille >= 120))) {
+            (!pocket.empty() || (fg == nullptr && ch4_permille >= 50 && ch4_permille <= 150 && o2_permille >= 120))) {
             // Exact stoichiometric balance: CH4 + 2 O2 -> CO2 + 2 H2O_vapor (0 umol drift)
             std::int64_t react_ch4 = 0LL;
             seed_species(world::GasSpecies::CH4);
