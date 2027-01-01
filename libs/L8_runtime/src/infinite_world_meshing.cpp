@@ -1,4 +1,5 @@
 #include "infinite_world_geom_helpers.hpp"
+#include "infinite_world_places.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -752,20 +753,22 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                             loc_fl + 0.62f, cz_l - 3.05f, 1.1f, 0.0f, 1.3f);
                 record_template_instance(kTplLampOil, &out.template_mask);
 
-                const auto& tpl_sand = subject_templates_[kTplSandstone];
-                append_transformed_template(out.vertices, out.indices, tpl_sand.verts, tpl_sand.indices, cx_l - 4.8f,
-                                            loc_fl, cz_l + 2.6f, 0.25f, 0.0f, 1.1f);
-                record_template_instance(kTplSandstone, &out.template_mask);
+                if (generator() < config::WorldGenerator::V370) { // Later they are among the laid things, with a body.
+                    const auto& tpl_sand = subject_templates_[kTplSandstone];
+                    append_transformed_template(out.vertices, out.indices, tpl_sand.verts, tpl_sand.indices,
+                                                cx_l - 4.8f, loc_fl, cz_l + 2.6f, 0.25f, 0.0f, 1.1f);
+                    record_template_instance(kTplSandstone, &out.template_mask);
 
-                const auto& tpl_dlim = subject_templates_[kTplDamagedLimestone];
-                append_transformed_template(out.vertices, out.indices, tpl_dlim.verts, tpl_dlim.indices, cx_l + 5.2f,
-                                            loc_fl, cz_l + 4.4f, 0.7f, 0.0f, 1.0f);
-                record_template_instance(kTplDamagedLimestone, &out.template_mask);
+                    const auto& tpl_dlim = subject_templates_[kTplDamagedLimestone];
+                    append_transformed_template(out.vertices, out.indices, tpl_dlim.verts, tpl_dlim.indices,
+                                                cx_l + 5.2f, loc_fl, cz_l + 4.4f, 0.7f, 0.0f, 1.0f);
+                    record_template_instance(kTplDamagedLimestone, &out.template_mask);
 
-                const auto& tpl_dmet = subject_templates_[kTplDamagedMetal];
-                append_transformed_template(out.vertices, out.indices, tpl_dmet.verts, tpl_dmet.indices, cx_l - 5.2f,
-                                            loc_fl, cz_l - 4.4f, -0.5f, 0.0f, 1.0f);
-                record_template_instance(kTplDamagedMetal, &out.template_mask);
+                    const auto& tpl_dmet = subject_templates_[kTplDamagedMetal];
+                    append_transformed_template(out.vertices, out.indices, tpl_dmet.verts, tpl_dmet.indices,
+                                                cx_l - 5.2f, loc_fl, cz_l - 4.4f, -0.5f, 0.0f, 1.0f);
+                    record_template_instance(kTplDamagedMetal, &out.template_mask);
+                }
 
                 const auto& tpl_piton = subject_templates_[kTplClimbPiton];
                 append_transformed_template(out.vertices, out.indices, tpl_piton.verts, tpl_piton.indices, cx_l + 2.6f,
@@ -781,11 +784,17 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     record_template_instance(kTplSnareGlowworm, &out.template_mask);
                 }
             }
+        } else if (generator() >= config::WorldGenerator::V370 &&
+                   (self_plan->archetype == ChunkArchetype::SubterraneanSettlement ||
+                    self_plan->archetype == ChunkArchetype::DelverMine)) {
+            DrawnParts parts{out.vertices, out.indices};
+            build_place(parts, *self_plan, lod);
         } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+            DrawnParts parts{out.vertices, out.indices};
             if (self_plan->settlement_district_role == 0u) {
-                append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod,
-                                            self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon,
-                                            self_plan->city_plan_v3.hydraulics.has_undershot_waterwheel);
+                build_settlement_districts(parts, cx_l, loc_fl, cz_l, lod,
+                                           self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon,
+                                           self_plan->city_plan_v3.hydraulics.has_undershot_waterwheel);
                 if (lod == 0 && !subject_templates_[kTplSurveyTransit].verts.empty()) {
                     const auto& tpl_tr = subject_templates_[kTplSurveyTransit];
                     append_transformed_template(out.vertices, out.indices, tpl_tr.verts, tpl_tr.indices, cx_l + 4.15f,
@@ -814,8 +823,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                         static_cast<float>(self_plan->city_plan_v3.hydraulics.bridge_dir_q16.x) / 65536.0f;
                     const float bdz =
                         static_cast<float>(self_plan->city_plan_v3.hydraulics.bridge_dir_q16.z) / 65536.0f;
-                    append_parabolic_arched_bridge(out.vertices, out.indices, cx_l, loc_fl, cz_l, 3.55f, 1.70f, 0.56f,
-                                                   lod, bdx, bdz);
+                    build_parabolic_arched_bridge(parts, cx_l, loc_fl, cz_l, 3.55f, 1.70f, 0.56f, lod, bdx, bdz);
                 }
                 if (self_plan->city_plan_v3.hydraulics.has_undershot_waterwheel &&
                     !near_drop_shaft(cx_l + 5.8f, cz_l + 0.90f, 1.4f)) {
@@ -847,8 +855,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     const float hx = static_cast<float>(d.bounds.max.x - d.bounds.min.x) * 0.0005f;
                     const float hz = static_cast<float>(d.bounds.max.z - d.bounds.min.z) * 0.0005f;
                     if (!near_drop_shaft(px, pz, 1.8f)) {
-                        append_city_district_structure(out.vertices, out.indices, d.kind, px, py, loc_fl, pz, hx, hz,
-                                                       self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon, lod);
+                        build_city_district_structure(parts, d.kind, px, py, loc_fl, pz, hx, hz,
+                                                      self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon, lod);
                     }
                 }
             } else {
@@ -874,6 +882,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
+            DrawnParts parts{out.vertices, out.indices};
             const bool draw_shoring = !self_plan->has_mine_plan || self_plan->mine_plan_v3.base.has_oak_shoring;
             const bool draw_rails = !self_plan->has_mine_plan || self_plan->mine_plan_v3.base.has_minecart_rails;
             if (draw_shoring) {
@@ -884,7 +893,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     if (find_surface_y(cx_l, z, loc_fl + 2.2f, -1.0f, 3.5f, fy)) {
                         (void)find_surface_y(cx_l, z, loc_fl + 2.2f, +1.0f, 8.0f, cy_hit);
                         const float bh = std::clamp(cy_hit - fy - 0.15f, 3.6f, 5.4f);
-                        append_mine_shoring_bent(out.vertices, out.indices, cx_l, fy, z, 3.5f, bh, lod);
+                        build_mine_shoring_bent(parts, cx_l, fy, z, 3.5f, bh, lod);
                     }
                 }
             }
@@ -972,6 +981,14 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l + 4.4f, loc_fl,
                                         cz_l - 3.4f, 0.2f, 0.0f, 1.1f);
             record_template_instance(kTplBasalt, &out.template_mask);
+        }
+
+        for (const LaidThing& thing : self_plan->laid_things) {
+            if (lod != 0) break;
+            const auto& tpl = subject_templates_[thing.tpl];
+            append_transformed_template(out.vertices, out.indices, tpl.verts, tpl.indices, thing.lx, thing.ly, thing.lz,
+                                        thing.yaw, 0.0f, thing.scale);
+            record_template_instance(thing.tpl, &out.template_mask);
         }
 
         // Columnar basalt & cross-bedded sandstone slabs in natural/flooded/volcanic caverns (AP6-D29, 5.2-R2c)

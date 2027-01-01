@@ -1947,7 +1947,7 @@ jobs:
             -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset determinism --target islwe_tests
 
-      - name: Take every gate from both sides, let the creatures walk, and save in the middle of fights
+      - name: Take every gate from both sides, let the creatures walk, save in the middle of fights, and walk against what is built
         env:
           FIRST: ${{ matrix.first }}
         run: |
@@ -1956,7 +1956,7 @@ jobs:
           pids=()
           for part in 0 1 2 3; do
             a=$((FIRST + part * 25))
-            { "$T" --gates "$a" $((a + 24)) && "$T" --walkers "$a" $((a + 24)) && "$T" --fights "$a" $((a + 24)); } > "seeds_$part.log" 2>&1 & pids+=($!)
+            { "$T" --gates "$a" $((a + 24)) && "$T" --walkers "$a" $((a + 24)) && "$T" --fights "$a" $((a + 24)) && "$T" --places "$a" $((a + 24)); } > "seeds_$part.log" 2>&1 & pids+=($!)
           done
           rc=0
           for pid in "${pids[@]}"; do wait "$pid" || rc=1; done

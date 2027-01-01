@@ -1,4 +1,5 @@
 #include "infinite_world_geom_helpers.hpp"
+#include "infinite_world_places.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -432,12 +433,17 @@ void InfiniteWorldStreamer::build_render_scene(
         // Hanging XPBD Expedition Cloth Banners skinned via 4-bone screened-Poisson weights in real cave draft
         // (AP6-D30)
         const auto& tpl_banner = subject_templates_[kTplXpbdBanner];
+        const bool as_drawn = generator() >= config::WorldGenerator::V370;
+        const bool banner_hangs = !as_drawn || plan->archetype != ChunkArchetype::SubterraneanSettlement ||
+                                  (plan->settlement_district_role == 0u && stands(*plan, kHoldHall));
         if ((plan->archetype == ChunkArchetype::AncientDungeon ||
              plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
-            sc.r <= 1 && !tpl_banner.verts.empty()) {
+            sc.r <= 1 && !tpl_banner.verts.empty() && banner_hangs) {
             const float bx_l =
-                ch_ox + plan->hub_lx - ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
-            const float bz_l = ch_oz + plan->hub_lz - 3.65f;
+                ch_ox + plan->hub_lx +
+                ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? -6.0f + plan->hold_shift_m[kHoldHall][0]
+                                                                             : -4.4f);
+            const float bz_l = ch_oz + plan->hub_lz - 3.65f + plan->hold_shift_m[kHoldHall][1];
             const float by_l = ch_oy + plan->floor_ly + 2.85f;
             if (should_emit(bx_l, by_l + 1.0f, bz_l, 3.0f, true)) {
                 const float draft = 0.06f + det_hypot_f(plan->wind_vx, plan->wind_vz) * 0.14f;
@@ -456,13 +462,16 @@ void InfiniteWorldStreamer::build_render_scene(
         // (§10.3).
         if (plan->archetype == ChunkArchetype::SubterraneanSettlement &&
             (plan->settlement_district_role == 0u || plan->settlement_district_role == 2u) && plan->has_settlement &&
-            plan->city_plan_v3.hydraulics.has_undershot_waterwheel && sc.r <= 1) {
+            plan->city_plan_v3.hydraulics.has_undershot_waterwheel && (!as_drawn || has_wheel(*plan)) && sc.r <= 1) {
             const float hc_x = ch_ox + plan->hub_lx;
             const float hc_z = ch_oz + plan->hub_lz;
             const float fl_y = ch_oy + plan->floor_ly;
             if (should_emit(hc_x + 5.8f, fl_y + 1.0f, hc_z + 2.2f, 4.5f, true)) {
-                append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + 5.8f, fl_y + 0.58f, hc_z + 0.90f,
-                                                    hc_x + 5.8f, fl_y, hc_z + 3.80f, time_s);
+                // The hammer strikes the anvil of the first settlement's forge, where that is beside the wheel.
+                const bool hammer = !as_drawn || wheel_drives_hammer(*plan);
+                append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + kWheelX, fl_y + kWheelAxleM,
+                                                    hc_z + kWheelZ, hc_x + kWheelX, fl_y,
+                                                    hc_z + (hammer ? kForgeZ : kWheelZ), time_s, hammer);
             }
         }
     }

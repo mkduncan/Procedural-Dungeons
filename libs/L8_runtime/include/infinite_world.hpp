@@ -318,6 +318,24 @@ struct MegaCavernVaultSpec {
     std::uint16_t mist_density_u16{18'000};
 };
 
+// A timber frame of a mine, or its brattice, in metres in its chunk: on the lower floor of its two ends, up to the roof
+struct MineFrame {
+    float floor_ly{0.0f};
+    float height_m{0.0f};
+};
+
+// Rails or a gutter along z, as far as the floor below them is level
+struct MineLane {
+    float floor_ly{0.0f};
+    float z0{0.0f}, z1{0.0f};
+};
+
+// A ready-made thing (kTpl...) that lies in a room, in metres in its chunk
+struct LaidThing {
+    std::size_t tpl{0};
+    float lx{}, ly{}, lz{}, yaw{}, scale{1.0f};
+};
+
 struct ChunkPlan {
     ChunkCoord3D coord{};
     MacroCoord macro_shift{};
@@ -363,6 +381,13 @@ struct ChunkPlan {
     std::uint8_t settlement_district_role{
         0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::CityPlanV3 city_plan_v3{};
+    // Worlds of 3.7.0 and later: which pieces of a settlement or a mine stand (infinite_world_places.hpp), and how far
+    // a building of the first settlement is moved, because its place is in a stair or a shaft
+    std::uint16_t place_pieces{0};
+    std::array<std::array<float, 2>, 7> hold_shift_m{};
+    std::array<MineFrame, 4> mine_frames{};
+    std::array<MineLane, 2> mine_lanes{};
+    std::vector<LaidThing> laid_things;
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};

@@ -1,6 +1,7 @@
 # Layer 8 Runtime Coordinator: Infinite 3D Volumetric World Streamer + Loopback QA Server (§2.2)
 add_library(islwe_runtime STATIC
     src/infinite_world_planning.cpp
+    src/infinite_world_places.cpp
     src/infinite_world_spawning.cpp
     src/infinite_world_sdf.cpp
     src/infinite_world_physics.cpp

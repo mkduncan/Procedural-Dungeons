@@ -1,4 +1,5 @@
 #include "infinite_world_internal.hpp"
+#include "infinite_world_places.hpp"
 #include "islwe/math/predicates.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/text/text_shaper.hpp"
@@ -979,8 +980,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         const bool settle_has_river = plan->hydro.has_river_channel;
         const std::int32_t settle_river_w =
             settle_has_river ? std::max<std::int32_t>(3'200, plan->hydro.river_width_mm) : 0;
-        // Derive river channel tangent causally from open portal axes (AP3-C3)
-        const Vec3Mm river_dir_q16 = (plan->portal_w && plan->portal_e) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+        // The canal is cut along x (eval_chamber_floor_ly_d). Before 3.7.0 the plan had it along z where there is no
+        // passage in the west and the east, and its bridge lay along the water.
+        const bool along_x = generator() >= config::WorldGenerator::V370 || (plan->portal_w && plan->portal_e);
+        const Vec3Mm river_dir_q16 = along_x ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
         plan->has_water = settle_has_river;
         plan->water_ly = settle_has_river ? (plan->floor_ly - 0.28f) : -40.0f;
         plan->has_settlement = true;
@@ -2270,6 +2273,23 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         return false;
     };
 
+    // Lays a ready-made thing beside the shafts. One that is larger than a mug has a body, half as wide as `half` on
+    // each side in metres, and lies along the axes as its body does.
+    const auto lay = [&](std::size_t tpl, float lx, float up, float lz, float yaw, float scale,
+                         std::array<float, 3> half = {}) {
+        if (near_shaft_plan(lx, lz, 0.6f)) return;
+        plan->laid_things.push_back({tpl, lx, plan->floor_ly + up, lz, yaw, scale});
+        if (half[1] == 0.0f) return;
+        plan->prop_colliders.push_back(
+            SolidColliderMm::from_local_meters(ColliderShape::Box, lx, plan->floor_ly + up + half[1], lz, half[0],
+                                               half[1], half[2], (tpl == kTplDamagedMetal) ? 3u : 1u));
+    };
+    constexpr std::array<float, 3> kSlabHalfM = {0.49f, 0.31f, 0.38f};
+    constexpr std::array<float, 3> kBlockHalfM = {0.25f, 0.22f, 0.25f};
+    constexpr std::array<float, 3> kPlateHalfM = {0.37f, 0.35f, 0.04f};
+    const bool as_drawn = generator() >= config::WorldGenerator::V370;
+    const bool places_as_drawn = as_drawn && (plan->archetype == ChunkArchetype::DelverMine ||
+                                              plan->archetype == ChunkArchetype::SubterraneanSettlement);
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
         for (float px : {-4.4f, 4.4f}) {
             for (float pz : {-4.4f, 4.4f}) {
@@ -2292,8 +2312,21 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                                                                                   0.72f, 0.58f, 3u, false, false));
             }
         }
+        if (as_drawn) {
+            lay(kTplSandstone, plan->hub_lx - 4.8f, 0.0f, plan->hub_lz + 2.6f, 0.0f, 1.1f, kSlabHalfM);
+            lay(kTplDamagedLimestone, plan->hub_lx + 5.2f, 0.0f, plan->hub_lz + 4.4f, 0.0f, 1.0f, kBlockHalfM);
+            lay(kTplDamagedMetal, plan->hub_lx - 5.2f, 0.0f, plan->hub_lz - 4.4f, 0.0f, 1.0f, kPlateHalfM);
+        }
         // Stone sanctum pedestal dais for artifact/map
-        if (!near_shaft_plan(plan->hub_lx + 3.4f, plan->hub_lz - 3.2f, 1.0f)) {
+        if (as_drawn && !near_shaft_plan(plan->hub_lx + 3.4f, plan->hub_lz - 3.2f, 1.0f)) {
+            // The three steps of append_octagonal_stepped_dais()
+            for (const auto& [radius, top] :
+                 std::array<std::pair<float, float>, 3>{{{1.10f, 0.16f}, {0.88f, 0.34f}, {0.67f, 0.52f}}}) {
+                plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                    ColliderShape::CylinderY, plan->hub_lx + 3.4f, plan->floor_ly + 0.5f * top, plan->hub_lz - 3.2f,
+                    radius, 0.5f * top, radius, 1u));
+            }
+        } else if (!near_shaft_plan(plan->hub_lx + 3.4f, plan->hub_lz - 3.2f, 1.0f)) {
             plan->prop_colliders.push_back(
                 SolidColliderMm::from_local_meters(ColliderShape::Box, plan->hub_lx + 3.4f, plan->floor_ly + 0.25f,
                                                    plan->hub_lz - 3.2f, 0.65f, 0.26f, 0.65f, 1u, false, false));
@@ -2302,6 +2335,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
                 ColliderShape::Box, plan->portal_n_u, plan->floor_ly + 2.2f, 3.2f, 3.2f, 2.4f, 0.22f, 3u, false, true));
         }
+    } else if (places_as_drawn) {
+        // build_places() below
     } else if (plan->archetype == ChunkArchetype::DelverMine) {
         for (float dz : {-4.6f, 0.0f, 4.6f}) {
             const float lz_p = plan->hub_lz + dz;
@@ -2381,6 +2416,34 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
     plan->expanded_bounds_mm =
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
+
+    if (places_as_drawn) {
+        std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
+        only_this[13] = plan;
+        build_places(*plan, [&](double lx, double ly, double lz) {
+            const auto mm = [](std::int64_t chunk, double m) {
+                return chunk * kChunkExtentMm + std::llround(m * 1000.0);
+            };
+            return ChunkEvalAccelerator::eval_plans_mm_d(
+                world_key_, macro_shift_, Vec3Mm{mm(cx, lx), mm(cy, ly), mm(cz, lz)}, only_this, nullptr, {}, false);
+        });
+        const float hx = plan->hub_lx, hz = plan->hub_lz;
+        if (plan->archetype == ChunkArchetype::DelverMine && stands(*plan, kMineRails)) {
+            const float up = plan->mine_lanes[0].floor_ly - plan->floor_ly;
+            lay(kTplDamagedMetal, mine_rail_x(*plan) + 2.3f, up, hz - 3.3f, 0.0f, 1.0f, kPlateHalfM);
+            lay(kTplLampOil, mine_rail_x(*plan) - 2.1f, up, hz + 1.8f, 0.3f, 1.35f);
+        } else if (plan->has_settlement && plan->settlement_district_role == 0u) {
+            const auto& hall = plan->hold_shift_m[kHoldHall];
+            const auto& bastion = plan->hold_shift_m[kHoldBastion];
+            if (stands(*plan, kHoldBastion))
+                lay(kTplSurveyTransit, hx + 4.15f + bastion[0], 1.26f, hz + 7.2f + bastion[1], 0.45f, 1.25f);
+            if (stands(*plan, kHoldHall)) {
+                lay(kTplCeramicMug, hx - 5.4f + hall[0], 0.34f, hz - 5.2f + hall[1], 0.9f, 1.4f);
+                lay(kTplLampOil, hx - 5.0f + hall[0], 0.34f, hz - 5.2f + hall[1], 0.2f, 1.3f);
+                lay(kTplDamagedLimestone, hx - 3.2f + hall[0], 0.0f, hz - 5.8f + hall[1], 0.0f, 1.0f, kBlockHalfM);
+            }
+        }
+    }
 
     if (plan->archetype == ChunkArchetype::AncientDungeon && size_gate) {
         std::shared_ptr<const ChunkPlan> north_plan;
@@ -2548,6 +2611,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f});
         plan->lights.push_back(
             {plan->hub_lx + 3.4f, plan->floor_ly + 2.2f, plan->hub_lz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f});
+    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement && places_as_drawn) {
+        // build_places() has put a light where something burns
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
         plan->lights.push_back(
             {plan->hub_lx - 6.0f, plan->floor_ly + 2.1f, plan->hub_lz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f});
