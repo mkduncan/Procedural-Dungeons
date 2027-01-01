@@ -15,7 +15,7 @@ Where there are three figures, they are those of the worlds `42`, `777` and `202
 | Parts of the world that are solid rock | 0 of 48600 (0.00 %) |
 | Longest way without a chamber 12 m wide | 61 m (56 to 118) in all worlds of the census; 53 to 184 m on the walk |
 | Heights of floors | 65 % (62 to 68) of all floor lies within 0.75 m of one height in its part, 10.8 m (10.8 to 11.0) over its lower edge |
-| Farthest rock in the picture | 131 m |
+| Farthest rock in the picture | to be measured again |
 | Light with the lamp off | the darkest picture has 23 to 64 of 255 on average, and 100.0 % of it is not black |
 | Nearest great cavern | 2751 m (1302 to 7338), 2020 m (1384 to 6363) up or down |
 | Largest dungeon, mine and settlement in one part of the world | dungeon 29 x 19 m, 33 m high; mine 13 x 10 m, 16 m high; settlement 16 x 16 m, 4 m high |
@@ -62,7 +62,6 @@ How they came about:
 | paced: chunks missing, by reason | upload 6, in work 176, not asked for 1761; around the player 123, vanished 35; to the west 842, to the east 294 | upload 91, in work 237, not asked for 1003; around the player 162, vanished 65; to the west 150, to the east 759 | upload 137, in work 390, not asked for 1308; around the player 240, vanished 89; to the west 396, to the east 414 |
 | paced: clear pixels | 255914 in 4 of 127 pictures, at most 255898 (27.77 %) | 106 in 5 of 127 pictures, at most 58 (0.01 %) | 638830 in 8 of 127 pictures, at most 378644 (41.09 %) |
 | paced: lines of sight that go through rock | 40 of 73152 | 18 of 73152 | 84 of 73152 |
-| paced: farthest rock, drawn and seen | 148 m, 149 m | 148 m, 93 m | 148 m, 149 m |
 | paced: front of a body more than 10 degrees off its way | 183979 of 195933 steps (93.90 %), shape unknown 0 | 207247 of 218729 steps (94.75 %), shape unknown 0 | 177021 of 188564 steps (93.88 %), shape unknown 0 |
 | paced: the same by way | n 73.40 %, ne 97.89 %, e 96.86 %, se 97.54 %, s 82.23 %, sw 97.19 %, w 99.11 %, nw 97.88 % | n 81.66 %, ne 97.61 %, e 97.64 %, se 98.33 %, s 83.68 %, sw 96.65 %, w 97.93 %, nw 98.33 % | n 74.46 %, ne 95.82 %, e 98.20 %, se 98.84 %, s 85.45 %, sw 95.67 %, w 97.97 %, nw 98.43 % |
 | paced: jumps of bodies between frames | 181094 of 555139 | 205833 of 630321 | 178264 of 547381 |
@@ -75,7 +74,6 @@ How they came about:
 | settled: chunks missing, by reason | upload 175, in work 0, not asked for 7278; around the player 0, vanished 1; to the west 2830, to the east 1748 | upload 229, in work 0, not asked for 5522; around the player 0, vanished 0; to the west 1621, to the east 1576 | upload 853, in work 0, not asked for 6118; around the player 0, vanished 0; to the west 2718, to the east 1444 |
 | settled: clear pixels | 26316 in 47 of 1485 pictures, at most 23635 (2.56 %) | 3698778 in 81 of 1485 pictures, at most 531668 (57.69 %) | 1583981 in 94 of 1485 pictures, at most 359702 (39.03 %) |
 | settled: lines of sight that go through rock | 800 of 855360 | 6081 of 855360 | 3742 of 855360 |
-| settled: farthest rock, drawn and seen | 148 m, 131 m | 148 m, 131 m | 148 m, 131 m |
 | settled: front of a body more than 10 degrees off its way | 836605 of 891440 steps (93.85 %), shape unknown 0 | 922125 of 978279 steps (94.26 %), shape unknown 0 | 860725 of 919549 steps (93.60 %), shape unknown 0 |
 | settled: the same by way | n 71.66 %, ne 97.83 %, e 98.30 %, se 98.73 %, s 83.14 %, sw 97.41 %, w 99.37 %, nw 94.90 % | n 74.69 %, ne 97.67 %, e 97.27 %, se 98.71 %, s 82.38 %, sw 96.53 %, w 98.96 %, nw 99.08 % | n 74.54 %, ne 95.79 %, e 98.65 %, se 99.14 %, s 84.04 %, sw 95.56 %, w 97.70 %, nw 98.21 % |
 | settled: jumps of bodies between frames | 823596 of 2524896 | 915355 of 2807362 | 876763 of 2685700 |
@@ -153,7 +151,7 @@ They are taken by [`scripts/walk_pictures.py`](../../scripts/walk_pictures.py), 
 | Places that the player does not get out of | A minute and a half within two steps of one place, with jumps and digs. Then it goes back to its last checkpoint, as after a death |
 | The echo | The time the sound takes to die away by 60 dB, as the player hears it, where the space is narrower than 4 m, in halls at least 12 m wide, and elsewhere |
 | The lamp off | For five seconds every two minutes: how bright the picture is, from 0 to 255, and how much of it is not black |
-| The farthest rock in the picture | The last distance at which at least 20 pixels in the middle of a picture can be told from the haze |
+| The farthest rock in the picture | The last distance at which at least 20 pixels in the middle of a picture can be told from the haze. From 95 m on, all distances look the same in the picture of the depths |
 | Memory | What the system says that the program holds, every ten seconds |
 
 The first 630 seconds (`paced` in the table of the worlds) run at the pace of the clock. Meshes come there as soon as they come to a player. After that (`settled`) the walk goes as fast as it can, and waits for each mesh, so that **two walks in one world give the same figures** on any machine. Only counts of pixels and lines of sight may differ, by ten at most among the thousand million of an hour, because lamps flicker and plants sway by the clock. CI walks twice in the world `42` and compares.

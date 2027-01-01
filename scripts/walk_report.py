@@ -92,8 +92,9 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         out.append((f"{name}: clear pixels", f"{p['clear_pixels']} in {p['with_clear_pixels']} of {p['pictures']} pictures, at most "
                     f"{p['most_clear_pixels']} ({share(p['most_clear_pixels'], p['pixels'] / max(p['pictures'], 1))})"))
         out.append((f"{name}: lines of sight that go through rock", f"{p['lines_through_rock']} of {p['lines_of_sight']}"))
-        out.append((f"{name}: farthest rock, drawn and seen",
-                    f"{p['farthest_drawn_mm'] / 1000:.0f} m, {p['farthest_seen_mm'] / 1000:.0f} m"))
+        if "farthest_seen_mm" in p:
+            out.append((f"{name}: farthest rock, drawn and seen",
+                        f"{p['farthest_drawn_mm'] / 1000:.0f} m, {p['farthest_seen_mm'] / 1000:.0f} m"))
         out.append((f"{name}: front of a body more than 10 degrees off its way",
                     f"{b['front_differs_over_10_degrees']} of {b['steps']} steps ({share(b['front_differs_over_10_degrees'], b['steps'])}), "
                     f"shape unknown {b['unknown_shape']}"))

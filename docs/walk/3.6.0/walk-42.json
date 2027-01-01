@@ -583,8 +583,6 @@
   "looks_around": 630,
   "pictures": {
    "clear_pixels": 255914,
-   "farthest_drawn_mm": 148438,
-   "farthest_seen_mm": 149000,
    "lines_of_sight": 73152,
    "lines_through_rock": 40,
    "most_clear_pixels": 255898,
@@ -677,8 +675,6 @@
   "looks_around": 2969,
   "pictures": {
    "clear_pixels": 26316,
-   "farthest_drawn_mm": 148438,
-   "farthest_seen_mm": 131000,
    "lines_of_sight": 855360,
    "lines_through_rock": 800,
    "most_clear_pixels": 23635,

@@ -90,7 +90,7 @@ public:
                const PlayState& st);
     [[nodiscard]] std::vector<runtime::DrawnBody>& bodies() noexcept { return bodies_; }
     [[nodiscard]] bool wants_picture() const noexcept;
-    static constexpr float kViewOfDepth = 3.0f; // As F6 switches it on: exp(-0.042 * metres), in grey
+    static constexpr float kViewOfDepth = 3.0f; // As F6 switches it on: the farther, the darker
     [[nodiscard]] std::filesystem::path picture_file() const { return options_.out_dir / "picture.bmp"; }
     [[nodiscard]] std::filesystem::path depth_file() const { return options_.out_dir / "depth.bmp"; }
     // Counts what these two files show

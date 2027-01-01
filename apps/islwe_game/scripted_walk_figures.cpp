@@ -161,9 +161,12 @@ struct Bitmap {
     return b;
 }
 
-// How far away something is in the view of the depth
+// How far away something is in the view of the depth. The shader writes exp(-0.042 * metres) to the power of 2.2, and
+// the target puts the curve of sRGB over it. The darkest grey, 0, is everything from 95 m on.
 [[nodiscard]] float metres_of(int grey) noexcept {
-    return -std::log(std::max(static_cast<float>(grey), 0.5f) / 255.0f) / 0.042f;
+    const float shown = std::max(static_cast<float>(grey), 0.5f) / 255.0f;
+    const float light = shown <= 0.04045f ? shown / 12.92f : std::pow((shown + 0.055f) / 1.055f, 2.4f);
+    return -std::log(light) / (2.2f * 0.042f);
 }
 
 } // namespace
@@ -1150,7 +1153,7 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
                 continue;
             }
             darkest = std::min(darkest, grey(x, y));
-            if (metres_of(grey(x, y)) < kVeiledM + 2.0f) continue;
+            if (grey(x, y) > 0) continue;
             ++hazy;
             for (std::size_t k = 0; k < 3; ++k)
                 haze[k] += seen->rgb[(y * width + x) * 3u + k];
@@ -1193,7 +1196,7 @@ void ScriptedWalk::picture(runtime::InfiniteWorldStreamer& streamer) {
         const auto x = static_cast<std::size_t>((u + 1.0f) * 0.5f * static_cast<float>(width));
         const auto y = static_cast<std::size_t>((1.0f - v) * 0.5f * static_cast<float>(height));
         const float shown = is_clear(x, y) ? kVeiledM : std::min(metres_of(grey(x, y)), kVeiledM);
-        const float unsure = is_clear(x, y) ? 0.0f : 1.5f / (0.042f * static_cast<float>(std::max(grey(x, y), 1)));
+        const float unsure = is_clear(x, y) ? 0.0f : metres_of(grey(x, y)) - metres_of(grey(x, y) + 2);
         const Vec3 d = towards(u, v);
         ++f.rays;
         const float allowed = std::min(shown - std::max({1.5f, shown * 0.10f, unsure}), kSharpM);

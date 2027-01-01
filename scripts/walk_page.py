@@ -72,7 +72,8 @@ class Release:
              f"{spread([w['way']['longest_without_a_hall_mm'] / 1000 for w in walks], ' m')} on the walk"),
             ("Heights of floors", f"{worlds['floor within 0.75 m of that height']} of all floor lies within 0.75 m of one height in its part, "
              f"{worlds['commonest height of a floor in its block']} over its lower edge"),
-            ("Farthest rock in the picture", spread([w["settled"]["pictures"]["farthest_seen_mm"] / 1000 for w in walks], " m")),
+            ("Farthest rock in the picture", spread([w["settled"]["pictures"]["farthest_seen_mm"] / 1000 for w in walks], " m")
+             if all("farthest_seen_mm" in w["settled"]["pictures"] for w in walks) else "to be measured again"),
             ("Light with the lamp off", f"the darkest picture has {spread([d['least_mean_milli'] / 1000 for d in dark])} of 255 on average, and "
              f"{min(d['least_lit_share_milli'] for d in dark) / 10:.1f} % of it is not black" if dark else "-"),
             ("Nearest great cavern", worlds["nearest great cavern"]),
