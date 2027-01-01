@@ -276,12 +276,18 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
         for (auto& s : w.Rho.spans)
             if (!spans_.contains(s.id)) s.sigma_ci_mpa = 1;
     }
-    if (options_.fault == WalkFault::StoneInAir && step_ % 1'200 == 300) {
-        const Vec3Mm at{eye.x, eye.y + 900, eye.z};
-        w.Dcal.sdf_edits[chunk_at(at)].push_back(geometry::SdfEditDelta{
-            geometry::SdfEditKind::DepositTalus,
-            Vec3Mm{floor_mod(at.x, kChunkExtentMm), floor_mod(at.y, kChunkExtentMm), floor_mod(at.z, kChunkExtentMm)},
-            Vec3Mm{}, 500, 0u, 0u, w.Omega.now.ticks});
+    if (options_.fault == WalkFault::StoneInAir && step_ - last_stone_step_ >= 1'200 && step_ % 20 == 0) {
+        for (std::int64_t up = 800; up <= 6'000; up += 200) {
+            const Vec3Mm at{eye.x, eye.y + up, eye.z};
+            const ChunkCoord3D c = chunk_at(at);
+            if (c != streamer.origin_chunk() || streamer.eval_world_sdf_global_mm(at) < 1.1f) continue;
+            w.Dcal.sdf_edits[c].push_back(geometry::SdfEditDelta{
+                geometry::SdfEditKind::DepositTalus,
+                Vec3Mm{at.x - c.x * kChunkExtentMm, at.y - c.y * kChunkExtentMm, at.z - c.z * kChunkExtentMm}, Vec3Mm{},
+                600, 0u, 0u, w.Omega.now.ticks});
+            last_stone_step_ = step_;
+            break;
+        }
     }
 
     for (const auto& e : streamer.snapshot_entities()) {
@@ -487,12 +493,51 @@ void ScriptedWalk::feel_space(runtime::InfiniteWorldStreamer& streamer, Vec3Mm e
     since_hall_m_ = 0.0;
 }
 
-// Parts of the mesh of a chunk that touch neither rock nor another part that does
+// Whether a part of the mesh is a piece of rock with air all around it
+void ScriptedWalk::look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D c,
+                                const std::vector<Vec3>& corners) {
+    Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f}, middle{};
+    for (const auto& p : corners)
+        for (std::size_t k = 0; k < 3; ++k) {
+            low[k] = std::min(low[k], p[k]);
+            high[k] = std::max(high[k], p[k]);
+            middle[k] += p[k] / static_cast<float>(corners.size());
+        }
+    for (std::size_t k = 0; k < 3; ++k) // Nothing that the next chunk may hold, and no whole world of its own
+        if (low[k] < 0.3f || high[k] > kChunkM - 0.3f || high[k] - low[k] < 0.4f || high[k] - low[k] > 8.0f) return;
+    const auto rock = [&](const Vec3& p) { return streamer.eval_world_sdf_global_mm(world_mm(p, c)); };
+    if (rock(middle) > -0.05f) return;
+    std::size_t at_rock = 0, looked_at = 0;
+    for (std::size_t i = 0; i < corners.size(); i += std::max<std::size_t>(1u, corners.size() / 40u)) {
+        ++looked_at;
+        at_rock += std::fabs(rock(corners[i])) < 0.2f ? 1u : 0u;
+    }
+    if (at_rock * 10u < looked_at * 9u) return;
+    for (std::size_t k = 0; k < 3; ++k) {
+        Vec3 before = *std::ranges::min_element(corners, {}, [k](const Vec3& p) { return p[k]; });
+        Vec3 behind = *std::ranges::max_element(corners, {}, [k](const Vec3& p) { return p[k]; });
+        before[k] -= 0.2f;
+        behind[k] += 0.2f;
+        if (rock(before) < 0.05f || rock(behind) < 0.05f) return;
+    }
+    const Vec3Mm at = world_mm(middle, c);
+    if (!parts_in_air_.insert({true, {floor_div(at.x, 1'500LL), floor_div(at.y, 1'500LL), floor_div(at.z, 1'500LL)}})
+             .second)
+        return;
+    ++rock_in_air_;
+    char what[96];
+    std::snprintf(what, sizeof(what), "a piece of %.1f x %.1f x %.1f m that touches nothing",
+                  static_cast<double>(high[0] - low[0]), static_cast<double>(high[1] - low[1]),
+                  static_cast<double>(high[2] - low[2]));
+    note("rock in the air", at, what);
+}
+
+// Parts of the mesh of a chunk that touch neither rock nor another part that does. Looks again when the mesh changed.
 void ScriptedWalk::count_loose_parts(runtime::InfiniteWorldStreamer& streamer) {
     const ChunkCoord3D c = streamer.origin_chunk();
-    if (parts_looked_at_.contains(c)) return;
     const auto mesh = streamer.resident_mesh(c, 0u);
-    if (!mesh) return;
+    if (!mesh || mesh == parts_of_) return;
+    parts_of_ = mesh;
     parts_looked_at_.insert(c);
     const auto& v = mesh->vertices;
     const auto& idx = mesh->indices;
@@ -535,6 +580,12 @@ void ScriptedWalk::count_loose_parts(runtime::InfiniteWorldStreamer& streamer) {
             const auto& at = v[p.vertices[i]];
             p.held = streamer.eval_world_sdf_global_mm(world_mm({at.x, at.y, at.z}, c)) < 0.30f;
         }
+        if (!p.held) continue;
+        std::vector<Vec3> corners;
+        corners.reserve(p.vertices.size());
+        for (const std::uint32_t i : p.vertices)
+            corners.push_back({v[i].x, v[i].y, v[i].z});
+        look_at_part(streamer, c, corners);
     }
     const auto touch = [](const Part& a, const Part& b) {
         for (std::size_t k = 0; k < 3; ++k)
@@ -551,13 +602,16 @@ void ScriptedWalk::count_loose_parts(runtime::InfiniteWorldStreamer& streamer) {
     }
     for (const auto& [r, p] : parts) {
         if (p.held) continue;
+        const Vec3Mm at = world_mm({(p.low[0] + p.high[0]) * 0.5f, p.low[1], (p.low[2] + p.high[2]) * 0.5f}, c);
+        if (!parts_in_air_.insert({false, {floor_div(at.x, 500LL), floor_div(at.y, 500LL), floor_div(at.z, 500LL)}})
+                 .second)
+            continue;
         ++loose_parts_;
         char what[96];
         std::snprintf(what, sizeof(what), "%.1f x %.1f x %.1f m, %zu triangles",
                       static_cast<double>(p.high[0] - p.low[0]), static_cast<double>(p.high[1] - p.low[1]),
                       static_cast<double>(p.high[2] - p.low[2]), p.vertices.size() / 3u);
-        note("drawn part in the air",
-             world_mm({(p.low[0] + p.high[0]) * 0.5f, p.low[1], (p.low[2] + p.high[2]) * 0.5f}, c), what);
+        note("drawn part in the air", at, what);
     }
 }
 
@@ -901,7 +955,8 @@ void ScriptedWalk::count_obstacles(const render::RenderFrameDesc& frame, runtime
     note("stopped by nothing drawn", eye, what);
 }
 
-// Around the player, at the height of the knees and of the chest: how far it is to what is solid, and to what is drawn
+// Around the player, at the height of the knees and of the chest: how far it is to what is solid, and to what is drawn.
+// A line along a wall comes near to it long before it meets it, so each of the two is asked at the place of the other.
 void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
                                            runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
     const ChunkCoord3D origin = streamer.origin_chunk();
@@ -931,7 +986,7 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
         while (solid < reach) {
             const auto open =
                 static_cast<float>(streamer.eval_collision_sdf_mm(world_mm(along(from, d, solid), origin))) * 0.001f;
-            if (open < 0.03f) break;
+            if (open < -0.05f) break;
             solid += std::max(open * 0.9f, 0.04f);
         }
         solid = std::min(solid, reach);
@@ -944,7 +999,23 @@ void ScriptedWalk::compare_solid_and_drawn(const render::RenderFrameDesc& frame,
         }
         if (std::fabs(solid - drawn) < kUnlikeM) continue;
         const bool only_solid = solid < drawn;
-        const Vec3Mm at = world_mm(along(from, d, std::min(solid, drawn)), origin);
+        const Vec3 where = along(from, d, std::min(solid, drawn));
+        const Vec3Mm at = world_mm(where, origin);
+        if (only_solid) {
+            bool near_drawn = false;
+            for (int k = 0; k < 27 && !near_drawn && !blind; ++k) {
+                const Vec3 end{where[0] + static_cast<float>(k % 3 - 1) * 0.45f,
+                               where[1] + static_cast<float>(k / 3 % 3 - 1) * 0.45f,
+                               where[2] + static_cast<float>(k / 9 - 1) * 0.45f};
+                near_drawn =
+                    k != 13 &&
+                    (grid->first_hit(where, end).has_value() ||
+                     first_in_list(frame.world_vertices, frame.world_indices, solid_indices, where, end).has_value());
+            }
+            if (near_drawn) continue;
+        } else if (streamer.eval_collision_sdf_mm(at) < 300) {
+            continue;
+        }
         const bool near_body = std::ranges::any_of(streamer.snapshot_entities(), [&](const auto& e) {
             return e.active && flat_m(e.pos_mm, at) < 1.2 && std::llabs(e.pos_mm.y - at.y) < 2'500;
         });
@@ -1198,6 +1269,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     rock["heaps_in_the_air"] = heaps_in_air_;
     rock["chunks_looked_at_for_parts"] = static_cast<std::int64_t>(parts_looked_at_.size());
     rock["drawn_parts_in_the_air"] = loose_parts_;
+    rock["pieces_in_the_air"] = rock_in_air_;
     JsonValue things = JsonValue::object();
     for (const auto& [kind, n] : in_air_by_kind_)
         things[kind] = n;

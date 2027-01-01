@@ -163,6 +163,8 @@ private:
     [[nodiscard]] static bool in_sight(runtime::InfiniteWorldStreamer& streamer, Vec3Mm from, Vec3Mm to);
     void count_people(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye);
     void feel_space(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye, float echo_s);
+    void look_at_part(runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D c,
+                      const std::vector<std::array<float, 3>>& corners);
     void compare_solid_and_drawn(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
                                  const PlayState& st);
     void count_light(const std::vector<std::uint8_t>& rgb, std::size_t width, std::size_t height);
@@ -243,6 +245,9 @@ private:
     std::set<std::string> in_air_;
     std::map<std::string, std::int64_t> in_air_by_kind_;
     std::set<ChunkCoord3D> parts_looked_at_;
+    std::shared_ptr<const runtime::ChunkMeshEntry> parts_of_; // The mesh whose parts were looked at last
+    std::set<std::pair<bool, Cell>> parts_in_air_;            // Rock, or something else that is drawn
+    std::int64_t rock_in_air_{0}, last_stone_step_{-1'200};
 
     // Bodies
     struct Body {

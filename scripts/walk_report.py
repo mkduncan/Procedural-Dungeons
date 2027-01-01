@@ -3,18 +3,22 @@
 
   walk_report.py table <walk.json>...         the figures side by side, as Markdown
   walk_report.py same <a.json> <b.json>       fails when two walks of one seed do not give the same figures
-  walk_report.py counted <sound.json> <faulty.json> <figure> <least>
-                                              fails when a fault that was put in on purpose does not show
+  walk_report.py faults <folder> <fault>...   fails when a fault that was put in on purpose (`--walk-fault`) does not
+                                              show against `walk-42-first`; the folder holds one folder for each walk
   walk_report.py notes <walk.json> [<kind>]   what was noted, with its place
+  walk_report.py keep <walk.json> <kept.json> the same report without its notes, to keep with a release
   walk_report.py png <folder>                 turns the pictures of a walk into PNG files
   walk_report.py census <census.jsonl>...     what the worlds are like, over all seeds of each file, as Markdown
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import struct
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -104,6 +108,8 @@ def rows(walk: dict) -> list[tuple[str, str]]:
     out.append(("roofs that fell by themselves", f"{rock['fell_when_they_joined']} when they joined, {rock['fell_later_by_themselves']} later, "
                 f"of {rock['spans']}; {rock['fell_near_a_dig']} near a dig"))
     out.append(("heaps of rock in the air", f"{rock['heaps_in_the_air']} of {rock['heaps']}"))
+    if "pieces_in_the_air" in rock:
+        out.append(("pieces of rock that touch nothing", str(rock["pieces_in_the_air"])))
     things = ", ".join(f"{k} {v}" for k, v in sorted(rock["things_in_the_air"].items())) or "none"
     out.append(("things in the air", things))
     out.append(("drawn parts in the air", f"{rock['drawn_parts_in_the_air']} in {rock['chunks_looked_at_for_parts']} chunks"))
@@ -144,14 +150,37 @@ def same(a: str, b: str) -> int:
     return 1 if wrong else 0
 
 
-def counted(sound: str, faulty: str, figure: str, least: int) -> int:
-    def value(path: str) -> int:
-        f = flat(load(path))
-        return sum(int(f.get(name, 0)) for name in figure.split("+"))  # type: ignore[call-overload]
+# Which figure a fault raises, and by how much at least in five minutes. A name that ends in a dot is a group of figures.
+FAULTS = {
+    "turned-bodies": (("settled.bodies.wrong_to.n", "settled.bodies.wrong_to.s"), 200),
+    "jumping-bodies": (("settled.bodies.frames_with_a_jump",), 10_000),
+    "missing-chunk": (("settled.chunks.missing_around_the_player",), 60),
+    "weak-roofs": (("rock.fell_when_they_joined", "rock.fell_later_by_themselves"), 20),
+    "stone-in-air": (("rock.pieces_in_the_air",), 2),
+    "paper-wall": (("settled.walked_through.", "settled.drawn_not_solid."), 2),
+    "undrawn-wall": (("settled.solid_not_drawn",), 5),
+}
 
-    a, b = value(sound), value(faulty)
-    print(f"{figure}: {a} without the fault, {b} with it")
-    return 0 if b - a >= least else 1
+
+def faults(folder: str, names: list[str]) -> int:
+    def value(name: str, figures: tuple[str, ...]) -> int:
+        f = flat(load(str(Path(folder) / f"walk-42-{name}" / "walk.json")))
+        return sum(int(v) for k, v in f.items() if any(k == g or (g[-1] == "." and k.startswith(g)) for g in figures))  # type: ignore[call-overload]
+
+    missed = 0
+    for fault in names:
+        figures, least = FAULTS[fault]
+        sound, faulty = value("first", figures), value(fault, figures)
+        seen = faulty - sound >= least
+        missed += not seen
+        print(f"{'OK' if seen else 'NOT COUNTED'}: {fault}: {' + '.join(figures)}: {sound} without it, {faulty} with it")
+    return 1 if missed else 0
+
+
+def keep(path: str, kept: str) -> int:
+    walk = {k: v for k, v in load(path).items() if k not in ("notes", "notes_of_a_kind")}
+    Path(kept).write_bytes((json.dumps(walk, indent=1, sort_keys=True) + "\n").encode())
+    return 0
 
 
 def notes(path: str, kind: str | None) -> int:
@@ -247,13 +276,82 @@ def census(paths: list[str]) -> int:
     return 0
 
 
+def self_test() -> int:
+    """A walk as the game writes it, in small: what differs has to be found, and a fault that does not show as well."""
+    bodies = {"steps": 1000, "front_differs_over_10_degrees": 900, "unknown_shape": 0, "frames": 3000, "frames_with_a_jump": 900,
+              "steps_to": dict.fromkeys(("n", "ne", "e", "se", "s", "sw", "w", "nw"), 125),
+              "wrong_to": dict.fromkeys(("n", "ne", "e", "se", "s", "sw", "w", "nw"), 110)}
+    part = {"steps": 2400, "frames": 7200, "deaths": 0, "stopped_by_nothing_drawn": 0, "walked_through": {}, "looks_around": 9,
+            "solid_not_drawn": 0, "drawn_not_solid": {"built or grown": 2}, "bodies": bodies,
+            "pictures": dict.fromkeys(("pictures", "with_clear_pixels", "clear_pixels", "most_clear_pixels", "pixels",
+                                       "lines_of_sight", "lines_through_rock", "farthest_drawn_mm", "farthest_seen_mm"), 1),
+            "chunks": dict.fromkeys(("frames_with_a_missing_chunk", "missing", "missing_around_the_player", "missing_waits_for_upload",
+                                     "missing_in_work", "missing_not_asked_for", "vanished", "longest_gap_frames"), 0)}
+    space = {"looks": 3, "least_milli": 4800, "most_milli": 4800}
+    walk = {"version": "3.6.0", "seed": "26207e51010000002a00000000000000", "fault": 0, "paced": part, "settled": part,
+            "way": dict.fromkeys(("steps", "length_mm", "farthest_from_start_mm", "chunks", "goals", "goals_given_up", "digs",
+                                  "longest_without_a_hall_mm", "before_the_first_hall_mm", "hung_at_the_rock", "steps_without_oil"), 1),
+            "met": {"persons": 1, "names": 1, "sentences": 1, "most_of_one_name_in_sight": 1, "chunks": {"NaturalCavern": 1}},
+            "echo": {"narrow": space, "hall": space, "between": {"looks": 0}}, "lamp_off": {"pictures": 0},
+            "rock": {**dict.fromkeys(("spans", "fell_when_they_joined", "fell_later_by_themselves", "fell_near_a_dig", "heaps",
+                                      "heaps_in_the_air", "chunks_looked_at_for_parts", "drawn_parts_in_the_air", "pieces_in_the_air"), 0), "things_in_the_air": {}},
+            "memory": [{"step": 0, "mib": 160}, {"step": 1200, "mib": 200}], "notes": [], "notes_of_a_kind": {},
+            "pace": dict.fromkeys(("paced_steps", "paced_seconds_milli", "first_complete_view_frames", "first_complete_view_ms"), 1)}
+    world = {"version": "3.6.0", "blocks": 2, "solid_blocks": 1, "open_share_milli": 140, "under_water_share_milli": 17,
+             "floors": {"commonest_height_mm": 10750, "share_there_milli": 660}, "kinds": {"DelverMine": 1, "NaturalCavern": 1},
+             "slopes_milli": dict.fromkeys(("to_05", "to_15", "to_30", "to_45", "steeper"), 200), "longest_way_without_chamber_mm": 9000,
+             "way_to_a_chamber_mm": {"mean": 4000, "farthest": 9000}, "blocks_with_chamber": 1, "nearest_great_cavern": {"in_27_regions": 0},
+             "built_places": [{"kind": "mine", "blocks": 1, "east_mm": 1, "south_mm": 2, "up_mm": 3}], "persons": 3, "names": ["A"],
+             "sentences": ["B"]}
+    with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as said:
+        def write(name: str, value: dict) -> str:
+            file = Path(temp) / name / "walk.json"
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(json.dumps(value), encoding="utf-8")
+            return str(file)
+
+        def changed(path: str, value: object) -> dict:
+            out = json.loads(json.dumps(walk))
+            at = out
+            *way, last = path.split("/")
+            for k in way:
+                at = at[k]  # type: ignore[assignment]
+            at[last] = value  # type: ignore[index]
+            return out
+
+        first = write("walk-42-first", walk)
+        assert table([first]) == 0 and same(first, write("walk-42-again", walk)) == 0
+        assert same(first, write("walk-42-again", changed("rock/spans", 1))) == 1, "another number of roofs passed"
+        assert same(first, write("walk-42-again", changed("paced/chunks/missing", 5))) == 0, "the speed of the machine counts"
+        for fault, path, value in (
+            ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
+            ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
+            ("stone-in-air", "rock/pieces_in_the_air", 4), ("paper-wall", "settled/walked_through/loose thing", 3),
+            ("undrawn-wall", "settled/solid_not_drawn", 7),
+        ):
+            write(f"walk-42-{fault}", changed(path, value))
+        assert faults(temp, list(FAULTS)) == 0, said.getvalue()
+        write("walk-42-weak-roofs", walk)
+        assert faults(temp, ["weak-roofs"]) == 1, "a fault that does not show passed"
+        assert keep(first, str(Path(temp) / "kept.json")) == 0 and same(first, str(Path(temp) / "kept.json")) == 0
+        lines = Path(temp) / "census.jsonl"
+        lines.write_text((json.dumps(world) + "\n") * 2, encoding="utf-8")
+        assert census([str(lines)]) == 0 and "2 of 4 (50.00 %)" in said.getvalue()
+    print("OK: walk_report.py self-test passed.")
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[1:] == ["--self-test"]:
+        return self_test()
     if len(argv) >= 3 and argv[1] == "table":
         return table(argv[2:])
     if len(argv) == 4 and argv[1] == "same":
         return same(argv[2], argv[3])
-    if len(argv) == 6 and argv[1] == "counted":
-        return counted(argv[2], argv[3], argv[4], int(argv[5]))
+    if len(argv) >= 4 and argv[1] == "faults" and set(argv[3:]) <= set(FAULTS):
+        return faults(argv[2], argv[3:])
+    if len(argv) == 4 and argv[1] == "keep":
+        return keep(argv[2], argv[3])
     if len(argv) in (3, 4) and argv[1] == "notes":
         return notes(argv[2], argv[3] if len(argv) == 4 else None)
     if len(argv) == 3 and argv[1] == "png":
