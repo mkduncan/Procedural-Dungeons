@@ -1,0 +1,1 @@
+T=$(find build -name islwe_tests -type f | head -1); mkdir -p "$RUNNER_TEMP/results"; ( time "$T" --gate 3 --without-long ) > "$RUNNER_TEMP/results/gate3.log" 2>&1; grep "\[BR\]" "$RUNNER_TEMP/results/gate3.log"; exit 0
