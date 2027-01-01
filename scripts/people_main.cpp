@@ -37,14 +37,14 @@ int main(int, char** argv) {
     int east = 0, west = 0;
     for (std::uint64_t seed : {42ull, 777ull, 2026ull, 7ull}) {
         auto w = world::World::create(seed128_from_u64(0ull, seed), *config::resolve_rule_stack("default", seed128_from_u64(0ull, seed)));
-        runtime::InfiniteWorldStreamer st(w.Omega.master_seed, 2u, 0u, 256u);
+        runtime::InfiniteWorldStreamer st(w.Omega.master_seed, 2u);
         st.set_attached_world(&w);
         runtime::FpsControllerState ctrl{};
         ctrl.free_fly = true;
         float lx = 16.384f, ly = 12.0f, lz = 16.384f;
         st.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
         std::map<StableId, Vec3Mm> before;
-        for (int step = 0; step < 1200 && (east < 2 || west < 2); ++step) {
+        for (int step = 0; step < 3000 && (east < 2 || west < 2); ++step) {
             st.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, true);
             st.register_spawn_window();
             st.step_living_entities(lx, ly, lz, ctrl, 0.05f);
@@ -64,6 +64,11 @@ int main(int, char** argv) {
                 bool open = true;
                 for (float t = 0.15f; t <= 1.0f; t += 0.05f)
                     open = open && st.eval_local_sdf(px + (cx - px) * t, cy, pz + (cz - pz) * t) > 0.25f;
+                for (const auto& o : w.E.population.inhabitants) {
+                    if (!o.active || o.id == e.id || o.level < world::RealizationTier::R3) continue;
+                    const float ox = float(o.pos_mm.x) * 0.001f - px, oz = float(o.pos_mm.z) * 0.001f - pz;
+                    open = open && (std::abs(ox) > 2.6f || oz < -3.0f || oz > 4.0f);  // Nobody else in the picture
+                }
                 if (!open) continue;
                 render::RenderFrameDesc fr{};
                 st.build_render_scene(2.5f, cx, cy, cz, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices, fr.world_indices, fr.lights, &fr.shadow_index_count);
