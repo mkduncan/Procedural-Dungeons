@@ -3887,14 +3887,12 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
     if (has_flux_seg) {
         auto fl_res = read_flux_ledger_batch(wid);
         if (!fl_res) return std::unexpected(fl_res.error());
-        // Animals that changed their level since the last step are booked anew, in receipts with ids of their own: the
-        // revision is part of the id. They alone move biomass between two steps, and are no events in the world.
+        // Animals that changed their level alone move biomass between two steps, and are no events in the world.
         const std::int64_t now = w_res->Omega.now.ticks;
-        const auto since_last_step = std::ranges::count(*fl_res, now, &tx::FluxReceipt::tick);
         const bool only_levels = now == 0 && std::ranges::all_of(*fl_res, [](const tx::FluxReceipt& r) {
                                      return r.quantity == tx::ConservedQuantity::BiomassMg;
                                  });
-        w_res->flux_gate.restore_committed_ledger(*fl_res, 1u + static_cast<std::uint64_t>(since_last_step), now);
+        w_res->flux_gate.restore_committed_ledger(*fl_res, 1u, now);
         if (only_levels) w_res->level_bookings = w_res->flux_gate.revision();
         if (auto upgx = tx::serialize_upgx_batch(w_res->flux_gate.committed_receipts())) {
             w_res->last_upgx_batch = std::move(*upgx);
