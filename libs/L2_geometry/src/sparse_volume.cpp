@@ -521,8 +521,8 @@ std::vector<std::uint8_t> SparseChunkVolume::pack() const {
     for (const auto& brick : bricks_) {
         if (!brick) continue;
         for (std::size_t i = 0; i < kVoxelsPerBrick; ++i) {
-            const auto off = static_cast<std::uint16_t>(static_cast<std::uint16_t>(brick->dist_mm[i]) -
-                                                        from_its_neighbours(brick->dist_mm, i));
+            const std::uint32_t is = static_cast<std::uint16_t>(brick->dist_mm[i]);
+            const std::uint32_t off = (is - from_its_neighbours(brick->dist_mm, i)) & 0xFFFFu;
             words[i] = static_cast<std::uint16_t>((off << 1u) ^ (off >= 0x8000u ? 0xFFFFu : 0u));
         }
         append_words();
@@ -569,7 +569,8 @@ std::shared_ptr<SparseChunkVolume> SparseChunkVolume::unpack(std::span<const std
         auto brick = std::make_unique<VoxelBrick>();
         take_words();
         for (std::size_t i = 0; i < kVoxelsPerBrick; ++i) {
-            const auto off = static_cast<std::uint16_t>((words[i] >> 1u) ^ ((words[i] & 1u) != 0u ? 0xFFFFu : 0u));
+            const std::uint32_t word = words[i];
+            const std::uint32_t off = (word >> 1u) ^ ((word & 1u) != 0u ? 0xFFFFu : 0u);
             brick->dist_mm[i] =
                 static_cast<std::int16_t>(static_cast<std::uint16_t>(off + from_its_neighbours(brick->dist_mm, i)));
         }
