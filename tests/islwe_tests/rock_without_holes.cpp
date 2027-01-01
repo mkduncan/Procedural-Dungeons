@@ -620,9 +620,9 @@ void who_digs_stands_in_rock() {
             stand(mouth);
             const Point rim{p.lx, p.ly, p.lz};
             for (int k = 0, looked = 0; k < 343 && looked < 5; ++k) {
-                const int i = k * 100 % 343;
+                const int at = k * 100 % 343;
                 const auto aside = [](int n) { return 0.5f * static_cast<float>(n % 7 - 3); };
-                const Point x{rim[0] + aside(i), rim[1] + aside(i / 7), rim[2] + aside(i / 49)};
+                const Point x{rim[0] + aside(at), rim[1] + aside(at / 7), rim[2] + aside(at / 49)};
                 if (std::min({x[0], x[1], x[2]}) < 0.5f || std::max({x[0], x[1], x[2]}) > 32.2f || was(x) < 0.35f)
                     continue;
                 const float open = p.st.eval_local_sdf(x[0], x[1], x[2]);
