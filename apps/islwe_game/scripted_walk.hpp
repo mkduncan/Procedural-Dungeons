@@ -61,6 +61,9 @@ private:
     static constexpr float kCellM = 0.5f;
     static constexpr float kAroundM = 1.0f;
     [[nodiscard]] static int cell_of(float v) noexcept;
+public:
+    [[nodiscard]] std::size_t probe_bytes() const noexcept { return triangles_.capacity() * 36u + (first_.capacity() + ids_.capacity()) * 4u; }
+private:
     [[nodiscard]] static constexpr std::size_t cell(int x, int y, int z) noexcept {
         return (static_cast<std::size_t>(x) * kCells + static_cast<std::size_t>(y)) * kCells +
                static_cast<std::size_t>(z);

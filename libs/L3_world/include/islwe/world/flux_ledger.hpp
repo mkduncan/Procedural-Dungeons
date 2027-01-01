@@ -79,6 +79,7 @@ public:
     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
                                        std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
+    [[nodiscard]] std::size_t probe_bytes() const noexcept { return (before_.ids.slots.capacity() + latest_.ids.slots.capacity()) * sizeof(StableId) + (before_.receipts.capacity() + latest_.receipts.capacity()) * sizeof(FluxReceipt) + balances_.size() * 96u; }
     // Those that the gate still knows: the ones of the last one to two kReceiptKnownTicks
     [[nodiscard]] std::vector<FluxReceipt> committed_receipts() const;
     [[nodiscard]] std::vector<FluxReceipt> committed_receipts_of(std::int64_t tick) const;
