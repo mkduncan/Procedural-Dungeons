@@ -113,8 +113,7 @@ void add_shine(std::vector<LightSource>& out, const Shine& shine, Vec3Mm at) {
 
 void add_lights_of_plan(std::vector<LightSource>& out, const ChunkPlan& plan) {
     for (const auto& l : plan.lights)
-        out.push_back({{ShineOf::Place, 0.0f, l.radius, {l.r, l.g, l.b}, l.intensity},
-                       chunk_local_f_to_mm(plan.coord, l.lx, l.ly, l.lz)});
+        out.push_back({shine_of_place(l), chunk_local_f_to_mm(plan.coord, l.lx, l.ly, l.lz)});
 }
 
 } // namespace
@@ -140,7 +139,7 @@ std::vector<LightSource> InfiniteWorldStreamer::light_sources() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     for (const auto& [c, cached] : plans_)
         if (cached.plan && std::max({std::llabs(c.x - origin_chunk_.x), std::llabs(c.y - origin_chunk_.y),
-                                     std::llabs(c.z - origin_chunk_.z)}) <= 2)
+                                     std::llabs(c.z - origin_chunk_.z)}) <= 3)
             add_lights_of_plan(out, *cached.plan);
     for (const auto& e : population().inhabitants)
         if (const auto shine = shine_of(e.kind, e.subtype); shine && e.active && e.level >= world::RealizationTier::R3)

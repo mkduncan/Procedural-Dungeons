@@ -233,6 +233,15 @@ inline void append_brazier(std::vector<render::GpuPresentationVertex>& verts, st
 }
 
 // Fully closed 2-manifold tilted hexagonal crystal prism (includes sealed bottom cap)
+// A tongue of fire over coals. It moves, and its light stays as it is.
+inline void append_flame(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx, float x,
+                         float foot_y, float z, float time_s) {
+    const float tall = 1.0f + 0.14f * det_sin_f(time_s * 5.3f), lean = 0.05f * det_sin_f(time_s * 3.1f);
+    const std::array<std::pair<float, float>, 4> tongue = {
+        {{0.20f, 0.0f}, {0.24f, 0.14f * tall}, {0.11f, 0.40f * tall}, {0.012f, 0.62f * tall}}};
+    append_lathe_prop(verts, idx, x + lean, foot_y, z - lean, tongue, 7, 0.0f, 0, 6u, 2.05f, 1.02f, 0.30f, 0.65f);
+}
+
 inline void append_tilted_crystal(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                   float bx, float by, float bz, float dir_x, float dir_y, float dir_z, float rad,
                                   float len, float r, float g, float b, std::uint8_t lod = 0u) {

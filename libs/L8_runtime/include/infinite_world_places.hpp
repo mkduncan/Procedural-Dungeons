@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 
 namespace islwe::runtime::detail {
 
@@ -233,8 +234,13 @@ using RockMm = std::function<double(double, double, double)>;
 // Where the rock is above (`to` 1) or below (-1) a place in the air, if it is no farther than `reach` metres
 [[nodiscard]] std::optional<float> rock_from(const RockMm& rock_mm, float x, float y, float z, double to, double reach);
 
-// Decides what stands, moves buildings off the ways, and gives all of it a body and its light.
+// Decides what stands, moves buildings off the ways, and gives all of it a body.
 void build_places(ChunkPlan& plan, const RockMm& rock_mm);
+
+// The lights of a mine, a dungeon or a settlement, in worlds of any age: where a fire, a window or mushrooms are drawn,
+// and lanterns over the stairs, whose steps are given, the workings of a mine and the plaza.
+void light_places(ChunkPlan& plan, const RockMm& rock_mm, std::span<const std::array<float, 3>> stairs,
+                  bool built_in_pieces);
 
 // The next place to `at` (millimetres in the chunk) where a person or a thing stands on the floor of a settlement, or
 // on a plinth that is no higher than a step, with `clear_mm` free around it. Nothing when there is none within 8 m.

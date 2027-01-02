@@ -1938,7 +1938,7 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(offsetof(render::HudVertex, r) == 16u);
             CHECK(sizeof(render::PushConstants) == 128u);
             CHECK(sizeof(render::ShadowPushConstants) == 80u);
-            CHECK(sizeof(render::SceneLightsUbo) == 560u);
+            CHECK(sizeof(render::SceneLightsUbo) == 6192u);
 
             const std::array<render::MemoryTypeProbe, 3> probes{{{0x01u}, {0x06u}, {0x07u}}};
             CHECK(render::find_memory_type_host(probes.data(), 3u, 0b111u, 0x06u) == 1u);

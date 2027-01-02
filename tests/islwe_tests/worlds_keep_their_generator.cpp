@@ -80,8 +80,6 @@ void add_plan(Numbers& n, const runtime::ChunkPlan& p) {
         n.at(c.local_mm);
         n.at(c.half_extents_mm);
     }
-    for (const auto& l : p.lights)
-        n.fine(l.lx, l.ly, l.lz, l.radius, l.r, l.g, l.b, l.intensity);
 }
 
 // What one sees of a world around a room, without digging: 200 rooms with their places and openings, and 27 points of

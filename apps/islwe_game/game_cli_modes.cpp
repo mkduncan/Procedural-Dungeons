@@ -426,9 +426,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
                 rf.lights = lights;
                 rf.push.mvp = mvp;
                 rf.push.camera_pos_mode = {lx, ly, lz, 1.0f};
-                rf.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
-                rf.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
-                rf.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+                render::carry_lamp(rf.push, {lx + 0.35f, ly - 0.25f, lz - 0.45f}, render::kLampCandela);
                 rf.render_shadows = rules->presentation.shadows_enabled;
                 rf.max_flicker_frac = sopts.flicker_cap_frac;
                 const std::uint64_t tf0 = platform::Platform::monotonic_time_us();
@@ -619,9 +617,7 @@ int run_inspect_presentation(const tools::CliArgs& args) {
                                     frame.lights, &frame.shadow_index_count, &frame.push.mvp, nullptr, 0.0f, 0.0f,
                                     &sopts);
         frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
-        frame.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
-        frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
-        frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+        render::carry_lamp(frame.push, {lx + 0.35f, ly - 0.25f, lz - 0.45f}, render::kLampCandela);
         frame.hud_vertices = hud.vertices();
         frame.render_shadows = true;
         rendered = vk.render_frame(frame).ok();

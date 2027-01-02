@@ -92,13 +92,34 @@ struct SdfLobe3f {
     Aabb3f bounds{};
 };
 
+// What burns or glows at a built place. Each of them is drawn where its light is.
+enum class PlaceLight : std::uint8_t { Fire, Forge, Window, Mushrooms, Lantern };
+
 struct WorldLightPoint {
     float lx{}, ly{}, lz{}; // Chunk-local meters relative to owning ChunkPlan::coord
-    float radius{12.0f};
-    float r{1.0f}, g{0.7f}, b{0.35f};
-    float intensity{1.6f};
-    bool flame{false}; // Something burns there in the open
+    PlaceLight of{PlaceLight::Fire};
+    float hangs_from_ly{}; // The roof over a lantern
+
+    [[nodiscard]] constexpr bool flame() const noexcept { // In the open, where firedamp finds it
+        return of == PlaceLight::Fire || of == PlaceLight::Forge;
+    }
 };
+
+[[nodiscard]] constexpr Shine shine_of_place(const WorldLightPoint& l) noexcept {
+    switch (l.of) {
+    case PlaceLight::Fire:
+        return {ShineOf::Place, 0.0f, 30.0f, render::of_luminance_one({1.00f, 0.56f, 0.22f}), 80.0f, true};
+    case PlaceLight::Forge:
+        return {ShineOf::Place, 0.0f, 30.0f, render::of_luminance_one({1.00f, 0.46f, 0.16f}), 80.0f, true};
+    case PlaceLight::Window:
+        return {ShineOf::Place, 0.0f, 16.0f, kFlameRgb, 3.0f, false};
+    case PlaceLight::Mushrooms:
+        return {ShineOf::Place, 0.0f, 6.0f, kGlowRgb, 0.3f, false};
+    case PlaceLight::Lantern:
+        break;
+    }
+    return kShineOfLantern;
+}
 
 // Solid 3D physical collider for props, columns, timbers, gates, minecarts, boulders & ladders
 enum class ColliderShape : std::uint8_t {
@@ -221,7 +242,7 @@ struct DrawnBody {
 };
 
 struct ScenePresentationOptions {
-    std::uint32_t max_point_lights{16};
+    std::uint32_t max_point_lights{static_cast<std::uint32_t>(render::kMaxSceneLights)};
     bool volumetric_dust_enabled{true};
     bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
@@ -229,7 +250,9 @@ struct ScenePresentationOptions {
     bool all_in_view_at_once{false};                    // Whatever the limit
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
-    std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
+    std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr}; // All that are there, in view or not
+    std::array<std::uint64_t, render::kMaxSceneLights>* light_ids_out{nullptr};
+    render::RockInPicture* rock_in_picture_out{nullptr};
     std::vector<DrawnBody>* drawn_bodies_out{nullptr}; // For measurements
     float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
 };

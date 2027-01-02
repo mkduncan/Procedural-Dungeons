@@ -248,16 +248,18 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     s.last_image_index = img_idx;
     const std::uint64_t rec_t0 = platform::Platform::monotonic_time_us();
 
-    // Upload SceneLights UBO (enforce bit1=shadows_on, optional bit2+bits3..9=flicker cap permille)
-    const bool do_shadow_pass = frame.render_shadows && (s.shadow_size > 1u);
+    // The lights. In a view of normals, colours or depth nothing is lit.
+    const bool is_lit = frame.push.key_color_shade[3] <= 0.5f;
+    const auto& lamp_cd = frame.push.key_color_shade;
+    const bool lamp_shadows =
+        is_lit && frame.render_shadows && s.shadow_size > 1u && std::max({lamp_cd[0], lamp_cd[1], lamp_cd[2]}) > 0.0f;
     SceneLightsUbo ubo = frame.lights;
-    int flags = do_shadow_pass ? 2 : 0;
+    int flags = lamp_shadows ? 2 : 0;
     if (frame.max_flicker_frac >= 0.0f) {
         const int permille = std::clamp(static_cast<int>(std::lround(frame.max_flicker_frac * 1000.0f)), 0, 127);
         flags |= 4 | (permille << 3);
     }
     ubo.meta[3] = static_cast<float>(flags);
-    std::memcpy(s.lights_ubo.mapped, &ubo, sizeof(SceneLightsUbo));
 
     // Resolve per-chunk static GPU draws and pack their tiny 12-byte origin-chunk offsets into instance_offset_vbo.
     struct ResolvedChunkDraw {
@@ -270,16 +272,25 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     instance_offsets.reserve(1u + frame.static_chunk_draws.size() + frame.static_shadow_chunk_draws.size());
     instance_offsets.push_back({0.0f, 0.0f, 0.0f}); // Slot 0: dynamic world_vertices (already in origin-chunk space)
 
-    std::vector<ResolvedChunkDraw> resolved_shadow_chunks;
-    if (do_shadow_pass && !frame.static_shadow_chunk_draws.empty()) {
-        resolved_shadow_chunks.reserve(frame.static_shadow_chunk_draws.size());
-        for (const auto& d : frame.static_shadow_chunk_draws) {
-            const auto it = s.chunk_meshes.find(d.key);
+    std::vector<ShadowCaster> shadow_casters;
+    if (is_lit) {
+        shadow_casters.reserve(frame.static_shadow_chunk_draws.size());
+        for (const auto& [key, offset] : frame.static_shadow_chunk_draws) {
+            const auto it = s.chunk_meshes.find(key);
             if (it == s.chunk_meshes.end() || it->second.index_count == 0u) continue;
-            const auto slot = static_cast<std::uint32_t>(instance_offsets.size());
-            instance_offsets.push_back(d.offset_m);
-            resolved_shadow_chunks.push_back(
-                {it->second.vbo.buffer, it->second.ibo.buffer, it->second.index_count, slot});
+            ShadowCaster c{it->second.vbo.buffer, it->second.ibo.buffer, it->second.index_count,
+                           static_cast<std::uint32_t>(instance_offsets.size()), it->second.box};
+            instance_offsets.push_back(offset);
+            for (std::size_t k = 0; k < 3u; ++k) {
+                c.box.lo[k] += offset[k];
+                c.box.hi[k] += offset[k];
+            }
+            c.stamp = 0xCBF29CE484222325ull;
+            for (const auto part :
+                 {key.macro_x, key.macro_y, key.macro_z, key.cx, key.cy, key.cz, static_cast<std::int64_t>(key.lod),
+                  static_cast<std::int64_t>(it->second.generation)})
+                c.stamp = (c.stamp ^ static_cast<std::uint64_t>(part)) * 0x100000001B3ull;
+            shadow_casters.push_back(c);
         }
     }
     std::vector<ResolvedChunkDraw> resolved_main_chunks;
@@ -366,92 +377,14 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.ts_query_pool, 0u);
     }
 
-    // 1. 6-Face Omnidirectional Lantern Depth Cubemap Pass (§14.1, §14.4)
-    // Completely skipped when !render_shadows or shadow_size <= 1 (cubemap stays pre-cleared to 1.0f, AP7-A1).
-    const float max_sh_r = std::max(frame.push.light_pos_radius[3] * 2.0f, 10.0f);
-    const std::uint32_t sh_count =
-        (frame.shadow_index_count > 0u && frame.shadow_index_count <= frame.world_indices.size())
-            ? frame.shadow_index_count
-            : static_cast<std::uint32_t>(frame.world_indices.size());
-    const VkViewport sh_vp{0.0f, 0.0f, static_cast<float>(s.shadow_size), static_cast<float>(s.shadow_size),
-                           0.0f, 1.0f};
-    const VkRect2D sh_sc{{0, 0}, {s.shadow_size, s.shadow_size}};
-
-    auto draw_shadow_face = [&](int f) {
-        const bool have_dyn = (sh_count > 0u && s.world_vbo.buffer && s.world_ibo.buffer);
-        if (!have_dyn && resolved_shadow_chunks.empty()) return;
-        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.shadow_pipeline);
-        vkCmdSetViewport(s.cmd_buf, 0, 1, &sh_vp);
-        vkCmdSetScissor(s.cmd_buf, 0, 1, &sh_sc);
-        ShadowPushConstants spc{};
-        spc.face_vp = make_cubemap_face_vp(f, frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
-                                           frame.push.light_pos_radius[2], 0.10f, max_sh_r);
-        spc.light_pos_maxr = {frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
-                              frame.push.light_pos_radius[2], max_sh_r};
-        vkCmdPushConstants(s.cmd_buf, s.shadow_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                           0, sizeof(ShadowPushConstants), &spc);
-        const VkDeviceSize off = 0;
-        vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
-        if (have_dyn) {
-            vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
-            vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(s.cmd_buf, sh_count, 1u, 0u, 0, 0u);
-        }
-        for (const auto& rc : resolved_shadow_chunks) {
-            vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
-            vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
-        }
-    };
-
-    if (do_shadow_pass) {
-        if (s.use_vk13_dynamic) {
-            s.transition_image_sync2(
-                s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-
-            for (int f = 0; f < 6; ++f) {
-                auto d_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-                d_att.imageView = s.shadow_face_views[static_cast<std::size_t>(f)];
-                d_att.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-                d_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                d_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                d_att.clearValue.depthStencil = {1.0f, 0u};
-
-                auto ri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-                ri.renderArea = sh_sc;
-                ri.layerCount = 1u;
-                ri.pDepthAttachment = &d_att;
-                s.pfn_begin_rendering(s.cmd_buf, &ri);
-                draw_shadow_face(f);
-                s.pfn_end_rendering(s.cmd_buf);
-            }
-
-            s.transition_image_sync2(
-                s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        } else {
-            for (int f = 0; f < 6; ++f) {
-                VkClearValue sh_clear{};
-                sh_clear.depthStencil = {1.0f, 0u};
-                auto srp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
-                srp.renderPass = s.shadow_render_pass;
-                srp.framebuffer = s.shadow_framebuffers[static_cast<std::size_t>(f)];
-                srp.renderArea = sh_sc;
-                srp.clearValueCount = 1u;
-                srp.pClearValues = &sh_clear;
-                vkCmdBeginRenderPass(s.cmd_buf, &srp, VK_SUBPASS_CONTENTS_INLINE);
-                draw_shadow_face(f);
-                vkCmdEndRenderPass(s.cmd_buf);
-            }
-        }
+    // 1. What stands in the way of the lamp and of the other lights (§14.1, §14.4)
+    const auto& rock = frame.rock_in_picture;
+    if (!shadow_casters.empty() && rock.index_count > 0u && s.world_vbo.buffer && s.world_ibo.buffer) {
+        shadow_casters.push_back(
+            {s.world_vbo.buffer, s.world_ibo.buffer, rock.index_count, 0u, rock.box, rock.state, rock.first_index});
     }
+    s.draw_shadows(frame, shadow_casters, lamp_shadows, is_lit, ubo);
+    std::memcpy(s.lights_ubo.mapped, &ubo, sizeof(SceneLightsUbo));
     if (s.ts_query_pool) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 1u);
     }

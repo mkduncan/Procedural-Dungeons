@@ -302,7 +302,7 @@ void sparks_and_braziers(std::uint64_t first_seed) {
     Play g(first_seed);
     const auto still = g.find([](const ChunkPlan& p) {
         return p.archetype == ChunkArchetype::NaturalCavern && !p.has_water &&
-               std::ranges::none_of(p.lights, [](const auto& l) { return l.flame; });
+               std::ranges::none_of(p.lights, [](const auto& l) { return l.flame(); });
     });
     CHECK_MSG(still.has_value(), "4.73: no dry room without a fire");
     if (!still) return;
@@ -339,7 +339,7 @@ void sparks_and_braziers(std::uint64_t first_seed) {
         Play h(s);
         const auto found = h.find([](const ChunkPlan& p) {
             return p.archetype == ChunkArchetype::AncientDungeon &&
-                   std::ranges::any_of(p.lights, [](const auto& l) { return l.flame; });
+                   std::ranges::any_of(p.lights, [](const auto& l) { return l.flame(); });
         });
         if (!found) continue;
         const ChunkCoord3D hall = *found;

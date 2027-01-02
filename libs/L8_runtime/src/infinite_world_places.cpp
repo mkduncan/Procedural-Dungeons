@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace islwe::runtime::detail {
@@ -335,8 +336,6 @@ void put_town(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
 }
 
 void put_dungeon(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
-    constexpr std::array<std::array<float, 5>, 2> kFires = {
-        {{18.0f, 1.00f, 0.56f, 0.22f, 2.5f}, {18.0f, 1.00f, 0.52f, 0.20f, 2.3f}}};
     for (int piece = kDungeonBrazier; piece < kDungeonBrazier + 2; ++piece) {
         const auto i = static_cast<std::size_t>(piece);
         const auto [x, z] = dungeon_brazier_at(p, piece);
@@ -346,8 +345,6 @@ void put_dungeon(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
         if (!floor) continue;
         p.brazier_ly[i] = *floor;
         set_stands(p, piece);
-        const auto& l = kFires[i];
-        p.lights.push_back({x, *floor + 2.2f, z, l[0], l[1], l[2], l[3], l[4], true});
     }
 }
 
@@ -428,35 +425,56 @@ void put_mine(ChunkPlan& p, const Ways& ways, const RockMm& rock_mm) {
     if (p.has_mine_plan && mine.has_gravity_sough) lie(kMineGutter, 1u, p.hub_lx - 1.45f, 0.18f, false);
 }
 
-// A light where something burns or glows
-void light_place(ChunkPlan& p) {
-    const auto light = [&](float x, float up, float z, std::array<float, 5> l, bool flame = false) {
-        p.lights.push_back({x, p.floor_ly + up, z, l[0], l[1], l[2], l[3], l[4], flame});
+// Finds what burns or glows among the parts of a place, and puts a light there, free of the parts themselves.
+struct LitParts {
+    std::vector<WorldLightPoint>& lights;
+
+    void box(float cx, float cy, float cz, float hx, float, float, std::uint16_t mat_id, float r, float g, float b,
+             float, std::uint8_t = 0u) {
+        if (std::max({r, g, b}) <= 1.05f) return;
+        if (mat_id == 6u)
+            lights.push_back({cx - 0.65f, cy + 0.25f, cz + 0.35f, PlaceLight::Forge}); // Before the mouth of its hood
+        else
+            lights.push_back({cx - hx - 0.25f, cy, cz, PlaceLight::Window});
+    }
+    void oriented_box(float, float, float, float, float, float, float, float, float, float, float, float, float, float,
+                      float, std::uint16_t, float, float, float, float, std::uint8_t = 0u) {}
+    void underfoot(float, float, float, float, float, float, std::uint16_t, float, float, float, float,
+                   std::uint8_t = 0u) {}
+    void mushrooms(float x, float floor_y, float z) { lights.push_back({x, floor_y + 0.9f, z, PlaceLight::Mushrooms}); }
+    void brazier(float x, float floor_y, float z) { lights.push_back({x, floor_y + 1.9f, z, PlaceLight::Fire}); }
+    void wheel(float, float, float, float) {}
+    void trip_hammer(float, float, float) {}
+};
+
+// The fires of worlds before 3.7.0, which stand where the mesh of their chunk has them
+void light_older_place(ChunkPlan& p, const RockMm& rock_mm) {
+    const Ways ways = ways_of(p);
+    const auto in_a_shaft = [&](float x, float z, float margin) {
+        const Ground stand = around(x, z, 0.0f, 0.0f);
+        return std::ranges::any_of(ways.shafts, [&](const Round& r) { return gap_m(stand, r) < margin; });
     };
-    constexpr std::array<float, 5> kHearth = {18.0f, 1.00f, 0.62f, 0.26f, 2.35f};
-    constexpr std::array<float, 5> kForge = {18.0f, 1.00f, 0.48f, 0.18f, 2.45f};
-    constexpr std::array<float, 5> kMushrooms = {15.0f, 0.22f, 0.96f, 0.80f, 1.95f};
-    light(p.hub_lx, 2.6f, p.hub_lz, {17.0f, 0.98f, 0.78f, 0.46f, 2.05f}); // The lantern over the plaza
-    if (p.settlement_district_role == 0u) {
-        const auto at = [&](int piece, float x, float up, float z, const std::array<float, 5>& l) {
-            const auto& shift = p.hold_shift_m[static_cast<std::size_t>(piece)];
-            if (stands(p, piece)) light(p.hub_lx + x + shift[0], up, p.hub_lz + z + shift[1], l, piece != kHoldTerrace);
-        };
-        at(kHoldHall, -6.0f, 2.1f, -5.8f, kHearth);
-        at(kHoldForge, 5.8f, 2.0f, 3.8f, kForge);
-        at(kHoldTerrace, -6.0f, 2.0f, 5.8f, kMushrooms);
-    } else if (p.settlement_district_role == 1u) {
-        if (stands(p, kMarketBrazier)) light(p.hub_lx - 3.6f, 2.0f, p.hub_lz - 2.4f, kHearth, true);
-        if (stands(p, kMarketBrazier + 1)) light(p.hub_lx + 3.6f, 2.0f, p.hub_lz + 2.4f, kHearth, true);
-    } else {
-        using CK = generation::constructed::CityDistrictKind;
+    LitParts lit{p.lights};
+    if (p.archetype == ChunkArchetype::AncientDungeon) {
+        for (int piece = kDungeonBrazier; piece < kDungeonBrazier + 2; ++piece) {
+            const auto [x, z] = dungeon_brazier_at(p, piece);
+            const auto floor = rock_from(rock_mm, x, p.floor_ly + 2.5f, z, -1.0, 4.0);
+            if (floor && !in_a_shaft(x, z, 1.2f)) lit.brazier(x, *floor, z);
+        }
+    } else if (p.archetype != ChunkArchetype::SubterraneanSettlement) {
+        return;
+    } else if (p.settlement_district_role == 0u) {
+        build_settlement_districts(lit, p.hub_lx, p.floor_ly, p.hub_lz, 0u, false, false);
+    } else if (p.settlement_district_role == 2u && !p.city_plan_v3.districts.empty()) {
         for (const auto& d : p.city_plan_v3.districts) {
             const PlotGround g = plot_ground(p, d);
-            const float up = g.y - p.floor_ly + 2.0f;
-            if (d.kind == CK::CommonsHall || d.kind == CK::MarketQuay) light(g.x, up, g.z, kHearth, true);
-            if (d.kind == CK::HydraulicForge) light(g.x, up, g.z, kForge, true);
-            if (d.kind == CK::MushroomFarms) light(g.x, up, g.z, kMushrooms);
+            const float x = std::clamp(g.x, 4.5f, 28.2f), z = std::clamp(g.z, 4.5f, 28.2f);
+            if (!in_a_shaft(x, z, 1.8f))
+                build_city_district_structure(lit, d.kind, x, g.y, p.floor_ly, z, g.hx, g.hz, false, 0u);
         }
+    } else {
+        for (const float side : {-1.0f, 1.0f})
+            lit.brazier(p.hub_lx + side * 3.6f, p.floor_ly, p.hub_lz + side * 2.4f);
     }
 }
 
@@ -501,7 +519,31 @@ void build_places(ChunkPlan& plan, const RockMm& rock_mm) {
             hidden = j != i && inside(bodies[i], bodies[j]) && (j < i || !inside(bodies[j], bodies[i]));
         if (!hidden) plan.prop_colliders.push_back(bodies[i]);
     }
-    if (plan.archetype == ChunkArchetype::SubterraneanSettlement) light_place(plan);
+}
+
+void light_places(ChunkPlan& plan, const RockMm& rock_mm, std::span<const std::array<float, 3>> stairs,
+                  bool built_in_pieces) {
+    if (built_in_pieces) {
+        LitParts lit{plan.lights};
+        build_place(lit, plan, 0u);
+    } else {
+        light_older_place(plan, rock_mm);
+    }
+    // Lanterns hang from the roof on a chain, over the heads of those who walk below.
+    const auto hang = [&](float x, float floor_y, float z) {
+        const auto floor = rock_from(rock_mm, x, floor_y + 2.0f, z, -1.0, 4.0);
+        const auto roof = rock_from(rock_mm, x, floor_y + 2.0f, z, 1.0, 12.0);
+        if (floor && roof && *roof - *floor >= 2.9f)
+            plan.lights.push_back({x, std::min(*roof - 0.5f, *floor + 2.8f), z, PlaceLight::Lantern, *roof});
+    };
+    for (const auto& [x, y, z] : stairs)
+        hang(x, y, z);
+    if (plan.archetype == ChunkArchetype::DelverMine) {
+        for (const float dz : {-3.0f, 3.0f})
+            hang(plan.hub_lx, plan.floor_ly, plan.hub_lz + dz);
+    } else if (plan.archetype == ChunkArchetype::SubterraneanSettlement) {
+        hang(plan.hub_lx, plan.floor_ly, plan.hub_lz);
+    }
 }
 
 std::optional<Vec3Mm> free_place_mm(const ChunkPlan& plan, Vec3Mm at, std::int64_t clear_mm) {

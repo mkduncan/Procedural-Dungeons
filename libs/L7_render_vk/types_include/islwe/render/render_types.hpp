@@ -2,6 +2,8 @@
 
 #include "islwe/core/types.hpp"
 
+#include "islwe/render/light_slots.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -86,18 +88,39 @@ inline constexpr float kBrightnessStops = 2.0f;
     return curve <= 0.0031308f ? 12.92f * curve : 1.055f * std::pow(curve, 1.0f / 2.4f) - 0.055f;
 }
 
+// A colour with the brightness taken out, so that candela say how strong a light is
+[[nodiscard]] constexpr std::array<float, 3> of_luminance_one(std::array<float, 3> rgb) noexcept {
+    const float y = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+    return {rgb[0] / y, rgb[1] / y, rgb[2] / y};
+}
+
+// The lamp that a player carries (§11.4)
+inline constexpr float kLampCandela = 15.0f;
+inline constexpr float kLampReachM = 24.0f;
+
+// The lamp that a player carries, and the air that its light goes through. With 0 cd it is out, and there is none.
+inline void carry_lamp(PushConstants& push, const std::array<float, 3>& at, float candela,
+                       float shade_mode = 0.0f) noexcept {
+    constexpr auto c = of_luminance_one({1.00f, 0.74f, 0.44f});
+    push.light_pos_radius = {at[0], at[1], at[2], kLampReachM};
+    push.fog_color_density = {0.0f, 0.0f, 0.0f, 0.010f}; // What a metre of air takes away
+    push.key_color_shade = {c[0] * candela, c[1] * candela, c[2] * candela, shade_mode};
+}
+
 // The patterns on rock repeat after this many chunks (presentation.frag).
 inline constexpr std::int64_t kPatternChunks = 8;
 
-// Exact 560-Byte std140 SceneLights Uniform Buffer (§14.1)
+// The uniform block SceneLights of presentation.frag (§14.1). The renderer fills `drawn_from`, and leaves out lights
+// that fall on nothing in the picture.
 struct SceneLightsUbo {
-    std::array<float, 4> meta{};       // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
-    std::array<float, 4> env_params{}; // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
-    std::array<std::array<float, 4>, 16> pos_rad{};
-    std::array<std::array<float, 4>, 16> col_int{};
+    std::array<float, 4> meta{};           // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
+    std::array<float, 4> env_params{};     // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
     std::array<float, 4> pattern_origin{}; // xyz=where the origin of the picture lies in kPatternChunks chunks (m)
+    std::array<std::array<float, 4>, kMaxSceneLights> pos_rad{};    // xyz=where it is, w=how far it reaches (m)
+    std::array<std::array<float, 4>, kMaxSceneLights> col_int{};    // rgb=colour, w=candela
+    std::array<std::array<float, 4>, kMaxSceneLights> drawn_from{}; // xyz=where its shadows were drawn from, w=slot
 };
-static_assert(sizeof(SceneLightsUbo) == 560, "SceneLightsUbo must be exactly 560 bytes");
+static_assert(sizeof(SceneLightsUbo) == 6192, "SceneLightsUbo must be exactly 6192 bytes");
 
 struct RenderChunkMeshKey {
     std::int64_t macro_x{};
