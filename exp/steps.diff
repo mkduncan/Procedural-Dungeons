@@ -1,0 +1,2945 @@
+diff --git a/.github/workflows/walk.yml b/.github/workflows/walk.yml
+index cb3cc6b..205ea5c 100644
+--- a/.github/workflows/walk.yml
++++ b/.github/workflows/walk.yml
+@@ -250,6 +250,10 @@ jobs:
+         if: github.event_name == 'pull_request'
+         run: python3 scripts/walk_report.py faults walks turned-bodies jumping-bodies missing-chunk weak-roofs stone-in-air paper-wall undrawn-wall
+ 
++      - name: After an hour a step takes at most 1.2 times as long as at the start
++        if: ${{ github.event_name != 'pull_request' && !cancelled() }}
++        run: python3 scripts/walk_report.py steady walks/walk-42-first/walk.json walks/walk-777-first/walk.json walks/walk-2026-first/walk.json
++
+       - name: All walks side by side
+         if: github.event_name != 'pull_request'
+         run: |
+diff --git a/apps/islwe_game/main.cpp b/apps/islwe_game/main.cpp
+index 1cb1391..b95b17b 100644
+--- a/apps/islwe_game/main.cpp
++++ b/apps/islwe_game/main.cpp
+@@ -3514,6 +3514,7 @@ int run_play(const tools::CliArgs& args) {
+                 },
+                 &sim_jobs, 5u);
+             const std::uint64_t clock_total_us = elapsed_since(clk_t0);
++            if (walk) walk->took(clock_total_us);
+             f_live_steps = live_step_in_frame;
+             f_world_tick_us = (clock_total_us > f_cb_total_us) ? (clock_total_us - f_cb_total_us) : 0u;
+             f_sim_audio_us += cb_audio_us;
+diff --git a/apps/islwe_game/scripted_walk.cpp b/apps/islwe_game/scripted_walk.cpp
+index 1229a78..fbf02cf 100644
+--- a/apps/islwe_game/scripted_walk.cpp
++++ b/apps/islwe_game/scripted_walk.cpp
+@@ -56,6 +56,11 @@ ScriptedWalk::Cell ScriptedWalk::cell_of(Vec3Mm p) noexcept {
+     return {floor_div(p.x, 8'192LL), floor_div(p.y, 4'096LL), floor_div(p.z, 8'192LL)};
+ }
+ 
++void ScriptedWalk::took(std::uint64_t us) {
++    took_us_.resize(static_cast<std::size_t>(step_ / kStepsOfFiveMinutes) + 1u);
++    took_us_.back() += us;
++}
++
+ void ScriptedWalk::keep_pace() {
+     const std::uint64_t now = platform::Platform::monotonic_time_us();
+     if (start_us_ == 0u) start_us_ = due_us_ = now;
+diff --git a/apps/islwe_game/scripted_walk.hpp b/apps/islwe_game/scripted_walk.hpp
+index 30de890..878d4c6 100644
+--- a/apps/islwe_game/scripted_walk.hpp
++++ b/apps/islwe_game/scripted_walk.hpp
+@@ -78,6 +78,8 @@ public:
+     [[nodiscard]] bool paced() const noexcept { return step_ < options_.paced_steps; }
+     // At the pace of the clock: waits until the next step is due
+     void keep_pace();
++    // How long the world took for this step, without what is drawn and what is counted
++    void took(std::uint64_t us);
+     // What the player does in this step
+     void steer(platform::InputState& in, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
+                PlayState& st);
+@@ -101,6 +103,7 @@ public:
+ 
+ private:
+     static constexpr std::int64_t kDigs = 60;
++    static constexpr std::int64_t kStepsOfFiveMinutes = 6'000;
+     using Cell = std::tuple<std::int64_t, std::int64_t, std::int64_t>;
+ 
+     // Counted once for the part at the pace of the clock and once for the rest
+@@ -197,6 +200,7 @@ private:
+     std::array<Figures, 2> figures_{};
+     std::int64_t step_{0}, frame_{0};
+     std::uint64_t start_us_{0}, paced_end_us_{0}, due_us_{0};
++    std::vector<std::uint64_t> took_us_; // For each five minutes
+ 
+     // The player
+     std::vector<Vec3Mm> way_;
+diff --git a/apps/islwe_game/scripted_walk_figures.cpp b/apps/islwe_game/scripted_walk_figures.cpp
+index 2cba275..7d11a6e 100644
+--- a/apps/islwe_game/scripted_walk_figures.cpp
++++ b/apps/islwe_game/scripted_walk_figures.cpp
+@@ -343,7 +343,7 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
+ }
+ 
+ void ScriptedWalk::end_step(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
+-    if (step_ % 6'000 == 5'999) {
++    if (step_ % kStepsOfFiveMinutes == kStepsOfFiveMinutes - 1) {
+         const Vec3Mm eye = player_mm(streamer, st);
+         const auto live = streamer.live_state_hashes();
+         char buf[160];
+@@ -1376,6 +1376,13 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
+     pace["paced_seconds_milli"] = rounded(paced_s);
+     pace["first_complete_view_frames"] = complete_after_frames_;
+     pace["first_complete_view_ms"] = rounded(complete_after_s_);
++    JsonValue step_us = JsonValue::array();
++    for (std::size_t i = 0; i < took_us_.size(); ++i) {
++        const auto from = static_cast<std::int64_t>(i) * kStepsOfFiveMinutes;
++        const std::int64_t n = std::min(kStepsOfFiveMinutes, step_ - from);
++        step_us.mutable_array().emplace_back(static_cast<std::int64_t>(took_us_[i]) / std::max<std::int64_t>(n, 1));
++    }
++    pace["step_us"] = std::move(step_us);
+     root["pace"] = std::move(pace);
+ 
+     JsonValue memory = JsonValue::array();
+diff --git a/libs/L0_core/include/islwe/core/checked_math.hpp b/libs/L0_core/include/islwe/core/checked_math.hpp
+index c1b1f08..d82986e 100644
+--- a/libs/L0_core/include/islwe/core/checked_math.hpp
++++ b/libs/L0_core/include/islwe/core/checked_math.hpp
+@@ -5,6 +5,7 @@
+ #include <bit>
+ #include <cmath>
+ #include <cstdint>
++#include <initializer_list>
+ #include <limits>
+ #include <type_traits>
+ 
+@@ -201,13 +202,39 @@ struct WideDivResult {
+     WideInt128 remainder{};
+ };
+ 
+-// 128-step binary shift-subtract restoring unsigned division
++// The quotient and the remainder of a number of 128 bits by one of 64, for a high half below the divisor: two digits of
++// 32 bits, as by hand (Knuth, algorithm D)
++[[nodiscard]] constexpr WideDivResult wide_divmod_by_u64(WideInt128 num, std::uint64_t den) noexcept {
++    constexpr std::uint64_t kDigit = 0xFFFFFFFFull;
++    const int shift = std::countl_zero(den);
++    den <<= shift;
++    num = wide_shl(num, static_cast<unsigned>(shift));
++    std::uint64_t q = 0, rest = num.hi;
++    for (const std::uint64_t digit : {num.lo >> 32, num.lo & kDigit}) {
++        std::uint64_t guess = rest / (den >> 32), left = rest % (den >> 32);
++        while (guess > kDigit || guess * (den & kDigit) > ((left << 32) | digit)) {
++            --guess;
++            left += den >> 32;
++            if (left > kDigit) break;
++        }
++        rest = ((rest << 32) | digit) - guess * den;
++        q = (q << 32) | guess;
++    }
++    return WideDivResult{WideInt128{q, 0ull}, WideInt128{rest >> shift, 0ull}};
++}
++
++// Exact unsigned division: by digits when the divisor has 64 bits, else a binary shift-subtract restoring one
+ [[nodiscard]] constexpr WideDivResult wide_divmod_u(WideInt128 num, WideInt128 den) noexcept {
+     if (wide_is_zero(den)) return {};
+     if (wide_is_zero(num)) return {};
+     if (num.hi == 0ull && den.hi == 0ull) {
+         return WideDivResult{WideInt128{num.lo / den.lo, 0ull}, WideInt128{num.lo % den.lo, 0ull}};
+     }
++    if (den.hi == 0ull) {
++        WideDivResult r = wide_divmod_by_u64(WideInt128{num.lo, num.hi % den.lo}, den.lo);
++        r.quotient.hi = num.hi / den.lo;
++        return r;
++    }
+     WideInt128 q{0, 0};
+     WideInt128 r{0, 0};
+     const int start_bit = (num.hi != 0ull) ? (63 + static_cast<int>(std::bit_width(num.hi)))
+@@ -232,7 +259,7 @@ struct WideDivResult {
+     return wide_divmod_u(num, den).quotient;
+ }
+ 
+-// 128-step restoring signed division & remainder (div0 -> {0,0}) (§3.2)
++// Restoring signed division & remainder (div0 -> {0,0}) (§3.2)
+ [[nodiscard]] constexpr WideDivResult wide_divmod_s(WideInt128 num, WideInt128 den) noexcept {
+     if (wide_is_zero(den)) return WideDivResult{WideInt128{0, 0}, WideInt128{0, 0}};
+     const bool neg_num = wide_is_neg(num);
+diff --git a/libs/L2_geometry/include/islwe/geometry/sparse_volume.hpp b/libs/L2_geometry/include/islwe/geometry/sparse_volume.hpp
+index 5bf9d70..e1d1a4c 100644
+--- a/libs/L2_geometry/include/islwe/geometry/sparse_volume.hpp
++++ b/libs/L2_geometry/include/islwe/geometry/sparse_volume.hpp
+@@ -9,6 +9,8 @@
+ #include <cstdint>
+ #include <functional>
+ #include <memory>
++#include <mutex>
++#include <optional>
+ #include <span>
+ #include <utility>
+ #include <vector>
+@@ -161,6 +163,9 @@ private:
+     std::uint32_t compaction_count_{0};
+     std::size_t compacted_edit_count_{0};
+     std::vector<SdfEditDelta> edit_log_;
++    // What compute_compacted_hash made the last time, as long as no edit has come since
++    mutable std::mutex hash_mutex_;
++    mutable std::optional<Blake3Hash> compacted_hash_;
+ };
+ 
+ } // namespace islwe::geometry
+diff --git a/libs/L2_geometry/src/sparse_volume.cpp b/libs/L2_geometry/src/sparse_volume.cpp
+index 769604f..5b30cca 100644
+--- a/libs/L2_geometry/src/sparse_volume.cpp
++++ b/libs/L2_geometry/src/sparse_volume.cpp
+@@ -50,6 +50,7 @@ void SparseChunkVolume::clear() {
+     compaction_count_ = 0;
+     compacted_edit_count_ = 0;
+     edit_log_.clear();
++    compacted_hash_.reset();
+ }
+ 
+ std::shared_ptr<SparseChunkVolume> SparseChunkVolume::clone() const {
+@@ -93,6 +94,7 @@ std::size_t SparseChunkVolume::procedural_brick_count() const noexcept {
+ }
+ 
+ void SparseChunkVolume::certify_bricks(const ProceduralEvalFn& base_eval, std::int64_t lipschitz_q16) {
++    compacted_hash_.reset();
+     if (!base_eval) return;
+     const std::int64_t l_q16 = std::max<std::int64_t>(lipschitz_q16, 65536LL);
+     const std::int64_t cert_margin_mm = ((kBrickHalfDiagCeilMm * l_q16 + 65535LL) >> 16) + 1LL;
+@@ -116,6 +118,7 @@ void SparseChunkVolume::certify_bricks(const ProceduralEvalFn& base_eval, std::i
+ }
+ 
+ void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_fn) {
++    compacted_hash_.reset();
+     if (!interval_fn) return;
+     for (int bz = 0; bz < kBricksPerChunkAxis; ++bz) {
+         for (int by = 0; by < kBricksPerChunkAxis; ++by) {
+@@ -138,6 +141,7 @@ void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_
+ }
+ 
+ void SparseChunkVolume::certify_bricks_interval_hierarchical(const BrickIntervalFn& interval_fn) {
++    compacted_hash_.reset();
+     if (!interval_fn) return;
+     constexpr int kOctExtentMm = kBrickExtentMm * 4;
+     constexpr int kSuperExtentMm = kBrickExtentMm * 2;
+@@ -296,6 +300,7 @@ void SparseChunkVolume::try_collapse_brick(std::size_t bi) noexcept {
+ }
+ 
+ void SparseChunkVolume::compact_delta_chain() {
++    compacted_hash_.reset();
+     for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+         if (tags_[bi] == BrickTag::Materialized) {
+             try_collapse_brick(bi);
+@@ -315,6 +320,7 @@ BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
+ }
+ 
+ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval, JobSystem* jobs) {
++    compacted_hash_.reset();
+     edit_log_.push_back(delta);
+ 
+     const std::int64_t pad =
+@@ -695,6 +701,8 @@ SparseChunkVolume::deserialize_compacted_bricks(std::span<const std::uint8_t> by
+ }
+ 
+ Blake3Hash SparseChunkVolume::compute_compacted_hash() const {
++    const std::lock_guard lock(hash_mutex_);
++    if (compacted_hash_) return *compacted_hash_;
+     std::vector<std::uint8_t> buf;
+     buf.reserve(64u + materialized_count_ * (4u + kVoxelsPerBrick * 4u));
+     append_u32_le(buf, compaction_count_);
+@@ -713,7 +721,7 @@ Blake3Hash SparseChunkVolume::compute_compacted_hash() const {
+             }
+         }
+     }
+-    return blake3_hash(buf);
++    return compacted_hash_.emplace(blake3_hash(buf));
+ }
+ 
+ } // namespace islwe::geometry
+diff --git a/libs/L3_world/CMakeLists.txt b/libs/L3_world/CMakeLists.txt
+index 8b66e46..abaa62d 100644
+--- a/libs/L3_world/CMakeLists.txt
++++ b/libs/L3_world/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ add_library(islwe_world STATIC
+     src/channels.cpp
+     src/flux_ledger.cpp
++    src/step_lists.cpp
+     src/stream_director.cpp
+     src/mod_sandbox.cpp
+     src/population.cpp
+diff --git a/libs/L3_world/include/islwe/world/channels.hpp b/libs/L3_world/include/islwe/world/channels.hpp
+index eb37995..3139a0f 100644
+--- a/libs/L3_world/include/islwe/world/channels.hpp
++++ b/libs/L3_world/include/islwe/world/channels.hpp
+@@ -9,6 +9,7 @@
+ #include "islwe/geometry/sparse_volume.hpp"
+ #include "islwe/world/flux_ledger.hpp"
+ #include "islwe/world/population.hpp"
++#include "islwe/world/step_lists.hpp"
+ 
+ #include <array>
+ #include <cstdint>
+@@ -707,6 +708,32 @@ struct StructuralSpan {
+     std::int32_t span_azimuth_q16{0};             // Excavation long-axis azimuth [0, 2*pi) (Q16.16)
+ };
+ 
++// How safe a roof is, and what this was computed from: most roofs are the same from step to step. It is no state of
++// the world.
++struct RoofCheck {
++    using From = std::array<std::int32_t, 14>;
++    From from{}; // All 0: not computed yet, since no roof has a thickness of 0
++    std::int64_t safety_factor_q16{0};
++    bool may_burst{false};
++
++    [[nodiscard]] static From from_of(const StructuralSpan& sp) noexcept {
++        return {sp.rock_unit_id,
++                sp.gsi,
++                sp.sigma_ci_mpa,
++                sp.density_kg_m3,
++                sp.span_mm,
++                sp.arch_thickness_mm,
++                sp.shoring_support_mm,
++                sp.column_support_mm,
++                sp.depth_m,
++                sp.principal_stress_s1_q16,
++                sp.principal_stress_s2_q16,
++                sp.principal_stress_s3_q16,
++                sp.principal_stress_azimuth_q16,
++                sp.span_azimuth_q16};
++    }
++};
++
+ struct ActiveFire {
+     StableId id{};
+     std::uint32_t chamber_index{0};
+@@ -757,6 +784,7 @@ struct StructureChannel {
+     // only written down here, and the rooms bring the rock down. Neither is saved.
+     bool rooms_take_falls{false};
+     std::vector<RoofFall> falls;
++    std::vector<RoofCheck> checks; // Of each span
+ };
+ 
+ // 16. N — 3D Navigation Cache (Derivable)
+@@ -938,10 +966,19 @@ struct World {
+     tx::ConservationGate flux_gate{};
+     // How many of its revisions book the levels of creatures (§11.4 item 3). They are no events in the world.
+     std::uint64_t level_bookings{0};
++    // The last batch that it booked, and the same written out as UPGX, for a loaded world and for a copy that is saved
++    std::shared_ptr<const tx::FluxBook> last_book{};
+     std::vector<std::uint8_t> last_upgx_batch{};
++    // An empty book for receipts of now
++    [[nodiscard]] std::shared_ptr<tx::FluxBook> new_book() const;
++    // Commits a book that is not empty, and keeps it as the last batch
++    Result<void> commit_book(const std::shared_ptr<const tx::FluxBook>& book);
++    [[nodiscard]] std::vector<std::uint8_t> upgx_of_last_batch() const;
+     // The batch for a save: with the receipts since the last step, which the loaded world must not take a second time
+     [[nodiscard]] std::vector<std::uint8_t> upgx_batch_for_save() const;
+     std::uint64_t next_flux_tx_ordinal{1};
++    // What the step of the world goes through
++    StepLists lists{};
+ 
+     static World create(const Seed128& seed, const config::RuleStack& rules);
+ 
+diff --git a/libs/L3_world/include/islwe/world/flux_ledger.hpp b/libs/L3_world/include/islwe/world/flux_ledger.hpp
+index 86e37a2..75509ab 100644
+--- a/libs/L3_world/include/islwe/world/flux_ledger.hpp
++++ b/libs/L3_world/include/islwe/world/flux_ledger.hpp
+@@ -9,10 +9,8 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <limits>
+-#include <map>
++#include <memory>
+ #include <span>
+-#include <tuple>
+-#include <utility>
+ #include <vector>
+ 
+ namespace islwe::tx {
+@@ -64,13 +62,46 @@ struct FluxReceipt {
+ [[nodiscard]] Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uint8_t> bytes,
+                                                                       std::size_t max_raw_bytes = (64u << 20));
+ 
+-// So long a gate knows a receipt by its id (§4.2): one second of the world. A receipt is committed in the step that
+-// makes it, or between that step and the next.
++// So long a gate knows a receipt (§4.2): one second of the world. A receipt is committed in the step that makes it, or
++// between that step and the next.
+ inline constexpr std::int64_t kReceiptKnownTicks = 120'000;
+ 
++// An account of a gate: one stock of one owner. Its number is the same as long as the gate lives.
++using FluxAccount = std::uint32_t;
++inline constexpr FluxAccount kOutsideAccount = 0xFFFFFFFFu; // Outside the world: no owner
++
++// A receipt as the step of the world writes it. A step makes thousands, and nearly none is ever read, so that what
++// can be told from the line is made only when somebody asks for the receipt: its id, which comes from the running
++// number of the world, and its owners.
++struct FluxLine {
++    const char* tag{
++        nullptr}; // What its id is derived from. None: a whole receipt, and `ordinal` is its place among them
++    std::uint64_t ordinal{0};
++    std::int64_t amount{0};
++    FluxAccount from{kOutsideAccount};
++    FluxAccount to{kOutsideAccount};
++    std::uint32_t scope{0};   // The room or the passage
++    std::uint32_t passage{0}; // One more than the number of the passage that the interface is. None: the receiver is it
++};
++
++// The receipts of one batch, in their order
++struct FluxBook {
++    WorldKey world_key{};
++    std::int64_t tick{0}; // Of every line that is no whole receipt
++    std::vector<FluxLine> lines;
++    std::vector<FluxReceipt> whole;
++
++    [[nodiscard]] bool empty() const noexcept { return lines.empty(); }
++    [[nodiscard]] bool has_own_lines() const noexcept { return lines.size() > whole.size(); }
++    void add(const FluxReceipt& r) {
++        lines.push_back(FluxLine{nullptr, whole.size()});
++        whole.push_back(r);
++    }
++};
++
+ // Atomic 128-bit zero-sum transaction verifier (§4.2).
+ // Rejects any invalid, negative, overflowing, duplicate, nonzero-flag, or stale batch cleanly without mutating state.
+-// A receipt that comes again is refused by its id while the gate knows it, and after that by its tick.
++// A receipt that comes again is refused while the gate knows it, and after that by its tick.
+ class ConservationGate {
+ public:
+     [[nodiscard]] Result<void> set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
+@@ -79,38 +110,57 @@ public:
+     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
+                                        std::uint32_t subtype_id) const noexcept;
+     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
++
++    // The number of an account, for the lines of a book. It has no balance before set_balance, seed or a receipt.
++    // `guess` is what it was the last time.
++    [[nodiscard]] FluxAccount account(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
++                                      FluxAccount guess = kOutsideAccount);
++    // Gives an account that has no balance yet this one
++    void seed(FluxAccount account, std::int64_t amount) noexcept {
++        Account& a = accounts_[account];
++        if (a.open) return;
++        a.open = true;
++        a.amount = std::max<std::int64_t>(0LL, amount);
++    }
++
+     // Those that it still keeps whole, for a save and for whoever asks what moved. Each step of the world lets go of
+     // those from before the last one.
+-    [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return kept_; }
++    [[nodiscard]] std::vector<FluxReceipt> committed_receipts() const;
+     [[nodiscard]] std::vector<FluxReceipt> committed_receipts_of(std::int64_t tick) const;
++    [[nodiscard]] std::vector<FluxReceipt> receipts_of(const FluxBook& book) const;
+     void keep_receipts_from(std::int64_t tick);
++    // Whether it was given a whole receipt with this id. The ids of the other lines come from the running number of the
++    // world, and nobody else makes one of them.
+     [[nodiscard]] bool knows(StableId transaction_id) const noexcept {
+         return latest_.ids.contains(transaction_id) || before_.ids.contains(transaction_id);
+     }
+-    // How many it knows by their ids: those of the last one to two kReceiptKnownTicks
+-    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.ids.count + latest_.ids.count; }
++    // How many it knows: those of the last one to two kReceiptKnownTicks
++    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.count() + latest_.count(); }
+     [[nodiscard]] std::size_t room_for_ids() const noexcept {
+         return (before_.ids.slots.size() + latest_.ids.slots.size()) / 2u;
+     }
+ 
+     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
+                                             std::uint32_t flags = 0u);
++    // The same for a book whose accounts are those of this gate. It keeps the book.
++    [[nodiscard]] Result<void> commit_book(std::shared_ptr<const FluxBook> book);
+     // After loading, `receipts` are those of the save, and every receipt from before `now_tick` counts as committed.
+     void restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev, std::int64_t now_tick);
+     void clear() noexcept;
+ 
+ private:
+-    struct BalanceKey {
+-        StableId owner{};
++    struct Stock {
+         ConservedQuantity quantity{ConservedQuantity::MassMg};
+         std::uint32_t subtype_id{0};
+ 
+-        friend bool operator<(const BalanceKey& a, const BalanceKey& b) noexcept {
+-            const auto qa = static_cast<std::uint16_t>(a.quantity);
+-            const auto qb = static_cast<std::uint16_t>(b.quantity);
+-            return std::tie(a.owner, qa, a.subtype_id) < std::tie(b.owner, qb, b.subtype_id);
+-        }
+-        friend bool operator==(const BalanceKey&, const BalanceKey&) noexcept = default;
++        friend bool operator==(const Stock&, const Stock&) noexcept = default;
++    };
++    struct Account {
++        StableId owner{};
++        std::int64_t amount{0};
++        std::uint32_t stock{0};      // Its place in stocks_
++        std::uint32_t touched_by{0}; // The last batch that moved something here
++        bool open{false};            // Whether it has a balance
+     };
+ 
+     // Deterministic flat open-addressed set for non-null StableId deduplication (never iterated; empty == is_null()).
+@@ -168,15 +218,27 @@ private:
+         }
+     };
+     struct Known {
+-        FlatTxIdSet ids;
++        FlatTxIdSet ids;                                    // Of the whole receipts
++        std::vector<std::shared_ptr<const FluxBook>> books; // With the other lines
++        std::size_t own_lines{0};
+         std::int64_t from_tick{std::numeric_limits<std::int64_t>::min()}; // Every receipt from here on is known
+ 
+-        void add(StableId id);
++        [[nodiscard]] std::size_t count() const noexcept { return ids.count + own_lines; }
++        void add(const std::shared_ptr<const FluxBook>& book);
++        void clear_for(std::size_t next);
+     };
+ 
+-    std::map<BalanceKey, std::int64_t> balances_;
++    [[nodiscard]] FluxAccount find(StableId owner, Stock stock) const noexcept;
++    [[nodiscard]] FluxReceipt receipt_of(const FluxBook& book, const FluxLine& line) const;
++    [[nodiscard]] bool booked(const FluxReceipt& r) const;
++    [[nodiscard]] Result<void> move(const FluxBook& book);
++
++    std::vector<Account> accounts_;
++    std::vector<std::uint32_t> account_slots_; // An open-addressed table: one more than the number of the account
++    std::vector<Stock> stocks_;
++    std::uint32_t batches_{0};
+     Known before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
+-    std::vector<FluxReceipt> kept_;
++    std::vector<std::shared_ptr<const FluxBook>> kept_;
+     std::uint64_t revision_{0};
+ };
+ 
+diff --git a/libs/L3_world/include/islwe/world/step_lists.hpp b/libs/L3_world/include/islwe/world/step_lists.hpp
+new file mode 100644
+index 0000000..48b17fb
+--- /dev/null
++++ b/libs/L3_world/include/islwe/world/step_lists.hpp
+@@ -0,0 +1,67 @@
++#pragma once
++
++#include "islwe/core/spatial.hpp"
++
++#include <cstddef>
++#include <cstdint>
++#include <span>
++#include <vector>
++
++namespace islwe::world {
++
++struct World;
++
++// What belongs together in the step of the world: the rooms, roofs and passages of a place. Each place has a number, so
++// that a step goes through every list once, and not through one list for each entry of another. It is no state of the
++// world: `look` compares it with the channels and makes it anew when it no longer fits.
++class StepLists {
++public:
++    static constexpr std::uint32_t kNowhere = 0xFFFFFFFFu;
++
++    void look(const World& w);
++
++    [[nodiscard]] std::size_t places() const noexcept { return chunks_.size(); }
++    // Of a room, a roof or a node. Nowhere if there is none with this number.
++    [[nodiscard]] std::uint32_t of_chamber(std::size_t i) const noexcept { return at(chambers_, i); }
++    [[nodiscard]] std::uint32_t of_span(std::size_t i) const noexcept { return at(spans_, i); }
++    [[nodiscard]] std::uint32_t of_node(std::size_t i) const noexcept { return at(nodes_, i); }
++    [[nodiscard]] std::uint32_t of(ChunkCoord3D chunk) const noexcept;
++
++    // Everything at one place, in the order of its list. An edge stands at the places of both its ends.
++    [[nodiscard]] std::span<const std::uint32_t> chambers_at(std::uint32_t place) const noexcept {
++        return chambers_at_.of(place);
++    }
++    [[nodiscard]] std::span<const std::uint32_t> spans_at(std::uint32_t place) const noexcept {
++        return spans_at_.of(place);
++    }
++    [[nodiscard]] std::span<const std::uint32_t> edges_at(std::uint32_t place) const noexcept {
++        return edges_at_.of(place);
++    }
++    // The ways of water and air that begin or end in a room, in the order of their list
++    [[nodiscard]] std::span<const std::uint32_t> conduits_of(std::uint32_t chamber) const noexcept {
++        return conduits_of_.of(chamber);
++    }
++
++private:
++    struct Groups {
++        std::vector<std::uint32_t> first, members;
++
++        [[nodiscard]] std::span<const std::uint32_t> of(std::uint32_t place) const noexcept {
++            if (place >= first.size() - 1u) return {};
++            return std::span(members).subspan(first[place], first[place + 1u] - first[place]);
++        }
++    };
++    [[nodiscard]] static std::uint32_t at(const std::vector<std::uint32_t>& of, std::size_t i) noexcept {
++        return i < of.size() ? of[i] : kNowhere;
++    }
++    [[nodiscard]] bool fits(const World& w) const noexcept;
++    std::uint32_t number(ChunkCoord3D chunk);
++
++    std::vector<ChunkCoord3D> chunks_;
++    std::vector<std::uint32_t> slots_; // An open-addressed table: one more than the number of the place
++    std::vector<std::uint32_t> chambers_, spans_, nodes_;
++    std::vector<std::uint64_t> edge_ends_, conduit_ends_; // Both nodes of each edge, both rooms of each conduit
++    Groups chambers_at_{{0u}, {}}, spans_at_{{0u}, {}}, edges_at_{{0u}, {}}, conduits_of_{{0u}, {}};
++};
++
++} // namespace islwe::world
+diff --git a/libs/L3_world/src/channels.cpp b/libs/L3_world/src/channels.cpp
+index 47cb45c..afdb0b5 100644
+--- a/libs/L3_world/src/channels.cpp
++++ b/libs/L3_world/src/channels.cpp
+@@ -442,14 +442,33 @@ WorldSnapshotHeader World::snapshot_header() const noexcept {
+     return hdr;
+ }
+ 
++std::shared_ptr<tx::FluxBook> World::new_book() const {
++    const auto book = std::make_shared<tx::FluxBook>();
++    book->world_key = Omega.world_key;
++    book->tick = Omega.now.ticks;
++    return book;
++}
++
++Result<void> World::commit_book(const std::shared_ptr<const tx::FluxBook>& book) {
++    if (book->empty()) return {};
++    auto committed = flux_gate.commit_book(book);
++    if (committed.has_value()) last_book = book;
++    return committed;
++}
++
++std::vector<std::uint8_t> World::upgx_of_last_batch() const {
++    if (!last_book) return last_upgx_batch;
++    return tx::serialize_upgx_batch(flux_gate.receipts_of(*last_book)).value_or(std::vector<std::uint8_t>{});
++}
++
+ std::vector<std::uint8_t> World::upgx_batch_for_save() const {
+     const auto since_last_step = flux_gate.committed_receipts_of(Omega.now.ticks);
+-    if (since_last_step.empty()) return last_upgx_batch;
+-    auto receipts = tx::deserialize_upgx_batch(last_upgx_batch).value_or(std::vector<tx::FluxReceipt>{});
++    if (since_last_step.empty()) return upgx_of_last_batch();
++    auto receipts = tx::deserialize_upgx_batch(upgx_of_last_batch()).value_or(std::vector<tx::FluxReceipt>{});
+     for (const auto& r : since_last_step)
+         if (std::ranges::find(receipts, r.transaction_id, &tx::FluxReceipt::transaction_id) == receipts.end())
+             receipts.push_back(r);
+-    return tx::serialize_upgx_batch(receipts).value_or(last_upgx_batch);
++    return tx::serialize_upgx_batch(receipts).value_or(upgx_of_last_batch());
+ }
+ 
+ void World::drop_derivable_caches() {
+diff --git a/libs/L3_world/src/flux_ledger.cpp b/libs/L3_world/src/flux_ledger.cpp
+index 738eb3b..984d311 100644
+--- a/libs/L3_world/src/flux_ledger.cpp
++++ b/libs/L3_world/src/flux_ledger.cpp
+@@ -8,21 +8,6 @@
+ 
+ namespace islwe::tx {
+ 
+-namespace {
+-
+-struct StockGroupKey {
+-    ConservedQuantity quantity{ConservedQuantity::MassMg};
+-    std::uint32_t subtype_id{0};
+-
+-    friend bool operator<(const StockGroupKey& a, const StockGroupKey& b) noexcept {
+-        const auto qa = static_cast<std::uint16_t>(a.quantity);
+-        const auto qb = static_cast<std::uint16_t>(b.quantity);
+-        return std::tie(qa, a.subtype_id) < std::tie(qb, b.subtype_id);
+-    }
+-};
+-
+-} // namespace
+-
+ std::array<std::uint8_t, kFluxReceiptWireBytes> serialize_flux_receipt(const FluxReceipt& r) noexcept {
+     std::array<std::uint8_t, kFluxReceiptWireBytes> out{};
+     std::uint8_t* p = out.data();
+@@ -169,6 +154,50 @@ Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uin
+     return out;
+ }
+ 
++FluxAccount ConservationGate::find(StableId owner, Stock stock) const noexcept {
++    if (account_slots_.empty()) return kOutsideAccount;
++    const std::size_t mask = account_slots_.size() - 1u;
++    std::size_t idx = (FlatTxIdSet::hash_id(owner) + static_cast<std::size_t>(stock.quantity) * 0x9E3779B1u +
++                       stock.subtype_id * 0x85EBCA6Bu) &
++                      mask;
++    while (account_slots_[idx] != 0u) {
++        const Account& a = accounts_[account_slots_[idx] - 1u];
++        if (a.owner == owner && stocks_[a.stock] == stock) return account_slots_[idx] - 1u;
++        idx = (idx + 1u) & mask;
++    }
++    return kOutsideAccount;
++}
++
++FluxAccount ConservationGate::account(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
++                                      FluxAccount guess) {
++    const Stock stock{quantity, subtype_id};
++    if (guess < accounts_.size() && accounts_[guess].owner == owner && stocks_[accounts_[guess].stock] == stock)
++        return guess;
++    if (const FluxAccount known = find(owner, stock); known != kOutsideAccount) return known;
++    const auto it = std::ranges::find(stocks_, stock);
++    const auto number = static_cast<std::uint32_t>(it - stocks_.begin());
++    if (it == stocks_.end()) stocks_.push_back(stock);
++    accounts_.push_back(Account{owner, 0LL, number, 0u, false});
++    const auto put = [&](FluxAccount a) {
++        const Stock& of = stocks_[accounts_[a].stock];
++        const std::size_t mask = account_slots_.size() - 1u;
++        std::size_t idx = (FlatTxIdSet::hash_id(accounts_[a].owner) +
++                           static_cast<std::size_t>(of.quantity) * 0x9E3779B1u + of.subtype_id * 0x85EBCA6Bu) &
++                          mask;
++        while (account_slots_[idx] != 0u)
++            idx = (idx + 1u) & mask;
++        account_slots_[idx] = a + 1u;
++    };
++    if (account_slots_.size() < accounts_.size() * 2u) {
++        account_slots_.assign(std::max<std::size_t>(256u, account_slots_.size() * 2u), 0u);
++        for (FluxAccount a = 0; a < accounts_.size(); ++a)
++            put(a);
++    } else {
++        put(static_cast<FluxAccount>(accounts_.size() - 1u));
++    }
++    return static_cast<FluxAccount>(accounts_.size() - 1u);
++}
++
+ Result<void> ConservationGate::set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
+                                            std::int64_t amount) {
+     if (owner.is_null()) {
+@@ -183,19 +212,52 @@ Result<void> ConservationGate::set_balance(StableId owner, ConservedQuantity qua
+         return std::unexpected(
+             Error{FailureKind::InputValidation, "E_GATE_NEG_SET", "Negative balance rejected by ConservationGate"});
+     }
+-    balances_[BalanceKey{owner, quantity, subtype_id}] = amount;
++    Account& a = accounts_[account(owner, quantity, subtype_id)];
++    a.amount = amount;
++    a.open = true;
+     return {};
+ }
+ 
+ bool ConservationGate::has_balance(StableId owner, ConservedQuantity quantity,
+                                    std::uint32_t subtype_id) const noexcept {
+-    return balances_.find(BalanceKey{owner, quantity, subtype_id}) != balances_.end();
++    const FluxAccount a = find(owner, Stock{quantity, subtype_id});
++    return a != kOutsideAccount && accounts_[a].open;
+ }
+ 
+ std::int64_t ConservationGate::balance(StableId owner, ConservedQuantity quantity,
+                                        std::uint32_t subtype_id) const noexcept {
+-    const auto it = balances_.find(BalanceKey{owner, quantity, subtype_id});
+-    return (it != balances_.end()) ? it->second : 0LL;
++    const FluxAccount a = find(owner, Stock{quantity, subtype_id});
++    return a != kOutsideAccount ? accounts_[a].amount : 0LL;
++}
++
++FluxReceipt ConservationGate::receipt_of(const FluxBook& book, const FluxLine& line) const {
++    if (line.tag == nullptr) return book.whole[static_cast<std::size_t>(line.ordinal)];
++    const StableId from = line.from == kOutsideAccount ? StableId{} : accounts_[line.from].owner;
++    const StableId to = line.to == kOutsideAccount ? StableId{} : accounts_[line.to].owner;
++    const Stock& stock = stocks_[accounts_[line.from == kOutsideAccount ? line.to : line.from].stock];
++    std::array<std::uint8_t, 16> scope{};
++    encode_u32_le(scope.data(), line.scope);
++    encode_i64_le(scope.data() + 4u, book.tick);
++    return FluxReceipt{derive_stable_id_v3(book.world_key, line.tag, 10u, scope, line.ordinal),
++                       line.passage != 0u ? StableId{0x434F4E44ull, line.passage} : (to.is_null() ? from : to),
++                       from,
++                       to,
++                       book.tick,
++                       stock.quantity,
++                       stock.subtype_id,
++                       line.amount};
++}
++
++// Whether this receipt is one of the lines whose ids are made only when somebody asks. What moved is compared first.
++bool ConservationGate::booked(const FluxReceipt& r) const {
++    for (const Known* known : {&latest_, &before_}) {
++        for (const auto& book : known->books) {
++            if (book->tick != r.tick) continue;
++            for (const FluxLine& line : book->lines)
++                if (line.tag != nullptr && line.amount == r.amount && receipt_of(*book, line) == r) return true;
++        }
++    }
++    return false;
+ }
+ 
+ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
+@@ -208,238 +270,219 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
+         return std::unexpected(
+             Error{FailureKind::StaleSnapshot, "E_GATE_STALE_REV", "Stale expected_revision rejected without mutation"});
+     }
++    const auto book = std::make_shared<FluxBook>();
++    book->lines.reserve(receipts.size());
++    book->whole.reserve(receipts.size());
++    for (const FluxReceipt& r : receipts)
++        book->add(r);
++    return commit_book(book);
++}
+ 
+-    if (receipts.empty()) {
++Result<void> ConservationGate::commit_book(std::shared_ptr<const FluxBook> book) {
++    if (book->empty()) {
+         ++revision_;
+         return {};
+     }
+ 
+-    // Validate receipt fields & detect duplicates (against the known ids and within batch) without tree/heap allocs.
+-    constexpr std::size_t kFlatCap = 128u;
+-    const bool use_flat = receipts.size() <= kFlatCap;
+-    std::array<StableId, kFlatCap> flat_tx_buf;
+-    std::vector<StableId> heap_tx_buf;
+-    StableId* tx_ptr = flat_tx_buf.data();
+-    if (!use_flat) {
+-        heap_tx_buf.resize(receipts.size());
+-        tx_ptr = heap_tx_buf.data();
+-    }
+-    const std::size_t n_receipts = receipts.size();
+-    for (std::size_t i = 0; i < n_receipts; ++i) {
+-        const auto& r = receipts[i];
++    // Validate receipt fields & detect duplicates (against those it knows and within batch)
++    const auto old = [] {
++        return std::unexpected(Error{FailureKind::InputValidation, "E_GATE_OLD_TX",
++                                     "FluxReceipt is older than the receipts that the gate knows"});
++    };
++    const auto again = [] {
++        return std::unexpected(
++            Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
++    };
++    if (book->has_own_lines() && book->tick < before_.from_tick) return old();
++    for (const FluxReceipt& r : book->whole) {
+         if (r.transaction_id.is_null() || !is_valid_conserved_quantity(r.quantity) || r.amount < 0LL ||
+             (r.from_owner.is_null() && r.to_owner.is_null())) {
+             return std::unexpected(
+                 Error{FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields"});
+         }
+-        if (r.tick < before_.from_tick) {
+-            return std::unexpected(Error{FailureKind::InputValidation, "E_GATE_OLD_TX",
+-                                         "FluxReceipt is older than the receipts that the gate knows"});
+-        }
+-        if (knows(r.transaction_id)) {
+-            return std::unexpected(
+-                Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
+-        }
+-        tx_ptr[i] = r.transaction_id;
++        if (r.tick < before_.from_tick) return old();
++        if (knows(r.transaction_id) || booked(r)) return again();
+     }
+-    std::sort(tx_ptr, tx_ptr + n_receipts);
+-    if (std::adjacent_find(tx_ptr, tx_ptr + n_receipts) != tx_ptr + n_receipts) {
+-        return std::unexpected(
+-            Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
++    if (book->whole.size() > 1u) {
++        std::vector<StableId> ids;
++        ids.reserve(book->whole.size());
++        for (const FluxReceipt& r : book->whole)
++            ids.push_back(r.transaction_id);
++        std::ranges::sort(ids);
++        if (std::ranges::adjacent_find(ids) != ids.end()) return again();
+     }
+ 
+-    struct GroupBalanceDelta {
+-        StockGroupKey key{};
+-        WideInt128 ext_source{};
+-        WideInt128 ext_sink{};
+-        WideInt128 net_delta{};
+-    };
+-    struct StagedEntry {
+-        BalanceKey key{};
+-        std::map<BalanceKey, std::int64_t>::iterator it;
+-        std::int64_t init_val{0};
+-        std::int64_t cur_val{0};
+-    };
++    if (auto moved = move(*book); !moved) return moved;
+ 
+-    std::array<StagedEntry, kFlatCap * 2u> flat_staged;
+-    std::size_t flat_staged_n = 0u;
+-    std::array<GroupBalanceDelta, kFlatCap> flat_groups;
+-    std::size_t flat_groups_n = 0u;
+-    std::map<BalanceKey, std::pair<std::int64_t, std::int64_t>> map_staged;
+-    std::map<StockGroupKey, std::array<WideInt128, 3>> map_groups;
+-
+-    auto get_staged = [&](const BalanceKey& k) -> std::int64_t& {
+-        if (use_flat) {
+-            for (std::size_t i = 0; i < flat_staged_n; ++i) {
+-                if (flat_staged[i].key == k) return flat_staged[i].cur_val;
+-            }
+-            const auto it = balances_.find(k);
+-            const std::int64_t init_v = (it != balances_.end()) ? it->second : 0LL;
+-            flat_staged[flat_staged_n] = StagedEntry{k, it, init_v, init_v};
+-            return flat_staged[flat_staged_n++].cur_val;
+-        }
+-        auto [it, inserted] = map_staged.emplace(k, std::pair<std::int64_t, std::int64_t>{0LL, 0LL});
+-        if (inserted) {
+-            const auto bit = balances_.find(k);
+-            const std::int64_t init_v = (bit != balances_.end()) ? bit->second : 0LL;
+-            it->second = {init_v, init_v};
+-        }
+-        return it->second.second;
+-    };
++    std::int64_t tick = book->has_own_lines() ? book->tick : std::numeric_limits<std::int64_t>::min();
++    for (const FluxReceipt& r : book->whole)
++        tick = std::max(tick, r.tick);
++    if (latest_.count() == 0u) {
++        latest_.from_tick = tick;
++    } else if (tick - latest_.from_tick >= kReceiptKnownTicks) {
++        std::swap(before_, latest_);
++        latest_.clear_for(before_.ids.count);
++        latest_.from_tick = tick;
++    }
++    latest_.add(book);
++    kept_.push_back(std::move(book));
++    ++revision_;
++    return {};
++}
+ 
+-    auto add_ext = [&](const StockGroupKey& grp, WideInt128 amt, bool is_source) {
+-        if (use_flat) {
+-            for (std::size_t i = 0; i < flat_groups_n; ++i) {
+-                auto& g = flat_groups[i];
+-                if (g.key.quantity == grp.quantity && g.key.subtype_id == grp.subtype_id) {
+-                    if (is_source) {
+-                        g.ext_source = wide_add(g.ext_source, amt);
+-                    } else {
+-                        g.ext_sink = wide_add(g.ext_sink, amt);
+-                    }
+-                    return;
+-                }
+-            }
+-            GroupBalanceDelta g{grp, {}, {}, {}};
+-            if (is_source) {
+-                g.ext_source = amt;
+-            } else {
+-                g.ext_sink = amt;
+-            }
+-            flat_groups[flat_groups_n++] = g;
+-            return;
++// Takes each amount from its donor and gives it to its receiver, or changes nothing and says why not
++Result<void> ConservationGate::move(const FluxBook& book) {
++    struct Touched {
++        FluxAccount account{0};
++        std::int64_t amount{0};
++        bool open{false};
++    };
++    std::vector<Touched> touched;
++    touched.reserve(book.lines.size());
++    std::vector<WideInt128> from_outside, to_outside, gained;
++    ++batches_;
++    const auto touch = [&](FluxAccount a) -> Account& {
++        Account& at = accounts_[a];
++        if (at.touched_by != batches_) {
++            at.touched_by = batches_;
++            touched.push_back(Touched{a, at.amount, at.open});
++            at.open = true;
+         }
+-        auto& arr = map_groups[grp];
+-        if (is_source) {
+-            arr[0] = wide_add(arr[0], amt);
+-        } else {
+-            arr[1] = wide_add(arr[1], amt);
++        return at;
++    };
++    const auto refuse = [&](FailureKind kind, const char* code, const char* why) -> Result<void> {
++        for (const Touched& t : touched) {
++            accounts_[t.account].amount = t.amount;
++            accounts_[t.account].open = t.open;
+         }
++        return std::unexpected(Error{kind, code, why});
++    };
++    const auto outside = [&](std::vector<WideInt128>& sums, std::uint32_t stock, std::int64_t amount) {
++        if (sums.size() < stocks_.size()) sums.resize(stocks_.size());
++        sums[stock] = wide_add(sums[stock], wide_from_i64(amount));
+     };
+ 
+-    for (const auto& r : receipts) {
+-        const StockGroupKey grp{r.quantity, r.subtype_id};
+-        if (!r.from_owner.is_null()) {
+-            const BalanceKey fk{r.from_owner, r.quantity, r.subtype_id};
+-            std::int64_t& cur = get_staged(fk);
+-            if (cur < r.amount) {
+-                return std::unexpected(Error{FailureKind::UnsatisfiableConstraint, "E_GATE_NEG_BAL",
+-                                             "Donor balance insufficient for FluxReceipt debit"});
+-            }
+-            std::int64_t next = 0LL;
+-            if (!checked_sub_i64(cur, r.amount, &next) || next < 0LL) {
+-                return std::unexpected(Error{FailureKind::Overflow, "E_GATE_SUB_OVERFLOW", "Donor balance underflow"});
+-            }
+-            cur = next;
+-        } else {
+-            add_ext(grp, wide_from_i64(r.amount), true);
++    for (const FluxLine& line : book.lines) {
++        FluxAccount from = line.from, to = line.to;
++        std::int64_t amount = line.amount;
++        if (line.tag == nullptr) {
++            const FluxReceipt& r = book.whole[static_cast<std::size_t>(line.ordinal)];
++            from = r.from_owner.is_null() ? kOutsideAccount : account(r.from_owner, r.quantity, r.subtype_id);
++            to = r.to_owner.is_null() ? kOutsideAccount : account(r.to_owner, r.quantity, r.subtype_id);
++            amount = r.amount;
+         }
+-
+-        if (!r.to_owner.is_null()) {
+-            const BalanceKey tk{r.to_owner, r.quantity, r.subtype_id};
+-            std::int64_t& cur = get_staged(tk);
++        if (amount < 0LL || (from == kOutsideAccount && to == kOutsideAccount))
++            return refuse(FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields");
++        if (from != kOutsideAccount) {
++            Account& donor = touch(from);
++            if (donor.amount < amount)
++                return refuse(FailureKind::UnsatisfiableConstraint, "E_GATE_NEG_BAL",
++                              "Donor balance insufficient for FluxReceipt debit");
++            donor.amount -= amount;
++            if (to == kOutsideAccount) outside(to_outside, donor.stock, amount);
++        }
++        if (to != kOutsideAccount) {
++            Account& receiver = touch(to);
+             std::int64_t next = 0LL;
+-            if (!checked_add_i64(cur, r.amount, &next)) {
+-                return std::unexpected(
+-                    Error{FailureKind::Overflow, "E_GATE_ADD_OVERFLOW", "Recipient balance overflow"});
+-            }
+-            cur = next;
+-        } else {
+-            add_ext(grp, wide_from_i64(r.amount), false);
++            if (!checked_add_i64(receiver.amount, amount, &next))
++                return refuse(FailureKind::Overflow, "E_GATE_ADD_OVERFLOW", "Recipient balance overflow");
++            receiver.amount = next;
++            if (from == kOutsideAccount) outside(from_outside, receiver.stock, amount);
+         }
+     }
+ 
+     // 128-bit exact conservation verification per touched (ConservedQuantity, subtype_id):
+     // sum(fin_val - init_val) over all modified keys == ext_sources - ext_sinks (untouched keys contribute 0).
+-    if (use_flat) {
+-        for (std::size_t i = 0; i < flat_staged_n; ++i) {
+-            const auto& e = flat_staged[i];
+-            const WideInt128 delta = wide_sub(wide_from_i64(e.cur_val), wide_from_i64(e.init_val));
+-            bool found = false;
+-            for (std::size_t gi = 0; gi < flat_groups_n; ++gi) {
+-                auto& g = flat_groups[gi];
+-                if (g.key.quantity == e.key.quantity && g.key.subtype_id == e.key.subtype_id) {
+-                    g.net_delta = wide_add(g.net_delta, delta);
+-                    found = true;
+-                    break;
+-                }
+-            }
+-            if (!found) {
+-                flat_groups[flat_groups_n++] =
+-                    GroupBalanceDelta{StockGroupKey{e.key.quantity, e.key.subtype_id}, {}, {}, delta};
+-            }
+-        }
+-        for (std::size_t gi = 0; gi < flat_groups_n; ++gi) {
+-            const auto& g = flat_groups[gi];
+-            const WideInt128 expected_delta = wide_sub(g.ext_source, g.ext_sink);
+-            if (!wide_is_zero(wide_sub(expected_delta, g.net_delta))) {
+-                return std::unexpected(Error{FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
+-                                             "128-bit zero-sum conservation check failed"});
+-            }
+-        }
+-        for (std::size_t i = 0; i < flat_staged_n; ++i) {
+-            const auto& e = flat_staged[i];
+-            if (e.it != balances_.end()) {
+-                e.it->second = e.cur_val;
+-            } else {
+-                balances_.emplace(e.key, e.cur_val);
+-            }
+-        }
+-    } else {
+-        for (const auto& [k, vals] : map_staged) {
+-            auto& arr = map_groups[StockGroupKey{k.quantity, k.subtype_id}];
+-            arr[2] = wide_add(arr[2], wide_sub(wide_from_i64(vals.second), wide_from_i64(vals.first)));
+-        }
+-        for (const auto& [grp, arr] : map_groups) {
+-            (void)grp;
+-            if (!wide_is_zero(wide_sub(wide_sub(arr[0], arr[1]), arr[2]))) {
+-                return std::unexpected(Error{FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
+-                                             "128-bit zero-sum conservation check failed"});
+-            }
+-        }
+-        for (const auto& [k, vals] : map_staged) {
+-            balances_[k] = vals.second;
+-        }
++    gained.resize(stocks_.size());
++    for (const Touched& t : touched) {
++        const Account& a = accounts_[t.account];
++        gained[a.stock] = wide_add(gained[a.stock], wide_sub(wide_from_i64(a.amount), wide_from_i64(t.amount)));
+     }
+-    const std::int64_t tick = std::ranges::max_element(receipts, {}, &FluxReceipt::tick)->tick;
+-    if (latest_.ids.count == 0u) {
+-        latest_.from_tick = tick;
+-    } else if (tick - latest_.from_tick >= kReceiptKnownTicks) {
+-        std::swap(before_, latest_);
+-        latest_.ids.clear_for(before_.ids.count);
+-        latest_.from_tick = tick;
++    from_outside.resize(stocks_.size());
++    to_outside.resize(stocks_.size());
++    for (std::size_t i = 0; i < stocks_.size(); ++i) {
++        if (!wide_is_zero(wide_sub(wide_sub(from_outside[i], to_outside[i]), gained[i])))
++            return refuse(FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
++                          "128-bit zero-sum conservation check failed");
+     }
+-    for (const FluxReceipt& r : receipts)
+-        latest_.add(r.transaction_id);
+-    kept_.insert(kept_.end(), receipts.begin(), receipts.end());
+-    ++revision_;
+     return {};
+ }
+ 
+-void ConservationGate::Known::add(StableId id) {
+-    ids.reserve_for(ids.count + 1u);
+-    ids.insert_unchecked(id);
++void ConservationGate::Known::add(const std::shared_ptr<const FluxBook>& book) {
++    ids.reserve_for(ids.count + book->whole.size());
++    for (const FluxReceipt& r : book->whole)
++        ids.insert_unchecked(r.transaction_id);
++    if (!book->has_own_lines()) return;
++    books.push_back(book);
++    own_lines += book->lines.size() - book->whole.size();
++}
++
++void ConservationGate::Known::clear_for(std::size_t next) {
++    ids.clear_for(next);
++    books.clear();
++    own_lines = 0u;
++}
++
++std::vector<FluxReceipt> ConservationGate::receipts_of(const FluxBook& book) const {
++    std::vector<FluxReceipt> of;
++    of.reserve(book.lines.size());
++    for (const FluxLine& line : book.lines)
++        of.push_back(receipt_of(book, line));
++    return of;
++}
++
++std::vector<FluxReceipt> ConservationGate::committed_receipts() const {
++    std::vector<FluxReceipt> all;
++    for (const auto& book : kept_)
++        std::ranges::copy(receipts_of(*book), std::back_inserter(all));
++    return all;
+ }
+ 
+ std::vector<FluxReceipt> ConservationGate::committed_receipts_of(std::int64_t tick) const {
+     std::vector<FluxReceipt> of;
+-    std::ranges::copy_if(kept_, std::back_inserter(of), [&](const FluxReceipt& r) { return r.tick == tick; });
++    for (const auto& book : kept_)
++        for (const FluxLine& line : book->lines)
++            if ((line.tag == nullptr ? book->whole[static_cast<std::size_t>(line.ordinal)].tick : book->tick) == tick)
++                of.push_back(receipt_of(*book, line));
+     return of;
+ }
+ 
+ void ConservationGate::keep_receipts_from(std::int64_t tick) {
+-    std::erase_if(kept_, [&](const FluxReceipt& r) { return r.tick < tick; });
++    std::vector<std::shared_ptr<const FluxBook>> kept;
++    for (auto& book : kept_) {
++        const bool own = book->has_own_lines();
++        const auto whole_from_then = static_cast<std::size_t>(
++            std::ranges::count_if(book->whole, [&](const FluxReceipt& r) { return r.tick >= tick; }));
++        if (whole_from_then == book->whole.size() && (!own || book->tick >= tick)) {
++            kept.push_back(std::move(book));
++        } else if (whole_from_then > 0u || (own && book->tick >= tick)) {
++            const auto rest = std::make_shared<FluxBook>();
++            rest->world_key = book->world_key;
++            rest->tick = book->tick;
++            for (const FluxLine& line : book->lines) {
++                if (line.tag != nullptr) {
++                    if (book->tick >= tick) rest->lines.push_back(line);
++                } else if (const auto& r = book->whole[static_cast<std::size_t>(line.ordinal)]; r.tick >= tick) {
++                    rest->add(r);
++                }
++            }
++            kept.push_back(rest);
++        }
++    }
++    kept_ = std::move(kept);
+ }
+ 
+ void ConservationGate::restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev,
+                                                 std::int64_t now_tick) {
+-    before_.ids.clear_for(0u);
+-    latest_.ids.clear_for(receipts.size());
++    before_.clear_for(0u);
++    latest_.clear_for(receipts.size());
+     kept_.clear();
+-    for (const auto& r : receipts) {
+-        if (r.transaction_id.is_null()) continue;
+-        latest_.add(r.transaction_id);
+-        kept_.push_back(r);
++    const auto book = std::make_shared<FluxBook>();
++    for (const auto& r : receipts)
++        if (!r.transaction_id.is_null()) book->add(r);
++    if (!book->empty()) {
++        latest_.add(book);
++        kept_.push_back(book);
+     }
+     before_.from_tick = latest_.from_tick = now_tick;
+     revision_ = rev;
+diff --git a/libs/L3_world/src/step_lists.cpp b/libs/L3_world/src/step_lists.cpp
+new file mode 100644
+index 0000000..b0205f1
+--- /dev/null
++++ b/libs/L3_world/src/step_lists.cpp
+@@ -0,0 +1,121 @@
++#include "islwe/world/step_lists.hpp"
++
++#include "islwe/world/channels.hpp"
++
++#include <algorithm>
++#include <utility>
++
++namespace islwe::world {
++
++namespace {
++
++[[nodiscard]] std::size_t hash_of(ChunkCoord3D c) noexcept {
++    std::uint64_t h = static_cast<std::uint64_t>(c.x) * 0x9E3779B97F4A7C15ull;
++    h = (h ^ (h >> 32u) ^ static_cast<std::uint64_t>(c.y)) * 0xBF58476D1CE4E5B9ull;
++    h = (h ^ (h >> 32u) ^ static_cast<std::uint64_t>(c.z)) * 0x94D049BB133111EBull;
++    return static_cast<std::size_t>(h ^ (h >> 32u));
++}
++
++[[nodiscard]] std::uint64_t ends_of(const TopologyEdge& e) noexcept {
++    return (static_cast<std::uint64_t>(e.from) << 32u) | e.to;
++}
++[[nodiscard]] std::uint64_t ends_of_conduit(const HydroConduitEdge& e) noexcept {
++    return (static_cast<std::uint64_t>(e.node_a) << 32u) | e.node_b;
++}
++
++} // namespace
++
++std::uint32_t StepLists::of(ChunkCoord3D chunk) const noexcept {
++    if (slots_.empty()) return kNowhere;
++    const std::size_t mask = slots_.size() - 1u;
++    for (std::size_t i = hash_of(chunk) & mask; slots_[i] != 0u; i = (i + 1u) & mask)
++        if (chunks_[slots_[i] - 1u] == chunk) return slots_[i] - 1u;
++    return kNowhere;
++}
++
++std::uint32_t StepLists::number(ChunkCoord3D chunk) {
++    if (const std::uint32_t known = of(chunk); known != kNowhere) return known;
++    chunks_.push_back(chunk);
++    const auto put = [&](std::uint32_t place) {
++        const std::size_t mask = slots_.size() - 1u;
++        std::size_t i = hash_of(chunks_[place]) & mask;
++        while (slots_[i] != 0u)
++            i = (i + 1u) & mask;
++        slots_[i] = place + 1u;
++    };
++    if (slots_.size() < chunks_.size() * 2u) {
++        slots_.assign(std::max<std::size_t>(256u, slots_.size() * 2u), 0u);
++        for (std::uint32_t place = 0; place < chunks_.size(); ++place)
++            put(place);
++    } else {
++        put(static_cast<std::uint32_t>(chunks_.size() - 1u));
++    }
++    return static_cast<std::uint32_t>(chunks_.size() - 1u);
++}
++
++bool StepLists::fits(const World& w) const noexcept {
++    const auto same = [&](const auto& list, const std::vector<std::uint32_t>& places) {
++        return std::ranges::equal(
++            list, places, {}, [](const auto& e) { return e.chunk; },
++            [&](std::uint32_t place) { return chunks_[place]; });
++    };
++    return same(w.Hcal.chambers, chambers_) && same(w.Rho.spans, spans_) && same(w.Gamma.nodes, nodes_) &&
++           std::ranges::equal(w.Gamma.edges, edge_ends_, {}, ends_of) &&
++           std::ranges::equal(w.Hcal.conduits, conduit_ends_, {}, ends_of_conduit);
++}
++
++void StepLists::look(const World& w) {
++    if (fits(w)) return;
++    const auto place_all = [&](const auto& list, std::vector<std::uint32_t>& places) {
++        places.clear();
++        for (const auto& e : list)
++            places.push_back(number(e.chunk));
++    };
++    place_all(w.Hcal.chambers, chambers_);
++    place_all(w.Rho.spans, spans_);
++    place_all(w.Gamma.nodes, nodes_);
++    edge_ends_.clear();
++    for (const TopologyEdge& e : w.Gamma.edges)
++        edge_ends_.push_back(ends_of(e));
++    conduit_ends_.clear();
++    for (const HydroConduitEdge& e : w.Hcal.conduits)
++        conduit_ends_.push_back(ends_of_conduit(e));
++
++    const auto group = [](std::size_t groups, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& pairs) {
++        Groups g;
++        g.first.assign(groups + 1u, 0u);
++        for (const auto& [place, member] : pairs)
++            ++g.first[place + 1u];
++        for (std::size_t i = 1; i < g.first.size(); ++i)
++            g.first[i] += g.first[i - 1u];
++        g.members.resize(pairs.size());
++        std::vector<std::uint32_t> next(g.first.begin(), g.first.end() - 1);
++        for (const auto& [place, member] : pairs)
++            g.members[next[place]++] = member;
++        return g;
++    };
++    const auto numbered = [](const std::vector<std::uint32_t>& places) {
++        std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
++        for (std::uint32_t i = 0; i < places.size(); ++i)
++            pairs.emplace_back(places[i], i);
++        return pairs;
++    };
++    chambers_at_ = group(places(), numbered(chambers_));
++    spans_at_ = group(places(), numbered(spans_));
++    std::vector<std::pair<std::uint32_t, std::uint32_t>> ends;
++    for (std::uint32_t i = 0; i < w.Gamma.edges.size(); ++i) {
++        const std::uint32_t a = of_node(w.Gamma.edges[i].from), b = of_node(w.Gamma.edges[i].to);
++        if (a != kNowhere) ends.emplace_back(a, i);
++        if (b != kNowhere && b != a) ends.emplace_back(b, i);
++    }
++    edges_at_ = group(places(), ends);
++    ends.clear();
++    for (std::uint32_t i = 0; i < w.Hcal.conduits.size(); ++i) {
++        const HydroConduitEdge& e = w.Hcal.conduits[i];
++        if (e.node_a < chambers_.size()) ends.emplace_back(e.node_a, i);
++        if (e.node_b < chambers_.size() && e.node_b != e.node_a) ends.emplace_back(e.node_b, i);
++    }
++    conduits_of_ = group(chambers_.size(), ends);
++}
++
++} // namespace islwe::world
+diff --git a/libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp b/libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp
+index ce04a79..eadb8a0 100644
+--- a/libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp
++++ b/libs/L5_simulation/include/islwe/simulation/hydro_gas_fire.hpp
+@@ -75,13 +75,17 @@ inline constexpr std::uint32_t kEnergySubtypeThermal = 3u;
+ [[nodiscard]] std::int64_t chamber_wall_heat_capacity_mJ_per_mK(const world::HydroChamberNode& c) noexcept;
+ [[nodiscard]] std::int64_t total_hydro_thermal_energy_mJ(const world::World& w) noexcept;
+ 
++// Each step of this file writes its receipts into `book`, whose accounts are those of the world. The other form writes
++// them to `out_flux`, or commits them when nobody asks for them.
++
+ // Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1, 120 kHz ticks)
+ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book);
+ 
+ // Injects conserved water volume from chamber into chunk-local 32x32 FlashFloodGrid (§8.1)
+ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
+                               int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx,
+-                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
++                              tx::FluxBook* out_flux = nullptr);
+ 
+ // Appends an AquiferFlood event to Theta and injects a conserved FlashFloodGrid surge when chunk is R4 (§8.1, AP4-A1)
+ bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D target_chunk,
+@@ -122,6 +126,7 @@ inline constexpr std::int64_t kSurgeCellAreaMm2 = 1'048'576LL;
+ // Steps coupled multi-chunk 2.5D well-balanced Audusse/HLL shallow-water surge grids conservatively into sump nodes
+ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
+ 
+ // Applies quadratic hydrodynamic drag from active FlashFloodGrids to submerged Jolt debris shards (§8.1).
+ // Returns the number of shards that received a non-zero drag impulse.
+@@ -142,6 +147,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
+ // Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol & 1 mJ conservation (§9.1)
+ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
+ 
+ // Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
+ [[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m,
+@@ -150,19 +156,23 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+ // Exothermic pyrite Acid Mine Drainage: O2 consumption, pH -> 563, dissolved mg, yellowboy, 6x corrosion (§8.2)
+ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
+ 
+ // Ice-cave freeze-thaw phase coupling: 334 kJ/kg (334,000 mJ/mL) across 273,150 mK + cyclic GSI damage (§8.2)
+ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                                      std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
+ 
+ // 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
+ // (§9.1)
+ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                                     std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
+ 
+ // Conservative Fourier heat conduction between chamber gas, rock/ice walls & cross-chunk conduits (§9.2, §9.2.1)
+ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
++void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
+ 
+ // Injects an olfaction scent plume into a chamber for downwind conduit advection (§11.4, AP4-C6)
+ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16);
+@@ -184,6 +194,8 @@ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t inte
+ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
+                                           std::vector<tx::FluxReceipt>* out_flux = nullptr,
+                                           physics::JoltDebrisWorld* debris = nullptr);
++FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book,
++                                          physics::JoltDebrisWorld* debris = nullptr);
+ 
+ // Applies firedamp deflagration blast impulses from FireStepReport to a JoltDebrisWorld (§9.2)
+ std::uint32_t apply_firedamp_blasts_to_jolt_bodies(const FireStepReport& rep, physics::JoltDebrisWorld& debris);
+diff --git a/libs/L5_simulation/src/hydro_gas_fire.cpp b/libs/L5_simulation/src/hydro_gas_fire.cpp
+index 2f3ef9b..ab16d0b 100644
+--- a/libs/L5_simulation/src/hydro_gas_fire.cpp
++++ b/libs/L5_simulation/src/hydro_gas_fire.cpp
+@@ -6,8 +6,11 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <iterator>
+ #include <map>
++#include <memory>
+ #include <optional>
++#include <type_traits>
+ #include <utility>
+ #include <vector>
+ 
+@@ -103,6 +106,18 @@ inline world::SpatialGasGrid* find_active_gas_grid_for_chamber(world::World& w,
+     return nullptr;
+ }
+ 
++// The same for every room at once
++std::vector<world::SpatialGasGrid*> active_gas_grids_of_chambers(world::World& w) {
++    std::vector<world::SpatialGasGrid*> grids(w.Hcal.chambers.size(), nullptr);
++    for (auto& [cc, grid] : w.Hcal.gas_grids) {
++        if (!grid.active || grid.parent_chamber_idx >= grids.size()) continue;
++        auto& first = grids[grid.parent_chamber_idx];
++        // That at its own place, else the first one
++        if (first == nullptr || cc == w.Hcal.chambers[grid.parent_chamber_idx].chunk) first = &grid;
++    }
++    return grids;
++}
++
+ inline std::array<std::int64_t, 8> sum_grid_layer_all(const world::SpatialGasGrid& g, int y) noexcept {
+     std::array<std::int64_t, 8> sums{};
+     if (y < 0 || y >= world::SpatialGasGrid::kDimY) return sums;
+@@ -282,9 +297,7 @@ inline StableId make_hydro_flux_tx(world::World& w, std::string_view tag, std::u
+ inline bool ensure_flux_owner_seeded(world::World& w, StableId oid, tx::ConservedQuantity qty, std::uint32_t subtype_id,
+                                      std::int64_t pre_amount) {
+     if (oid.is_null()) return false;
+-    if (!w.flux_gate.has_balance(oid, qty, subtype_id)) {
+-        return w.flux_gate.set_balance(oid, qty, subtype_id, std::max<std::int64_t>(0LL, pre_amount)).has_value();
+-    }
++    w.flux_gate.seed(w.flux_gate.account(oid, qty, subtype_id), pre_amount);
+     return true;
+ }
+ 
+@@ -428,24 +441,28 @@ inline void sync_chamber_temp_from_grids(world::World& w, std::uint32_t ci) noex
+     ch.gas_heat_rem_mJ = floor_mod(sum_q, cap);
+ }
+ 
+-inline void emit_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
+-                              std::uint32_t scope_ci, StableId from_oid, StableId to_oid, tx::ConservedQuantity qty,
+-                              std::uint32_t subtype_id, std::int64_t amount) {
++// Writes the next receipt of a step into its book (§4.2). `passage` is one more than the number of the passage, where
++// that is what it went through. `tag` has to last as long as the program.
++inline void emit_flux_checked(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
++                              StableId from_oid, StableId to_oid, tx::ConservedQuantity qty, std::uint32_t subtype_id,
++                              std::int64_t amount, std::uint32_t passage = 0u) {
+     if (amount <= 0LL || (from_oid.is_null() && to_oid.is_null()) || from_oid == to_oid) return;
+-    flux_vec.push_back(tx::FluxReceipt{make_hydro_flux_tx(w, tag, scope_ci), to_oid.is_null() ? from_oid : to_oid,
+-                                       from_oid, to_oid, w.Omega.now.ticks, qty, subtype_id, amount});
++    const auto account = [&](StableId owner) {
++        return owner.is_null() ? tx::kOutsideAccount : w.flux_gate.account(owner, qty, subtype_id);
++    };
++    const tx::FluxAccount from = account(from_oid), to = account(to_oid);
++    book.lines.push_back(tx::FluxLine{tag, w.next_flux_tx_ordinal++, amount, from, to, scope_ci, passage});
+ }
+ 
+-inline void emit_gas_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
+-                                  std::uint32_t scope_ci, StableId from_oid, StableId to_oid, world::GasSpecies sp,
+-                                  std::int64_t amount) {
+-    emit_flux_checked(w, flux_vec, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::GasMicromoles,
++inline void emit_gas_flux_checked(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
++                                  StableId from_oid, StableId to_oid, world::GasSpecies sp, std::int64_t amount) {
++    emit_flux_checked(w, book, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::GasMicromoles,
+                       static_cast<std::uint32_t>(sp), amount);
+ }
+ 
+-inline void emit_heat_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
+-                                   std::uint32_t scope_ci, StableId from_oid, StableId to_oid, std::int64_t amount) {
+-    emit_flux_checked(w, flux_vec, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::EnergyMilliJ,
++inline void emit_heat_flux_checked(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
++                                   StableId from_oid, StableId to_oid, std::int64_t amount) {
++    emit_flux_checked(w, book, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::EnergyMilliJ,
+                       kEnergySubtypeThermal, amount);
+ }
+ 
+@@ -462,7 +479,7 @@ inline std::int64_t total_gg_sp(const world::SpatialGasGrid& g, std::size_t s) n
+     return sum;
+ }
+ 
+-inline void flush_chamber_gas_with_flux(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::uint32_t ci,
++inline void flush_chamber_gas_with_flux(world::World& w, tx::FluxBook& book, std::uint32_t ci,
+                                         world::HydroChamberNode& ch, world::SpatialGasGrid& g) {
+     const StableId ch_oid = hydro_chamber_flux_owner(w, ci);
+     const StableId gg_oid = gas_grid_flux_owner(g.chunk);
+@@ -482,18 +499,28 @@ inline void flush_chamber_gas_with_flux(world::World& w, std::vector<tx::FluxRec
+                 moved += v;
+             }
+         }
+-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-FLUSH", ci, ch_oid, gg_oid,
+-                              static_cast<world::GasSpecies>(s), moved);
++        emit_gas_flux_checked(w, book, "ISLWE/FLUX/GAS-FLUSH", ci, ch_oid, gg_oid, static_cast<world::GasSpecies>(s),
++                              moved);
+     }
+ }
+ 
+-inline void commit_local_flux_if_needed(world::World& w, const std::vector<tx::FluxReceipt>* out_flux,
+-                                        const std::vector<tx::FluxReceipt>& local_flux) {
+-    if (out_flux != nullptr || local_flux.empty()) return;
+-    if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+-        if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+-            w.last_upgx_batch = std::move(*upgx);
++// Writes what `step` books into `out`, or commits it where nobody asks for it
++template <typename Step> auto with_own_book(world::World& w, std::vector<tx::FluxReceipt>* out, Step&& step) {
++    const auto hand_over = [&](const std::shared_ptr<tx::FluxBook>& book) {
++        if (out == nullptr) {
++            (void)w.commit_book(book);
++            return;
+         }
++        std::ranges::copy(w.flux_gate.receipts_of(*book), std::back_inserter(*out));
++    };
++    const auto book = w.new_book();
++    if constexpr (std::is_void_v<decltype(step(*book))>) {
++        step(*book);
++        hand_over(book);
++    } else {
++        auto result = step(*book);
++        hand_over(book);
++        return result;
+     }
+ }
+ 
+@@ -576,13 +603,10 @@ std::int64_t total_hydro_water_and_ice_mass_mg(const world::World& w) noexcept {
+     return total_mg;
+ }
+ 
+-void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
++void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+ 
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+-
+     const std::size_t n_ch = w.Hcal.chambers.size();
+     const std::size_t n_ed = w.Hcal.conduits.size();
+ 
+@@ -751,12 +775,13 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+         }
+     }
+ 
++    w.lists.look(w);
+     // Pass 3: Proportional scaling in ascending ConnectionId order so no donor goes negative and no receiver overflows
+     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
+         const WideInt128 avail_w = wide_from_u64(static_cast<std::uint64_t>(snap_water[ci]));
+         if (wide_cmp_u(sum_out[ci], avail_w) <= 0) continue;
+         std::int64_t assigned = 0LL;
+-        for (std::size_t ei = 0; ei < n_ed; ++ei) {
++        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
+             auto& p = pending[ei];
+             if (!p.active || p.donor_ci != ci || p.transfer_mL <= 0) continue;
+             const WideInt128 scaled =
+@@ -765,7 +790,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+             assigned += p.transfer_mL;
+         }
+         std::int64_t rem = snap_water[ci] - assigned;
+-        for (std::size_t ei = 0; ei < n_ed && rem > 0; ++ei) {
++        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
++            if (rem <= 0) break;
+             auto& p = pending[ei];
+             if (!p.active || p.donor_ci != ci || p.raw_mL <= p.transfer_mL) continue;
+             const std::int64_t add = std::min<std::int64_t>(rem, p.raw_mL - p.transfer_mL);
+@@ -781,12 +807,12 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+         if (!p.active || p.transfer_mL <= 0 || p.sluice_surge_r4) continue;
+         sum_in[p.recv_ci] = wide_add(sum_in[p.recv_ci], wide_from_u64(static_cast<std::uint64_t>(p.transfer_mL)));
+     }
++    std::vector<std::int64_t> pre_recv_cap(n_ed, 0LL);
+     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
+         const WideInt128 room_w = wide_from_u64(static_cast<std::uint64_t>(snap_room[ci]));
+         if (wide_cmp_u(sum_in[ci], room_w) <= 0) continue;
+         std::int64_t assigned = 0LL;
+-        std::vector<std::int64_t> pre_recv_cap(n_ed, 0LL);
+-        for (std::size_t ei = 0; ei < n_ed; ++ei) {
++        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
+             auto& p = pending[ei];
+             if (!p.active || p.recv_ci != ci || p.sluice_surge_r4 || p.transfer_mL <= 0) continue;
+             pre_recv_cap[ei] = p.transfer_mL;
+@@ -796,7 +822,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+             assigned += p.transfer_mL;
+         }
+         std::int64_t rem = snap_room[ci] - assigned;
+-        for (std::size_t ei = 0; ei < n_ed && rem > 0; ++ei) {
++        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
++            if (rem <= 0) break;
+             auto& p = pending[ei];
+             if (!p.active || p.recv_ci != ci || p.sluice_surge_r4 || pre_recv_cap[ei] <= p.transfer_mL) continue;
+             const std::int64_t add = std::min<std::int64_t>(rem, pre_recv_cap[ei] - p.transfer_mL);
+@@ -833,7 +860,7 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+         }
+ 
+         if (p.sluice_surge_r4) {
+-            if (inject_flash_flood_surge(w, p.donor_ci, recv.chunk, 16, 16, transfer_mL, p.recv_ci, &flux_vec)) {
++            if (inject_flash_flood_surge(w, p.donor_ci, recv.chunk, 16, 16, transfer_mL, p.recv_ci, &book)) {
+                 edge.last_water_flux_mL = p.a_to_b ? transfer_mL : -transfer_mL;
+             } else {
+                 edge.last_water_flux_mL = 0;
+@@ -856,10 +883,9 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+                                                    snap_dissolved[p.donor_ci]);
+                     (void)ensure_flux_owner_seeded(w, r_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
+                                                    snap_dissolved[p.recv_ci]);
+-                    flux_vec.push_back(tx::FluxReceipt{
+-                        make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-ADV", static_cast<std::uint32_t>(ei)),
+-                        StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid, w.Omega.now.ticks,
+-                        tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd, adv_mg});
++                    emit_flux_checked(w, book, "ISLWE/FLUX/AMD-ADV", static_cast<std::uint32_t>(ei), d_oid, r_oid,
++                                      tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd, adv_mg,
++                                      static_cast<std::uint32_t>(ei) + 1u);
+                     donor.dissolved_mass_mg -= adv_mg;
+                     recv.dissolved_mass_mg += adv_mg;
+                 }
+@@ -876,10 +902,9 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+                     recv.pH_q8 = std::clamp<std::int32_t>(static_cast<std::int32_t>(w_avg.lo), 563, 3584);
+                 }
+             }
+-            flux_vec.push_back(
+-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/HYDRO", static_cast<std::uint32_t>(ei)),
+-                                StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid,
+-                                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, transfer_mL});
++            emit_flux_checked(w, book, "ISLWE/FLUX/HYDRO", static_cast<std::uint32_t>(ei), d_oid, r_oid,
++                              tx::ConservedQuantity::WaterMilliliters, 0u, transfer_mL,
++                              static_cast<std::uint32_t>(ei) + 1u);
+             donor.water_mL -= transfer_mL;
+             recv.water_mL += transfer_mL;
+             edge.last_water_flux_mL = p.a_to_b ? transfer_mL : -transfer_mL;
+@@ -889,19 +914,11 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
+     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
+         update_sealed_air_bell_pressure(w, ci, w.Hcal.chambers[ci]);
+     }
+-
+-    if (out_flux == nullptr && !local_flux.empty()) {
+-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+-                w.last_upgx_batch = std::move(*upgx);
+-            }
+-        }
+-    }
+ }
+ 
+ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
+                               int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx,
+-                              std::vector<tx::FluxReceipt>* out_flux) {
++                              tx::FluxBook* out_flux) {
+     if (donor_chamber_idx >= w.Hcal.chambers.size() || target_sump_idx >= w.Hcal.chambers.size()) return false;
+     auto& donor = w.Hcal.chambers[donor_chamber_idx];
+     const std::int64_t take = std::clamp<std::int64_t>(volume_mL, 0LL, donor.water_mL);
+@@ -925,24 +942,10 @@ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx,
+     donor.water_mL -= take;
+     grid.water_mL[static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx)] += take;
+ 
+-    const tx::FluxReceipt rc{make_hydro_flux_tx(w, "ISLWE/FLUX/SURGE-IN", donor_chamber_idx),
+-                             sg_oid,
+-                             d_oid,
+-                             sg_oid,
+-                             w.Omega.now.ticks,
+-                             tx::ConservedQuantity::WaterMilliliters,
+-                             0u,
+-                             take};
+-    if (out_flux != nullptr) {
+-        out_flux->push_back(rc);
+-    } else if (seeded_ok) {
+-        const std::array<tx::FluxReceipt, 1> batch{rc};
+-        if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
+-            if (auto upgx = tx::serialize_upgx_batch(batch)) {
+-                w.last_upgx_batch = std::move(*upgx);
+-            }
+-        }
+-    }
++    const std::shared_ptr<tx::FluxBook> own = out_flux == nullptr ? w.new_book() : nullptr;
++    emit_flux_checked(w, out_flux != nullptr ? *out_flux : *own, "ISLWE/FLUX/SURGE-IN", donor_chamber_idx, d_oid,
++                      sg_oid, tx::ConservedQuantity::WaterMilliliters, 0u, take);
++    if (own && seeded_ok) (void)w.commit_book(own);
+     return true;
+ }
+ 
+@@ -978,14 +981,10 @@ bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, Chu
+         donor.water_mL -= take;
+         recv.water_mL += take;
+         if (seeded_ok) {
+-            const std::array<tx::FluxReceipt, 1> batch{
+-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AQUIFER", donor_chamber_idx), r_oid, d_oid, r_oid,
+-                                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, take}};
+-            if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
+-                if (auto upgx = tx::serialize_upgx_batch(batch)) {
+-                    w.last_upgx_batch = std::move(*upgx);
+-                }
+-            }
++            const auto book = w.new_book();
++            emit_flux_checked(w, *book, "ISLWE/FLUX/AQUIFER", donor_chamber_idx, d_oid, r_oid,
++                              tx::ConservedQuantity::WaterMilliliters, 0u, take);
++            (void)w.commit_book(book);
+         }
+     }
+     return take > 0;
+@@ -1231,8 +1230,7 @@ inline HllFaceResult eval_hll_face(std::int64_t zL_um, std::int64_t hL_um, std::
+ 
+ } // namespace
+ 
+-void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+-                            std::vector<tx::FluxReceipt>* out_flux) {
++void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.surge_grids.empty()) return;
+ 
+@@ -1306,8 +1304,6 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+         std::vector<SpillDelta> external_spills;
+     };
+     std::vector<GridScratch> scratches(grids.size());
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+     std::vector<std::map<ChunkCoord3D, std::int64_t>> sub_spills(grids.size());
+ 
+     // Clear per-grid flux accumulators once for the full step
+@@ -1539,9 +1535,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+             for (const auto& [tcc, amt] : sub_spills[gi]) {
+                 if (amt <= 0) continue;
+                 const StableId dst_sg = surge_grid_flux_owner(tcc);
+-                flux_vec.push_back(tx::FluxReceipt{
+-                    make_hydro_flux_tx(w, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi)), dst_sg, src_sg,
+-                    dst_sg, w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, amt});
++                emit_flux_checked(w, book, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi), src_sg, dst_sg,
++                                  tx::ConservedQuantity::WaterMilliliters, 0u, amt);
+             }
+         }
+ 
+@@ -1640,9 +1635,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+                                                                     static_cast<std::uint64_t>(prev_cell));
+                 }
+                 sump.water_mL += drain;
+-                flux_vec.push_back(tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/F2-DRAIN", grid.target_sump_node),
+-                                                   sump_oid, sg_oid, sump_oid, w.Omega.now.ticks,
+-                                                   tx::ConservedQuantity::WaterMilliliters, 0u, drain});
++                emit_flux_checked(w, book, "ISLWE/FLUX/F2-DRAIN", grid.target_sump_node, sg_oid, sump_oid,
++                                  tx::ConservedQuantity::WaterMilliliters, 0u, drain);
+             }
+         }
+ 
+@@ -1676,13 +1670,6 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+             grid.hv_mm2_s.fill(0LL);
+         }
+     }
+-    if (out_flux == nullptr && !local_flux.empty()) {
+-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+-                w.last_upgx_batch = std::move(*upgx);
+-            }
+-        }
+-    }
+ }
+ 
+ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t parent_chamber_idx,
+@@ -1749,7 +1736,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
+     if (gate_active && parent_chamber_idx < w.Hcal.chambers.size()) {
+         const StableId ch_oid = hydro_chamber_flux_owner(w, parent_chamber_idx);
+         const StableId gg_oid = gas_grid_flux_owner(chunk);
+-        std::vector<tx::FluxReceipt> promo_flux;
++        const auto promo_flux = w.new_book();
+         for (std::size_t s = 0u; s < 8u; ++s) {
+             const std::int64_t s_tot = std::max<std::int64_t>(0LL, base_zones[0][s]) +
+                                        std::max<std::int64_t>(0LL, base_zones[1][s]) +
+@@ -1759,7 +1746,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
+                                                static_cast<std::uint32_t>(s), s_tot);
+                 (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
+                                                static_cast<std::uint32_t>(s), 0LL);
+-                emit_gas_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-GAS-IN", parent_chamber_idx, ch_oid, gg_oid,
++                emit_gas_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-GAS-IN", parent_chamber_idx, ch_oid, gg_oid,
+                                       static_cast<world::GasSpecies>(s), s_tot);
+             }
+         }
+@@ -1777,20 +1764,20 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
+                 // here where one that was not left books two, and the next number is part of the hash of the world.
+                 const std::uint64_t number = w.next_flux_tx_ordinal;
+                 if (ch_bal > 0LL) {
+-                    emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
++                    emit_heat_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
+                                            ch_bal);
+                 }
+                 w.next_flux_tx_ordinal = number;
+-                emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-EXO", parent_chamber_idx, StableId{}, gg_oid,
++                emit_heat_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-HEAT-EXO", parent_chamber_idx, StableId{}, gg_oid,
+                                        e_gas - ch_bal);
+             } else {
+-                emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
++                emit_heat_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
+                                        e_gas);
+             }
+         } else if (parent_already_has_grid) {
+             (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, 0LL);
+         }
+-        commit_local_flux_if_needed(w, nullptr, promo_flux);
++        (void)w.commit_book(promo_flux);
+     }
+     return grid;
+ }
+@@ -1819,8 +1806,7 @@ std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) n
+     return tot + total_spatial_gas_umol(w, sp);
+ }
+ 
+-void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+-                            std::vector<tx::FluxReceipt>* out_flux) {
++void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.gas_grids.empty()) return;
+     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
+@@ -2179,9 +2165,6 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+         if (!sc.external_spills.empty() || !sc.external_heat_spills.empty()) any_spill = true;
+     }
+ 
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+-
+     if (any_spill) {
+         // Seed pre-step grid balances ONCE before applying spills
+         for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+@@ -2234,11 +2217,11 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+         if (any_spill) {
+             const StableId src_oid = gas_grid_flux_owner(keys[gi]);
+             for (const auto& [key, amt] : gas_spill_agg) {
+-                emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-SPILL", static_cast<std::uint32_t>(gi), src_oid,
++                emit_gas_flux_checked(w, book, "ISLWE/FLUX/GAS-SPILL", static_cast<std::uint32_t>(gi), src_oid,
+                                       gas_grid_flux_owner(key.first), static_cast<world::GasSpecies>(key.second), amt);
+             }
+             for (const auto& [tcc, amt] : heat_spill_agg) {
+-                emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/HEAT-SPILL", static_cast<std::uint32_t>(gi), src_oid,
++                emit_heat_flux_checked(w, book, "ISLWE/FLUX/HEAT-SPILL", static_cast<std::uint32_t>(gi), src_oid,
+                                        gas_grid_flux_owner(tcc), amt);
+             }
+         }
+@@ -2247,8 +2230,6 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
+     for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(touched_parents.size()); ++ci) {
+         if (touched_parents[ci] != 0u) sync_chamber_temp_from_grids(w, ci);
+     }
+-
+-    commit_local_flux_if_needed(w, out_flux, local_flux);
+ }
+ 
+ SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m, std::uint8_t gas_zone,
+@@ -2261,12 +2242,9 @@ SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, flo
+     return evaluate_safety_lamp(tmp, static_cast<std::uint8_t>(cy));
+ }
+ 
+-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+-                             std::vector<tx::FluxReceipt>* out_flux) {
++void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+ 
+     const std::size_t n = w.Hcal.chambers.size();
+     struct AmdMark {
+@@ -2368,12 +2346,14 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem*
+         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
+     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
+     const std::int32_t lasts_mm = lasting_timber_mm(w, false);
++    w.lists.look(w);
++    std::vector<std::uint8_t> seized; // Of each place, whether rust has seized its gates
+     for (std::size_t i = 0; i < n; ++i) {
+         const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
+         if (marks[i].ch_o2_debit > 0) {
+             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
+                                            static_cast<std::uint32_t>(world::GasSpecies::O2), marks[i].pre_ch_o2);
+-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), ch_oid, StableId{},
++            emit_gas_flux_checked(w, book, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), ch_oid, StableId{},
+                                   world::GasSpecies::O2, marks[i].ch_o2_debit);
+         }
+         if (marks[i].grid_o2_debit > 0) {
+@@ -2393,7 +2373,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem*
+                     (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
+                                                    static_cast<std::uint32_t>(world::GasSpecies::O2), pre_tot);
+                     (void)add_umol_to_grid_layer(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2), -take);
+-                    emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), gg_oid,
++                    emit_gas_flux_checked(w, book, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), gg_oid,
+                                           StableId{}, world::GasSpecies::O2, take);
+                     rem -= take;
+                 }
+@@ -2403,16 +2383,12 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem*
+             if (marks[i].dissolved_add_mg > 0) {
+                 (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
+                                                marks[i].pre_dissolved_mg);
+-                flux_vec.push_back(
+-                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-GEN", static_cast<std::uint32_t>(i)), ch_oid,
+-                                    StableId{}, ch_oid, w.Omega.now.ticks, tx::ConservedQuantity::MassMg,
+-                                    kMassSubtypeDissolvedAmd, marks[i].dissolved_add_mg});
++                emit_flux_checked(w, book, "ISLWE/FLUX/AMD-GEN", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
++                                  tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd, marks[i].dissolved_add_mg);
+             }
+             if (marks[i].exotherm_mJ > 0) {
+-                flux_vec.push_back(
+-                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-HEAT", static_cast<std::uint32_t>(i)), ch_oid,
+-                                    StableId{}, ch_oid, w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ,
+-                                    kEnergySubtypeAmdExotherm, marks[i].exotherm_mJ});
++                emit_flux_checked(w, book, "ISLWE/FLUX/AMD-HEAT", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
++                                  tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeAmdExotherm, marks[i].exotherm_mJ);
+             }
+         }
+         if (marks[i].reacted && marks[i].ochre_inc > 0u) {
+@@ -2426,33 +2402,24 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem*
+         // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§9.3.1, AP4-C4)
+         if (marks[i].damp && base_corr > 0) {
+             const std::int32_t corr_step = marks[i].acidic ? (base_corr * 6) : base_corr;
+-            for (auto& sp : w.Rho.spans) {
+-                if (sp.chunk != marks[i].chunk) continue;
++            const std::uint32_t place = w.lists.of_chamber(i);
++            for (const std::uint32_t si : w.lists.spans_at(place)) {
++                auto& sp = w.Rho.spans[si];
+                 sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + corr_step);
+                 if (sp.iron_corrosion_u16 >= 49'152) {
+                     // Severe iron corrosion (>= 75%) seizes iron portcullis gates in sp.chunk & weakens corroded bolts
+                     // (AP4-C4, 2.9)
+-                    for (auto& edge : w.Gamma.edges) {
+-                        const bool in_chunk =
+-                            (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk) ||
+-                            (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == sp.chunk);
+-                        if (in_chunk && edge.has_door) {
++                    if (seized.empty()) seized.resize(w.lists.places(), 0u);
++                    if (seized[place] == 0u) {
++                        seized[place] = 1u;
++                        for (const std::uint32_t gi : w.lists.edges_at(place)) {
++                            auto& edge = w.Gamma.edges[gi];
++                            if (!edge.has_door) continue;
+                             if (edge.door_open || !edge.blocked) ++w.N.version;
+                             edge.door_open = false;
+                             edge.blocked = true;
+                         }
+                     }
+-                    for (const auto& ent : w.E.entities) {
+-                        const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
+-                                              floor_div(ent.pos.y_mm, kChunkExtentMm),
+-                                              floor_div(ent.pos.z_mm, kChunkExtentMm)};
+-                        if (ec != sp.chunk) continue;
+-                        if (w.Dcal.door_states.find(ent.id) != w.Dcal.door_states.end() ||
+-                            ent.tag.find("portcullis") != std::string::npos ||
+-                            ent.tag.find("door") != std::string::npos || ent.tag.find("gate") != std::string::npos) {
+-                            w.Dcal.door_states[ent.id] = false;
+-                        }
+-                    }
+                     if (!sp.collapsed && sp.shoring_support_mm > lasts_mm && bolt_decay > 0) {
+                         sp.shoring_support_mm = std::max(lasts_mm, sp.shoring_support_mm - bolt_decay);
+                     }
+@@ -2460,18 +2427,20 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem*
+             }
+         }
+     }
+-
+-    if (out_flux == nullptr && !local_flux.empty()) {
+-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+-                w.last_upgx_batch = std::move(*upgx);
+-            }
++    if (seized.empty()) return;
++    for (const auto& ent : w.E.entities) {
++        const std::uint32_t place =
++            w.lists.of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
++                                    floor_div(ent.pos.z_mm, kChunkExtentMm)});
++        if (place == world::StepLists::kNowhere || seized[place] == 0u) continue;
++        if (w.Dcal.door_states.contains(ent.id) || ent.tag.find("portcullis") != std::string::npos ||
++            ent.tag.find("door") != std::string::npos || ent.tag.find("gate") != std::string::npos) {
++            w.Dcal.door_states[ent.id] = false;
+         }
+     }
+ }
+ 
+-void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+-                                     std::vector<tx::FluxReceipt>* out_flux) {
++void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+ 
+@@ -2490,9 +2459,6 @@ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, Job
+     }
+     if (!any_active) return;
+ 
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+-
+     const std::size_t n = w.Hcal.chambers.size();
+     struct PhaseMark {
+         bool froze{false};
+@@ -2592,29 +2558,23 @@ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, Job
+             (void)ensure_water_owner_seeded(w, ch_oid, mk.pre_water_mL);
+             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
+                                            mk.pre_ice_mg);
+-            flux_vec.push_back(tx::FluxReceipt{
+-                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-W", static_cast<std::uint32_t>(i)), ch_oid, ch_oid, StableId{},
+-                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL});
+-            flux_vec.push_back(tx::FluxReceipt{
+-                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-I", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
+-                w.Omega.now.ticks, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg});
+-            flux_vec.push_back(tx::FluxReceipt{
+-                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-Q", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
+-                w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
++            emit_flux_checked(w, book, "ISLWE/FLUX/FREEZE-W", static_cast<std::uint32_t>(i), ch_oid, StableId{},
++                              tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL);
++            emit_flux_checked(w, book, "ISLWE/FLUX/FREEZE-I", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
++                              tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg);
++            emit_flux_checked(w, book, "ISLWE/FLUX/FREEZE-Q", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
++                              tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ);
+         } else {
+             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
+                                            mk.pre_ice_mg);
+             (void)ensure_water_owner_seeded(w, ch_oid, mk.pre_water_mL);
+-            flux_vec.push_back(tx::FluxReceipt{
+-                make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-I", static_cast<std::uint32_t>(i)), ch_oid, ch_oid, StableId{},
+-                w.Omega.now.ticks, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg});
+-            flux_vec.push_back(tx::FluxReceipt{
+-                make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-W", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
+-                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL});
+-            flux_vec.push_back(
+-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-Q", static_cast<std::uint32_t>(i)), ch_oid,
+-                                StableId{}, ice_melt_heat_sink_owner(ch_oid), w.Omega.now.ticks,
+-                                tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
++            emit_flux_checked(w, book, "ISLWE/FLUX/THAW-I", static_cast<std::uint32_t>(i), ch_oid, StableId{},
++                              tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg);
++            emit_flux_checked(w, book, "ISLWE/FLUX/THAW-W", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
++                              tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL);
++            book.add(tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-Q", static_cast<std::uint32_t>(i)), ch_oid,
++                                     StableId{}, ice_melt_heat_sink_owner(ch_oid), w.Omega.now.ticks,
++                                     tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
+         }
+         if (mk.cycle_completed) {
+             for (auto& sp : w.Rho.spans) {
+@@ -2624,14 +2584,6 @@ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, Job
+             }
+         }
+     }
+-
+-    if (out_flux == nullptr && !local_flux.empty()) {
+-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+-                w.last_upgx_batch = std::move(*upgx);
+-            }
+-        }
+-    }
+ }
+ 
+ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16) {
+@@ -2656,16 +2608,12 @@ std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D obser
+     return 0;
+ }
+ 
+-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+-                                    std::vector<tx::FluxReceipt>* out_flux) {
++void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+     w.Hcal.barometric_phase_ticks += dt_ticks;
+     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
+ 
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+-
+     // Clear per-tick Helmholtz wind whistle fields on resident Psi entries (§9.1)
+     for (auto& [cc, psi] : w.Psi.chunks) {
+         (void)cc;
+@@ -2677,11 +2625,10 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
+     // 0. Ensure any residual gas in R4-promoted chambers is flushed into their active SpatialGasGrid
+     // so chamber gas and spatial grid gas never split into separate pools.
+     const std::size_t nc = w.Hcal.chambers.size();
+-    std::vector<world::SpatialGasGrid*> chamber_grids(nc, nullptr);
++    const std::vector<world::SpatialGasGrid*> chamber_grids = active_gas_grids_of_chambers(w);
+     for (std::size_t ci = 0; ci < nc; ++ci) {
+-        chamber_grids[ci] = find_active_gas_grid_for_chamber(w, static_cast<std::uint32_t>(ci));
+         if (chamber_grids[ci] != nullptr) {
+-            flush_chamber_gas_with_flux(w, flux_vec, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
++            flush_chamber_gas_with_flux(w, book, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
+                                         *chamber_grids[ci]);
+         }
+     }
+@@ -2758,11 +2705,11 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
+             const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(ci));
+             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
+                                            static_cast<std::uint32_t>(world::GasSpecies::CH4), coal_pre_ch4[ci]);
+-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/COAL-CH4", static_cast<std::uint32_t>(ci), StableId{},
+-                                  ch_oid, world::GasSpecies::CH4, coal_emits[ci]);
++            emit_gas_flux_checked(w, book, "ISLWE/FLUX/COAL-CH4", static_cast<std::uint32_t>(ci), StableId{}, ch_oid,
++                                  world::GasSpecies::CH4, coal_emits[ci]);
+         }
+         if (chamber_grids[ci] != nullptr) {
+-            flush_chamber_gas_with_flux(w, flux_vec, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
++            flush_chamber_gas_with_flux(w, book, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
+                                         *chamber_grids[ci]);
+         }
+     }
+@@ -2846,8 +2793,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
+                                                        static_cast<std::uint32_t>(s), pre_d_tot);
+                         (void)ensure_flux_owner_seeded(w, recv_oid, tx::ConservedQuantity::GasMicromoles,
+                                                        static_cast<std::uint32_t>(s), pre_r_tot);
+-                        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-WIND", static_cast<std::uint32_t>(ei),
+-                                              donor_oid, recv_oid, static_cast<world::GasSpecies>(s), moved);
++                        emit_gas_flux_checked(w, book, "ISLWE/FLUX/GAS-WIND", static_cast<std::uint32_t>(ei), donor_oid,
++                                              recv_oid, static_cast<world::GasSpecies>(s), moved);
+                     }
+                 }
+                 // Advective sensible heat transport across conduit (equilibrium-clamped, exact 0 mJ drift)
+@@ -2891,8 +2838,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
+                                                        kEnergySubtypeThermal, pre_hot_e);
+                         (void)ensure_flux_owner_seeded(w, cold_oid, tx::ConservedQuantity::EnergyMilliJ,
+                                                        kEnergySubtypeThermal, pre_cold_e);
+-                        emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/HEAT-WIND", static_cast<std::uint32_t>(ei),
+-                                               hot_oid, cold_oid, applied);
++                        emit_heat_flux_checked(w, book, "ISLWE/FLUX/HEAT-WIND", static_cast<std::uint32_t>(ei), hot_oid,
++                                               cold_oid, applied);
+                     }
+                 }
+             }
+@@ -3000,23 +2947,14 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
+             mix_chamber(b, gb);
+         }
+     }
+-
+-    commit_local_flux_if_needed(w, out_flux, local_flux);
+ }
+ 
+-void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+-                             std::vector<tx::FluxReceipt>* out_flux) {
++void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
+     ScopedDeterministicFp fp_guard;
+     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+ 
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+-
+     const std::size_t n = w.Hcal.chambers.size();
+-    std::vector<world::SpatialGasGrid*> ch_grids(n, nullptr);
+-    for (std::size_t i = 0u; i < n; ++i) {
+-        ch_grids[i] = find_active_gas_grid_for_chamber(w, static_cast<std::uint32_t>(i));
+-    }
++    const std::vector<world::SpatialGasGrid*> ch_grids = active_gas_grids_of_chambers(w);
+ 
+     struct CondDelta {
+         std::int64_t dQ_gas_to_wall{0LL};
+@@ -3082,11 +3020,11 @@ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem*
+         (void)ensure_flux_owner_seeded(w, wall_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
+                                        d.pre_wall_e);
+         if (d.dQ_gas_to_wall > 0LL) {
+-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), gas_oid,
+-                                   wall_oid, d.dQ_gas_to_wall);
++            emit_heat_flux_checked(w, book, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), gas_oid, wall_oid,
++                                   d.dQ_gas_to_wall);
+         } else {
+-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), wall_oid,
+-                                   gas_oid, -d.dQ_gas_to_wall);
++            emit_heat_flux_checked(w, book, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), wall_oid, gas_oid,
++                                   -d.dQ_gas_to_wall);
+         }
+     }
+ 
+@@ -3117,17 +3055,15 @@ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem*
+         if (dQ > 0LL) {
+             const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(a, -dQ);
+             (void)apply_chamber_wall_heat_delta_mJ(b, actual);
+-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wa_oid, wb_oid,
++            emit_heat_flux_checked(w, book, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wa_oid, wb_oid,
+                                    actual);
+         } else {
+             const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(b, dQ);
+             (void)apply_chamber_wall_heat_delta_mJ(a, actual);
+-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wb_oid, wa_oid,
++            emit_heat_flux_checked(w, book, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wb_oid, wa_oid,
+                                    actual);
+         }
+     }
+-
+-    commit_local_flux_if_needed(w, out_flux, local_flux);
+ }
+ 
+ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, std::uint8_t gas_zone) noexcept {
+@@ -3218,15 +3154,12 @@ std::vector<std::size_t> cells_that_burn(const world::SpatialGasGrid& grid, Vec3
+ 
+ } // namespace
+ 
+-FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
+-                                          std::vector<tx::FluxReceipt>* out_flux, physics::JoltDebrisWorld* debris) {
++FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book,
++                                          physics::JoltDebrisWorld* debris) {
+     ScopedDeterministicFp fp_guard;
+     FireStepReport rep{};
+     if (dt_ticks <= 0) return rep;
+ 
+-    std::vector<tx::FluxReceipt> local_flux;
+-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+-
+     for (auto& [cc, psi] : w.Psi.chunks) {
+         (void)cc;
+         psi.blast_shockwave_this_tick = false;
+@@ -3245,7 +3178,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+         const StableId ch_oid = hydro_chamber_flux_owner(w, fire.chamber_index);
+         const StableId gas_oid = (fg != nullptr) ? gas_grid_flux_owner(fg->chunk) : ch_oid;
+         if (fg != nullptr) {
+-            flush_chamber_gas_with_flux(w, flux_vec, fire.chamber_index, ch, *fg);
++            flush_chamber_gas_with_flux(w, book, fire.chamber_index, ch, *fg);
+         }
+         const std::uint8_t z = std::min<std::uint8_t>(fire.gas_zone, 2u);
+         const std::int64_t tot = (fg != nullptr) ? sum_grid_zone_total(*fg, z) : zone_total_umol(ch, z);
+@@ -3275,7 +3208,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+                 ch.gas_umol[z][si] = std::max<std::int64_t>(0LL, ch.gas_umol[z][si] + delta);
+             }
+         };
+-        auto add_fire_heat_mK = [&](std::int32_t heat_add_mK, std::int32_t cap_mK, std::string_view tag) {
++        auto add_fire_heat_mK = [&](std::int32_t heat_add_mK, std::int32_t cap_mK, const char* tag) {
+             if (heat_add_mK <= 0 || ch.temperature_mK >= cap_mK) return;
+             const std::int64_t c_gas = chamber_gas_heat_capacity_mJ_per_mK(ch);
+             const std::int64_t pre_e = (fg != nullptr) ? sum_grid_thermal_mJ(*fg) : chamber_gas_energy_mJ_exact(ch);
+@@ -3290,7 +3223,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+             } else {
+                 (void)apply_chamber_gas_heat_delta_mJ(ch, dQ_mJ);
+             }
+-            emit_heat_flux_checked(w, flux_vec, tag, fire.chamber_index, StableId{}, gas_oid, dQ_mJ);
++            emit_heat_flux_checked(w, book, tag, fire.chamber_index, StableId{}, gas_oid, dQ_mJ);
+         };
+ 
+         const std::int64_t o2_avail = get_zone_species(world::GasSpecies::O2);
+@@ -3338,13 +3271,13 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+                 add_zone_species(world::GasSpecies::CO2, react_ch4);
+                 add_zone_species(world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
+             }
+-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CH4", fire.chamber_index, gas_oid, StableId{},
++            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-CH4", fire.chamber_index, gas_oid, StableId{},
+                                   world::GasSpecies::CH4, react_ch4);
+-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-O2", fire.chamber_index, gas_oid, StableId{},
++            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-O2", fire.chamber_index, gas_oid, StableId{},
+                                   world::GasSpecies::O2, react_ch4 * 2LL);
+-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CO2", fire.chamber_index, StableId{}, gas_oid,
++            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-CO2", fire.chamber_index, StableId{}, gas_oid,
+                                   world::GasSpecies::CO2, react_ch4);
+-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-H2O", fire.chamber_index, StableId{}, gas_oid,
++            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-H2O", fire.chamber_index, StableId{}, gas_oid,
+                                   world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
+ 
+             ch.pressure_Pa = std::min<std::int32_t>(650'000, ch.pressure_Pa + 240'000);
+@@ -3402,7 +3335,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+                     } else {
+                         adj.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::H2O_vapor)] += vapor_push;
+                     }
+-                    emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-PUSH", adj_idx, gas_oid, adj_oid,
++                    emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-PUSH", adj_idx, gas_oid, adj_oid,
+                                           world::GasSpecies::H2O_vapor, vapor_push);
+                 }
+             }
+@@ -3510,13 +3443,13 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+         add_zone_species(world::GasSpecies::CO2, co2_add);
+         add_zone_species(world::GasSpecies::CO, co_add);
+         add_zone_species(world::GasSpecies::H2O_vapor, h2o_add);
+-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-O2", fire.chamber_index, gas_oid, StableId{},
++        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-O2", fire.chamber_index, gas_oid, StableId{},
+                               world::GasSpecies::O2, o2_burn_umol);
+-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-CO2", fire.chamber_index, StableId{}, gas_oid,
++        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-CO2", fire.chamber_index, StableId{}, gas_oid,
+                               world::GasSpecies::CO2, co2_add);
+-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-CO", fire.chamber_index, StableId{}, gas_oid,
++        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-CO", fire.chamber_index, StableId{}, gas_oid,
+                               world::GasSpecies::CO, co_add);
+-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-H2O", fire.chamber_index, StableId{}, gas_oid,
++        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-H2O", fire.chamber_index, StableId{}, gas_oid,
+                               world::GasSpecies::H2O_vapor, h2o_add);
+         {
+             auto& surf = w.M.chunks[ch.chunk];
+@@ -3540,10 +3473,49 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
+         ++rep.fires_burned;
+     }
+ 
+-    commit_local_flux_if_needed(w, out_flux, local_flux);
+     return rep;
+ }
+ 
++void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_hydrology(w, dt_ticks, book); });
++}
++
++void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
++                            std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_flash_flood_grids(w, dt_ticks, jobs, book); });
++}
++
++void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
++                            std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_spatial_gas_grids(w, dt_ticks, jobs, book); });
++}
++
++void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
++                             std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_acid_mine_drainage(w, dt_ticks, jobs, book); });
++}
++
++void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
++                                     std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_freeze_thaw_phase_coupling(w, dt_ticks, jobs, book); });
++}
++
++void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
++                                    std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_three_zone_gases_and_wind(w, dt_ticks, jobs, book); });
++}
++
++void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
++                             std::vector<tx::FluxReceipt>* out_flux) {
++    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_thermal_conduction(w, dt_ticks, jobs, book); });
++}
++
++FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
++                                          std::vector<tx::FluxReceipt>* out_flux, physics::JoltDebrisWorld* debris) {
++    return with_own_book(w, out_flux,
++                         [&](tx::FluxBook& book) { return step_fire_and_deflagration(w, dt_ticks, book, debris); });
++}
++
+ std::uint32_t apply_firedamp_blasts_to_jolt_bodies(const FireStepReport& rep, physics::JoltDebrisWorld& debris) {
+     ScopedDeterministicFp fp_guard;
+     if (rep.blast_impulses.empty() || debris.dynamic_shard_count() == 0u) return 0u;
+diff --git a/libs/L5_simulation/src/living_world.cpp b/libs/L5_simulation/src/living_world.cpp
+index 8eaaa32..5e82d99 100644
+--- a/libs/L5_simulation/src/living_world.cpp
++++ b/libs/L5_simulation/src/living_world.cpp
+@@ -10,6 +10,7 @@
+ #include "islwe/simulation/rock_mechanics.hpp"
+ 
+ #include <algorithm>
++#include <array>
+ #include <charconv>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -158,11 +159,10 @@ inline void commit_or_append_flux(world::World& w, std::vector<tx::FluxReceipt>&
+         out_flux->insert(out_flux->end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+         return;
+     }
+-    if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
+-        if (auto upgx = tx::serialize_upgx_batch(batch)) {
+-            w.last_upgx_batch = std::move(*upgx);
+-        }
+-    }
++    const auto book = w.new_book();
++    for (const auto& r : batch)
++        book->add(r);
++    (void)w.commit_book(book);
+ }
+ 
+ // Moves dripping water into a chamber and books it. The transaction id does not take a number from
+@@ -1942,6 +1942,166 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
+     return true;
+ }
+ 
++namespace {
++
++// Brings the state of each passage in line with its gate, its door, the roofs over it and the digging beside it, in
++// the channels of topology and of water and air (§4.2, 4.2-R1e). Where a place has several, the last one in its list
++// counts.
++void update_passages(world::World& w) {
++    constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
++    constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
++    constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
++    constexpr std::uint32_t kNowhere = world::StepLists::kNowhere;
++    w.lists.look(w);
++    const world::StepLists& at = w.lists;
++
++    // What a passage finds at the places of its ends
++    enum : std::uint8_t { kCollapsed = 1u, kDug = 2u, kGateEnd = 4u, kDoorEnd = 8u };
++    std::vector<std::uint8_t> marks(at.places(), 0u);
++    const auto marked = [&](std::uint32_t a, std::uint32_t b, std::uint8_t mark) noexcept {
++        return ((a != kNowhere && (marks[a] & mark) != 0u) || (b != kNowhere && (marks[b] & mark) != 0u));
++    };
++    // Gates and doors between two places, and whether they are open
++    struct Between {
++        std::uint32_t a, b;
++        bool open;
++    };
++    std::vector<Between> gates, doors;
++    const auto put = [&](std::vector<Between>& all, std::uint32_t a, std::uint32_t b, bool open, std::uint8_t mark) {
++        if (a == kNowhere || b == kNowhere) return;
++        all.push_back(Between{a, b, open});
++        marks[a] |= mark;
++        marks[b] |= mark;
++    };
++    const auto last_between = [&](const std::vector<Between>& all, std::uint32_t a, std::uint32_t b,
++                                  std::uint8_t mark) -> const Between* {
++        if (a == kNowhere || b == kNowhere || (marks[a] & marks[b] & mark) == 0u) return nullptr;
++        const auto it = std::find_if(all.rbegin(), all.rend(), [&](const Between& e) {
++            return (e.a == a && e.b == b) || (e.a == b && e.b == a);
++        });
++        return it == all.rend() ? nullptr : &*it;
++    };
++
++    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
++        auto& edge = w.Hcal.conduits[ei];
++        if (edge.model != world::HydraulicEdgeModelId::SluiceGate) continue;
++        const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
++        if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end())
++            edge.aperture_u16 = it->second;
++        put(gates, at.of_chamber(edge.node_a), at.of_chamber(edge.node_b), edge.aperture_u16 > 0u, kGateEnd);
++    }
++    for (std::size_t si = 0u; si < w.Rho.spans.size(); ++si)
++        if (w.Rho.spans[si].collapsed) marks[at.of_span(si)] |= kCollapsed;
++    // Live digging, not what was dug when the world was made
++    for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
++        const bool dug = std::ranges::any_of(edits, [](const geometry::SdfEditDelta& ed) {
++            return ed.tick > 0 &&
++                   (ed.kind == geometry::SdfEditKind::CarveSphere || ed.kind == geometry::SdfEditKind::CarveBox);
++        });
++        if (!dug) continue;
++        if (const std::uint32_t place = at.of(cc); place != kNowhere) marks[place] |= kDug;
++    }
++
++    // The state of a door stands under the passage, under one of its ends, or under a thing that is at one of them
++    struct DoorThing {
++        std::uint32_t place;
++        bool open;
++    };
++    std::vector<DoorThing> door_things;
++    bool knows_door_things = false;
++    // Few ends have a door: a bit for each id that has one, so that the others are not looked up
++    std::array<std::uint64_t, 64> door_bits{};
++    const auto door_bit = [](StableId id) noexcept {
++        const std::uint64_t h = (id.hi ^ (id.lo * 0x9E3779B97F4A7C15ull)) * 0xBF58476D1CE4E5B9ull;
++        return static_cast<std::size_t>(h >> 52u);
++    };
++    for (const auto& [id, open] : w.Dcal.door_states)
++        door_bits[door_bit(id) / 64u] |= 1ull << (door_bit(id) % 64u);
++    const auto door_of = [&](StableId id) -> const bool* {
++        if ((door_bits[door_bit(id) / 64u] & (1ull << (door_bit(id) % 64u))) == 0u) return nullptr;
++        const auto it = w.Dcal.door_states.find(id);
++        return it == w.Dcal.door_states.end() ? nullptr : &it->second;
++    };
++    const auto door_state = [&](std::size_t gi, const world::TopologyEdge& ge, std::uint32_t a,
++                                std::uint32_t b) -> const bool* {
++        if (const bool* open = door_of(StableId{0xD002ED6Eull, static_cast<std::uint64_t>(gi)})) return open;
++        if (ge.from < w.Gamma.nodes.size())
++            if (const bool* open = door_of(w.Gamma.nodes[ge.from].id)) return open;
++        if (ge.to < w.Gamma.nodes.size())
++            if (const bool* open = door_of(w.Gamma.nodes[ge.to].id)) return open;
++        if (!ge.has_door) return nullptr;
++        if (!knows_door_things) {
++            knows_door_things = true;
++            for (const auto& ent : w.E.entities) {
++                const bool* open = door_of(ent.id);
++                if (!open) continue;
++                const std::uint32_t place =
++                    at.of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
++                                       floor_div(ent.pos.z_mm, kChunkExtentMm)});
++                if (place != kNowhere) door_things.push_back(DoorThing{place, *open});
++            }
++        }
++        const auto it =
++            std::ranges::find_if(door_things, [&](const DoorThing& t) { return t.place == a || t.place == b; });
++        return it == door_things.end() ? nullptr : &it->open;
++    };
++
++    // A passage that is left in another state than it was found in gives Gamma_N a new version, so that routes see it
++    // (§12.3). The parts below can undo each other, so what happens in between does not count.
++    const auto passage_state = [](const world::TopologyEdge& ge) noexcept -> std::uint32_t {
++        return static_cast<std::uint32_t>(ge.capabilities) | (ge.blocked ? 0x10000u : 0u) |
++               (ge.has_door ? 0x20000u : 0u) | (ge.door_open ? 0x40000u : 0u);
++    };
++    const auto set = [](std::uint16_t& caps, std::uint16_t which, bool on) noexcept {
++        caps = static_cast<std::uint16_t>(on ? caps | which : caps & ~which);
++    };
++    bool changed = false;
++    for (std::size_t gi = 0u; gi < w.Gamma.edges.size(); ++gi) {
++        auto& ge = w.Gamma.edges[gi];
++        const std::uint32_t before = passage_state(ge);
++        const std::uint32_t a = at.of_node(ge.from), b = at.of_node(ge.to);
++        if (const Between* gate = last_between(gates, a, b, kGateEnd)) set(ge.capabilities, kCapFluid, gate->open);
++        if (!w.Dcal.door_states.empty()) {
++            if (const bool* state = door_state(gi, ge, a, b)) {
++                const bool open = *state;
++                ge.has_door = true;
++                ge.door_open = open;
++                ge.blocked = !open;
++                set(ge.capabilities, static_cast<std::uint16_t>(kCapWalk | kCapFluid), open);
++                put(doors, a, b, open, kDoorEnd);
++            }
++        }
++        if (marked(a, b, kCollapsed)) {
++            ge.blocked = true;
++            set(ge.capabilities, static_cast<std::uint16_t>(kCapWalk | kCapMinecart), false);
++        } else if (marked(a, b, kDug) && (!ge.has_door || ge.door_open)) {
++            ge.blocked = false;
++            set(ge.capabilities, kCapFluid, true);
++        }
++        changed = changed || passage_state(ge) != before;
++    }
++    if (changed) ++w.N.version;
++
++    for (auto& cd : w.Hcal.conduits) {
++        const std::uint32_t a = at.of_chamber(cd.node_a), b = at.of_chamber(cd.node_b);
++        if (cd.model != world::HydraulicEdgeModelId::DarcySeepage) {
++            if (cd.model != world::HydraulicEdgeModelId::SluiceGate)
++                if (const Between* door = last_between(doors, a, b, kDoorEnd))
++                    cd.aperture_u16 = door->open ? 65535u : 0u;
++            // About a tenth of the opening seeps through what came down
++            if (marked(a, b, kCollapsed)) cd.aperture_u16 = std::min<std::uint16_t>(cd.aperture_u16, 6'554u);
++        } else if (marked(a, b, kDug)) {
++            // Digging opened the rock between
++            cd.model = world::HydraulicEdgeModelId::SubmergedOrifice;
++            cd.conductance = std::max<std::int64_t>(120LL, cd.conductance * 4LL);
++            cd.air_conductance = std::max<std::int64_t>(40LL, cd.air_conductance);
++            cd.aperture_u16 = 65535u;
++        }
++    }
++}
++
++} // namespace
++
+ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, TickStageTimings* stage_timings) {
+     const auto now_fn = (stage_timings != nullptr) ? stage_timings->now_us : nullptr;
+     auto stamp = [now_fn]() noexcept -> std::uint64_t { return (now_fn != nullptr) ? now_fn() : 0u; };
+@@ -2001,198 +2161,36 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
+     record_stage(2u, st_t0, st_t1);
+ 
+     // Stage 4: Portal / sluice / door / collapse / breach conductance update -> Hcal & Gamma_G (§4.2, 4.2-R1e)
+-    {
+-        constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+-        constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+-        constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
+-        const std::size_t n_ch = w.Hcal.chambers.size();
+-        const std::size_t n_gn = w.Gamma.nodes.size();
+-
+-        // A passage that this stage leaves in another state than it found gives Gamma_N a new version, so that routes
+-        // see it (§12.3). The parts below can undo each other, so what happens in between does not count.
+-        auto passage_state = [](const world::TopologyEdge& ge) noexcept -> std::uint32_t {
+-            return static_cast<std::uint32_t>(ge.capabilities) | (ge.blocked ? 0x10000u : 0u) |
+-                   (ge.has_door ? 0x20000u : 0u) | (ge.door_open ? 0x40000u : 0u);
+-        };
+-        std::vector<std::uint32_t> passages_before(w.Gamma.edges.size());
+-        std::transform(w.Gamma.edges.begin(), w.Gamma.edges.end(), passages_before.begin(), passage_state);
+-        auto edge_touches_chunk = [&](const world::TopologyEdge& ge, ChunkCoord3D cc) noexcept -> bool {
+-            return (ge.from < n_gn && w.Gamma.nodes[ge.from].chunk == cc) ||
+-                   (ge.to < n_gn && w.Gamma.nodes[ge.to].chunk == cc);
+-        };
+-        auto conduit_touches_chunk = [&](const world::HydroConduitEdge& cd, ChunkCoord3D cc) noexcept -> bool {
+-            return (cd.node_a < n_ch && w.Hcal.chambers[cd.node_a].chunk == cc) ||
+-                   (cd.node_b < n_ch && w.Hcal.chambers[cd.node_b].chunk == cc);
+-        };
+-        auto conduit_matches_gamma = [&](const world::HydroConduitEdge& cd,
+-                                         const world::TopologyEdge& ge) noexcept -> bool {
+-            if (cd.node_a >= n_ch || cd.node_b >= n_ch || ge.from >= n_gn || ge.to >= n_gn) return false;
+-            const ChunkCoord3D ca = w.Hcal.chambers[cd.node_a].chunk;
+-            const ChunkCoord3D cb = w.Hcal.chambers[cd.node_b].chunk;
+-            const ChunkCoord3D ga = w.Gamma.nodes[ge.from].chunk;
+-            const ChunkCoord3D gb = w.Gamma.nodes[ge.to].chunk;
+-            return (ca == ga && cb == gb) || (ca == gb && cb == ga);
+-        };
+-
+-        // 4a. Sync Dcal.sluice_apertures -> Hcal.conduits & matching Gamma_G Fluid capability bit
+-        for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+-            auto& edge = w.Hcal.conduits[ei];
+-            if (edge.model == world::HydraulicEdgeModelId::SluiceGate) {
+-                const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
+-                if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end()) {
+-                    edge.aperture_u16 = it->second;
+-                }
+-                for (auto& ge : w.Gamma.edges) {
+-                    if (!conduit_matches_gamma(edge, ge)) continue;
+-                    if (edge.aperture_u16 > 0u) {
+-                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
+-                    } else {
+-                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid);
+-                    }
+-                }
+-            }
+-        }
+-
+-        // 4b. Sync Dcal.door_states -> Gamma_G edges & non-sluice/non-Darcy Hcal.conduits
+-        if (!w.Dcal.door_states.empty()) {
+-            for (std::size_t gi = 0u; gi < w.Gamma.edges.size(); ++gi) {
+-                auto& ge = w.Gamma.edges[gi];
+-                bool matched = false;
+-                bool open_val = ge.door_open;
+-                const StableId edge_door_id{0xD002ED6Eull, static_cast<std::uint64_t>(gi)};
+-                if (auto it = w.Dcal.door_states.find(edge_door_id); it != w.Dcal.door_states.end()) {
+-                    matched = true;
+-                    open_val = it->second;
+-                }
+-                if (!matched && ge.from < n_gn) {
+-                    if (auto it = w.Dcal.door_states.find(w.Gamma.nodes[ge.from].id); it != w.Dcal.door_states.end()) {
+-                        matched = true;
+-                        open_val = it->second;
+-                    }
+-                }
+-                if (!matched && ge.to < n_gn) {
+-                    if (auto it = w.Dcal.door_states.find(w.Gamma.nodes[ge.to].id); it != w.Dcal.door_states.end()) {
+-                        matched = true;
+-                        open_val = it->second;
+-                    }
+-                }
+-                if (!matched && ge.has_door) {
+-                    for (const auto& ent : w.E.entities) {
+-                        auto it = w.Dcal.door_states.find(ent.id);
+-                        if (it == w.Dcal.door_states.end()) continue;
+-                        const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
+-                                              floor_div(ent.pos.y_mm, kChunkExtentMm),
+-                                              floor_div(ent.pos.z_mm, kChunkExtentMm)};
+-                        if (edge_touches_chunk(ge, ec)) {
+-                            matched = true;
+-                            open_val = it->second;
+-                            break;
+-                        }
+-                    }
+-                }
+-                if (!matched) continue;
+-                ge.has_door = true;
+-                ge.door_open = open_val;
+-                ge.blocked = !open_val;
+-                if (open_val) {
+-                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid);
+-                } else {
+-                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid));
+-                }
+-                for (auto& cd : w.Hcal.conduits) {
+-                    if (cd.model == world::HydraulicEdgeModelId::SluiceGate ||
+-                        cd.model == world::HydraulicEdgeModelId::DarcySeepage) {
+-                        continue;
+-                    }
+-                    if (conduit_matches_gamma(cd, ge)) {
+-                        cd.aperture_u16 = open_val ? 65535u : 0u;
+-                    }
+-                }
+-            }
+-        }
+-
+-        // 4c. Collapsed Rho.spans block incident Gamma_G edges & choke incident non-Darcy Hcal.conduits
+-        for (const auto& sp : w.Rho.spans) {
+-            if (!sp.collapsed) continue;
+-            for (auto& ge : w.Gamma.edges) {
+-                if (!edge_touches_chunk(ge, sp.chunk)) continue;
+-                ge.blocked = true;
+-                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart));
+-            }
+-            for (auto& cd : w.Hcal.conduits) {
+-                if (cd.model == world::HydraulicEdgeModelId::DarcySeepage) continue;
+-                if (conduit_touches_chunk(cd, sp.chunk)) {
+-                    cd.aperture_u16 = std::min<std::uint16_t>(cd.aperture_u16, 6'554u); // ~10% residual seepage opening
+-                }
+-            }
+-        }
+-
+-        // 4d. Live mining breaches (Dcal.sdf_edits with tick > 0) breach DarcySeepage & open Gamma_G fluid links
+-        for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
+-            bool has_live_carve = false;
+-            for (const auto& ed : edits) {
+-                if (ed.tick <= 0) continue;
+-                if (ed.kind == geometry::SdfEditKind::CarveSphere || ed.kind == geometry::SdfEditKind::CarveBox) {
+-                    has_live_carve = true;
+-                    break;
+-                }
+-            }
+-            if (!has_live_carve) continue;
+-            for (auto& cd : w.Hcal.conduits) {
+-                if (cd.model == world::HydraulicEdgeModelId::DarcySeepage && conduit_touches_chunk(cd, cc)) {
+-                    cd.model = world::HydraulicEdgeModelId::SubmergedOrifice;
+-                    cd.conductance = std::max<std::int64_t>(120LL, cd.conductance * 4LL);
+-                    cd.air_conductance = std::max<std::int64_t>(40LL, cd.air_conductance);
+-                    cd.aperture_u16 = 65535u;
+-                }
+-            }
+-            for (auto& ge : w.Gamma.edges) {
+-                if (!edge_touches_chunk(ge, cc)) continue;
+-                if (ge.has_door && !ge.door_open) continue;
+-                bool chunk_collapsed = false;
+-                for (const auto& sp : w.Rho.spans) {
+-                    if (sp.collapsed && edge_touches_chunk(ge, sp.chunk)) {
+-                        chunk_collapsed = true;
+-                        break;
+-                    }
+-                }
+-                if (chunk_collapsed) continue;
+-                ge.blocked = false;
+-                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
+-            }
+-        }
+-        if (!std::equal(
+-                passages_before.begin(), passages_before.end(), w.Gamma.edges.begin(), w.Gamma.edges.end(),
+-                [&](std::uint32_t before, const world::TopologyEdge& ge) { return before == passage_state(ge); })) {
+-            ++w.N.version;
+-        }
+-    }
++    update_passages(w);
+     st_t0 = st_t1;
+     st_t1 = stamp();
+     record_stage(3u, st_t0, st_t1);
+ 
+     // Stage 5: Coupled HydroGraph + FlashFloodGrid (F0-F2 authoritative hydrology) -> Hcal + FluxReceipts
+-    std::vector<tx::FluxReceipt> tick_flux;
+-    step_hydrology(w, step_i32, &tick_flux);
+-    step_flash_flood_grids(w, step_i32, jobs, &tick_flux);
++    const auto tick_book = w.new_book();
++    step_hydrology(w, step_i32, *tick_book);
++    step_flash_flood_grids(w, step_i32, jobs, *tick_book);
+     st_t0 = st_t1;
+     st_t1 = stamp();
+     record_stage(4u, st_t0, st_t1);
+ 
+     // Stage 6: Coupled AMD / freeze-thaw / 3-zone & SpatialGasGrid buoyancy / fire-deflagration / wall conduction
+-    step_acid_mine_drainage(w, step_i32, jobs, &tick_flux);
+-    step_freeze_thaw_phase_coupling(w, step_i32, jobs, &tick_flux);
+-    step_three_zone_gases_and_wind(w, step_i32, jobs, &tick_flux);
+-    step_spatial_gas_grids(w, step_i32, jobs, &tick_flux);
+-    (void)step_fire_and_deflagration(w, step_i32, &tick_flux);
+-    step_thermal_conduction(w, step_i32, jobs, &tick_flux);
++    step_acid_mine_drainage(w, step_i32, jobs, *tick_book);
++    step_freeze_thaw_phase_coupling(w, step_i32, jobs, *tick_book);
++    step_three_zone_gases_and_wind(w, step_i32, jobs, *tick_book);
++    step_spatial_gas_grids(w, step_i32, jobs, *tick_book);
++    (void)step_fire_and_deflagration(w, step_i32, *tick_book);
++    step_thermal_conduction(w, step_i32, jobs, *tick_book);
+     st_t0 = st_t1;
+     st_t1 = stamp();
+     record_stage(5u, st_t0, st_t1);
+ 
+     // Stage 7: Ecology (Lambda), Economy (Xi) -> FluxReceipts, Epistemic Rumors (Kappa), Expeditions (Sigma)
+-    step_ecology(w, step_i32, jobs, &tick_flux);
+-    step_economy(w, step_i32, &tick_flux);
++    std::vector<tx::FluxReceipt> living_flux;
++    step_ecology(w, step_i32, jobs, &living_flux);
++    step_economy(w, step_i32, &living_flux);
++    for (const auto& r : living_flux)
++        tick_book->add(r);
+     step_epistemic_rumors(w, dt_ticks);
+     (void)step_expeditions_and_rescues_at(w, next_now);
+     st_t0 = st_t1;
+@@ -2208,36 +2206,30 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
+         w.Rho.last_tick_rejected_proposals = static_cast<std::uint64_t>(resolved.rejected.size());
+         structure::apply_accepted_roof_collapse_proposals(w, resolved.accepted, nullptr, /*bump_epochs=*/false);
+     }
+-    if (!tick_flux.empty()) {
+-        const auto gate_res = w.flux_gate.commit_batch(tick_flux, w.flux_gate.revision(), 0u);
+-        auto upgx_res = tx::serialize_upgx_batch(tick_flux);
++    const auto committed = w.commit_book(tick_book);
+ #if defined(ISLWE_BUILD_DETERMINISM)
+-        if (!gate_res.has_value() || !upgx_res.has_value()) {
+-            std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",
+-                         !gate_res ? gate_res.error().message.c_str() : upgx_res.error().message.c_str());
+-            if (!gate_res.has_value()) {
+-                for (const auto& r : tick_flux) {
+-                    if (r.from_owner.is_null()) continue;
+-                    const std::int64_t bal = w.flux_gate.balance(r.from_owner, r.quantity, r.subtype_id);
+-                    if (bal < r.amount) {
+-                        std::fprintf(stderr,
+-                                     "  first insufficient receipt: qty=%u subtype=%u from_owner=%016llx:%016llx "
+-                                     "amount=%lld balance=%lld\n",
+-                                     static_cast<unsigned>(r.quantity), static_cast<unsigned>(r.subtype_id),
+-                                     static_cast<unsigned long long>(r.from_owner.hi),
+-                                     static_cast<unsigned long long>(r.from_owner.lo), static_cast<long long>(r.amount),
+-                                     static_cast<long long>(bal));
+-                        break;
+-                    }
+-                }
++    if (!committed.has_value()) {
++        std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",
++                     committed.error().message.c_str());
++        for (const auto& r : w.flux_gate.receipts_of(*tick_book)) {
++            if (r.from_owner.is_null()) continue;
++            const std::int64_t bal = w.flux_gate.balance(r.from_owner, r.quantity, r.subtype_id);
++            if (bal < r.amount) {
++                std::fprintf(stderr,
++                             "  first insufficient receipt: qty=%u subtype=%u from_owner=%016llx:%016llx "
++                             "amount=%lld balance=%lld\n",
++                             static_cast<unsigned>(r.quantity), static_cast<unsigned>(r.subtype_id),
++                             static_cast<unsigned long long>(r.from_owner.hi),
++                             static_cast<unsigned long long>(r.from_owner.lo), static_cast<long long>(r.amount),
++                             static_cast<long long>(bal));
++                break;
+             }
+-            std::abort();
+-        }
+-#endif
+-        if (gate_res.has_value() && upgx_res.has_value()) {
+-            w.last_upgx_batch = std::move(*upgx_res);
+         }
++        std::abort();
+     }
++#else
++    (void)committed;
++#endif
+ 
+     w.Omega.now = next_now;
+     ++w.Omega.snapshot.world_rev;
+diff --git a/libs/L5_simulation/src/rock_mechanics.cpp b/libs/L5_simulation/src/rock_mechanics.cpp
+index 84619e9..1f231ca 100644
+--- a/libs/L5_simulation/src/rock_mechanics.cpp
++++ b/libs/L5_simulation/src/rock_mechanics.cpp
+@@ -574,7 +574,8 @@ void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const wor
+     }
+ }
+ 
+-RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, std::int32_t dt_ticks,
++// It needs no second thread: hardly a roof is another than in the step before.
++RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* /*jobs*/, std::int32_t dt_ticks,
+                                             std::vector<world::StateProposal>* deferred_proposals) {
+     ScopedDeterministicFp fp_guard;
+     RockMechanicsStepReport rep{};
+@@ -636,13 +637,15 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
+     const std::size_t n = w.Rho.spans.size();
+     if (n == 0) return rep;
+ 
+-    auto chunk_water_sat_state = [&](ChunkCoord3D cc) noexcept -> std::int8_t {
++    w.lists.look(w);
++    auto chunk_water_sat_state = [&](std::size_t span) noexcept -> std::int8_t {
+         // Returns 1 if >= 85% saturated, -1 if < 75% (or absent), 0 in hysteresis band [75%, 85%).
+         bool found = false;
+         bool high = false;
+         bool low = true;
+-        for (const auto& ch : w.Hcal.chambers) {
+-            if (ch.chunk != cc || ch.capacity_mL <= 0LL) continue;
++        for (const std::uint32_t ci : w.lists.chambers_at(w.lists.of_span(span))) {
++            const auto& ch = w.Hcal.chambers[ci];
++            if (ch.capacity_mL <= 0LL) continue;
+             found = true;
+             if (ch.water_mL * 100LL >= ch.capacity_mL * 85LL) {
+                 high = true;
+@@ -672,7 +675,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
+         if (sp.collapsed) return {};
+         SpanEval ev{};
+         world::StructuralSpan eff = sp;
+-        const std::int8_t sat = chunk_water_sat_state(sp.chunk);
++        const std::int8_t sat = chunk_water_sat_state(idx);
+         if (sat == 1 && !sp.pore_water_saturated) {
+             ev.sat_enter = true;
+             eff.pore_water_saturated = true;
+@@ -681,10 +684,16 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
+             ev.sat_exit = true;
+             eff.pore_water_saturated = false;
+         }
+-        ev.sf_q16 = compute_hoek_brown_sf_q16(eff);
++        world::RoofCheck& check = w.Rho.checks[idx];
++        if (const world::RoofCheck::From from = world::RoofCheck::from_of(eff); check.from != from) {
++            check.from = from;
++            check.safety_factor_q16 = compute_hoek_brown_sf_q16(eff);
++            check.may_burst = check_deep_rockburst_risk(eff);
++        }
++        ev.sf_q16 = check.safety_factor_q16;
+         ev.precursor = (!eff.precursor_pop_emitted && ev.sf_q16 >= 65536LL && ev.sf_q16 < 81920LL);
+         ev.collapse = (ev.sf_q16 < 65536LL);
+-        ev.rockburst = (!eff.rockburst_triggered && check_deep_rockburst_risk(eff));
++        ev.rockburst = (!eff.rockburst_triggered && check.may_burst);
+         return ev;
+     };
+ 
+@@ -789,12 +798,9 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
+         }
+     };
+ 
+-    if (jobs && jobs->worker_count() > 1u && n >= 64u) {
+-        jobs->parallel_for_deterministic(n, eval_one, commit_one);
+-    } else {
+-        for (std::size_t i = 0; i < n; ++i)
+-            commit_one(i, eval_one(i));
+-    }
++    w.Rho.checks.resize(n);
++    for (std::size_t i = 0; i < n; ++i)
++        commit_one(i, eval_one(i));
+ 
+     if (deferred_proposals != nullptr) {
+         deferred_proposals->insert(deferred_proposals->end(), std::make_move_iterator(proposals.begin()),
+diff --git a/scripts/walk_report.py b/scripts/walk_report.py
+index fe50242..49a52fc 100644
+--- a/scripts/walk_report.py
++++ b/scripts/walk_report.py
+@@ -5,6 +5,8 @@
+   walk_report.py same <a.json> <b.json>       fails when two walks of one seed do not give the same figures
+   walk_report.py faults <folder> <fault>...   fails when a fault that was put in on purpose (`--walk-fault`) does not
+                                               show against `walk-42-first`; the folder holds one folder for each walk
++  walk_report.py steady <walk.json>...        fails when a step takes more than 1.2 times as long in the last five
++                                              minutes of a walk as in the first
+   walk_report.py notes <walk.json> [<kind>]   what was noted, with its place
+   walk_report.py keep <walk.json> <kept.json> the same report without its notes, to keep with a release
+   walk_report.py png <folder>                 turns the pictures of a walk into PNG files
+@@ -124,9 +126,29 @@ def rows(walk: dict) -> list[tuple[str, str]]:
+     steps, seconds = pace["paced_steps"], pace["paced_seconds_milli"] / 1000
+     out.append(("pace", f"{steps / 20:.0f} s of the game took {seconds:.0f} s; first complete view after "
+                 f"{pace['first_complete_view_frames']} frames, {pace['first_complete_view_ms'] / 1000:.1f} s"))
++    if len(pace.get("step_us", [])) > 1:
++        first, last, times = slower(walk)
++        out.append(("a step of the world", f"{first / 1000:.1f} ms in the first five minutes, {last / 1000:.1f} ms in the "
++                    f"last ({times:.2f} times as long)"))
+     return out
+ 
+ 
++def slower(walk: dict) -> tuple[int, int, float]:
++    """How long a step takes in the first five minutes of a walk and in the last, and how many times as long that is."""
++    first, last = walk["pace"]["step_us"][0], walk["pace"]["step_us"][-1]
++    return first, last, last / max(first, 1)
++
++
++def steady(paths: list[str]) -> int:
++    """After an hour a step may take 1.2 times as long as at the start (docs/walk/README.md)."""
++    wrong = 0
++    for path in paths:
++        first, last, times = slower(load(path))
++        wrong += times > 1.2
++        print(f"{'OK' if times <= 1.2 else 'SLOWER'}: {path}: {first} us for a step in the first five minutes, {last} in the last, {times:.2f} times as long")
++    return 1 if wrong else 0
++
++
+ def table(paths: list[str]) -> int:
+     walks = [load(p) for p in paths]
+     columns = [dict(rows(w)) for w in walks]
+@@ -309,7 +331,8 @@ def self_test() -> int:
+             "rock": {**dict.fromkeys(("spans", "fell_when_they_joined", "fell_later_by_themselves", "fell_near_a_dig", "heaps",
+                                       "heaps_in_the_air", "chunks_looked_at_for_parts", "drawn_parts_in_the_air", "pieces_in_the_air", "small_pieces_in_the_air"), 0), "things_in_the_air": {}},
+             "memory": [{"step": 0, "mib": 160}, {"step": 1200, "mib": 200}], "notes": [], "notes_of_a_kind": {},
+-            "pace": dict.fromkeys(("paced_steps", "paced_seconds_milli", "first_complete_view_frames", "first_complete_view_ms"), 1)}
++            "pace": {**dict.fromkeys(("paced_steps", "paced_seconds_milli", "first_complete_view_frames", "first_complete_view_ms"), 1),
++                     "step_us": [5000, 7000, 6000]}}
+     world = {"version": "3.6.0", "blocks": 2, "solid_blocks": 1, "open_share_milli": 140, "under_water_share_milli": 17,
+              "floors": {"commonest_height_mm": 10750, "share_there_milli": 660}, "kinds": {"DelverMine": 1, "NaturalCavern": 1},
+              "slopes_milli": dict.fromkeys(("to_05", "to_15", "to_30", "to_45", "steeper"), 200), "longest_way_without_chamber_mm": 9000,
+@@ -340,6 +363,9 @@ def self_test() -> int:
+         assert same(first, write("walk-42-again", changed("settled/pictures/clear_pixels", 99))) == 1, "a hole passed"
+         assert same(first, write("walk-42-again", changed("settled/pictures/lines_through_rock", 9))) == 0, "a plant that sways counts"
+         assert same(first, write("walk-42-again", changed("settled/pictures/lines_through_rock", 99))) == 1, "a wall that one sees through passed"
++        assert same(first, write("walk-42-again", changed("pace/step_us", [1, 2]))) == 0, "the speed of the machine counts"
++        assert steady([first]) == 0 and "1.20 times as long" in said.getvalue()
++        assert steady([first, write("walk-42-slower", changed("pace/step_us", [5000, 5000, 6001]))]) == 1, "a slow step passed"
+         for fault, path, value in (
+             ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
+             ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
+@@ -365,6 +391,8 @@ def main(argv: list[str]) -> int:
+         return table(argv[2:])
+     if len(argv) == 4 and argv[1] == "same":
+         return same(argv[2], argv[3])
++    if len(argv) >= 3 and argv[1] == "steady":
++        return steady(argv[2:])
+     if len(argv) >= 4 and argv[1] == "faults" and set(argv[3:]) <= set(FAULTS):
+         return faults(argv[2], argv[3:])
+     if len(argv) == 4 and argv[1] == "keep":
+diff --git a/tests/islwe_tests/gate_5_ecology_economy_replay.cpp b/tests/islwe_tests/gate_5_ecology_economy_replay.cpp
+index 8eb3f30..b6e62c9 100644
+--- a/tests/islwe_tests/gate_5_ecology_economy_replay.cpp
++++ b/tests/islwe_tests/gate_5_ecology_economy_replay.cpp
+@@ -2479,8 +2479,8 @@ void gate_5_ecology_economy_epistemic_realization() {
+             CHECK(snap1.tick.ticks == snap0.tick.ticks + kEnvStepTicks20Hz);
+             CHECK(snap1.geom_rev == snap0.geom_rev + 1u && p4_w.N.version == n_ver0 + 1u);
+             CHECK(p4_w.T.size() + 1u == t_pre); // custom due event popped cleanly
+-            CHECK(!p4_w.last_upgx_batch.empty());
+-            const auto upgx_dec = tx::deserialize_upgx_batch(p4_w.last_upgx_batch);
++            CHECK(!p4_w.upgx_of_last_batch().empty());
++            const auto upgx_dec = tx::deserialize_upgx_batch(p4_w.upgx_of_last_batch());
+             CHECK(upgx_dec.has_value() && !upgx_dec->empty());
+ 
+             // Drive caravan to delivery and verify O(1) despawn keeps E/SoA/ActiveEntityIndex synchronized
+@@ -2703,8 +2703,8 @@ void gate_5_ecology_economy_epistemic_realization() {
+             const Blake3Hash h_wt8 = wt8.compute_authoritative_hash();
+             CHECK_MSG(h_wt1 == h_wt4 && h_wt1 == h_wt8,
+                       "Parallel 1T == 4T == 8T step_world_tick diverged on authoritative hash (§4.2)");
+-            CHECK(blake3_hash(wt1.last_upgx_batch) == blake3_hash(wt4.last_upgx_batch) &&
+-                  blake3_hash(wt1.last_upgx_batch) == blake3_hash(wt8.last_upgx_batch));
++            CHECK(blake3_hash(wt1.upgx_of_last_batch()) == blake3_hash(wt4.upgx_of_last_batch()) &&
++                  blake3_hash(wt1.upgx_of_last_batch()) == blake3_hash(wt8.upgx_of_last_batch()));
+ 
+             bool saw_bio_flux = false;
+             bool saw_water_flux = false;
+diff --git a/tests/islwe_tests/gate_6_persistence_sandbox.cpp b/tests/islwe_tests/gate_6_persistence_sandbox.cpp
+index f958550..32e0fc2 100644
+--- a/tests/islwe_tests/gate_6_persistence_sandbox.cpp
++++ b/tests/islwe_tests/gate_6_persistence_sandbox.cpp
+@@ -1856,8 +1856,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
+                 CHECK(loaded_rt->Omega.snapshot == wrt.Omega.snapshot);
+                 CHECK(loaded_rt->E.soa.size() == wrt.E.entities.size());
+                 CHECK(loaded_rt->E.active_index.size() == wrt.E.entities.size());
+-                CHECK(loaded_rt->last_upgx_batch == wrt.last_upgx_batch);
+-                const auto upgx_rt = tx::deserialize_upgx_batch(wrt.last_upgx_batch);
++                CHECK(loaded_rt->upgx_of_last_batch() == wrt.upgx_of_last_batch());
++                const auto upgx_rt = tx::deserialize_upgx_batch(wrt.upgx_of_last_batch());
+                 CHECK(upgx_rt.has_value() && loaded_rt->flux_gate.committed_receipts() == *upgx_rt);
+                 CHECK(loaded_rt->compute_authoritative_hash() == wrt.compute_authoritative_hash());
+ 
+@@ -1867,7 +1867,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
+                     simulation::step_world_tick(loaded_mut, kEnvStepTicks20Hz, nullptr);
+                 }
+                 CHECK(loaded_mut.compute_authoritative_hash() == wrt.compute_authoritative_hash());
+-                CHECK(loaded_mut.last_upgx_batch == wrt.last_upgx_batch);
++                CHECK(loaded_mut.upgx_of_last_batch() == wrt.upgx_of_last_batch());
+             }
+         }
+ 
