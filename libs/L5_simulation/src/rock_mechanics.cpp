@@ -574,8 +574,7 @@ void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const wor
     }
 }
 
-// It needs no second thread: hardly a roof is another than in the step before.
-RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* /*jobs*/, std::int32_t dt_ticks,
+RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, std::int32_t dt_ticks,
                                             std::vector<world::StateProposal>* deferred_proposals) {
     ScopedDeterministicFp fp_guard;
     RockMechanicsStepReport rep{};
@@ -798,9 +797,18 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* /*jobs*/
         }
     };
 
+    // Most roofs are the same as in the step before, for which one thread is enough. Those of a world that was just
+    // loaded, or made, were never computed.
     w.Rho.checks.resize(n);
+    std::size_t anew = 0;
     for (std::size_t i = 0; i < n; ++i)
-        commit_one(i, eval_one(i));
+        anew += !w.Rho.spans[i].collapsed && w.Rho.checks[i].from == world::RoofCheck::From{};
+    if (jobs && jobs->worker_count() > 1u && anew >= 64u) {
+        jobs->parallel_for_deterministic(n, eval_one, commit_one);
+    } else {
+        for (std::size_t i = 0; i < n; ++i)
+            commit_one(i, eval_one(i));
+    }
 
     if (deferred_proposals != nullptr) {
         deferred_proposals->insert(deferred_proposals->end(), std::make_move_iterator(proposals.begin()),
