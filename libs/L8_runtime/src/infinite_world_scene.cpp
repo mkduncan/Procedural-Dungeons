@@ -155,9 +155,15 @@ void InfiniteWorldStreamer::build_render_scene(
                               {lx, ly, lz, s.reach_m},
                               {s.rgb[0], s.rgb[1], s.rgb[2], candela}});
     };
-    const auto number_of = [](auto... parts) { // The same for the same light in each picture
+    const auto number_of = [](auto... parts) { // The same for the same light in each picture, and for no other
         std::uint64_t h = 0xCBF29CE484222325ull;
-        ((h = (h ^ static_cast<std::uint64_t>(parts)) * 0x100000001B3ull), ...);
+        const auto take = [&h](std::uint64_t part) {
+            h ^= part;
+            h = (h ^ (h >> 30u)) * 0xBF58476D1CE4E5B9ull;
+            h = (h ^ (h >> 27u)) * 0x94D049BB133111EBull;
+            h ^= h >> 31u;
+        };
+        (take(static_cast<std::uint64_t>(parts)), ...);
         return h;
     };
 
@@ -1247,7 +1253,7 @@ void InfiniteWorldStreamer::build_render_scene(
     std::unordered_map<std::uint64_t, float> shares;
     for (auto l = all_lights.begin(); l != first_out_of_view; ++l) {
         float share = std::clamp((end - l->sort_key) / (0.2f * end), 0.0f, 1.0f);
-        if (const auto before = light_shares_.find(l->id); before != light_shares_.end())
+        if (const auto before = light_shares_.find(l->id); before != light_shares_.end() && !all_in_view)
             share = std::clamp(share, before->second - 0.05f, before->second + 0.05f);
         shares[l->id] = share;
     }

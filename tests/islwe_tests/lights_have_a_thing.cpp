@@ -82,7 +82,7 @@ void lights_come_by_and_by() {
 void lights_stay_when_one_turns_round() {
     runtime::InfiniteWorldStreamer st(seed128_from_u64(42ull, 0ull), 0u);
     const auto proj = render::make_vulkan_perspective(1.10f, 16.0f / 9.0f, 0.10f, 256.0f);
-    std::size_t rooms = 0u, looked_at = 0u, changed = 0u;
+    std::size_t rooms = 0u, looked_at = 0u, changed = 0u, two_with_one_name = 0u;
     float most = 0.0f;
     for (std::int64_t i = 0; i < 125 && rooms < 3u; ++i) {
         const ChunkCoord3D c{i % 5 - 2, i / 25 - 2, i / 5 % 5 - 2};
@@ -124,6 +124,7 @@ void lights_stay_when_one_turns_round() {
                 now[ids[k]] = {{p[0], p[1], p[2]}, picture.col_int[k][3]};
                 whole[ids[k]] = std::max(whole[ids[k]], picture.col_int[k][3]);
             }
+            two_with_one_name += static_cast<std::size_t>(picture.meta[0]) - now.size();
             const auto change = [&](std::uint64_t id, const Light& l, float by) {
                 if (step > 0 && in_view(view_before, l.at) && in_view(view, l.at)) changes.emplace_back(id, by);
             };
@@ -143,8 +144,9 @@ void lights_stay_when_one_turns_round() {
     }
     std::cout << "[5.25] turning round in " << rooms << " rooms: " << looked_at << " looks at a light in view, "
               << changed << " of them at one that was not as strong as before, at most " << most
-              << " of a light came or went from picture to picture\n";
-    CHECK(rooms == 3u && looked_at >= 1000u && changed >= 50u && most < 0.15f);
+              << " of a light came or went from picture to picture; " << two_with_one_name
+              << " times two lights had one name\n";
+    CHECK(rooms == 3u && looked_at >= 1000u && changed >= 50u && most < 0.15f && two_with_one_name == 0u);
 }
 
 constexpr std::array<std::array<float, 3>, 5> kChalk{{{0.35f, 1.75f, 1.35f},

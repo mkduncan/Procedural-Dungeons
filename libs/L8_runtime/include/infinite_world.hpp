@@ -252,7 +252,7 @@ struct ScenePresentationOptions {
     bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
     std::uint32_t max_static_gpu_uploads_per_frame{0u}; // 0 = unlimited (tests/offscreen)
-    bool all_in_view_at_once{false};                    // Whatever the limit
+    bool all_in_view_at_once{false}; // Whatever the limit, and each light at once as strong as it is to be
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr}; // All that are there, in view or not
