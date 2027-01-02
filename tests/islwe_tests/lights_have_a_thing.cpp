@@ -14,8 +14,9 @@
 
 namespace islwe::tests {
 
-// 5.25 What shines in a picture is what the world says that shines there: the walk, the census and the creatures ask the
-// same list as the picture. One room of each kind near the start is looked at, with the lamp out and a flare thrown.
+// 5.25 What shines in a picture is what the world says that shines there: the walk, the census and the creatures ask
+// the same list as the picture. One room of each kind near the start is looked at, with the lamp out and a flare
+// thrown.
 void lights_have_a_thing() {
     std::set<runtime::ChunkArchetype> seen;
     std::size_t lights = 0u, pictures = 0u;
