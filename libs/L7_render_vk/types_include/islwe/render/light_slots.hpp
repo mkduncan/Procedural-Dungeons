@@ -63,6 +63,7 @@ struct LightAsks {
 
 class LightSlots {
 public:
+    static constexpr float kComesUp = 0.1f; // In each picture
     // Farther than this from where its sides were drawn, they are drawn again.
     static constexpr float kMovesM = 0.06f;
 
@@ -74,6 +75,7 @@ public:
         std::uint64_t surroundings{0};
         bool held{false};
         bool drawn{false};
+        float share{0.0f}; // So much of its light is in the picture: one that had to wait comes up by and by
         std::uint64_t last_asked{0};
         std::uint64_t waits_since{0};
     };
@@ -111,6 +113,7 @@ public:
         for (std::size_t i = 0; i < n; ++i) {
             const LightAsks& l = lights[i];
             Slot& s = slots_[of_light_[i]];
+            if (s.drawn) s.share = l.in_view ? std::min(s.share + kComesUp, 1.0f) : 1.0f;
             const auto from = from_now(of_light_[i], origin);
             const float moved = length({l.at_m[0] - from[0], l.at_m[1] - from[1], l.at_m[2] - from[2]});
             if (s.drawn && s.surroundings == l.surroundings && moved <= kMovesM &&
@@ -139,6 +142,7 @@ public:
             s.from_m = l.at_m;
             s.reach_m = l.reach_m;
             s.surroundings = l.surroundings;
+            if (!s.drawn) s.share = budget != 0u && l.in_view ? kComesUp : 1.0f;
             s.drawn = true;
             s.waits_since = 0;
             draw.push_back(w.slot);

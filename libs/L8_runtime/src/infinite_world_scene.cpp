@@ -24,6 +24,9 @@ constexpr float kOffItsWayRad = 0.07f; // 4 degrees
 constexpr float kTurnsRadPerS = 12.0f;
 
 constexpr float kSeenM = 98.0f; // All rock nearer than this is there, and the veil ends before it
+// Whoever is nearer than this is there, because their room is. What shines of them comes up before, and not at once.
+constexpr float kFolkSeenM = 2.0f * 32.768f;
+constexpr float kFolkInFullM = 44.0f;
 
 float front_on_its_way(float front, float way, float mps) noexcept {
     if (mps < kWalksMps || mps > kRunsMps) return front;
@@ -123,7 +126,7 @@ void InfiniteWorldStreamer::build_render_scene(
     if (pres_opts && pres_opts->static_shadow_chunk_draws_out) pres_opts->static_shadow_chunk_draws_out->clear();
 
     struct RankedLight {
-        float sort_key{};
+        float sort_key{}; // Less for what matters more to the picture
         std::uint64_t id{};
         std::array<float, 4> at{};
         std::array<float, 4> light{};
@@ -131,17 +134,19 @@ void InfiniteWorldStreamer::build_render_scene(
     std::vector<RankedLight> all_lights;
     std::vector<WorldLightPoint> place_lights; // In metres from the chunk of the player
     const float flame_flickers = std::min(0.02f, pres_opts ? std::max(pres_opts->flicker_cap_frac, 0.0f) : 0.02f);
-    const auto push_shine = [&](std::uint64_t id, float lx, float ly, float lz, const Shine& s) {
+    const auto push_shine = [&](std::uint64_t id, float lx, float ly, float lz, const Shine& s, bool of_folk = false) {
         ly += s.up_m;
         const float dx = lx - cam_lx, dy = ly - cam_ly, dz = lz - cam_lz;
         const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (d > kSeenM + s.reach_m) return;
+        if (d >= (of_folk ? kFolkSeenM : kSeenM + s.reach_m)) return;
         const Aabb3f around{lx - s.reach_m, ly - s.reach_m, lz - s.reach_m,
                             lx + s.reach_m, ly + s.reach_m, lz + s.reach_m};
         const bool may_fall_into_view = !view_proj_cull || frustum_intersects_aabb(*view_proj_cull, around);
         float candela = s.candela;
         if (s.burns) candela *= 1.0f + flame_flickers * std::sin(time_s * 7.1f + static_cast<float>(id % 628u) * 0.01f);
-        all_lights.push_back({may_fall_into_view ? d : d + 1000.0f,
+        if (of_folk) candela *= std::min((kFolkSeenM - d) / (kFolkSeenM - kFolkInFullM), 1.0f);
+        const float rank = d / std::pow(s.candela, 0.25f);
+        all_lights.push_back({may_fall_into_view ? rank : rank + 1000.0f,
                               std::max<std::uint64_t>(id, 1u),
                               {lx, ly, lz, s.reach_m},
                               {s.rgb[0], s.rgb[1], s.rgb[2], candela}});
@@ -326,8 +331,14 @@ void InfiniteWorldStreamer::build_render_scene(
         }
 
         const float between = pres_opts ? pres_opts->between_steps : 1.0f;
+        const auto is_seen = [&](world::RealizationTier level, bool shines, Vec3Mm at_mm) {
+            if (level >= world::RealizationTier::R3 || !is_to_be_seen(level, shines))
+                return is_to_be_seen(level, shines);
+            const auto at = mm_to_chunk_local_f(at_mm, cur_origin);
+            return std::hypot(at[0] - cam_lx, at[1] - cam_ly, at[2] - cam_lz) < kFolkSeenM;
+        };
         for (const auto& e : population().inhabitants) {
-            if (e.active && e.level >= world::RealizationTier::R3) {
+            if (e.active && is_seen(e.level, shine_of(e.kind, e.subtype).has_value(), e.pos_mm)) {
                 auto at =
                     body_in_picture_locked(e.id, between).value_or(BodyInPicture{e.pos_mm, e.yaw, e.walk_cycle_phase});
                 if (between >= 1.0f) at.at_mm = e.pos_mm; // Somebody may have moved it since the step
@@ -363,7 +374,8 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
         for (const auto& pp : population().things) {
-            if (!pp.active || pp.level < world::RealizationTier::R3) continue;
+            if (!pp.active || !is_seen(pp.level, pp.lit && pp.kind == PhysicsPropKind::HangingLantern, pp.body.pos_mm))
+                continue;
             local_phys_props.push_back(pp);
             if (const auto at = body_in_picture_locked(picture_id(pp), between); at && between < 1.0f)
                 local_phys_props.back().body.pos_mm = at->at_mm;
@@ -746,7 +758,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float px = pl[0], py = pl[1], pz = pl[2];
         if (pp.kind == PhysicsPropKind::HangingLantern) {
             if (pp.lit) {
-                push_shine(number_of(pp.twin, pp.body.id), px, py, pz, kShineOfLantern);
+                push_shine(number_of(pp.twin, pp.body.id), px, py, pz, kShineOfLantern, true);
             }
             if (!should_emit(px, py, pz, 2.5f, true)) continue;
             if (pp.has_tether) {
@@ -807,7 +819,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const auto el = mm_to_chunk_local_f(e.pos_mm, cur_origin);
         const float lx = el[0], ly = el[1], lz = el[2];
         const auto shine = shine_of(e.kind, e.subtype);
-        if (shine) push_shine(number_of(e.id.hi, e.id.lo), lx, ly, lz, *shine);
+        if (shine) push_shine(number_of(e.id.hi, e.id.lo), lx, ly, lz, *shine, true);
         dull_from = first_vertex;
         dull = !shine;
 
@@ -1223,6 +1235,12 @@ void InfiniteWorldStreamer::build_render_scene(
     });
     const std::size_t n_lights = std::min({static_cast<std::size_t>(pres_opts ? pres_opts->max_point_lights : 128u),
                                            render::kMaxSceneLights, all_lights.size()});
+    // Where there are more than there is place for, the last of them are dim, so that none comes or goes at once.
+    if (n_lights < all_lights.size()) {
+        const float end = all_lights[n_lights].sort_key;
+        for (std::size_t i = 0; i < n_lights; ++i)
+            all_lights[i].light[3] *= std::clamp((end - all_lights[i].sort_key) / (0.2f * end), 0.0f, 1.0f);
+    }
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const auto in_pattern = [](std::int64_t chunk) {
         const std::int64_t n = render::kPatternChunks;

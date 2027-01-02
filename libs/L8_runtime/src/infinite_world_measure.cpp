@@ -142,11 +142,11 @@ std::vector<LightSource> InfiniteWorldStreamer::light_sources() const {
                                      std::llabs(c.z - origin_chunk_.z)}) <= 3)
             add_lights_of_plan(out, *cached.plan);
     for (const auto& e : population().inhabitants)
-        if (const auto shine = shine_of(e.kind, e.subtype); shine && e.active && e.level >= world::RealizationTier::R3)
+        if (const auto shine = shine_of(e.kind, e.subtype); shine && e.active && is_to_be_seen(e.level, true))
             add_shine(out, *shine, e.pos_mm);
     for (const auto& thing : population().things)
         if (thing.active && thing.lit && thing.kind == PhysicsPropKind::HangingLantern &&
-            thing.level >= world::RealizationTier::R3)
+            is_to_be_seen(thing.level, true))
             add_shine(out, kShineOfLantern, thing.body.pos_mm);
     for (const auto& thrown : projectiles_)
         if (thrown.is_flare) add_shine(out, kShineOfFlare, thrown.pos_mm);

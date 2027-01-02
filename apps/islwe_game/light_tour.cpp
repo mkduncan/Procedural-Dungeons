@@ -499,12 +499,11 @@ ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrame
 
 void put_light_before_eye(render::RenderFrameDesc& frame, const Vec3& look) {
     auto& lights = frame.lights;
-    const auto i = static_cast<std::size_t>(lights.meta[0]);
-    if (i >= lights.pos_rad.size()) return;
+    const std::size_t i = std::min(static_cast<std::size_t>(lights.meta[0]), lights.pos_rad.size() - 1u);
     const auto& eye = frame.push.camera_pos_mode;
     lights.pos_rad[i] = {eye[0] + look[0] * 3.0f, eye[1] + look[1] * 3.0f, eye[2] + look[2] * 3.0f, 12.0f};
     lights.col_int[i] = {0.2f, 0.9f, 0.8f, 2.0f};
-    lights.meta[0] += 1.0f;
+    lights.meta[0] = static_cast<float>(i + 1u); // Where all places are taken, the last light makes room.
 }
 
 int run_light_tour(const LightTour& tour, const world::World& w, render::VulkanRenderer& vk,

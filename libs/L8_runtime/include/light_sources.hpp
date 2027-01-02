@@ -66,4 +66,9 @@ inline constexpr Shine kShineOfGuideMark{ShineOf::GuideMark, 0.35f, 6.0f, kGlowR
     return std::nullopt;
 }
 
+// Who is far away stands in a herd and not one by one. What shines of them is to be seen all the same.
+[[nodiscard]] constexpr bool is_to_be_seen(world::RealizationTier level, bool shines) noexcept {
+    return level >= (shines ? world::RealizationTier::R2 : world::RealizationTier::R3);
+}
+
 } // namespace islwe::runtime
