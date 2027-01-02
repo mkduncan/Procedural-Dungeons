@@ -25,7 +25,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 55429247d78f2b6241f58394cd97e1b89157c8c2
+        ref: 7f8ff0f2a66564cda316edf28f7a405802219575
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -78,7 +78,13 @@ jobs:
 
         echo "exit $?" >> out/gate8.txt
 
+        ./build/determinism/tests/islwe_tests/islwe_tests --gate 7 > out/gate7.txt 2>&1
+
+        echo "exit $?" >> out/gate7.txt
+
         grep -vE ''^\s*$'' out/gate8.txt | tail -150
+
+        tail -15 out/gate7.txt
 
         exit 0
 
