@@ -18,7 +18,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Brightness** stands in the main menu and in the pause menu, and moves what your eyes are used to by up to two stops in each direction. Three grey marks beside it show how far to go: turn until you can just see the left one.
-
 - **What to do in the dark.** When your lamp goes out for want of oil, the game says once what is left to you: a flare, sparks from the hammer, and the way to your waystone. `L` without oil says why nothing burns.
 
 ### Fixed
