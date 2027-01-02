@@ -393,7 +393,7 @@ void nothing_shines_by_itself(Bench& b) {
 // picture first in the one and then in the other. The second border is the one at which the patterns begin again.
 void patterns_go_on(Bench& b) {
     constexpr double kPart = 32.768;
-    for (const int border : {std::int64_t{1}, render::kPatternChunks}) {
+    for (const int border : {1, static_cast<int>(render::kPatternChunks)}) {
         std::array<std::vector<double>, 2> seen;
         for (const int side : {0, 1}) {
             const int origin = border - 1 + side;
