@@ -51,9 +51,18 @@ struct ShadowPushConstants {
 };
 static_assert(sizeof(ShadowPushConstants) == 80, "ShadowPushConstants must be 80 bytes");
 
+// 16-Byte Push Constants of the last pass: light -> exposure and tone curve -> picture (§14.5)
+struct TonePushConstants {
+    float exposure{1.0f};
+    std::uint32_t filter_mode{0};    // 0 = same size, 1 = sharpened bicubic, 2 = bilinear
+    std::uint32_t as_it_is{0};       // 1 = a view of normals, colours or depth: no exposure and no curve
+    std::uint32_t target_encodes{1}; // 1 = an sRGB target, which encodes what it is given
+};
+static_assert(sizeof(TonePushConstants) == 16, "TonePushConstants must be 16 bytes");
+
 // Exact 544-Byte std140 SceneLights Uniform Buffer (§14.1)
 struct SceneLightsUbo {
-    std::array<float, 4> meta{};       // x=count, y=time_s, z=water_y_m, w=flags (bit0=is_srgb, bit1=shadows_on)
+    std::array<float, 4> meta{};       // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
     std::array<float, 4> env_params{}; // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
     std::array<std::array<float, 4>, 16> pos_rad{};
     std::array<std::array<float, 4>, 16> col_int{};

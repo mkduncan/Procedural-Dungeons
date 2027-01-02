@@ -1,13 +1,13 @@
 #include "renderer_internal.hpp"
 
+#include "fullscreen_vert_spv.hpp"
 #include "hud_frag_spv.hpp"
 #include "hud_vert_spv.hpp"
 #include "presentation_frag_spv.hpp"
 #include "presentation_vert_spv.hpp"
 #include "shadow_cube_frag_spv.hpp"
 #include "shadow_cube_vert_spv.hpp"
-#include "upscale_frag_spv.hpp"
-#include "upscale_vert_spv.hpp"
+#include "tone_frag_spv.hpp"
 
 #include <algorithm>
 #include <array>
@@ -729,7 +729,6 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
 
         s.target_supports_transfer_src = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u);
-        s.target_supports_transfer_dst = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0u);
         s.telem.target_supports_transfer_src = s.target_supports_transfer_src;
         const VkPresentModeKHR pm = pick_present_mode(opts.vsync);
         s.telem.vsync_active = (pm == VK_PRESENT_MODE_FIFO_KHR);
@@ -746,8 +745,6 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         sw.imageUsage =
             static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
             (s.target_supports_transfer_src ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-                                            : VkImageUsageFlags{0}) |
-            (s.target_supports_transfer_dst ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
@@ -784,17 +781,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
         s.telem.swapchain_image_count = actual_n;
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
-        VkFormatProperties color_fp{};
-        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.color_format, &color_fp);
-        s.color_supports_blit =
-            (color_fp.optimalTilingFeatures & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) ==
-            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
-        s.color_supports_linear_blit =
-            (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
         const ScaledExtent2D init_sc =
-            (s.color_supports_linear_blit || (s.target_supports_transfer_dst && s.color_supports_blit))
-                ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
-                : ScaledExtent2D{s.extent.width, s.extent.height};
+            compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8);
         {
             char sw_buf[288];
             std::snprintf(sw_buf, sizeof(sw_buf),
@@ -813,32 +801,21 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
         s.telem.is_srgb = !opts.offscreen_non_srgb;
         s.target_supports_transfer_src = true;
-        s.target_supports_transfer_dst = true;
         s.telem.target_supports_transfer_src = true;
         s.telem.vsync_active = false;
         s.telem.present_mode = VulkanPresentMode::Offscreen;
         s.telem.display_refresh_hz = 0u;
         s.swapchain_est_bytes = 0u;
         if (!s.create_image_2d(s.extent.width, s.extent.height, s.color_format,
-                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                                VK_IMAGE_ASPECT_COLOR_BIT, s.offscreen_color)) {
             return fail(StatusCode::BackendFailure, "offscreen color target failed", "swapchain");
         }
         s.target_images = {s.offscreen_color.image};
         s.target_views = {s.offscreen_color.view};
         s.telem.swapchain_image_count = 1u;
-        VkFormatProperties color_fp{};
-        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.color_format, &color_fp);
-        s.color_supports_blit =
-            (color_fp.optimalTilingFeatures & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) ==
-            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
-        s.color_supports_linear_blit =
-            (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
         const ScaledExtent2D init_sc =
-            (s.color_supports_linear_blit || s.color_supports_blit)
-                ? compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8)
-                : ScaledExtent2D{s.extent.width, s.extent.height};
+            compute_scaled_scene_extent(s.extent.width, s.extent.height, s.opts.render_scale_q8);
         {
             char sw_buf[288];
             std::snprintf(sw_buf, sizeof(sw_buf),
@@ -883,14 +860,14 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
 
         VkAttachmentDescription atts[2]{};
-        atts[0].format = s.color_format;
+        atts[0].format = s.light_format;
         atts[0].samples = VK_SAMPLE_COUNT_1_BIT;
         atts[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         atts[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         atts[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         atts[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         atts[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        atts[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        atts[0].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         atts[1].format = s.depth_format;
         atts[1].samples = VK_SAMPLE_COUNT_1_BIT;
@@ -923,10 +900,9 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         main_deps[1].srcSubpass = 0u;
         main_deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
         main_deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        main_deps[1].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        main_deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         main_deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        main_deps[1].dstAccessMask =
-            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        main_deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
         auto mrpi = vk_init<VkRenderPassCreateInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO);
         mrpi.attachmentCount = 2u;
@@ -973,8 +949,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         urpi.pSubpasses = &up_sub;
         urpi.dependencyCount = 2u;
         urpi.pDependencies = up_deps;
-        if (vkCreateRenderPass(s.device, &urpi, nullptr, &s.upscale_render_pass) != VK_SUCCESS) {
-            return fail(StatusCode::BackendFailure, "upscale render pass failed");
+        if (vkCreateRenderPass(s.device, &urpi, nullptr, &s.tone_render_pass) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "tone render pass failed");
         }
 
         VkAttachmentDescription hud_att{};
@@ -1093,8 +1069,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "hud descriptor set layout failed");
         }
 
-        if (vkCreateDescriptorSetLayout(s.device, &hdci, nullptr, &s.upscale_dsl) != VK_SUCCESS) {
-            return fail(StatusCode::BackendFailure, "upscale descriptor set layout failed");
+        if (vkCreateDescriptorSetLayout(s.device, &hdci, nullptr, &s.tone_dsl) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "tone descriptor set layout failed");
         }
 
         auto dsai = vk_init<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
@@ -1108,9 +1084,9 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (vkAllocateDescriptorSets(s.device, &dsai, &s.hud_ds) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "hud descriptor set alloc failed");
         }
-        dsai.pSetLayouts = &s.upscale_dsl;
-        if (vkAllocateDescriptorSets(s.device, &dsai, &s.upscale_ds) != VK_SUCCESS) {
-            return fail(StatusCode::BackendFailure, "upscale descriptor set alloc failed");
+        dsai.pSetLayouts = &s.tone_dsl;
+        if (vkAllocateDescriptorSets(s.device, &dsai, &s.tone_ds) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "tone descriptor set alloc failed");
         }
     }
 
@@ -1146,7 +1122,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
         s.update_main_descriptors();
         s.update_hud_descriptors();
-        s.update_upscale_descriptors();
+        s.update_tone_descriptors();
     }
 
     const VkDynamicState dyn_states[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
@@ -1252,7 +1228,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
     auto main_dyn_info = vk_init<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
     main_dyn_info.colorAttachmentCount = 1u;
-    main_dyn_info.pColorAttachmentFormats = &s.color_format;
+    main_dyn_info.pColorAttachmentFormats = &s.light_format;
     main_dyn_info.depthAttachmentFormat = s.depth_format;
 
     {
@@ -1473,23 +1449,23 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     }
 
     {
-        // 4. Fullscreen Anti-Ringing Catmull-Rom Bicubic Upscale Pipeline (Low/scaled tier 3D scene -> full target)
-        VkPushConstantRange upcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(float)};
+        // 4. Fullscreen tone pipeline: the light of the scene -> exposure, tone curve, scaling -> the target (§14.5)
+        VkPushConstantRange upcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(TonePushConstants)};
         auto pl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
         pl.setLayoutCount = 1u;
-        pl.pSetLayouts = &s.upscale_dsl;
+        pl.pSetLayouts = &s.tone_dsl;
         pl.pushConstantRangeCount = 1u;
         pl.pPushConstantRanges = &upcr;
-        if (vkCreatePipelineLayout(s.device, &pl, nullptr, &s.upscale_pipe_layout) != VK_SUCCESS) {
-            return fail(StatusCode::BackendFailure, "upscale pipeline layout failed");
+        if (vkCreatePipelineLayout(s.device, &pl, nullptr, &s.tone_pipe_layout) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "tone pipeline layout failed");
         }
 
-        VkShaderModule uv = s.make_shader(spirv::kSpirv_upscale_vert, spirv::kSpirv_upscale_vert_size_bytes);
-        VkShaderModule uf = s.make_shader(spirv::kSpirv_upscale_frag, spirv::kSpirv_upscale_frag_size_bytes);
+        VkShaderModule uv = s.make_shader(spirv::kSpirv_fullscreen_vert, spirv::kSpirv_fullscreen_vert_size_bytes);
+        VkShaderModule uf = s.make_shader(spirv::kSpirv_tone_frag, spirv::kSpirv_tone_frag_size_bytes);
         if (!uv || !uf) {
             if (uv) vkDestroyShaderModule(s.device, uv, nullptr);
             if (uf) vkDestroyShaderModule(s.device, uf, nullptr);
-            return fail(StatusCode::BackendFailure, "upscale shader module failed");
+            return fail(StatusCode::BackendFailure, "tone shader module failed");
         }
         VkPipelineShaderStageCreateInfo stg[2]{};
         stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -1556,15 +1532,15 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         pci.pDepthStencilState = &ds;
         pci.pColorBlendState = &cb;
         pci.pDynamicState = &dyn_ci;
-        pci.layout = s.upscale_pipe_layout;
-        pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.upscale_render_pass;
-        const VkResult ur = vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &pci, nullptr, &s.upscale_pipeline);
+        pci.layout = s.tone_pipe_layout;
+        pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.tone_render_pass;
+        const VkResult ur = vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &pci, nullptr, &s.tone_pipeline);
         vkDestroyShaderModule(s.device, uv, nullptr);
         vkDestroyShaderModule(s.device, uf, nullptr);
-        if (ur != VK_SUCCESS) return fail(StatusCode::BackendFailure, "upscale pipeline failed");
+        if (ur != VK_SUCCESS) return fail(StatusCode::BackendFailure, "tone pipeline failed");
     }
 
-    s.telem.upscale_filter = s.resolve_effective_upscale_filter(s.opts.upscale_filter);
+    s.telem.upscale_filter = s.opts.upscale_filter;
     s.sync_vram_telemetry();
     s.ok = true;
     return kStatusOk;
@@ -1592,8 +1568,8 @@ void VulkanRenderer::shutdown() {
         s.destroy_image(s.glyph_atlas_tex);
         s.destroy_scene_and_hud_targets();
 
-        if (s.upscale_pipeline) vkDestroyPipeline(s.device, s.upscale_pipeline, nullptr);
-        if (s.upscale_pipe_layout) vkDestroyPipelineLayout(s.device, s.upscale_pipe_layout, nullptr);
+        if (s.tone_pipeline) vkDestroyPipeline(s.device, s.tone_pipeline, nullptr);
+        if (s.tone_pipe_layout) vkDestroyPipelineLayout(s.device, s.tone_pipe_layout, nullptr);
         if (s.hud_pipeline) vkDestroyPipeline(s.device, s.hud_pipeline, nullptr);
         if (s.hud_pipe_layout) vkDestroyPipelineLayout(s.device, s.hud_pipe_layout, nullptr);
         if (s.main_pipeline) vkDestroyPipeline(s.device, s.main_pipeline, nullptr);
@@ -1604,7 +1580,7 @@ void VulkanRenderer::shutdown() {
 
         if (s.desc_pool) vkDestroyDescriptorPool(s.device, s.desc_pool, nullptr);
         if (s.main_dsl) vkDestroyDescriptorSetLayout(s.device, s.main_dsl, nullptr);
-        if (s.upscale_dsl) vkDestroyDescriptorSetLayout(s.device, s.upscale_dsl, nullptr);
+        if (s.tone_dsl) vkDestroyDescriptorSetLayout(s.device, s.tone_dsl, nullptr);
         if (s.hud_dsl) vkDestroyDescriptorSetLayout(s.device, s.hud_dsl, nullptr);
         if (s.linear_sampler) vkDestroySampler(s.device, s.linear_sampler, nullptr);
         if (s.linear_clamp_sampler) vkDestroySampler(s.device, s.linear_clamp_sampler, nullptr);
@@ -1621,7 +1597,7 @@ void VulkanRenderer::shutdown() {
             if (s.swapchain) vkDestroySwapchainKHR(s.device, s.swapchain, nullptr);
         }
         if (s.hud_render_pass) vkDestroyRenderPass(s.device, s.hud_render_pass, nullptr);
-        if (s.upscale_render_pass) vkDestroyRenderPass(s.device, s.upscale_render_pass, nullptr);
+        if (s.tone_render_pass) vkDestroyRenderPass(s.device, s.tone_render_pass, nullptr);
         if (s.main_render_pass) vkDestroyRenderPass(s.device, s.main_render_pass, nullptr);
         if (s.ts_query_pool) vkDestroyQueryPool(s.device, s.ts_query_pool, nullptr);
         if (s.render_fence) vkDestroyFence(s.device, s.render_fence, nullptr);
@@ -1683,7 +1659,7 @@ Status VulkanRenderer::set_upscale_filter(RenderUpscaleFilter filter) {
     auto& s = *impl_;
     s.wait_render_fence_if_in_flight();
     s.opts.upscale_filter = filter;
-    s.telem.upscale_filter = s.resolve_effective_upscale_filter(filter);
+    s.telem.upscale_filter = filter;
     return kStatusOk;
 }
 
@@ -1812,15 +1788,13 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     if (s.opts.offscreen) {
         s.extent = {w, h};
         if (!s.create_image_2d(s.extent.width, s.extent.height, s.color_format,
-                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                                VK_IMAGE_ASPECT_COLOR_BIT, s.offscreen_color)) {
             return Status{StatusCode::BackendFailure, "offscreen resize color target failed"};
         }
         s.target_images = {s.offscreen_color.image};
         s.target_views = {s.offscreen_color.view};
         s.target_supports_transfer_src = true;
-        s.target_supports_transfer_dst = true;
         s.telem.target_supports_transfer_src = true;
         s.swapchain_est_bytes = 0u;
     } else {
@@ -1909,7 +1883,6 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         }
         s.telem.display_refresh_hz = s.opts.display_refresh_hz;
         s.target_supports_transfer_src = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u);
-        s.target_supports_transfer_dst = ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0u);
         s.telem.target_supports_transfer_src = s.target_supports_transfer_src;
 
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
@@ -1922,8 +1895,6 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         sw.imageUsage =
             static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
             (s.target_supports_transfer_src ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-                                            : VkImageUsageFlags{0}) |
-            (s.target_supports_transfer_dst ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
@@ -1971,15 +1942,6 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
     }
 
-    {
-        VkFormatProperties color_fp{};
-        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.color_format, &color_fp);
-        s.color_supports_blit =
-            (color_fp.optimalTilingFeatures & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) ==
-            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
-        s.color_supports_linear_blit =
-            (color_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
-    }
     if (!s.rebuild_scene_and_hud_targets()) {
         return Status{StatusCode::BackendFailure, "resize scene/hud targets failed"};
     }
