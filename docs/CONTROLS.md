@@ -34,7 +34,7 @@
 | Default Input | Action |
 | :--- | :--- |
 | `E` or `Middle Click` (Gamepad `X` / West) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
-| `L` (Gamepad `Y` / North or `LT`) | Light or put out the safety lamp. Its badge says what the flame shows: `LAMP:OK[*]`, `LAMP:HALO[^]` and `LAMP:HISS[!!]` (methane), `LAMP:LEL[!!]` (explosive air), `LAMP:LOW-O2[v]`, `LAMP:OUT[X]` |
+| `L` (Gamepad `Y` / North or `LT`) | Light or put out the safety lamp. Its oil lasts `50` minutes: from `15` minutes on the flame is smaller, from `3` minutes on small. Key `2` makes oil from what fungi give. Its badge says what the flame shows: `LAMP:OK[*]`, `LAMP:HALO[^]` and `LAMP:HISS[!!]` (methane), `LAMP:LEL[!!]` (explosive air), `LAMP:LOW-O2[v]`, `LAMP:OUT[X]` |
 | `H` or `Left Click` (Gamepad `RB` or `RT`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap (while captured; first uncaptured Left Click captures the mouse) |
 | `R` (Gamepad `LB`) | Excavate persistent `Dcal` rock spheres, breach concealed `0.85 m` `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability (`Right Click` defaults to hold-to-look) |
 | `G` | Throw a burning flare, which lights the place and dazzles rock lurkers, or a stone when there are no flares left |

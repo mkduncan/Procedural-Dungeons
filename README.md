@@ -37,6 +37,7 @@ The game begins with a menu: **Continue**, if there is a save, and **New Expedit
 
 ### What You Can Do
 
+- **Keep your lamp burning.** The caves are dark, and the oil in your lamp lasts 50 minutes. Fungi give more, and the game warns you in time. Without it you still have flares (`G`), the sparks of your hammer (`H`), and every fire, lantern or fungus that you can see.
 - **Dig and build.** `R` takes rock away anywhere, and it stays away, also in the save. A roof that you undermine comes down in pieces and leaves a heap of rubble. A timber post (`4`) holds it up.
 - **Read the air.** In coal, methane gathers under the roof and carbon dioxide on the floor. The methane puts a pale halo round the flame of your safety lamp. Crawl in such a room, and the flame goes out for want of oxygen. `V` says it in words. A flare that you throw up into the methane blows it up.
 - **Listen to the rock.** A tap of the hammer (`H`) tells a hollow wall from a solid one. Dungeons hide a vault behind such a wall.
