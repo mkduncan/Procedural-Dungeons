@@ -395,6 +395,8 @@ void light_and_dark() {
     falls_with_the_square(b);
     white_furnace(b);
     nothing_shines_by_itself(b);
+    CHECK(b.vk.set_render_scale(192u).ok());
+    CHECK(!b.vk.read_linear_light(b.picture).ok()); // The new target holds no picture yet
     CHECK(b.vk.telemetry().validation_errors == 0u);
 }
 
