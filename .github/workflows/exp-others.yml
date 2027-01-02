@@ -25,7 +25,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 83df4715d82163d82b959518d0e17753e042d346
+        ref: 2a4c09867cf62710c5b5c8db53cbc8815b87c840
         fetch-depth: 0
     - name: Cache apt archives (linux-arm64)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -136,7 +136,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 83df4715d82163d82b959518d0e17753e042d346
+        ref: 2a4c09867cf62710c5b5c8db53cbc8815b87c840
         fetch-depth: 0
     - name: Cache apt archives (linux-sanitizers)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -212,7 +212,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 83df4715d82163d82b959518d0e17753e042d346
+        ref: 2a4c09867cf62710c5b5c8db53cbc8815b87c840
         fetch-depth: 0
     - name: Cache apt archives (linux-tsan)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
