@@ -39,13 +39,13 @@ struct LightSource {
     Vec3Mm at_mm{}; // Where the light itself is
 };
 
-// How strong each of them is stands in §11.4: 150 cd for a flare, 15 for the lamp of a room, 10 for one that hangs or is
-// carried by somebody, and 0.3 for what glows.
+// How strong each of them is stands in §11.4: 150 cd for a flare, 15 for the lamp of a room, 10 for one that hangs or
+// is carried by somebody, and 0.3 for what glows.
 inline constexpr std::array<float, 3> kFlameRgb = render::of_luminance_one({1.00f, 0.66f, 0.34f});
 inline constexpr std::array<float, 3> kGlowRgb = render::of_luminance_one({0.22f, 0.98f, 0.80f});
 inline constexpr Shine kShineOfLantern{ShineOf::HangingLantern, 0.0f, 20.0f, kFlameRgb, 10.0f, true};
-inline constexpr Shine kShineOfFlare{
-    ShineOf::Flare, 0.18f, 40.0f, render::of_luminance_one({1.0f, 0.42f, 0.18f}), 150.0f, true};
+inline constexpr Shine kShineOfFlare{ShineOf::Flare, 0.18f, 40.0f, render::of_luminance_one({1.0f, 0.42f, 0.18f}),
+                                     150.0f,         true};
 inline constexpr Shine kShineOfSparks{
     ShineOf::Sparks, 0.0f, 8.0f, render::of_luminance_one({1.0f, 0.68f, 0.28f}), 1.0f, false};
 inline constexpr Shine kShineOfWaystone{
