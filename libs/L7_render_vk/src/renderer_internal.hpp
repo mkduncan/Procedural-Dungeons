@@ -105,6 +105,7 @@ struct VulkanRenderer::Impl {
     VkFramebuffer scene_framebuffer{VK_NULL_HANDLE};
     VkImageRes offscreen_color{};
     VkImageRes scene_color{};
+    bool scene_color_drawn{false}; // Or it is new, and holds no picture yet
     VkImageRes main_depth{};
     std::uint32_t last_image_index{0};
 
@@ -819,6 +820,7 @@ struct VulkanRenderer::Impl {
         // Commit swap: now safe to destroy previous scene/HUD targets.
         destroy_scene_and_hud_targets();
         scene_color = new_scene_color;
+        scene_color_drawn = false;
         main_depth = new_main_depth;
         scene_extent = new_scene_extent;
         scene_framebuffer = new_scene_fb;
