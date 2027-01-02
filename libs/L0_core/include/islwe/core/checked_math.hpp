@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <type_traits>
 
@@ -201,12 +202,38 @@ struct WideDivResult {
     WideInt128 remainder{};
 };
 
-// 128-step binary shift-subtract restoring unsigned division
+// The quotient and the remainder of a number of 128 bits by one of 64, for a high half below the divisor: two digits of
+// 32 bits, as by hand (Knuth, algorithm D)
+[[nodiscard]] constexpr WideDivResult wide_divmod_by_u64(WideInt128 num, std::uint64_t den) noexcept {
+    constexpr std::uint64_t kDigit = 0xFFFFFFFFull;
+    const int shift = std::countl_zero(den);
+    den <<= shift;
+    num = wide_shl(num, static_cast<unsigned>(shift));
+    std::uint64_t q = 0, rest = num.hi;
+    for (const std::uint64_t digit : {num.lo >> 32, num.lo & kDigit}) {
+        std::uint64_t guess = rest / (den >> 32), left = rest % (den >> 32);
+        while (guess > kDigit || guess * (den & kDigit) > ((left << 32) | digit)) {
+            --guess;
+            left += den >> 32;
+            if (left > kDigit) break;
+        }
+        rest = ((rest << 32) | digit) - guess * den;
+        q = (q << 32) | guess;
+    }
+    return WideDivResult{WideInt128{q, 0ull}, WideInt128{rest >> shift, 0ull}};
+}
+
+// Exact unsigned division: by digits when the divisor has 64 bits, else a binary shift-subtract restoring one
 [[nodiscard]] constexpr WideDivResult wide_divmod_u(WideInt128 num, WideInt128 den) noexcept {
     if (wide_is_zero(den)) return {};
     if (wide_is_zero(num)) return {};
     if (num.hi == 0ull && den.hi == 0ull) {
         return WideDivResult{WideInt128{num.lo / den.lo, 0ull}, WideInt128{num.lo % den.lo, 0ull}};
+    }
+    if (den.hi == 0ull) {
+        WideDivResult r = wide_divmod_by_u64(WideInt128{num.lo, num.hi % den.lo}, den.lo);
+        r.quotient.hi = num.hi / den.lo;
+        return r;
     }
     WideInt128 q{0, 0};
     WideInt128 r{0, 0};
@@ -232,7 +259,7 @@ struct WideDivResult {
     return wide_divmod_u(num, den).quotient;
 }
 
-// 128-step restoring signed division & remainder (div0 -> {0,0}) (§3.2)
+// Restoring signed division & remainder (div0 -> {0,0}) (§3.2)
 [[nodiscard]] constexpr WideDivResult wide_divmod_s(WideInt128 num, WideInt128 den) noexcept {
     if (wide_is_zero(den)) return WideDivResult{WideInt128{0, 0}, WideInt128{0, 0}};
     const bool neg_num = wide_is_neg(num);

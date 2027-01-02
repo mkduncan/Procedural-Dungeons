@@ -3473,6 +3473,7 @@ int run_play(const tools::CliArgs& args) {
             std::uint64_t cb_audio_us = 0u;
             std::uint64_t f_cb_total_us = 0u;
             std::uint32_t live_step_in_frame = 0u;
+            simulation::TickStageTimings tick_timings{.now_us = &platform::Platform::monotonic_time_us};
             const std::uint64_t clk_t0 = platform::Platform::monotonic_time_us();
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
@@ -3512,8 +3513,9 @@ int run_play(const tools::CliArgs& args) {
                     f_swt.drain_sync_us += swt.drain_sync_us;
                     f_cb_total_us += elapsed_since(cb_t0);
                 },
-                &sim_jobs, 5u);
+                &sim_jobs, 5u, walk ? &tick_timings : nullptr);
             const std::uint64_t clock_total_us = elapsed_since(clk_t0);
+            if (walk) walk->took(clock_total_us, tick_timings.determinism_hash_us);
             f_live_steps = live_step_in_frame;
             f_world_tick_us = (clock_total_us > f_cb_total_us) ? (clock_total_us - f_cb_total_us) : 0u;
             f_sim_audio_us += cb_audio_us;

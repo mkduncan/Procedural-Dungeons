@@ -10,6 +10,7 @@
 #include "islwe/simulation/rock_mechanics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -158,11 +159,10 @@ inline void commit_or_append_flux(world::World& w, std::vector<tx::FluxReceipt>&
         out_flux->insert(out_flux->end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
         return;
     }
-    if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
-        if (auto upgx = tx::serialize_upgx_batch(batch)) {
-            w.last_upgx_batch = std::move(*upgx);
-        }
-    }
+    const auto book = w.new_book();
+    for (const auto& r : batch)
+        book->add(r);
+    (void)w.commit_book(book);
 }
 
 // Moves dripping water into a chamber and books it. The transaction id does not take a number from
@@ -596,13 +596,19 @@ void refresh_fidelity_channel(world::World& w) {
     const auto hbudget = hardware_tier_budget(w.Omega.rules.presentation.hardware_tier);
     w.L.active_geometry_budget = static_cast<std::uint32_t>(hbudget.vram_soft_cap_mib);
     w.L.active_sim_budget = static_cast<std::uint32_t>(std::max<std::size_t>(1u, w.E.soa.size()));
-    w.L.chunks.clear();
+    // Both lists are in the order of their places, and mostly have the same ones
+    auto old = w.L.chunks.begin();
     for (const auto& [rc, rrec] : w.Rcal.regions) {
         const std::uint8_t lod =
             (rrec.tier == world::RealizationTier::R4) ? 0u : ((rrec.tier == world::RealizationTier::R3) ? 1u : 2u);
         const std::uint32_t prio = 100u + static_cast<std::uint32_t>(rrec.tier) * 100u;
-        w.L.chunks[rc] = world::ChunkFidelityBudget{rc, lod, rrec.tier, prio};
+        while (old != w.L.chunks.end() && old->first < rc)
+            old = w.L.chunks.erase(old);
+        if (old == w.L.chunks.end() || old->first != rc)
+            old = w.L.chunks.emplace_hint(old, rc, world::ChunkFidelityBudget{});
+        (old++)->second = world::ChunkFidelityBudget{rc, lod, rrec.tier, prio};
     }
+    w.L.chunks.erase(old, w.L.chunks.end());
 }
 
 void run_world_genesis(world::World& w, std::uint32_t history_years) {
@@ -1942,6 +1948,163 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
     return true;
 }
 
+void step_passages(world::World& w) {
+    constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+    constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+    constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
+    constexpr std::uint32_t kNowhere = world::StepLists::kNowhere;
+    w.lists.look(w);
+    const world::StepLists& at = w.lists;
+
+    // What a passage finds at the places of its ends
+    enum : std::uint8_t { kCollapsed = 1u, kDug = 2u, kGateEnd = 4u, kDoorEnd = 8u };
+    std::vector<std::uint8_t> marks(at.places(), 0u);
+    const auto marked = [&](std::uint32_t a, std::uint32_t b, std::uint8_t mark) noexcept {
+        return ((a != kNowhere && (marks[a] & mark) != 0u) || (b != kNowhere && (marks[b] & mark) != 0u));
+    };
+    // Gates and doors between two places, and whether they are open. Of more than one between the same two the last
+    // counts. They are looked up when all are there and sorted.
+    struct Between {
+        std::uint64_t ends;
+        bool open;
+    };
+    const auto both = [](std::uint32_t a, std::uint32_t b) noexcept {
+        return (static_cast<std::uint64_t>(std::min(a, b)) << 32u) | std::max(a, b);
+    };
+    std::vector<Between> gates, doors;
+    const auto put = [&](std::vector<Between>& all, std::uint32_t a, std::uint32_t b, bool open, std::uint8_t mark) {
+        if (a == kNowhere || b == kNowhere) return;
+        all.push_back(Between{both(a, b), open});
+        marks[a] |= mark;
+        marks[b] |= mark;
+    };
+    const auto last_between = [&](const std::vector<Between>& all, std::uint32_t a, std::uint32_t b,
+                                  std::uint8_t mark) -> const Between* {
+        if (a == kNowhere || b == kNowhere || (marks[a] & marks[b] & mark) == 0u) return nullptr;
+        const auto after = std::ranges::upper_bound(all, both(a, b), {}, &Between::ends);
+        return after == all.begin() || std::prev(after)->ends != both(a, b) ? nullptr : &*std::prev(after);
+    };
+
+    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+        auto& edge = w.Hcal.conduits[ei];
+        if (edge.model != world::HydraulicEdgeModelId::SluiceGate) continue;
+        const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
+        if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end())
+            edge.aperture_u16 = it->second;
+        put(gates, at.of_chamber(edge.node_a), at.of_chamber(edge.node_b), edge.aperture_u16 > 0u, kGateEnd);
+    }
+    std::ranges::stable_sort(gates, {}, &Between::ends);
+    for (std::size_t si = 0u; si < w.Rho.spans.size(); ++si)
+        if (w.Rho.spans[si].collapsed) marks[at.of_span(si)] |= kCollapsed;
+    // Live digging, not what was dug when the world was made
+    for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
+        const bool dug = std::ranges::any_of(edits, [](const geometry::SdfEditDelta& ed) {
+            return ed.tick > 0 &&
+                   (ed.kind == geometry::SdfEditKind::CarveSphere || ed.kind == geometry::SdfEditKind::CarveBox);
+        });
+        if (!dug) continue;
+        if (const std::uint32_t place = at.of(cc); place != kNowhere) marks[place] |= kDug;
+    }
+
+    // The state of a door stands under the passage, under one of its ends, or under a thing that is at one of them
+    struct DoorThing {
+        std::uint32_t place;
+        bool open;
+    };
+    std::vector<DoorThing> door_things;
+    bool knows_door_things = false;
+    // Few ends have a door: a bit for each id that has one, so that the others are not looked up
+    std::array<std::uint64_t, 64> door_bits{};
+    const auto door_bit = [](StableId id) noexcept {
+        const std::uint64_t h = (id.hi ^ (id.lo * 0x9E3779B97F4A7C15ull)) * 0xBF58476D1CE4E5B9ull;
+        return static_cast<std::size_t>(h >> 52u);
+    };
+    for (const auto& [id, open] : w.Dcal.door_states)
+        door_bits[door_bit(id) / 64u] |= 1ull << (door_bit(id) % 64u);
+    const auto door_of = [&](StableId id) -> const bool* {
+        if ((door_bits[door_bit(id) / 64u] & (1ull << (door_bit(id) % 64u))) == 0u) return nullptr;
+        const auto it = w.Dcal.door_states.find(id);
+        return it == w.Dcal.door_states.end() ? nullptr : &it->second;
+    };
+    const auto door_state = [&](std::size_t gi, const world::TopologyEdge& ge, std::uint32_t a,
+                                std::uint32_t b) -> const bool* {
+        if (const bool* open = door_of(StableId{0xD002ED6Eull, static_cast<std::uint64_t>(gi)})) return open;
+        if (ge.from < w.Gamma.nodes.size())
+            if (const bool* open = door_of(w.Gamma.nodes[ge.from].id)) return open;
+        if (ge.to < w.Gamma.nodes.size())
+            if (const bool* open = door_of(w.Gamma.nodes[ge.to].id)) return open;
+        if (!ge.has_door) return nullptr;
+        if (!knows_door_things) {
+            knows_door_things = true;
+            for (const auto& ent : w.E.entities) {
+                const bool* open = door_of(ent.id);
+                if (!open) continue;
+                const std::uint32_t place =
+                    at.of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                       floor_div(ent.pos.z_mm, kChunkExtentMm)});
+                if (place != kNowhere) door_things.push_back(DoorThing{place, *open});
+            }
+        }
+        const auto it =
+            std::ranges::find_if(door_things, [&](const DoorThing& t) { return t.place == a || t.place == b; });
+        return it == door_things.end() ? nullptr : &it->open;
+    };
+
+    // A passage that is left in another state than it was found in gives Gamma_N a new version, so that routes see it
+    // (§12.3). The parts below can undo each other, so what happens in between does not count.
+    const auto passage_state = [](const world::TopologyEdge& ge) noexcept -> std::uint32_t {
+        return static_cast<std::uint32_t>(ge.capabilities) | (ge.blocked ? 0x10000u : 0u) |
+               (ge.has_door ? 0x20000u : 0u) | (ge.door_open ? 0x40000u : 0u);
+    };
+    const auto set = [](std::uint16_t& caps, std::uint16_t which, bool on) noexcept {
+        caps = static_cast<std::uint16_t>(on ? caps | which : caps & ~which);
+    };
+    bool changed = false;
+    for (std::size_t gi = 0u; gi < w.Gamma.edges.size(); ++gi) {
+        auto& ge = w.Gamma.edges[gi];
+        const std::uint32_t before = passage_state(ge);
+        const std::uint32_t a = at.of_node(ge.from), b = at.of_node(ge.to);
+        if (const Between* gate = last_between(gates, a, b, kGateEnd)) set(ge.capabilities, kCapFluid, gate->open);
+        if (!w.Dcal.door_states.empty()) {
+            if (const bool* state = door_state(gi, ge, a, b)) {
+                const bool open = *state;
+                ge.has_door = true;
+                ge.door_open = open;
+                ge.blocked = !open;
+                set(ge.capabilities, static_cast<std::uint16_t>(kCapWalk | kCapFluid), open);
+                put(doors, a, b, open, kDoorEnd);
+            }
+        }
+        if (marked(a, b, kCollapsed)) {
+            ge.blocked = true;
+            set(ge.capabilities, static_cast<std::uint16_t>(kCapWalk | kCapMinecart), false);
+        } else if (marked(a, b, kDug) && (!ge.has_door || ge.door_open)) {
+            ge.blocked = false;
+            set(ge.capabilities, kCapFluid, true);
+        }
+        changed = changed || passage_state(ge) != before;
+    }
+    if (changed) ++w.N.version;
+
+    std::ranges::stable_sort(doors, {}, &Between::ends);
+    for (auto& cd : w.Hcal.conduits) {
+        const std::uint32_t a = at.of_chamber(cd.node_a), b = at.of_chamber(cd.node_b);
+        if (cd.model != world::HydraulicEdgeModelId::DarcySeepage) {
+            if (cd.model != world::HydraulicEdgeModelId::SluiceGate)
+                if (const Between* door = last_between(doors, a, b, kDoorEnd))
+                    cd.aperture_u16 = door->open ? 65535u : 0u;
+            // About a tenth of the opening seeps through what came down
+            if (marked(a, b, kCollapsed)) cd.aperture_u16 = std::min<std::uint16_t>(cd.aperture_u16, 6'554u);
+        } else if (marked(a, b, kDug)) {
+            // Digging opened the rock between
+            cd.model = world::HydraulicEdgeModelId::SubmergedOrifice;
+            cd.conductance = std::max<std::int64_t>(120LL, cd.conductance * 4LL);
+            cd.air_conductance = std::max<std::int64_t>(40LL, cd.air_conductance);
+            cd.aperture_u16 = 65535u;
+        }
+    }
+}
+
 void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, TickStageTimings* stage_timings) {
     const auto now_fn = (stage_timings != nullptr) ? stage_timings->now_us : nullptr;
     auto stamp = [now_fn]() noexcept -> std::uint64_t { return (now_fn != nullptr) ? now_fn() : 0u; };
@@ -2001,198 +2164,36 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     record_stage(2u, st_t0, st_t1);
 
     // Stage 4: Portal / sluice / door / collapse / breach conductance update -> Hcal & Gamma_G (§4.2, 4.2-R1e)
-    {
-        constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
-        constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
-        constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
-        const std::size_t n_ch = w.Hcal.chambers.size();
-        const std::size_t n_gn = w.Gamma.nodes.size();
-
-        // A passage that this stage leaves in another state than it found gives Gamma_N a new version, so that routes
-        // see it (§12.3). The parts below can undo each other, so what happens in between does not count.
-        auto passage_state = [](const world::TopologyEdge& ge) noexcept -> std::uint32_t {
-            return static_cast<std::uint32_t>(ge.capabilities) | (ge.blocked ? 0x10000u : 0u) |
-                   (ge.has_door ? 0x20000u : 0u) | (ge.door_open ? 0x40000u : 0u);
-        };
-        std::vector<std::uint32_t> passages_before(w.Gamma.edges.size());
-        std::transform(w.Gamma.edges.begin(), w.Gamma.edges.end(), passages_before.begin(), passage_state);
-        auto edge_touches_chunk = [&](const world::TopologyEdge& ge, ChunkCoord3D cc) noexcept -> bool {
-            return (ge.from < n_gn && w.Gamma.nodes[ge.from].chunk == cc) ||
-                   (ge.to < n_gn && w.Gamma.nodes[ge.to].chunk == cc);
-        };
-        auto conduit_touches_chunk = [&](const world::HydroConduitEdge& cd, ChunkCoord3D cc) noexcept -> bool {
-            return (cd.node_a < n_ch && w.Hcal.chambers[cd.node_a].chunk == cc) ||
-                   (cd.node_b < n_ch && w.Hcal.chambers[cd.node_b].chunk == cc);
-        };
-        auto conduit_matches_gamma = [&](const world::HydroConduitEdge& cd,
-                                         const world::TopologyEdge& ge) noexcept -> bool {
-            if (cd.node_a >= n_ch || cd.node_b >= n_ch || ge.from >= n_gn || ge.to >= n_gn) return false;
-            const ChunkCoord3D ca = w.Hcal.chambers[cd.node_a].chunk;
-            const ChunkCoord3D cb = w.Hcal.chambers[cd.node_b].chunk;
-            const ChunkCoord3D ga = w.Gamma.nodes[ge.from].chunk;
-            const ChunkCoord3D gb = w.Gamma.nodes[ge.to].chunk;
-            return (ca == ga && cb == gb) || (ca == gb && cb == ga);
-        };
-
-        // 4a. Sync Dcal.sluice_apertures -> Hcal.conduits & matching Gamma_G Fluid capability bit
-        for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
-            auto& edge = w.Hcal.conduits[ei];
-            if (edge.model == world::HydraulicEdgeModelId::SluiceGate) {
-                const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
-                if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end()) {
-                    edge.aperture_u16 = it->second;
-                }
-                for (auto& ge : w.Gamma.edges) {
-                    if (!conduit_matches_gamma(edge, ge)) continue;
-                    if (edge.aperture_u16 > 0u) {
-                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
-                    } else {
-                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid);
-                    }
-                }
-            }
-        }
-
-        // 4b. Sync Dcal.door_states -> Gamma_G edges & non-sluice/non-Darcy Hcal.conduits
-        if (!w.Dcal.door_states.empty()) {
-            for (std::size_t gi = 0u; gi < w.Gamma.edges.size(); ++gi) {
-                auto& ge = w.Gamma.edges[gi];
-                bool matched = false;
-                bool open_val = ge.door_open;
-                const StableId edge_door_id{0xD002ED6Eull, static_cast<std::uint64_t>(gi)};
-                if (auto it = w.Dcal.door_states.find(edge_door_id); it != w.Dcal.door_states.end()) {
-                    matched = true;
-                    open_val = it->second;
-                }
-                if (!matched && ge.from < n_gn) {
-                    if (auto it = w.Dcal.door_states.find(w.Gamma.nodes[ge.from].id); it != w.Dcal.door_states.end()) {
-                        matched = true;
-                        open_val = it->second;
-                    }
-                }
-                if (!matched && ge.to < n_gn) {
-                    if (auto it = w.Dcal.door_states.find(w.Gamma.nodes[ge.to].id); it != w.Dcal.door_states.end()) {
-                        matched = true;
-                        open_val = it->second;
-                    }
-                }
-                if (!matched && ge.has_door) {
-                    for (const auto& ent : w.E.entities) {
-                        auto it = w.Dcal.door_states.find(ent.id);
-                        if (it == w.Dcal.door_states.end()) continue;
-                        const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
-                                              floor_div(ent.pos.y_mm, kChunkExtentMm),
-                                              floor_div(ent.pos.z_mm, kChunkExtentMm)};
-                        if (edge_touches_chunk(ge, ec)) {
-                            matched = true;
-                            open_val = it->second;
-                            break;
-                        }
-                    }
-                }
-                if (!matched) continue;
-                ge.has_door = true;
-                ge.door_open = open_val;
-                ge.blocked = !open_val;
-                if (open_val) {
-                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid);
-                } else {
-                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid));
-                }
-                for (auto& cd : w.Hcal.conduits) {
-                    if (cd.model == world::HydraulicEdgeModelId::SluiceGate ||
-                        cd.model == world::HydraulicEdgeModelId::DarcySeepage) {
-                        continue;
-                    }
-                    if (conduit_matches_gamma(cd, ge)) {
-                        cd.aperture_u16 = open_val ? 65535u : 0u;
-                    }
-                }
-            }
-        }
-
-        // 4c. Collapsed Rho.spans block incident Gamma_G edges & choke incident non-Darcy Hcal.conduits
-        for (const auto& sp : w.Rho.spans) {
-            if (!sp.collapsed) continue;
-            for (auto& ge : w.Gamma.edges) {
-                if (!edge_touches_chunk(ge, sp.chunk)) continue;
-                ge.blocked = true;
-                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart));
-            }
-            for (auto& cd : w.Hcal.conduits) {
-                if (cd.model == world::HydraulicEdgeModelId::DarcySeepage) continue;
-                if (conduit_touches_chunk(cd, sp.chunk)) {
-                    cd.aperture_u16 = std::min<std::uint16_t>(cd.aperture_u16, 6'554u); // ~10% residual seepage opening
-                }
-            }
-        }
-
-        // 4d. Live mining breaches (Dcal.sdf_edits with tick > 0) breach DarcySeepage & open Gamma_G fluid links
-        for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
-            bool has_live_carve = false;
-            for (const auto& ed : edits) {
-                if (ed.tick <= 0) continue;
-                if (ed.kind == geometry::SdfEditKind::CarveSphere || ed.kind == geometry::SdfEditKind::CarveBox) {
-                    has_live_carve = true;
-                    break;
-                }
-            }
-            if (!has_live_carve) continue;
-            for (auto& cd : w.Hcal.conduits) {
-                if (cd.model == world::HydraulicEdgeModelId::DarcySeepage && conduit_touches_chunk(cd, cc)) {
-                    cd.model = world::HydraulicEdgeModelId::SubmergedOrifice;
-                    cd.conductance = std::max<std::int64_t>(120LL, cd.conductance * 4LL);
-                    cd.air_conductance = std::max<std::int64_t>(40LL, cd.air_conductance);
-                    cd.aperture_u16 = 65535u;
-                }
-            }
-            for (auto& ge : w.Gamma.edges) {
-                if (!edge_touches_chunk(ge, cc)) continue;
-                if (ge.has_door && !ge.door_open) continue;
-                bool chunk_collapsed = false;
-                for (const auto& sp : w.Rho.spans) {
-                    if (sp.collapsed && edge_touches_chunk(ge, sp.chunk)) {
-                        chunk_collapsed = true;
-                        break;
-                    }
-                }
-                if (chunk_collapsed) continue;
-                ge.blocked = false;
-                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
-            }
-        }
-        if (!std::equal(
-                passages_before.begin(), passages_before.end(), w.Gamma.edges.begin(), w.Gamma.edges.end(),
-                [&](std::uint32_t before, const world::TopologyEdge& ge) { return before == passage_state(ge); })) {
-            ++w.N.version;
-        }
-    }
+    step_passages(w);
     st_t0 = st_t1;
     st_t1 = stamp();
     record_stage(3u, st_t0, st_t1);
 
     // Stage 5: Coupled HydroGraph + FlashFloodGrid (F0-F2 authoritative hydrology) -> Hcal + FluxReceipts
-    std::vector<tx::FluxReceipt> tick_flux;
-    step_hydrology(w, step_i32, &tick_flux);
-    step_flash_flood_grids(w, step_i32, jobs, &tick_flux);
+    const auto tick_book = w.new_book();
+    step_hydrology(w, step_i32, *tick_book);
+    step_flash_flood_grids(w, step_i32, jobs, *tick_book);
     st_t0 = st_t1;
     st_t1 = stamp();
     record_stage(4u, st_t0, st_t1);
 
     // Stage 6: Coupled AMD / freeze-thaw / 3-zone & SpatialGasGrid buoyancy / fire-deflagration / wall conduction
-    step_acid_mine_drainage(w, step_i32, jobs, &tick_flux);
-    step_freeze_thaw_phase_coupling(w, step_i32, jobs, &tick_flux);
-    step_three_zone_gases_and_wind(w, step_i32, jobs, &tick_flux);
-    step_spatial_gas_grids(w, step_i32, jobs, &tick_flux);
-    (void)step_fire_and_deflagration(w, step_i32, &tick_flux);
-    step_thermal_conduction(w, step_i32, jobs, &tick_flux);
+    step_acid_mine_drainage(w, step_i32, jobs, *tick_book);
+    step_freeze_thaw_phase_coupling(w, step_i32, jobs, *tick_book);
+    step_three_zone_gases_and_wind(w, step_i32, jobs, *tick_book);
+    step_spatial_gas_grids(w, step_i32, jobs, *tick_book);
+    (void)step_fire_and_deflagration(w, step_i32, *tick_book);
+    step_thermal_conduction(w, step_i32, jobs, *tick_book);
     st_t0 = st_t1;
     st_t1 = stamp();
     record_stage(5u, st_t0, st_t1);
 
     // Stage 7: Ecology (Lambda), Economy (Xi) -> FluxReceipts, Epistemic Rumors (Kappa), Expeditions (Sigma)
-    step_ecology(w, step_i32, jobs, &tick_flux);
-    step_economy(w, step_i32, &tick_flux);
+    std::vector<tx::FluxReceipt> living_flux;
+    step_ecology(w, step_i32, jobs, &living_flux);
+    step_economy(w, step_i32, &living_flux);
+    for (const auto& r : living_flux)
+        tick_book->add(r);
     step_epistemic_rumors(w, dt_ticks);
     (void)step_expeditions_and_rescues_at(w, next_now);
     st_t0 = st_t1;
@@ -2208,36 +2209,30 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
         w.Rho.last_tick_rejected_proposals = static_cast<std::uint64_t>(resolved.rejected.size());
         structure::apply_accepted_roof_collapse_proposals(w, resolved.accepted, nullptr, /*bump_epochs=*/false);
     }
-    if (!tick_flux.empty()) {
-        const auto gate_res = w.flux_gate.commit_batch(tick_flux, w.flux_gate.revision(), 0u);
-        auto upgx_res = tx::serialize_upgx_batch(tick_flux);
+    const auto committed = w.commit_book(tick_book);
 #if defined(ISLWE_BUILD_DETERMINISM)
-        if (!gate_res.has_value() || !upgx_res.has_value()) {
-            std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",
-                         !gate_res ? gate_res.error().message.c_str() : upgx_res.error().message.c_str());
-            if (!gate_res.has_value()) {
-                for (const auto& r : tick_flux) {
-                    if (r.from_owner.is_null()) continue;
-                    const std::int64_t bal = w.flux_gate.balance(r.from_owner, r.quantity, r.subtype_id);
-                    if (bal < r.amount) {
-                        std::fprintf(stderr,
-                                     "  first insufficient receipt: qty=%u subtype=%u from_owner=%016llx:%016llx "
-                                     "amount=%lld balance=%lld\n",
-                                     static_cast<unsigned>(r.quantity), static_cast<unsigned>(r.subtype_id),
-                                     static_cast<unsigned long long>(r.from_owner.hi),
-                                     static_cast<unsigned long long>(r.from_owner.lo), static_cast<long long>(r.amount),
-                                     static_cast<long long>(bal));
-                        break;
-                    }
-                }
+    if (!committed.has_value()) {
+        std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",
+                     committed.error().message.c_str());
+        for (const auto& r : w.flux_gate.receipts_of(*tick_book)) {
+            if (r.from_owner.is_null()) continue;
+            const std::int64_t bal = w.flux_gate.balance(r.from_owner, r.quantity, r.subtype_id);
+            if (bal < r.amount) {
+                std::fprintf(stderr,
+                             "  first insufficient receipt: qty=%u subtype=%u from_owner=%016llx:%016llx "
+                             "amount=%lld balance=%lld\n",
+                             static_cast<unsigned>(r.quantity), static_cast<unsigned>(r.subtype_id),
+                             static_cast<unsigned long long>(r.from_owner.hi),
+                             static_cast<unsigned long long>(r.from_owner.lo), static_cast<long long>(r.amount),
+                             static_cast<long long>(bal));
+                break;
             }
-            std::abort();
         }
-#endif
-        if (gate_res.has_value() && upgx_res.has_value()) {
-            w.last_upgx_batch = std::move(*upgx_res);
-        }
+        std::abort();
     }
+#else
+    (void)committed;
+#endif
 
     w.Omega.now = next_now;
     ++w.Omega.snapshot.world_rev;
@@ -3348,7 +3343,8 @@ void ClockSession::record_and_apply(world::World& w, RecordedCommand cmd) {
 
 std::uint32_t ClockSession::advance_real_time_with_callback(world::World& w, std::int64_t elapsed_ticks,
                                                             const std::function<void(std::int32_t)>& pre_step_cb,
-                                                            JobSystem* jobs, std::uint32_t max_steps_per_call) {
+                                                            JobSystem* jobs, std::uint32_t max_steps_per_call,
+                                                            TickStageTimings* stage_timings) {
     const std::int64_t clamped_elapsed = std::max<std::int64_t>(0LL, elapsed_ticks);
     const std::int64_t cap_ticks =
         static_cast<std::int64_t>(std::max(1u, max_steps_per_call)) * static_cast<std::int64_t>(fixed_step_ticks_);
@@ -3356,7 +3352,7 @@ std::uint32_t ClockSession::advance_real_time_with_callback(world::World& w, std
     std::uint32_t steps = 0;
     while (accumulator_ticks_ >= fixed_step_ticks_ && steps < max_steps_per_call) {
         if (pre_step_cb) pre_step_cb(fixed_step_ticks_);
-        step_world_tick(w, fixed_step_ticks_, jobs);
+        step_world_tick(w, fixed_step_ticks_, jobs, stage_timings);
         accumulator_ticks_ -= fixed_step_ticks_;
         ++steps;
         ++total_steps_;

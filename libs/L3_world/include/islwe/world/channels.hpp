@@ -9,6 +9,7 @@
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/world/flux_ledger.hpp"
 #include "islwe/world/population.hpp"
+#include "islwe/world/step_lists.hpp"
 
 #include <array>
 #include <cstdint>
@@ -707,6 +708,32 @@ struct StructuralSpan {
     std::int32_t span_azimuth_q16{0};             // Excavation long-axis azimuth [0, 2*pi) (Q16.16)
 };
 
+// How safe a roof is, and what this was computed from: most roofs are the same from step to step. It is no state of
+// the world.
+struct RoofCheck {
+    using From = std::array<std::int32_t, 14>;
+    From from{}; // All 0: not computed yet, since no roof has a thickness of 0
+    std::int64_t safety_factor_q16{0};
+    bool may_burst{false};
+
+    [[nodiscard]] static From from_of(const StructuralSpan& sp) noexcept {
+        return {sp.rock_unit_id,
+                sp.gsi,
+                sp.sigma_ci_mpa,
+                sp.density_kg_m3,
+                sp.span_mm,
+                sp.arch_thickness_mm,
+                sp.shoring_support_mm,
+                sp.column_support_mm,
+                sp.depth_m,
+                sp.principal_stress_s1_q16,
+                sp.principal_stress_s2_q16,
+                sp.principal_stress_s3_q16,
+                sp.principal_stress_azimuth_q16,
+                sp.span_azimuth_q16};
+    }
+};
+
 struct ActiveFire {
     StableId id{};
     std::uint32_t chamber_index{0};
@@ -757,6 +784,7 @@ struct StructureChannel {
     // only written down here, and the rooms bring the rock down. Neither is saved.
     bool rooms_take_falls{false};
     std::vector<RoofFall> falls;
+    std::vector<RoofCheck> checks; // Of each span
 };
 
 // 16. N — 3D Navigation Cache (Derivable)
@@ -938,10 +966,26 @@ struct World {
     tx::ConservationGate flux_gate{};
     // How many of its revisions book the levels of creatures (§11.4 item 3). They are no events in the world.
     std::uint64_t level_bookings{0};
+    // The last batch that it booked, and the same written out as UPGX, for a loaded world and for a copy that is saved
+    std::shared_ptr<const tx::FluxBook> last_book{};
     std::vector<std::uint8_t> last_upgx_batch{};
+    // An empty book for receipts of now
+    [[nodiscard]] std::shared_ptr<tx::FluxBook> new_book() const;
+    // Commits a book that is not empty, and keeps it as the last batch
+    Result<void> commit_book(const std::shared_ptr<const tx::FluxBook>& book);
+    [[nodiscard]] std::vector<std::uint8_t> upgx_of_last_batch() const;
     // The batch for a save: with the receipts since the last step, which the loaded world must not take a second time
     [[nodiscard]] std::vector<std::uint8_t> upgx_batch_for_save() const;
     std::uint64_t next_flux_tx_ordinal{1};
+    // What the step of the world goes through
+    StepLists lists{};
+
+    World();
+    World(const World& other);
+    World(World&& other) noexcept;
+    World& operator=(const World& other);
+    World& operator=(World&& other) noexcept;
+    ~World();
 
     static World create(const Seed128& seed, const config::RuleStack& rules);
 

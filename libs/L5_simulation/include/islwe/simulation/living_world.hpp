@@ -116,6 +116,11 @@ struct TickStageTimings {
     std::uint64_t determinism_hash_calls{0};
 };
 
+// Stage 4 of a step (§4.2): brings the state of each passage in line with its gate, its door, the roofs over it and the
+// digging beside it, for those who walk and for water and air. Where a place has several, the last one in its list
+// counts.
+void step_passages(world::World& w);
+
 // Master fixed-step authoritative simulation tick (20 Hz = 6,000 ticks at 120 kHz, §3.1)
 // When jobs != nullptr and jobs->worker_count() > 1, executes data-parallel simulation phases
 // deterministically (bit-identical to jobs == nullptr single-threaded execution).
@@ -158,7 +163,8 @@ public:
                                     std::uint32_t max_steps_per_call = 5u);
     std::uint32_t advance_real_time_with_callback(world::World& w, std::int64_t elapsed_ticks,
                                                   const std::function<void(std::int32_t)>& pre_step_cb,
-                                                  JobSystem* jobs = nullptr, std::uint32_t max_steps_per_call = 5u);
+                                                  JobSystem* jobs = nullptr, std::uint32_t max_steps_per_call = 5u,
+                                                  TickStageTimings* stage_timings = nullptr);
     void advance_turn(world::World& w, std::int64_t turn_ticks = kWorldTicksPerSecond, JobSystem* jobs = nullptr);
     std::uint32_t advance_replay_to(world::World& w, WorldTime target_tick, JobSystem* jobs = nullptr);
 

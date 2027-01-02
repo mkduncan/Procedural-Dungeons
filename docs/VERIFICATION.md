@@ -959,6 +959,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-main-14a91d6` | 2027-01-01 | `14a91d6` (`main`) | `ci.yml` push on `main` | Linux | PASS: the same tree as `c69f530`, so `ci-plan` leaves the other jobs out | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53197875891 | - |
 | `REL-370b` | 2027-01-01 | `14a91d6` (`main`) | `release.yml` manual, publishes nothing | Win + Linux | PASS: the gate and both packages | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53197908472 | - |
 | `REL-370` | 2027-01-01 | `14a91d6` | `release.yml` tag `v3.7.0` | Win + Linux | PASS 4/4; `v3.7.0` published | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53201754960 | Both digests equal `SHA256SUMS`. |
+| `STEP-380a` | 2027-01-02 | `2bbfed7` + the new lists | experiment (never merged) | Linux | Nine worlds of walks of an hour, 400 steps each: every hash as in `3.7.0`. In 777 a step takes 8.0 ms at the end, for 27.6 | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53233579850 | - |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)

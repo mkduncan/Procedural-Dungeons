@@ -16,6 +16,7 @@ set(ISLWE_TEST_SOURCES
     rock_without_holes.cpp
     bodies_face_their_way.cpp
     receipts_come_once.cpp
+    large_worlds.cpp
     rock_far_away.cpp
     rooms_left_behind.cpp
     walk_tiles.cpp
