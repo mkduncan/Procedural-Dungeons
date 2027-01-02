@@ -31,8 +31,8 @@ public:
 
 private:
     struct Bright {
-        std::shared_ptr<const runtime::ChunkMeshEntry> mesh;
-        std::vector<std::array<float, 3>> at; // In metres from the corner of its chunk
+        std::weak_ptr<const runtime::ChunkMeshEntry> mesh; // Whose memory the measurement must not hold on to
+        std::vector<std::array<float, 3>> at;              // In metres from the corner of its chunk
     };
     std::map<ChunkCoord3D, Bright> of_rock_;
 };
