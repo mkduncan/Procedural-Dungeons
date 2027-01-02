@@ -1,6 +1,7 @@
 #ifndef ISLWE_HEADLESS_ONLY
-// The fixtures S01, S12 and S13 of §16.3 for light: the game's own renderer draws them off screen, the light is read
-// before exposure and tone curve, and tools/islwe_lightcheck/path_tracer.hpp says what should have arrived.
+// The fixtures S01, S12 and S13 of §16.3 for light: the game's own renderer
+// draws them off screen, the light is read before exposure and tone curve, and
+// tools/islwe_lightcheck/path_tracer.hpp says what should have arrived.
 #include "test_harness.hpp"
 
 #include "../../tools/islwe_lightcheck/path_tracer.hpp"
@@ -73,8 +74,8 @@ struct Lamp {
     double reach_m{18.5};
 };
 
-// How much of what a light of one candela sends arrives at this distance, as the shader has it. §14.4 asks for
-// lightcheck::arriving instead.
+// How much of what a light of one candela sends arrives at this distance, as
+// the shader has it. §14.4 asks for lightcheck::arriving instead.
 double light_falls(double d, double reach) {
     const double wn = d / reach, sc = std::clamp(1.0 - wn * wn * 0.19, 0.0, 1.0);
     return std::numbers::pi * sc * sc / (1.0 + 5.6 * wn * wn);
@@ -170,7 +171,8 @@ double middle(const std::vector<double>& p) {
     return s / 16.0;
 }
 
-// Two rooms of 12 x 8 x 5 m in rock with 0.25 m of it between them, and a door of 1.2 x 2.2 m (S01)
+// Two rooms of 12 x 8 x 5 m in rock with 0.25 m of it between them, and a door
+// of 1.2 x 2.2 m (S01)
 enum class Between : std::uint8_t { Wall, OpenDoor, Nothing };
 
 Scene two_rooms(Between between) {
@@ -190,7 +192,8 @@ Scene two_rooms(Between between) {
     return s;
 }
 
-// A rule that does not hold yet says so, and fails on the day it does, so that it is turned round then.
+// A rule that does not hold yet says so, and fails on the day it does, so that
+// it is turned round then.
 void known_red(bool holds, const char* rule) {
     CHECK_MSG(!holds, std::string(rule) + " holds now: make it a rule");
 }
@@ -217,14 +220,16 @@ void light_behind_a_wall(Bench& b) {
         const double lit_mean = mean(less(b.draw(wall, lit, l, w), b.draw(wall, lit, out, {})));
         const double behind = mean(less(b.draw(wall, dark, l, w), nothing));
         const double free_way = mean(less(b.draw(one, dark, l, w), b.draw(one, dark, out, {})));
-        std::printf("[S01] %s: behind the wall %.3f %% of the lit room, %.3f %% of what arrives without the wall\n",
+        std::printf("[S01] %s: behind the wall %.3f %% of the lit room, %.3f %% of "
+                    "what arrives without the wall\n",
                     name, 100.0 * behind / lit_mean, 100.0 * behind / free_way);
         return behind / lit_mean;
     };
     const double lamp_share = share("lamp", lamp, {});
     const double fire_share = share("fire", out, brazier);
 
-    // Through the open door the light falls where a straight line leads to it, and nowhere else.
+    // Through the open door the light falls where a straight line leads to it,
+    // and nowhere else.
     const lightcheck::PathTracer door(open.vertices, open.indices);
     const auto wanted = traced_picture(door, dark.eye, dark.at, kFov, kWidth, kHeight, brazier, matte);
     const auto got = less(b.draw(open, dark, out, brazier), b.draw(open, dark, out, {}));
@@ -233,7 +238,9 @@ void light_behind_a_wall(Bench& b) {
         all_wanted += wanted[i];
         if (wanted[i] <= 0.0) in_shade += got[i];
     }
-    std::printf("[S01] fire, door open: in the shade %.2f times what falls through the door\n", in_shade / all_wanted);
+    std::printf("[S01] fire, door open: in the shade %.2f times what falls "
+                "through the door\n",
+                in_shade / all_wanted);
 
     known_red(left_over == 0.0, "S01: no light without a source");
     known_red(lamp_share <= 0.01, "S01: at most 1 % of the lamp's light behind a wall");
@@ -257,7 +264,8 @@ void many_lights(Bench& b) {
     }
     std::vector<lightcheck::Light> lights;
     for (int i = 0; i < 128; ++i) {
-        const double x = -24.0 + 48.0 * (i % 16) / 15.0, z = -16.0 + 32.0 * (i / 16) / 7.0;
+        const int across = i % 16, down = i / 16;
+        const double x = -24.0 + 48.0 * across / 15.0, z = -16.0 + 32.0 * down / 7.0;
         lights.push_back({{x, 1.2 + 0.3 * (i % 5), z}, 12.0, 7.0, 0.15});
     }
     const Camera cam{{-25.0, 1.7, 17.0}, {0.0, 1.5, 0.0}};
@@ -270,7 +278,8 @@ void many_lights(Bench& b) {
     for (std::size_t i = 0; i < got.size(); ++i)
         off += std::fabs(got[i] - wanted[i]);
     off /= static_cast<double>(got.size()) * level;
-    std::printf("[S12] 128 lights: %.1f %% of the light that should arrive, pixels off by %.1f %% on average\n",
+    std::printf("[S12] 128 lights: %.1f %% of the light that should arrive, "
+                "pixels off by %.1f %% on average\n",
                 100.0 * mean(got) / level, 100.0 * off);
     known_red(off <= 0.05, "S12: 128 lights as the path tracer has them");
 }
@@ -322,9 +331,11 @@ void white_furnace(Bench& b) {
                     returned += middle(b.draw(plate, cam, out, lights, false, 0.01)) - dark;
                     lights.clear();
                 };
-                // Half of the directions by the cosine, half by how the surface mirrors, each weighed by its chance
+                // Half of the directions by the cosine, half by how the surface
+                // mirrors, each weighed by its chance
                 for (int i = 0; i < kSamples; ++i) {
-                    const double u1 = (i / 2 + 0.5) / (kSamples / 2),
+                    const int pair = i / 2;
+                    const double u1 = (pair + 0.5) / (0.5 * kSamples),
                                  phi = 2.0 * std::numbers::pi * std::fmod(0.5 + i * 0.6180339887498949, 1.0);
                     const bool mirrored = (i % 2) != 0;
                     const double ct = mirrored ? std::sqrt((1.0 - u1) / (1.0 + (a2 - 1.0) * u1)) : std::sqrt(1.0 - u1);
@@ -341,7 +352,8 @@ void white_furnace(Bench& b) {
                     if (lights.size() == 16u) flush();
                 }
                 flush();
-                std::printf("[S13] furnace: %s, roughness %.2f, cosine %.2f: %.1f %% returned\n",
+                std::printf("[S13] furnace: %s, roughness %.2f, cosine %.2f: %.1f %% "
+                            "returned\n",
                             metallic > 0.5 ? "metal" : "stone", rough, ndotv, 100.0 * returned);
                 double& worst = metallic > 0.5 ? worst_metal : worst_other;
                 worst = std::max(worst, std::fabs(returned - 1.0));
@@ -352,7 +364,8 @@ void white_furnace(Bench& b) {
     known_red(worst_other <= 0.02, "S13: white stone returns all light within 2 %");
 }
 
-// Every material in every level of detail, with no light anywhere: nothing may be seen of them.
+// Every material in every level of detail, with no light anywhere: nothing may
+// be seen of them.
 void nothing_shines_by_itself(Bench& b) {
     Scene samples;
     for (int lod = 0; lod < 3; ++lod) {
