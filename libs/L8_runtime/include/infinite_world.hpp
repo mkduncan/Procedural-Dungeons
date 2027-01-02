@@ -23,6 +23,7 @@
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/population.hpp"
 #include "islwe/world/stream_director.hpp"
+#include "light_sources.hpp"
 
 #include <array>
 #include <atomic>
@@ -1163,6 +1164,9 @@ public:
     [[nodiscard]] RockCells rock_cells(ChunkCoord3D c);
     // Who and what a chunk begins with. Only for a streamer in which nobody plays: it goes there for it.
     [[nodiscard]] std::vector<WorldInteractiveEntity> planned_inhabitants(ChunkCoord3D c);
+    [[nodiscard]] std::vector<LightSource> planned_lights(ChunkCoord3D c);
+    // What shines now where the player is, from the chunks whose lights a picture can have
+    [[nodiscard]] std::vector<LightSource> light_sources() const;
     [[nodiscard]] std::size_t cached_plan_count() const;
     [[nodiscard]] std::size_t active_entity_count() const;
     [[nodiscard]] std::size_t talus_mound_count() const {
