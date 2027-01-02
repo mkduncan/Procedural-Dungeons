@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed behaviour
+- **It is dark.** A cave has no light of its own any more. Until now every room had some: a light in the air, fog with a colour, crystals, water and ice that glowed by themselves, and a lamp that still lit a little when it was off. What you see now is lit by something that you can see too: your lamp, a flare, a brazier, a lantern, a forge, a window, a fungus, or the lamp of somebody you meet. Put your lamp out far from all of them, and the picture is black.
+- **Rock stops light.** Every light is drawn with the rock around it, and ends there. Until now only your lamp threw shadows, in `Low` not even that, and a fire lit the rooms behind its wall. Somebody who stands behind a pillar stands in its shadow, and when you dig through to a lit room, its light comes in.
+- **Mines, dungeons and settlements are lit by what hangs and stands there:** lanterns under the roofs of galleries and halls, braziers, forges and lit windows, each as strong as the specification says a lamp or a fire is, and weaker with the square of the distance. Old worlds keep what stands in them, and are dark where nothing of it shines.
+- **Creatures see you by the same lights as you see them by.** A lurker sees you beside a brazier, and not in the dark next to it.
+- **Only open fires warm you,** and no longer everything that shines.
 - **Your eyes get used to the light.** In the dark the picture gets brighter within a few seconds, and beside a forge darker within half a second, so that one can read both the forge and the passage beside it. This multiplies light that is there and adds none: what has no light stays black.
 - **The picture is computed in linear light** of 16-bit floats, and a pass of its own applies the tone curve and brings it to the size of the window. Where nothing is drawn, the picture is black.
 
