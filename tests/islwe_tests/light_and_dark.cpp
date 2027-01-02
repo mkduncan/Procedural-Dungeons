@@ -306,8 +306,10 @@ void through_a_dug_hole(Bench& b) {
 
     CHECK(b.vk.upload_chunk_mesh(key, 2u, open.vertices, open.indices).ok());
     int first = -1;
+    std::vector<double> after;
     for (int i = 0; i < 30; ++i) {
-        if (light() > 0.0 && first < 0) first = i;
+        after.push_back(light());
+        if (after.back() > 0.0 && first < 0) first = i;
         CHECK(b.vk.telemetry().last_lights_drawn_anew <= 1u);
     }
     const double through = light();
@@ -316,9 +318,13 @@ void through_a_dug_hole(Bench& b) {
         id += 100000u;
     f.lights_drawn_anew_each_picture = 0u;
     const double as_new = light();
-    std::printf("[S01] dug through: the first light after %d pictures, %.4f of what there should be after 30\n", first,
-                through / as_new);
-    CHECK(first >= 0 && as_new > 0.0 && std::fabs(through / as_new - 1.0) < 1e-4);
+    const auto whole = std::ranges::find_if(after, [&](double v) { return v >= 0.99 * as_new; }) - after.begin();
+    std::printf(
+        "[S01] dug through: the first light after %d pictures, all of it after %d, %.4f of what there should be "
+        "after 30\n",
+        first, static_cast<int>(whole), through / as_new);
+    // Half a second of thirty pictures, with the time that the new mesh of the rock takes
+    CHECK(first >= 0 && whole <= 12 && as_new > 0.0 && std::fabs(through / as_new - 1.0) < 1e-4);
 
     // The lamp: when nothing moves, the rock around it is not drawn again, and the picture is the same.
     f.lights.meta[0] = 0.0f;
@@ -330,6 +336,32 @@ void through_a_dug_hole(Bench& b) {
     for (int i = 0; i < 3; ++i)
         CHECK(std::fabs(light() / at_first - 1.0) < 1e-4);
     CHECK(at_first > 0.0 && b.vk.telemetry().last_shadow_meshes == 0u);
+
+    // While it moves, only the sides are drawn that look at something in the picture. All the way round and up and
+    // down, that is the picture with all of them.
+    std::uint32_t sides = 0u, looks = 0u;
+    float most = 0.0f;
+    for (int turn = 0; turn < 36; ++turn) {
+        const double yaw = 0.5235988 * turn + 0.1, pitch = 0.45 * (turn / 12 - 1);
+        const Camera hand{
+            {-4.0, 1.6, 1.0},
+            {-4.0 + std::cos(yaw) * std::cos(pitch), 1.6 + std::sin(pitch), 1.0 + std::sin(yaw) * std::cos(pitch)}};
+        render::RenderFrameDesc g = b.frame_of(
+            Scene{}, hand, {{-4.0 - 0.3 * std::sin(yaw), 1.4, 1.0 + 0.3 * std::cos(yaw)}, kLanternCandela}, {});
+        g.static_chunk_draws = f.static_chunk_draws;
+        g.static_shadow_chunk_draws = f.static_shadow_chunk_draws;
+        CHECK(b.vk.render_frame(g).ok() && b.vk.read_linear_light(b.picture).ok());
+        sides += b.vk.telemetry().last_shadow_meshes; // One mesh to a side
+        ++looks;
+        const std::vector<float> some = b.picture.rgb;
+        for (int i = 0; i < 2; ++i) // Now the lamp stands, and all sides of the rock are there.
+            CHECK(b.vk.render_frame(g).ok() && b.vk.read_linear_light(b.picture).ok());
+        for (std::size_t i = 0; i < some.size(); ++i)
+            most = std::max(most, std::fabs(some[i] - b.picture.rgb[i]));
+    }
+    std::printf("[S01] the lamp in the hand: %.1f of 6 sides to a picture, pixels off by %g at most\n",
+                static_cast<double>(sides) / looks, static_cast<double>(most));
+    CHECK(sides >= 2u * looks && sides <= 5u * looks && most == 0.0f);
     b.vk.evict_chunk_mesh(key);
 }
 
