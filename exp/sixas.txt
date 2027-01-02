@@ -1,0 +1,28 @@
+// 6.AS A world that was begun with 3.7.0 has the rock, the places and the openings that it had there, and so has one of
+// before, where stones that meet go over into each other in a new world (§7.4, §16.1.3).
+void worlds_of_3_7_0_keep_their_rock() {
+    struct Rock {
+        std::uint64_t seed;
+        ChunkCoord3D home;
+        config::WorldGenerator made_by;
+        const char* rock; // rock_around() in 3.7.0
+    };
+    constexpr auto kV300 = config::WorldGenerator::V300, kV370 = config::WorldGenerator::V370;
+    constexpr std::array<Rock, 6> kRocks = {{
+        {42u, {0, 0, 0}, kV370, "a97094555d6ce86b947b0a368fc04fd5b85b92f111e668fc9b7c2f4da4afead9"},
+        {777u, {3, -1, -6}, kV300, "51088b8880aac4be6e52695ca08f9181aa0b7a3104003dba000448d1e856c27f"},
+        {777u, {3, -1, -6}, kV370, "1a250e07257cafeb19233cc4d6adb46e98c8e492b152df0e27172ba08f00d41d"},
+        {777u, {-21, 4, 16}, kV370, "37792d7d332db73bf8e32a217f160e1cfcf3a4bd0bcc9b6fff2247ae60377943"},
+        {2026u, {3, 0, 0}, kV370, "e753ca46a9c371f4a036c41de161e94ca3a5084601d375e26513e71940ce4280"},
+        {134u, {0, 0, 0}, kV370, "1994877206d7626f3bb66dac93c8d27387bb55c3654735a0a56901a4762ff6d6"},
+    }};
+    for (const Rock& r : kRocks) {
+        runtime::WorldSource source(seed128_from_u64(0x1517E2026ull, r.seed));
+        source.generator = r.made_by;
+        InfiniteWorldStreamer st(source, 0u, 0u, 1'024u);
+        const std::string rock = rock_around(st, r.home);
+        CHECK_MSG(rock == r.rock, "6.AS world " + std::to_string(r.seed) + " of generator " +
+                                      std::to_string(static_cast<int>(r.made_by)) + " has the rock " + rock);
+    }
+}
+
