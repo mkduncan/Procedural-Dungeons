@@ -355,7 +355,7 @@ private:
 
     Numbering numbering_;
     std::vector<Account> accounts_;
-    std::vector<StableId> owners_; // Of the accounts
+    std::vector<StableId> owners_;             // Of the accounts
     std::vector<std::uint32_t> account_slots_; // An open-addressed table: one more than the number of the account
     std::vector<Stock> stocks_;
     Apart<Known> before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
