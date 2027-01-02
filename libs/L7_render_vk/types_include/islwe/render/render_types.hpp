@@ -113,14 +113,21 @@ inline constexpr std::int64_t kPatternChunks = 8;
 // The uniform block SceneLights of presentation.frag (§14.1). The renderer fills `drawn_from`, and leaves out lights
 // that fall on nothing in the picture.
 struct SceneLightsUbo {
-    std::array<float, 4> meta{};           // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
+    std::array<float, 4> meta{};           // x=count, y=time_s, z=water_y_m around the eye, w=flags (bit1=shadows_on)
     std::array<float, 4> env_params{};     // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
     std::array<float, 4> pattern_origin{}; // xyz=where the origin of the picture lies in kPatternChunks chunks (m)
     std::array<std::array<float, 4>, kMaxSceneLights> pos_rad{};    // xyz=where it is, w=how far it reaches (m)
     std::array<std::array<float, 4>, kMaxSceneLights> col_int{};    // rgb=colour, w=candela
     std::array<std::array<float, 4>, kMaxSceneLights> drawn_from{}; // xyz=where its shadows were drawn from, w=slot
+    // Of the 27 chunks around the eye, x before y before z (m). Without water: -100
+    std::array<std::array<float, 4>, 7> water_levels = [] {
+        std::array<std::array<float, 4>, 7> none{};
+        for (auto& four : none)
+            four.fill(-100.0f);
+        return none;
+    }();
 };
-static_assert(sizeof(SceneLightsUbo) == 6192, "SceneLightsUbo must be exactly 6192 bytes");
+static_assert(sizeof(SceneLightsUbo) == 6304, "SceneLightsUbo must be exactly 6304 bytes");
 
 struct RenderChunkMeshKey {
     std::int64_t macro_x{};

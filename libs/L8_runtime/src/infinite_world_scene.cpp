@@ -160,7 +160,6 @@ void InfiniteWorldStreamer::build_render_scene(
         ((h = (h ^ static_cast<std::uint64_t>(parts)) * 0x100000001B3ull), ...);
         return h;
     };
-    float water_y_local = -100.0f;
 
     const ChunkCoord3D cur_origin = origin_chunk();
     const int max_shell = (max_cached_meshes_ >= 48u) ? 3 : 1;
@@ -244,6 +243,33 @@ void InfiniteWorldStreamer::build_render_scene(
                     const int r = std::max({std::abs(dx), std::abs(dy), std::abs(dz)});
                     const ChunkCoord3D c{origin_chunk_.x + dx, origin_chunk_.y + dy, origin_chunk_.z + dz};
 
+                    // Also of what is out of view: its lights may fall into the view.
+                    if (auto pit = plans_.find(c); pit != plans_.end() && pit->second.plan) {
+                        const auto& p = *pit->second.plan;
+                        const float ch_ox = static_cast<float>(dx) * kChunkM;
+                        const float ch_oy = static_cast<float>(dy) * kChunkM;
+                        const float ch_oz = static_cast<float>(dz) * kChunkM;
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            cur_wind_vx = p.wind_vx;
+                            cur_wind_vy = p.wind_vy;
+                            cur_wind_vz = p.wind_vz;
+                        }
+                        if (p.has_water && std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) <= 1) {
+                            const float w_delta = sluice_water_deltas_.count(c) ? sluice_water_deltas_.at(c) : 0.0f;
+                            const auto i = static_cast<std::size_t>(dx + 1 + 3 * (dy + 1) + 9 * (dz + 1));
+                            lights_out.water_levels[i / 4u][i % 4u] = ch_oy + p.water_ly + w_delta;
+                        }
+                        for (std::size_t i = 0; i < p.lights.size(); ++i) {
+                            auto l = p.lights[i];
+                            l.lx += ch_ox;
+                            l.ly += ch_oy;
+                            l.lz += ch_oz;
+                            l.hangs_from_ly += ch_oy;
+                            push_shine(number_of(c.x, c.y, c.z, i), l.lx, l.ly, l.lz, shine_of_place(l));
+                            place_lights.push_back(l);
+                        }
+                    }
+
                     const std::shared_ptr<ChunkMeshEntry> chosen = mesh_to_draw_locked(c, r);
                     if (chosen) {
                         resident_coords.insert(c);
@@ -301,34 +327,6 @@ void InfiniteWorldStreamer::build_render_scene(
                                                    .in_view = in_view});
                         else
                             far_chunks.push_back({dx, dy, dz, r, c, chosen, nullptr});
-                    }
-
-                    {
-                        if (auto pit = plans_.find(c); pit != plans_.end() && pit->second.plan) {
-                            const auto& p = *pit->second.plan;
-                            const float ch_ox = static_cast<float>(dx) * kChunkM;
-                            const float ch_oy = static_cast<float>(dy) * kChunkM;
-                            const float ch_oz = static_cast<float>(dz) * kChunkM;
-                            if (dx == 0 && dy == 0 && dz == 0) {
-                                cur_wind_vx = p.wind_vx;
-                                cur_wind_vy = p.wind_vy;
-                                cur_wind_vz = p.wind_vz;
-                                if (p.has_water) {
-                                    const float w_delta =
-                                        sluice_water_deltas_.count(c) ? sluice_water_deltas_.at(c) : 0.0f;
-                                    water_y_local = p.water_ly + w_delta;
-                                }
-                            }
-                            for (std::size_t i = 0; i < p.lights.size(); ++i) {
-                                auto l = p.lights[i];
-                                l.lx += ch_ox;
-                                l.ly += ch_oy;
-                                l.lz += ch_oz;
-                                l.hangs_from_ly += ch_oy;
-                                push_shine(number_of(c.x, c.y, c.z, i), l.lx, l.ly, l.lz, shine_of_place(l));
-                                place_lights.push_back(l);
-                            }
-                        }
                     }
                 }
             }
@@ -1269,7 +1267,7 @@ void InfiniteWorldStreamer::build_render_scene(
     for (std::size_t i = 0; i < n_lights; ++i)
         all_lights[i].light[3] *= share_of(all_lights[i]);
     light_shares_ = std::move(shares);
-    lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
+    lights_out.meta = {static_cast<float>(n_lights), time_s, lights_out.water_levels[3][1], 3.0f};
     const auto in_pattern = [](std::int64_t chunk) {
         const std::int64_t n = render::kPatternChunks;
         return static_cast<float>(((chunk % n) + n) % n) * kChunkM;

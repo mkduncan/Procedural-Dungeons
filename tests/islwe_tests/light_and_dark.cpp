@@ -78,6 +78,7 @@ struct Bench {
     render::VulkanRenderer vk;
     render::LinearPicture picture;
     std::array<float, 4> pattern_origin{};
+    decltype(render::SceneLightsUbo::water_levels) water_levels = render::SceneLightsUbo{}.water_levels;
     float eye_time_s{-1.0f};
     float brightness_stops{0.0f};
 
@@ -127,6 +128,7 @@ struct Bench {
         f.eye_time_s = eye_time_s;
         f.brightness_stops = brightness_stops;
         f.lights.pattern_origin = pattern_origin;
+        f.lights.water_levels = water_levels;
         f.lights.meta = {0.0f, 0.0f, -1000.0f, 0.0f};
         const std::size_t n = std::min(lights.size(), f.lights.pos_rad.size());
         f.lights.meta[0] = static_cast<float>(n);
@@ -571,6 +573,8 @@ void patterns_go_on(Bench& b) {
         std::array<std::vector<double>, 2> seen;
         for (const int side : {0, 1}) {
             const int origin = border - 1 + side;
+            b.water_levels = render::SceneLightsUbo{}.water_levels; // On the one side there is water.
+            b.water_levels[3][side == 0 ? 2u : 1u] = 5.4f;
             const double x0 = side == 0 ? kPart : 0.0;
             Scene samples;
             for (int lod = 0; lod < 3; ++lod) {
@@ -586,6 +590,7 @@ void patterns_go_on(Bench& b) {
             seen[static_cast<std::size_t>(side)] = b.draw(samples, cam, {{x0 + 1.0, 7.0, 9.5}, 15.0, 18.5}, {}, true);
         }
         b.pattern_origin = {};
+        b.water_levels = render::SceneLightsUbo{}.water_levels;
         double off = 0.0;
         for (std::size_t i = 0; i < seen[0].size(); ++i)
             off += std::fabs(seen[0][i] - seen[1][i]);
