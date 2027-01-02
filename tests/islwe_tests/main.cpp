@@ -208,8 +208,10 @@ int main(int argc, char** argv) try {
 #ifndef ISLWE_HEADLESS_ONLY
     if (should_run(8)) {
         if (!skip_gpu) {
-            run_gate(8, "vulkan_shadowed_ggx_screenshots",
-                     [&]() { gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures); });
+            run_gate(8, "vulkan_shadowed_ggx_screenshots", [&]() {
+                gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
+                light_and_dark();
+            });
         } else {
             std::cout << "[Gate 8] SKIPPED (--skip-gpu)\n";
             if (selected_gates.contains(8)) {
