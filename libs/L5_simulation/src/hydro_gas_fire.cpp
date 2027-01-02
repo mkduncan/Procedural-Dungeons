@@ -782,13 +782,13 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book) 
         }
     }
 
-    w.lists.look(w);
+    w.lists->look(w);
     // Pass 3: Proportional scaling in ascending ConnectionId order so no donor goes negative and no receiver overflows
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
         const WideInt128 avail_w = wide_from_u64(static_cast<std::uint64_t>(snap_water[ci]));
         if (wide_cmp_u(sum_out[ci], avail_w) <= 0) continue;
         std::int64_t assigned = 0LL;
-        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
             auto& p = pending[ei];
             if (!p.active || p.donor_ci != ci || p.transfer_mL <= 0) continue;
             const WideInt128 scaled =
@@ -797,7 +797,7 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book) 
             assigned += p.transfer_mL;
         }
         std::int64_t rem = snap_water[ci] - assigned;
-        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
             if (rem <= 0) break;
             auto& p = pending[ei];
             if (!p.active || p.donor_ci != ci || p.raw_mL <= p.transfer_mL) continue;
@@ -819,7 +819,7 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book) 
         const WideInt128 room_w = wide_from_u64(static_cast<std::uint64_t>(snap_room[ci]));
         if (wide_cmp_u(sum_in[ci], room_w) <= 0) continue;
         std::int64_t assigned = 0LL;
-        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
             auto& p = pending[ei];
             if (!p.active || p.recv_ci != ci || p.sluice_surge_r4 || p.transfer_mL <= 0) continue;
             pre_recv_cap[ei] = p.transfer_mL;
@@ -829,7 +829,7 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book) 
             assigned += p.transfer_mL;
         }
         std::int64_t rem = snap_room[ci] - assigned;
-        for (const std::uint32_t ei : w.lists.conduits_of(ci)) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
             if (rem <= 0) break;
             auto& p = pending[ei];
             if (!p.active || p.recv_ci != ci || p.sluice_surge_r4 || pre_recv_cap[ei] <= p.transfer_mL) continue;
@@ -2352,7 +2352,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
     const std::int32_t lasts_mm = lasting_timber_mm(w, false);
-    w.lists.look(w);
+    w.lists->look(w);
     std::vector<std::uint8_t> seized; // Of each place, whether rust has seized its gates
     for (std::size_t i = 0; i < n; ++i) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
@@ -2408,17 +2408,17 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§9.3.1, AP4-C4)
         if (marks[i].damp && base_corr > 0) {
             const std::int32_t corr_step = marks[i].acidic ? (base_corr * 6) : base_corr;
-            const std::uint32_t place = w.lists.of_chamber(i);
-            for (const std::uint32_t si : w.lists.spans_at(place)) {
+            const std::uint32_t place = w.lists->of_chamber(i);
+            for (const std::uint32_t si : w.lists->spans_at(place)) {
                 auto& sp = w.Rho.spans[si];
                 sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + corr_step);
                 if (sp.iron_corrosion_u16 >= 49'152) {
                     // Severe iron corrosion (>= 75%) seizes iron portcullis gates in sp.chunk & weakens corroded bolts
                     // (AP4-C4, 2.9)
-                    if (seized.empty()) seized.resize(w.lists.places(), 0u);
+                    if (seized.empty()) seized.resize(w.lists->places(), 0u);
                     if (seized[place] == 0u) {
                         seized[place] = 1u;
-                        for (const std::uint32_t gi : w.lists.edges_at(place)) {
+                        for (const std::uint32_t gi : w.lists->edges_at(place)) {
                             auto& edge = w.Gamma.edges[gi];
                             if (!edge.has_door) continue;
                             if (edge.door_open || !edge.blocked) ++w.N.version;
@@ -2436,8 +2436,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
     if (seized.empty()) return;
     for (const auto& ent : w.E.entities) {
         const std::uint32_t place =
-            w.lists.of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
-                                    floor_div(ent.pos.z_mm, kChunkExtentMm)});
+            w.lists->of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                     floor_div(ent.pos.z_mm, kChunkExtentMm)});
         if (place == world::StepLists::kNowhere || seized[place] == 0u) continue;
         if (w.Dcal.door_states.contains(ent.id) || ent.tag.find("portcullis") != std::string::npos ||
             ent.tag.find("door") != std::string::npos || ent.tag.find("gate") != std::string::npos) {
@@ -3164,7 +3164,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
     const std::size_t n_fires = w.Rho.fires.size();
     const std::size_t first = (n_fires > 0u && w.Rho.fires.back().met_firedamp_mm) ? n_fires - 1u : 0u;
     const std::vector<world::SpatialGasGrid*> ch_grids = active_gas_grids_of_chambers(w);
-    w.lists.look(w);
+    w.lists->look(w);
     for (std::size_t k = 0; k < n_fires; ++k) {
         auto& fire = w.Rho.fires[(first + k) % n_fires];
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
@@ -3459,7 +3459,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             const std::int32_t burn_shoring_mm =
                 static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
             const std::int32_t lasts_mm = lasting_timber_mm(w, true);
-            for (const std::uint32_t si : w.lists.spans_at(w.lists.of_chamber(fire.chamber_index))) {
+            for (const std::uint32_t si : w.lists->spans_at(w.lists->of_chamber(fire.chamber_index))) {
                 auto& sp = w.Rho.spans[si];
                 if (!sp.collapsed && sp.shoring_support_mm > lasts_mm) {
                     sp.shoring_support_mm = std::max(lasts_mm, sp.shoring_support_mm - burn_shoring_mm);

@@ -636,13 +636,13 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
     const std::size_t n = w.Rho.spans.size();
     if (n == 0) return rep;
 
-    w.lists.look(w);
+    w.lists->look(w);
     auto chunk_water_sat_state = [&](std::size_t span) noexcept -> std::int8_t {
         // Returns 1 if >= 85% saturated, -1 if < 75% (or absent), 0 in hysteresis band [75%, 85%).
         bool found = false;
         bool high = false;
         bool low = true;
-        for (const std::uint32_t ci : w.lists.chambers_at(w.lists.of_span(span))) {
+        for (const std::uint32_t ci : w.lists->chambers_at(w.lists->of_span(span))) {
             const auto& ch = w.Hcal.chambers[ci];
             if (ch.capacity_mL <= 0LL) continue;
             found = true;

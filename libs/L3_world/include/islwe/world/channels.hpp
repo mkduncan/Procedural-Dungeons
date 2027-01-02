@@ -1,6 +1,7 @@
 #pragma once
 
 #include "islwe/config/config.hpp"
+#include "islwe/core/apart.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
@@ -978,7 +979,7 @@ struct World {
     [[nodiscard]] std::vector<std::uint8_t> upgx_batch_for_save() const;
     std::uint64_t next_flux_tx_ordinal{1};
     // What the step of the world goes through
-    StepLists lists{};
+    Apart<StepLists> lists{};
 
     World();
     World(const World& other);

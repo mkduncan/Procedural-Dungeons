@@ -250,7 +250,7 @@ FluxReceipt ConservationGate::receipt_of(const FluxBook& book, const FluxLine& l
 
 // Whether one of the lines has this id, whatever the receipt says besides
 bool ConservationGate::booked(StableId transaction_id) {
-    for (Known* known : {&latest_, &before_}) {
+    for (Known* known : {&*latest_, &*before_}) {
         for (; known->told < known->books.size(); ++known->told) {
             const FluxBook& book = *known->books[known->told];
             known->ids_of_lines.reserve_for(known->ids_of_lines.count + book.lines.size());
@@ -299,14 +299,14 @@ Result<void> ConservationGate::commit_book(std::shared_ptr<const FluxBook> book)
         return std::unexpected(
             Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
     };
-    if (book->has_own_lines() && book->tick < before_.from_tick) return old();
+    if (book->has_own_lines() && book->tick < before_->from_tick) return old();
     for (const FluxReceipt& r : book->whole) {
         if (r.transaction_id.is_null() || !is_valid_conserved_quantity(r.quantity) || r.amount < 0LL ||
             (r.from_owner.is_null() && r.to_owner.is_null())) {
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields"});
         }
-        if (r.tick < before_.from_tick) return old();
+        if (r.tick < before_->from_tick) return old();
         if (knows(r.transaction_id)) return again();
     }
     if (book->whole.size() > 1u) {
@@ -323,14 +323,14 @@ Result<void> ConservationGate::commit_book(std::shared_ptr<const FluxBook> book)
     std::int64_t tick = book->has_own_lines() ? book->tick : std::numeric_limits<std::int64_t>::min();
     for (const FluxReceipt& r : book->whole)
         tick = std::max(tick, r.tick);
-    if (latest_.count() == 0u) {
-        latest_.from_tick = tick;
-    } else if (tick - latest_.from_tick >= kReceiptKnownTicks) {
+    if (latest_->count() == 0u) {
+        latest_->from_tick = tick;
+    } else if (tick - latest_->from_tick >= kReceiptKnownTicks) {
         std::swap(before_, latest_);
-        latest_.clear_for(before_.ids.count);
-        latest_.from_tick = tick;
+        latest_->clear_for(before_->ids.count);
+        latest_->from_tick = tick;
     }
-    latest_.add(book);
+    latest_->add(book);
     kept_.push_back(std::move(book));
     ++revision_;
     return {};
@@ -482,17 +482,17 @@ void ConservationGate::keep_receipts_from(std::int64_t tick) {
 
 void ConservationGate::restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev,
                                                 std::int64_t now_tick) {
-    before_.clear_for(0u);
-    latest_.clear_for(receipts.size());
+    before_->clear_for(0u);
+    latest_->clear_for(receipts.size());
     kept_.clear();
     const auto book = std::make_shared<FluxBook>();
     for (const auto& r : receipts)
         if (!r.transaction_id.is_null()) book->add(r);
     if (!book->empty()) {
-        latest_.add(book);
+        latest_->add(book);
         kept_.push_back(book);
     }
-    before_.from_tick = latest_.from_tick = now_tick;
+    before_->from_tick = latest_->from_tick = now_tick;
     revision_ = rev;
 }
 

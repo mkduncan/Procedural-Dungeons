@@ -1953,8 +1953,8 @@ void step_passages(world::World& w) {
     constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
     constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
     constexpr std::uint32_t kNowhere = world::StepLists::kNowhere;
-    w.lists.look(w);
-    const world::StepLists& at = w.lists;
+    w.lists->look(w);
+    const world::StepLists& at = *w.lists;
 
     // What a passage finds at the places of its ends
     enum : std::uint8_t { kCollapsed = 1u, kDug = 2u, kGateEnd = 4u, kDoorEnd = 8u };

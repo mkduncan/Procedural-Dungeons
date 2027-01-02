@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/apart.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
@@ -132,12 +133,12 @@ public:
     // Whether it was given a whole receipt with this id. The ids of the other lines come from the running number of the
     // world, and nobody else makes one of them.
     [[nodiscard]] bool knows(StableId transaction_id) const noexcept {
-        return latest_.ids.contains(transaction_id) || before_.ids.contains(transaction_id);
+        return latest_->ids.contains(transaction_id) || before_->ids.contains(transaction_id);
     }
     // How many it knows: those of the last one to two kReceiptKnownTicks
-    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.count() + latest_.count(); }
+    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_->count() + latest_->count(); }
     [[nodiscard]] std::size_t room_for_ids() const noexcept {
-        return (before_.ids.slots.size() + latest_.ids.slots.size()) / 2u;
+        return (before_->ids.slots.size() + latest_->ids.slots.size()) / 2u;
     }
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
@@ -241,7 +242,7 @@ private:
     std::vector<std::uint32_t> account_slots_; // An open-addressed table: one more than the number of the account
     std::vector<Stock> stocks_;
     std::uint32_t batches_{0};
-    Known before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
+    Apart<Known> before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
     std::vector<std::shared_ptr<const FluxBook>> kept_;
     std::uint64_t revision_{0};
 };
