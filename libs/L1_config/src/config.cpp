@@ -126,11 +126,11 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
     case QualityTier::Low:
         stack.presentation.hardware_tier = HardwareTier::A0;
         stack.presentation.render_scale_q8 = 172u;
-        stack.presentation.shadow_cubemap_size = 1;
-        stack.presentation.shadows_enabled = false;
+        stack.presentation.shadow_cubemap_size = 256;
+        stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = false;
-        stack.presentation.max_point_lights = 8;
-        stack.presentation.max_cached_chunk_meshes = 48;
+        stack.presentation.max_point_lights = 128;
+        stack.presentation.max_cached_chunk_meshes = 72;
         stack.presentation.max_cached_chunk_plans = 256;
         stack.presentation.pbr_texture_size = 64;
         break;
@@ -140,7 +140,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.shadow_cubemap_size = 256;
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
-        stack.presentation.max_point_lights = 12;
+        stack.presentation.max_point_lights = 128;
         stack.presentation.max_cached_chunk_meshes = 64;
         stack.presentation.max_cached_chunk_plans = 320;
         stack.presentation.pbr_texture_size = 64;
@@ -151,7 +151,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.shadow_cubemap_size = 512;
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
-        stack.presentation.max_point_lights = 16;
+        stack.presentation.max_point_lights = 128;
         stack.presentation.max_cached_chunk_meshes = 96;
         stack.presentation.max_cached_chunk_plans = 320;
         stack.presentation.pbr_texture_size = 128;
@@ -162,7 +162,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.shadow_cubemap_size = 1024;
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
-        stack.presentation.max_point_lights = 16;
+        stack.presentation.max_point_lights = 128;
         stack.presentation.max_cached_chunk_meshes = 160;
         stack.presentation.max_cached_chunk_plans = 512;
         stack.presentation.pbr_texture_size = 128;

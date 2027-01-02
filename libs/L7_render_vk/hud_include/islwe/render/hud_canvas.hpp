@@ -20,8 +20,10 @@ public:
     void add_rect(float x, float y, float w, float h, float r, float g, float b, float a);
     void add_rect_outline(float x, float y, float w, float h, float thick, float r, float g, float b, float a);
     void add_line(float x0, float y0, float x1, float y1, float thick, float r, float g, float b, float a);
-    // Draws UTF-8 text (Latin, en-XA accented, and shaped RTL Arabic) via uGlyphAtlas
-    void add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b, float a = 1.0f);
+    // Draws UTF-8 text (Latin, en-XA accented, and shaped RTL Arabic) via uGlyphAtlas; smaller where it would be wider
+    // than its room
+    void add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b, float a = 1.0f,
+                  float room = 1.0e9f);
 
     [[nodiscard]] const std::vector<HudVertex>& vertices() const noexcept { return vertices_; }
     [[nodiscard]] float width() const noexcept { return w_; }

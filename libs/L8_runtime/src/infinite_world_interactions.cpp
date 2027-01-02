@@ -102,14 +102,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
          cp->archetype == ChunkArchetype::LavaTubeGallery);
     out.water_temp_c =
         hydrothermal ? std::clamp(geo_temp_c + 4.0f, 18.0f, 95.0f) : std::clamp(geo_temp_c - 3.2f, 4.0f, 45.0f);
-    out.radiant_heat_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
-    for (const auto& lp : cp->lights) {
-        if (lp.r > lp.b * 1.25f) {
-            const float d2 = (cam_lx - lp.lx) * (cam_lx - lp.lx) + (cam_ly - lp.ly) * (cam_ly - lp.ly) +
-                             (cam_lz - lp.lz) * (cam_lz - lp.lz);
-            if (d2 < 36.0f) out.radiant_heat_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
-        }
-    }
+    out.radiant_heat_kw = (ctrl.lantern_lit ? 0.28f : 0.0f) + warmth_of_fires_kw(*cp, cam_lx, cam_ly, cam_lz);
 
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
     bool sampled_auth_sf = false;

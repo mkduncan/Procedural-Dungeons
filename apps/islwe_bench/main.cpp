@@ -250,9 +250,7 @@ int main(int argc, char** argv) try {
                 render::make_look_at(cam_x, cam_y, cam_z, lx + 0.4f, ly + 0.15f, lz - 4.2f, 0.0f, 1.0f, 0.0f);
             fr.push.mvp = render::mul_mat4(proj, view);
             fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-            fr.push.light_pos_radius = {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f, 18.0f};
-            fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
-            fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
+            render::carry_lamp(fr.push, {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f}, render::kLampCandela);
             fr.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f};
             fr.render_shadows = false;
 
@@ -321,9 +319,7 @@ int main(int argc, char** argv) try {
             streamer.build_render_scene(2.5f, lx, ly + 0.55f, lz + 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, tf.world_vertices,
                                         tf.world_indices, tf.lights, nullptr);
             tf.push.camera_pos_mode = {lx, ly + 0.55f, lz + 3.0f, 1.0f};
-            tf.push.light_pos_radius = {lx, ly + 0.55f, lz + 2.0f, 18.0f};
-            tf.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
-            tf.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
+            render::carry_lamp(tf.push, {lx, ly + 0.55f, lz + 2.0f}, render::kLampCandela);
             tf.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f};
             tf.render_shadows = false;
             for (int f = 0; f < 32; ++f) {
@@ -541,9 +537,7 @@ int main(int argc, char** argv) try {
                                                frame.world_indices, frame.lights, &frame.shadow_index_count,
                                                &frame.push.mvp, nullptr, 0.0f, 0.0f, &sopts);
             frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
-            frame.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
-            frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
-            frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+            render::carry_lamp(frame.push, {lx + 0.35f, ly - 0.25f, lz - 0.45f}, render::kLampCandela);
             frame.hud_vertices = hud.vertices();
             frame.render_shadows = rules->presentation.shadows_enabled;
 

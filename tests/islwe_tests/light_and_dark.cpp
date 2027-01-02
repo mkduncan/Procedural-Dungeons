@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -70,19 +71,16 @@ struct Camera {
 struct Lamp {
     Vec at{};
     double candela{0.0}; // 0: the lamp is out
-    double reach_m{18.5};
+    double reach_m{24.0};
 };
-
-// How much of what a light of one candela sends arrives at this distance, as the shader has it. §14.4 asks for
-// lightcheck::arriving instead.
-double light_falls(double d, double reach) {
-    const double wn = d / reach, sc = std::clamp(1.0 - wn * wn * 0.19, 0.0, 1.0);
-    return std::numbers::pi * sc * sc / (1.0 + 5.6 * wn * wn);
-}
 
 struct Bench {
     render::VulkanRenderer vk;
     render::LinearPicture picture;
+    std::array<float, 4> pattern_origin{};
+    decltype(render::SceneLightsUbo::water_levels) water_levels = render::SceneLightsUbo{}.water_levels;
+    float eye_time_s{-1.0f};
+    float brightness_stops{0.0f};
 
     bool start(std::uint32_t shadow_size) {
         render::RendererInitOptions o{};
@@ -106,9 +104,9 @@ struct Bench {
         return vk.upload_pbr_textures(1u, 1u, albedo_ao.data(), normal_rm.data()).ok();
     }
 
-    // The mean of red, green and blue for each pixel
-    std::vector<double> draw(const Scene& scene, const Camera& cam, const Lamp& lamp,
-                             const std::vector<lightcheck::Light>& lights, bool materials = false, double fov = kFov) {
+    [[nodiscard]] render::RenderFrameDesc frame_of(const Scene& scene, const Camera& cam, const Lamp& lamp,
+                                                   const std::vector<lightcheck::Light>& lights, bool materials = false,
+                                                   double fov = kFov) const {
         render::RenderFrameDesc f{};
         f.world_vertices = scene.vertices;
         f.world_indices = scene.indices;
@@ -127,6 +125,10 @@ struct Bench {
         f.push.key_color_shade = {c, c, c, 0.0f};
         f.render_shadows = lamp.candela > 0.0;
         f.max_flicker_frac = 0.0f;
+        f.eye_time_s = eye_time_s;
+        f.brightness_stops = brightness_stops;
+        f.lights.pattern_origin = pattern_origin;
+        f.lights.water_levels = water_levels;
         f.lights.meta = {0.0f, 0.0f, -1000.0f, 0.0f};
         const std::size_t n = std::min(lights.size(), f.lights.pos_rad.size());
         f.lights.meta[0] = static_cast<float>(n);
@@ -136,7 +138,13 @@ struct Bench {
                                    static_cast<float>(l.at[2]), static_cast<float>(l.reach_m)};
             f.lights.col_int[i] = {1.0f, 1.0f, 1.0f, static_cast<float>(l.candela)};
         }
-        CHECK(vk.render_frame(f).ok());
+        return f;
+    }
+
+    // The mean of red, green and blue for each pixel
+    std::vector<double> draw(const Scene& scene, const Camera& cam, const Lamp& lamp,
+                             const std::vector<lightcheck::Light>& lights, bool materials = false, double fov = kFov) {
+        CHECK(vk.render_frame(frame_of(scene, cam, lamp, lights, materials, fov)).ok());
         CHECK(vk.read_linear_light(picture).ok());
         std::vector<double> out(static_cast<std::size_t>(picture.width) * picture.height, 0.0);
         for (std::size_t i = 0; i < out.size(); ++i) {
@@ -190,11 +198,6 @@ Scene two_rooms(Between between) {
     return s;
 }
 
-// A rule that does not hold yet says so, and fails on the day it does, so that it is turned round then.
-void known_red(bool holds, const char* rule) {
-    CHECK_MSG(!holds, std::string(rule) + " holds now: make it a rule");
-}
-
 void light_behind_a_wall(Bench& b) {
     const lightcheck::Surface matte{0.5, 1.0, 0.0};
     CHECK(b.matter(matte));
@@ -235,10 +238,187 @@ void light_behind_a_wall(Bench& b) {
     }
     std::printf("[S01] fire, door open: in the shade %.2f times what falls through the door\n", in_shade / all_wanted);
 
-    known_red(left_over == 0.0, "S01: no light without a source");
-    known_red(lamp_share <= 0.01, "S01: at most 1 % of the lamp's light behind a wall");
-    known_red(fire_share <= 0.01, "S01: at most 1 % of a fire's light behind a wall");
-    known_red(in_shade <= 0.02 * all_wanted, "S01: light stops at the frame of a door");
+    CHECK_MSG(left_over == 0.0, "S01: no light without a source");
+    CHECK_MSG(lamp_share <= 0.01, "S01: at most 1 % of the lamp's light behind a wall");
+    CHECK_MSG(fire_share <= 0.01, "S01: at most 1 % of a fire's light behind a wall");
+    CHECK_MSG(in_shade <= 0.02 * all_wanted, "S01: light stops at the frame of a door");
+}
+
+// The floor behind a pillar gets nothing of a fire on its other side, and the floor beside it all.
+void behind_a_pillar(Bench& b) {
+    const lightcheck::Surface matte{0.5, 1.0, 0.0};
+    CHECK(b.matter(matte));
+    Scene s;
+    s.box({-10.0, -0.5, -10.0}, {10.0, 0.0, 10.0});
+    s.box({-0.4, 0.0, -0.4}, {0.4, 4.0, 0.4});
+    const std::vector<lightcheck::Light> fire{{{-2.0, 1.2, 0.0}, 80.0, 24.0, 0.15}};
+    const Camera from_above{{2.5, 9.0, 0.05}, {2.5, 0.0, 0.0}};
+    const auto got = b.draw(s, from_above, {{}, 0.0}, fire);
+    const lightcheck::PathTracer tracer(s.vertices, s.indices);
+    const auto wanted = traced_picture(tracer, from_above.eye, from_above.at, kFov, kWidth, kHeight, fire, matte);
+    double in_shade = 0.0, all = 0.0, off = 0.0;
+    std::size_t shaded = 0;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        all += wanted[i];
+        off += std::fabs(got[i] - wanted[i]);
+        if (wanted[i] > 0.0) continue;
+        in_shade += got[i];
+        ++shaded;
+    }
+    std::printf("[S01] fire and pillar: %zu pixels in the shade with %.3f %% of the light, pixels off by %.1f %%\n",
+                shaded, 100.0 * in_shade / all, 100.0 * off / all);
+    CHECK(shaded > 300u);
+    CHECK_MSG(in_shade <= 0.005 * all, "S01: a pillar throws its shadow");
+    CHECK_MSG(off <= 0.05 * all, "S01: the light of a fire as the path tracer has it");
+}
+
+// Two rooms as a game has them: meshes that stay on the card. The fire burns in one, and somebody digs through the
+// wall.
+void through_a_dug_hole(Bench& b) {
+    CHECK(b.matter({0.5, 1.0, 0.0}));
+    const render::RenderChunkMeshKey key{0, 0, 0, 0, 0, 0, 0u};
+    const Scene wall = two_rooms(Between::Wall), open = two_rooms(Between::OpenDoor);
+    CHECK(b.vk.upload_chunk_mesh(key, 1u, wall.vertices, wall.indices).ok());
+    const Camera dark{{11.5, 1.6, 3.4}, {1.0, 1.0, -1.0}};
+    render::RenderFrameDesc f = b.frame_of(Scene{}, dark, {{-5.0, 2.5, 0.5}, 0.0}, {});
+    f.static_chunk_draws.push_back({key, {0.0f, 0.0f, 0.0f}});
+    f.static_shadow_chunk_draws = f.static_chunk_draws;
+    f.lights_drawn_anew_each_picture = 1u;
+    constexpr std::size_t kFires = 12u;
+    f.lights.meta[0] = static_cast<float>(kFires);
+    for (std::size_t i = 0; i < kFires; ++i) {
+        f.lights.pos_rad[i] = {-11.0f + 0.9f * static_cast<float>(i), 1.2f, (i % 2u) ? 2.5f : -0.2f, 24.0f};
+        f.lights.col_int[i] = {1.0f, 1.0f, 1.0f, 80.0f};
+        f.light_ids[i] = 1000u + i;
+    }
+    const auto light = [&] {
+        CHECK(b.vk.render_frame(f).ok());
+        CHECK(b.vk.read_linear_light(b.picture).ok());
+        double sum = 0.0;
+        for (const float v : b.picture.rgb)
+            sum += static_cast<double>(v);
+        return sum;
+    };
+    double before = 0.0;
+    for (int i = 0; i < 20; ++i)
+        before = std::max(before, light());
+    CHECK_MSG(before == 0.0, "no light comes through the wall, also while the rock around it is not drawn yet");
+    CHECK(b.vk.telemetry().last_lights_waiting == 0u && b.vk.telemetry().last_lights_drawn_anew == 0u);
+    CHECK(b.vk.telemetry().last_lights_in_picture == kFires && b.vk.telemetry().last_shadow_meshes == 0u);
+
+    CHECK(b.vk.upload_chunk_mesh(key, 2u, open.vertices, open.indices).ok());
+    int first = -1;
+    std::vector<double> after;
+    for (int i = 0; i < 30; ++i) {
+        after.push_back(light());
+        if (after.back() > 0.0 && first < 0) first = i;
+        CHECK(b.vk.telemetry().last_lights_drawn_anew <= 1u);
+    }
+    const double through = light();
+    CHECK(b.vk.telemetry().last_lights_waiting == 0u && b.vk.telemetry().last_lights_drawn_anew == 0u);
+    for (auto& id : f.light_ids) // For other lights everything is drawn from the start.
+        id += 100000u;
+    f.lights_drawn_anew_each_picture = 0u;
+    const double as_new = light();
+    const auto whole = std::ranges::find_if(after, [&](double v) { return v >= 0.99 * as_new; }) - after.begin();
+    std::printf(
+        "[S01] dug through: the first light after %d pictures, all of it after %d, %.4f of what there should be "
+        "after 30\n",
+        first, static_cast<int>(whole), through / as_new);
+    // Half a second of thirty pictures, with the time that the new mesh of the rock takes
+    CHECK(first >= 0 && whole <= 12 && as_new > 0.0 && std::fabs(through / as_new - 1.0) < 1e-4);
+
+    // The lamp: when nothing moves, the rock around it is not drawn again, and the picture is the same.
+    f.lights.meta[0] = 0.0f;
+    f.push.light_pos_radius = {-5.0f, 2.5f, 0.5f, 24.0f};
+    f.push.key_color_shade = {15.0f, 15.0f, 15.0f, 0.0f};
+    f.render_shadows = true;
+    const double at_first = light();
+    CHECK(b.vk.telemetry().last_shadow_meshes >= 1u);
+    for (int i = 0; i < 3; ++i)
+        CHECK(std::fabs(light() / at_first - 1.0) < 1e-4);
+    CHECK(at_first > 0.0 && b.vk.telemetry().last_shadow_meshes == 0u);
+
+    // While it moves, only the sides are drawn that look at something in the picture. All the way round and up and
+    // down, that is the picture with all of them.
+    std::uint32_t sides = 0u, looks = 0u;
+    float most = 0.0f;
+    for (int turn = 0; turn < 36; ++turn) {
+        const int row = turn / 12 - 1;
+        const double yaw = 0.5235988 * turn + 0.1, pitch = 0.45 * row;
+        const Camera hand{
+            {-4.0, 1.6, 1.0},
+            {-4.0 + std::cos(yaw) * std::cos(pitch), 1.6 + std::sin(pitch), 1.0 + std::sin(yaw) * std::cos(pitch)}};
+        render::RenderFrameDesc g = b.frame_of(
+            Scene{}, hand, {{-4.0 - 0.3 * std::sin(yaw), 1.4, 1.0 + 0.3 * std::cos(yaw)}, kLanternCandela}, {});
+        g.static_chunk_draws = f.static_chunk_draws;
+        g.static_shadow_chunk_draws = f.static_shadow_chunk_draws;
+        CHECK(b.vk.render_frame(g).ok() && b.vk.read_linear_light(b.picture).ok());
+        sides += b.vk.telemetry().last_shadow_meshes; // One mesh to a side
+        ++looks;
+        const std::vector<float> some = b.picture.rgb;
+        for (int i = 0; i < 2; ++i) // Now the lamp stands, and all sides of the rock are there.
+            CHECK(b.vk.render_frame(g).ok() && b.vk.read_linear_light(b.picture).ok());
+        for (std::size_t i = 0; i < some.size(); ++i)
+            most = std::max(most, std::fabs(some[i] - b.picture.rgb[i]));
+    }
+    std::printf("[S01] the lamp in the hand: %.1f of 6 sides to a picture, pixels off by %g at most\n",
+                static_cast<double>(sides) / looks, static_cast<double>(most));
+    CHECK(sides >= 2u * looks && sides <= 5u * looks && most == 0.0f);
+    b.vk.evict_chunk_mesh(key);
+}
+
+// The book about the sides: who has them, and whose turn it is.
+void sides_in_turn() {
+    render::LightSlots book;
+    std::vector<render::LightAsks> lights(100);
+    for (std::size_t i = 0; i < lights.size(); ++i) {
+        lights[i].id = 7u + i;
+        lights[i].at_m = {static_cast<float>(i), 0.0f, 0.0f};
+        lights[i].reach_m = 20.0f;
+        lights[i].surroundings = 1u;
+        lights[i].in_view = i < 40u;
+    }
+    const std::array<std::int64_t, 3> here{5, -3, 2};
+    const std::array<float, 3> eye{};
+    std::vector<std::size_t> order;
+    for (int picture = 0; picture < 100; ++picture) {
+        const auto now = book.ask(lights, here, eye, 1u);
+        CHECK(now.size() == 1u);
+        for (std::size_t i = 0; i < lights.size(); ++i)
+            if (book.slot_of(i) == now[0]) order.push_back(i);
+    }
+    CHECK(order.size() == 100u && order.front() == 0u && order[39] < 40u && order[40] >= 40u);
+    // What had to wait comes up in ten pictures. What was drawn before it came into view is there at once.
+    CHECK(book.slot(book.slot_of(0)).share == 1.0f && book.slot(book.slot_of(70)).share == 1.0f);
+    render::LightSlots other;
+    for (int picture = 1; picture <= 12; ++picture) {
+        (void)other.ask(std::span(lights).first(1), here, eye, 1u);
+        CHECK(std::fabs(other.slot(other.slot_of(0)).share - std::min(0.1f * static_cast<float>(picture), 1.0f)) <
+              1e-4f);
+    }
+    CHECK(book.ask(lights, here, eye, 1u).empty() && book.waiting() == 0u);
+    // Somebody digs beside two of them, one of them moves a hand's breadth, and the origin goes one chunk on.
+    lights[3].surroundings = lights[70].surroundings = 2u;
+    lights[9].at_m[1] = 0.10f;
+    lights[10].at_m[1] = 0.05f;
+    const std::array<std::int64_t, 3> there{6, -3, 2};
+    for (auto& l : lights)
+        l.at_m[0] -= render::kPictureChunkM;
+    const auto all = book.ask(lights, there, eye, 8u);
+    CHECK(all.size() == 3u);
+    for (const std::size_t i : {3u, 9u, 70u})
+        CHECK(std::find(all.begin(), all.end(), book.slot_of(i)) != all.end());
+    // More lights than there are places: those that nobody asks for make room.
+    for (auto& l : lights)
+        l.id += 1000u;
+    for (int picture = 0; picture < 100; ++picture)
+        (void)book.ask(lights, there, eye, 4u);
+    for (std::size_t i = 0; i < lights.size(); ++i)
+        CHECK(book.slot_of(i) < render::kMaxSceneLights && book.slot(book.slot_of(i)).id == lights[i].id);
+    // With no limit everything that is in view is drawn at once, and the rest when it comes into view.
+    book.forget();
+    CHECK(book.ask(lights, there, eye, 0u).size() == 40u);
 }
 
 void many_lights(Bench& b) {
@@ -273,15 +453,15 @@ void many_lights(Bench& b) {
     off /= static_cast<double>(got.size()) * level;
     std::printf("[S12] 128 lights: %.1f %% of the light that should arrive, pixels off by %.1f %% on average\n",
                 100.0 * mean(got) / level, 100.0 * off);
-    known_red(off <= 0.05, "S12: 128 lights as the path tracer has them");
+    CHECK_MSG(off <= 0.05, "S12: 128 lights as the path tracer has them");
 }
 
 void falls_with_the_square(Bench& b) {
     CHECK(b.matter({0.5, 1.0, 0.0}));
-    const double reach = 18.5;
+    const double reach = 24.0;
     for (const bool of_the_lamp : {true, false}) {
         double at_two = 0.0, worst = 0.0;
-        for (const double d : {1.0, 2.0, 3.0, 4.0, 5.0, 6.4, 8.0, 12.0}) {
+        for (const double d : {1.0, 2.0, 3.0, 4.0, 5.0, 6.4, 8.4, 12.0}) {
             Scene wall;
             wall.quad({-40.0, -40.0, -d}, {40.0, -40.0, -d}, {40.0, 40.0, -d}, {-40.0, 40.0, -d});
             const Camera cam{{0.3 * d, 0.0, 0.0}, {0.0, 0.0, -d}};
@@ -297,7 +477,7 @@ void falls_with_the_square(Bench& b) {
             std::printf("[S13] %s at %.1f m: %.2f times the light of an inverse square\n",
                         of_the_lamp ? "lamp" : "fire", d, off);
         }
-        known_red(worst <= 0.03, "S13: inverse square within 3 %");
+        CHECK_MSG(worst <= 0.03, "S13: inverse square within 3 %");
     }
 }
 
@@ -338,9 +518,10 @@ void white_furnace(Bench& b) {
                     const double chance = 0.5 * l[1] / std::numbers::pi +
                                           0.5 * lightcheck::ggx_d(h[1], a2) * h[1] / (4.0 * lightcheck::dot(v, h));
                     const double d = 10.0, reach = 1000.0;
-                    lights.push_back(
-                        {lightcheck::mul(l, d), 1.0 / (chance * kSamples * light_falls(d, reach)), reach, 0.15});
-                    if (lights.size() == 16u) flush();
+                    lights.push_back({lightcheck::mul(l, d),
+                                      1.0 / (chance * kSamples * lightcheck::arriving({{}, 1.0, reach}, d)), reach,
+                                      0.15});
+                    if (lights.size() == render::kMaxSceneLights) flush();
                 }
                 flush();
                 std::printf("[S13] furnace: %s, roughness %.2f, cosine %.2f: %.1f %% returned\n",
@@ -350,8 +531,8 @@ void white_furnace(Bench& b) {
             }
         }
     }
-    known_red(worst_metal <= 0.02, "S13: white metal returns all light within 2 %");
-    known_red(worst_other <= 0.02, "S13: white stone returns all light within 2 %");
+    CHECK_MSG(worst_metal <= 0.02, "S13: white metal returns all light within 2 %");
+    CHECK_MSG(worst_other <= 0.02, "S13: white stone returns all light within 2 %");
 }
 
 // Every material in every level of detail, with no light anywhere: nothing may be seen of them.
@@ -382,7 +563,86 @@ void nothing_shines_by_itself(Bench& b) {
     for (const double v : brightest)
         std::printf(" %.4f", v);
     std::printf("\n");
-    known_red(most == 0.0, "S01: no material shines by itself");
+    CHECK_MSG(most == 0.0, "S01: no material shines by itself");
+}
+
+// A wall of all materials across the border of two parts of the world, drawn from one place with the origin of the
+// picture first in the one and then in the other. The second border is the one at which the patterns begin again.
+void patterns_go_on(Bench& b) {
+    constexpr double kPart = 32.768;
+    for (const int border : {1, static_cast<int>(render::kPatternChunks)}) {
+        std::array<std::vector<double>, 2> seen;
+        for (const int side : {0, 1}) {
+            const int origin = border - 1 + side;
+            b.water_levels = render::SceneLightsUbo{}.water_levels; // On the one side there is water.
+            b.water_levels[3][side == 0 ? 2u : 1u] = 5.4f;
+            const double x0 = side == 0 ? kPart : 0.0;
+            Scene samples;
+            for (int lod = 0; lod < 3; ++lod) {
+                for (int mat = 0; mat <= 12; ++mat) {
+                    const double x = x0 - 2.0 + 0.3 * mat, y = 5.0 + lod;
+                    samples.quad({x, y, 7.0}, {x + 0.3, y, 7.0}, {x + 0.3, y + 1.0, 7.0}, {x, y + 1.0, 7.0},
+                                 static_cast<float>(100 + mat + 20 * lod));
+                }
+            }
+            b.pattern_origin = {static_cast<float>((origin % static_cast<int>(render::kPatternChunks)) * kPart), 0.0f,
+                                0.0f, 0.0f};
+            const Camera cam{{x0, 6.5, 10.0}, {x0, 6.5, 7.0}};
+            seen[static_cast<std::size_t>(side)] = b.draw(samples, cam, {{x0 + 1.0, 7.0, 9.5}, 15.0, 18.5}, {}, true);
+        }
+        b.pattern_origin = {};
+        b.water_levels = render::SceneLightsUbo{}.water_levels;
+        double off = 0.0;
+        for (std::size_t i = 0; i < seen[0].size(); ++i)
+            off += std::fabs(seen[0][i] - seen[1][i]);
+        off /= static_cast<double>(seen[0].size()) * mean(seen[0]);
+        std::printf("[S13] one wall from both sides of border %d: %.3f %% apart\n", border, 100.0 * off);
+        CHECK_MSG(off <= 0.005, "a wall looks different from the two sides of a border: " + std::to_string(off));
+    }
+}
+
+// The eye gets used to the light within a second and to the dark within seconds, never goes past it, and shows nothing
+// where there is no light.
+void the_eye(Bench& b) {
+    CHECK(b.matter({0.5, 1.0, 0.0}));
+    const Scene room = two_rooms(Between::Wall);
+    const Camera cam{{-11.5, 1.6, 3.4}, {-2.0, 1.6, -1.0}};
+    const auto look = [&](double candela) {
+        (void)b.draw(room, cam, {{-5.0, 2.5, 0.5}, candela, 24.0}, {});
+        return std::log2(static_cast<double>(b.vk.telemetry().eye.exposure));
+    };
+    const double in_light = look(60.0), in_dark = look(0.6);
+    std::printf("[Eye] exposure in the light %.3f, in the dark %.3f\n", std::exp2(in_light), std::exp2(in_dark));
+    CHECK(in_dark > in_light + 2.0);
+    for (const float stops : {2.0f, -2.0f, 5.0f}) { // More than two stops is two stops
+        b.brightness_stops = stops;
+        CHECK(std::fabs(look(60.0) - in_light - std::clamp(stops, -2.0f, 2.0f)) < 0.001);
+    }
+    b.brightness_stops = 0.0f;
+    for (const bool into_the_dark : {true, false}) {
+        const double from = into_the_dark ? in_light : in_dark, to = into_the_dark ? in_dark : in_light;
+        b.eye_time_s = -1.0f;
+        (void)look(into_the_dark ? 60.0 : 0.6);
+        double way = 0.0, took_s = 0.0;
+        bool steady = true;
+        for (int i = 1; i <= 600 && way < 0.9; ++i) {
+            b.eye_time_s = static_cast<float>(i) / 60.0f;
+            const double now = (look(into_the_dark ? 0.6 : 60.0) - from) / (to - from);
+            steady = steady && now >= way - 1e-4 && now <= 1.0 + 1e-4;
+            way = now;
+            took_s = b.eye_time_s;
+        }
+        std::printf("[Eye] %s: nine tenths of the way after %.2f s\n",
+                    into_the_dark ? "into the dark" : "into the light", took_s);
+        CHECK(steady && way >= 0.9);
+        CHECK(into_the_dark ? (took_s >= 2.5 && took_s <= 6.0) : (took_s >= 0.3 && took_s <= 1.5));
+    }
+    b.eye_time_s = -1.0f;
+    b.brightness_stops = render::kBrightnessStops;
+    (void)b.draw(Scene{}, cam, {{0.0, 0.0, 0.0}, 0.0, 24.0}, {});
+    CHECK(std::all_of(b.picture.rgb.begin(), b.picture.rgb.end(), [](float v) { return v == 0.0f; }));
+    CHECK(b.vk.telemetry().eye.lit_share == 0.0f);
+    b.brightness_stops = 0.0f;
 }
 
 } // namespace
@@ -390,11 +650,20 @@ void nothing_shines_by_itself(Bench& b) {
 void light_and_dark() {
     Bench b;
     if (!b.start(512u)) return;
-    light_behind_a_wall(b);
+    for (const std::uint32_t size : {512u, 256u}) { // As on High, and as on Low
+        CHECK(b.vk.reconfigure_shadow_cubemap(size).ok());
+        std::printf("[S01] shadows of %u:\n", size);
+        light_behind_a_wall(b);
+        behind_a_pillar(b);
+        through_a_dug_hole(b);
+    }
+    sides_in_turn();
     many_lights(b);
     falls_with_the_square(b);
     white_furnace(b);
     nothing_shines_by_itself(b);
+    patterns_go_on(b);
+    the_eye(b);
     CHECK(b.vk.set_render_scale(192u).ok());
     CHECK(!b.vk.read_linear_light(b.picture).ok()); // The new target holds no picture yet
     CHECK(b.vk.telemetry().validation_errors == 0u);

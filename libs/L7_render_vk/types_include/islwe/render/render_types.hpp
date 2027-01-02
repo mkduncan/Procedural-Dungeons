@@ -2,6 +2,8 @@
 
 #include "islwe/core/types.hpp"
 
+#include "islwe/render/light_slots.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -53,21 +55,79 @@ static_assert(sizeof(ShadowPushConstants) == 80, "ShadowPushConstants must be 80
 
 // 16-Byte Push Constants of the last pass: light -> exposure and tone curve -> picture (§14.5)
 struct TonePushConstants {
-    float exposure{1.0f};
+    float fixed_exposure{0.0f};      // 0 = what the eye is used to
     std::uint32_t filter_mode{0};    // 0 = same size, 1 = sharpened bicubic, 2 = bilinear
     std::uint32_t as_it_is{0};       // 1 = a view of normals, colours or depth: no exposure and no curve
     std::uint32_t target_encodes{1}; // 1 = an sRGB target, which encodes what it is given
 };
 static_assert(sizeof(TonePushConstants) == 16, "TonePushConstants must be 16 bytes");
 
-// Exact 544-Byte std140 SceneLights Uniform Buffer (§14.1)
-struct SceneLightsUbo {
-    std::array<float, 4> meta{};       // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
-    std::array<float, 4> env_params{}; // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
-    std::array<std::array<float, 4>, 16> pos_rad{};
-    std::array<std::array<float, 4>, 16> col_int{};
+// What the eye is used to, kept on the device from picture to picture (eye.comp)
+struct EyeState {
+    float exposure{1.0f};  // What light is multiplied with before the tone curve
+    float used_to{0.0f};   // log2 of the luminance that the eye is used to
+    float sees{0.0f};      // log2 of the luminance that it looks at
+    float lit_share{0.0f}; // How much of the picture has light in it
 };
-static_assert(sizeof(SceneLightsUbo) == 544, "SceneLightsUbo must be exactly 544 bytes");
+static_assert(sizeof(EyeState) == 16, "EyeState must be 16 bytes");
+
+struct EyePushConstants {
+    float elapsed_s{-1.0f};
+    float brightness{1.0f};
+};
+static_assert(sizeof(EyePushConstants) == 8, "EyePushConstants must be 8 bytes");
+
+// The setting "Brightness" moves the exposure by up to so many stops each way. It is a factor, so that it lights
+// nothing that has no light.
+inline constexpr float kBrightnessStops = 2.0f;
+
+// The value from 0 to 1 that the last pass writes for a grey light after exposure: tone curve and sRGB, as in tone.frag
+[[nodiscard]] inline float shown_value(float light) noexcept {
+    const float x = std::max(light, 0.0f);
+    const float curve = std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
+    return curve <= 0.0031308f ? 12.92f * curve : 1.055f * std::pow(curve, 1.0f / 2.4f) - 0.055f;
+}
+
+// A colour with the brightness taken out, so that candela say how strong a light is
+[[nodiscard]] constexpr std::array<float, 3> of_luminance_one(std::array<float, 3> rgb) noexcept {
+    const float y = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+    return {rgb[0] / y, rgb[1] / y, rgb[2] / y};
+}
+
+// The lamp that a player carries (§11.4)
+inline constexpr float kLampCandela = 15.0f;
+inline constexpr float kLampReachM = 24.0f;
+
+// The lamp that a player carries, and the air that its light goes through. With 0 cd it is out, and there is none.
+inline void carry_lamp(PushConstants& push, const std::array<float, 3>& at, float candela,
+                       float shade_mode = 0.0f) noexcept {
+    constexpr auto c = of_luminance_one({1.00f, 0.74f, 0.44f});
+    push.light_pos_radius = {at[0], at[1], at[2], kLampReachM};
+    push.fog_color_density = {0.0f, 0.0f, 0.0f, 0.010f}; // What a metre of air takes away
+    push.key_color_shade = {c[0] * candela, c[1] * candela, c[2] * candela, shade_mode};
+}
+
+// The patterns on rock repeat after this many chunks (presentation.frag).
+inline constexpr std::int64_t kPatternChunks = 8;
+
+// The uniform block SceneLights of presentation.frag (§14.1). The renderer fills `drawn_from`, and leaves out lights
+// that fall on nothing in the picture.
+struct SceneLightsUbo {
+    std::array<float, 4> meta{};           // x=count, y=time_s, z=water_y_m around the eye, w=flags (bit1=shadows_on)
+    std::array<float, 4> env_params{};     // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
+    std::array<float, 4> pattern_origin{}; // xyz=where the origin of the picture lies in kPatternChunks chunks (m)
+    std::array<std::array<float, 4>, kMaxSceneLights> pos_rad{};    // xyz=where it is, w=how far it reaches (m)
+    std::array<std::array<float, 4>, kMaxSceneLights> col_int{};    // rgb=colour, w=candela
+    std::array<std::array<float, 4>, kMaxSceneLights> drawn_from{}; // xyz=where its shadows were drawn from, w=slot
+    // Of the 27 chunks around the eye, x before y before z (m). Without water: -100
+    std::array<std::array<float, 4>, 7> water_levels = [] {
+        std::array<std::array<float, 4>, 7> none{};
+        for (auto& four : none)
+            four.fill(-100.0f);
+        return none;
+    }();
+};
+static_assert(sizeof(SceneLightsUbo) == 6304, "SceneLightsUbo must be exactly 6304 bytes");
 
 struct RenderChunkMeshKey {
     std::int64_t macro_x{};

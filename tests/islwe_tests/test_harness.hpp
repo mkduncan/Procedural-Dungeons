@@ -43,6 +43,7 @@ void gate_7_media_audio_klatt_bidi();
 #ifndef ISLWE_HEADLESS_ONLY
 void hits_show_where_they_came_from();
 void light_and_dark();
+void play_in_the_dark();
 bool rock_is_marked_overhead(const runtime::FpsControllerState& ctrl);
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures);
 #endif
@@ -57,6 +58,8 @@ void receipts_come_once();
 void large_worlds();
 void rock_far_away();
 void rooms_left_behind();
+void lights_have_a_thing();
+void seen_beside_a_brazier();
 void save_of_3_5_0(const std::filesystem::path& dir);
 void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::filesystem::path& dir);
 void games_go_on();

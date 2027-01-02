@@ -25,6 +25,7 @@ set(ISLWE_TEST_SOURCES
     roofs_hold.cpp
     air_and_flame.cpp
     worlds_keep_their_generator.cpp
+    lights_have_a_thing.cpp
     walkers.cpp
     ../../apps/islwe_game/air_words.cpp
     ../../apps/islwe_game/game_saves.cpp
@@ -35,7 +36,10 @@ if(NOT ISLWE_HEADLESS_ONLY)
         gate_8_vulkan_renders.cpp
         hits_on_screen.cpp
         light_and_dark.cpp
+        play_in_the_dark.cpp
+        ../../apps/islwe_game/game_hud.cpp
         ../../apps/islwe_game/game_settings.cpp
+        ../../apps/islwe_game/lamp_words.cpp
         ../../apps/islwe_game/frame_time_overlay.cpp
         ../../apps/islwe_game/first_session_guide.cpp
         ../../apps/islwe_game/hit_marks.cpp
@@ -127,6 +131,8 @@ add_test(NAME long_walks_of_gates_4_and_5                  COMMAND islwe_tests -
 add_test(NAME long_games_of_gate_6                         COMMAND islwe_tests --gate 6 --only-long)
 # What a player sees of the rock, in thousands of pictures
 add_test(NAME long_views_of_gate_5                         COMMAND islwe_tests --gate 5 --only-views)
+# Where the light in hundreds of pictures comes from, and who sees the player by it
+add_test(NAME lights_of_gate_5                             COMMAND islwe_tests --gate 5 --only-lights)
 set(_islwe_gate_timeout 180)
 set(_islwe_gate3_timeout 420)
 set(_islwe_gate4_timeout 180)
@@ -168,6 +174,7 @@ set_tests_properties(
     gate_2_spatial_and_predicates
     gate_6_persistence_crash_recovery_sandbox
     gate_7_media_audio_klatt_bidi
+    lights_of_gate_5
     PROPERTIES TIMEOUT ${_islwe_gate_timeout}
 )
 # Gate 3 runs 20-seed 6-face unrounded seams, 27-chunk manifoldness, & full LOD1/LOD2 horizon verification (B-11)

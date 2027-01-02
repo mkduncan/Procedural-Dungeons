@@ -1,8 +1,9 @@
 # What a player meets: the walk and the census
 
-From release `3.7.0` on, each release is measured by what a player meets in it, and not by what the code can do. Two instruments do that, in CI, on a build of the release:
+From release `3.7.0` on, each release is measured by what a player meets in it, and not by what the code can do. Three instruments do that, in CI, on a build of the release:
 
 - **The walk:** the game plays itself for an hour of its time, with the keys and the mouse of a player. It goes through passages that it has not seen, digs, talks with people, looks after its lamp, and crosses from one part of the world into the next on the same streaming path as in play. Meanwhile it counts what a player would notice, in the picture and in the rock, and not in the plans behind them. The worlds are always `42`, `777` and `2026`.
+- **The light tour,** from `3.8.0` on, reads the light in the picture before exposure and tone curve, in 40 places of world `42`: where no light reaches, behind rock, on the same wall from both sides of the border between two parts of the world, and from one second to the next. It goes without the lamp and without the display.
 - **The census:** counts what 200 worlds are like around their start: how much of the rock is solid, where the floors are, how far it is to the nearest chamber, who lives there and what they say.
 
 ## The figures of each release
@@ -185,6 +186,7 @@ python scripts/walk_report.py notes out/walk.json          # where each fault wa
 python scripts/walk_report.py same a/walk.json b/walk.json # whether two walks agree
 python scripts/walk_report.py steady out/walk.json         # whether a step takes longer at the end than at the start
 python scripts/walk_report.py census census.jsonl          # what the worlds are like
+python scripts/walk_report.py home out/walk.json           # with --walk-home 10: the ways back to a lit room without the lamp
 ```
 
 `--walk` needs a device that draws; software Vulkan is enough. Five minutes of the game take about as long, an hour about 40 minutes. In CI it is the workflow [`Walk and census`](../../.github/workflows/walk.yml), started by hand for a release. There a step may take at most 1.2 times as long in the last five minutes of an hour as in the first. Its artifacts, unpacked into one folder for the walks and one for the census, then give this page a new column:

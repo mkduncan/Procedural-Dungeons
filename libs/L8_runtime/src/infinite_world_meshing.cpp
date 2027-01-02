@@ -693,6 +693,12 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             return false;
         };
 
+        std::size_t without_light_from = 0; // Up to here it is known which parts of the mesh may shine.
+        const auto these_shine = [&](std::size_t first) {
+            without_shine(out.vertices, without_light_from, first);
+            without_light_from = out.vertices.size();
+        };
+
         // Climbable shaft ladders anchored cleanly inside rock shaft walls
         if (self_plan->portal_down) {
             append_shaft_ladder(out.vertices, out.indices, self_plan->down_shaft_lx + self_plan->down_shaft_r - 0.14f,
@@ -724,14 +730,18 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 const bool as_planned = generator() >= config::WorldGenerator::V370;
                 if (as_planned) {
                     DrawnParts parts{out.vertices, out.indices};
+                    const std::size_t v0 = out.vertices.size();
                     build_place(parts, *self_plan, lod);
+                    these_shine(v0);
                 }
                 for (auto [bx_off, bz_off] : std::array<std::pair<float, float>, 2>{{{-3.4f, -3.2f}, {3.4f, 3.2f}}}) {
                     const float x = cx_l + bx_off, z = cz_l + bz_off;
                     float fy = loc_fl;
                     if (!as_planned && !near_drop_shaft(x, z, 1.2f) &&
                         find_surface_y(x, z, loc_fl + 2.5f, -1.0f, 4.0f, fy)) {
+                        const std::size_t v0 = out.vertices.size();
                         append_brazier(out.vertices, out.indices, x, fy, z, true);
+                        these_shine(v0);
                     }
                 }
                 if (!near_drop_shaft(cx_l + 3.4f, cz_l - 3.2f, 1.0f)) {
@@ -792,13 +802,17 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                    (self_plan->archetype == ChunkArchetype::SubterraneanSettlement ||
                     self_plan->archetype == ChunkArchetype::DelverMine)) {
             DrawnParts parts{out.vertices, out.indices};
+            const std::size_t v0 = out.vertices.size();
             build_place(parts, *self_plan, lod);
+            these_shine(v0);
         } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
             DrawnParts parts{out.vertices, out.indices};
             if (self_plan->settlement_district_role == 0u) {
+                const std::size_t v0 = out.vertices.size();
                 build_settlement_districts(parts, cx_l, loc_fl, cz_l, lod,
                                            self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon,
                                            self_plan->city_plan_v3.hydraulics.has_undershot_waterwheel);
+                these_shine(v0);
                 if (lod == 0 && !subject_templates_[kTplSurveyTransit].verts.empty()) {
                     const auto& tpl_tr = subject_templates_[kTplSurveyTransit];
                     append_transformed_template(out.vertices, out.indices, tpl_tr.verts, tpl_tr.indices, cx_l + 4.15f,
@@ -859,8 +873,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     const float hx = static_cast<float>(d.bounds.max.x - d.bounds.min.x) * 0.0005f;
                     const float hz = static_cast<float>(d.bounds.max.z - d.bounds.min.z) * 0.0005f;
                     if (!near_drop_shaft(px, pz, 1.8f)) {
+                        const std::size_t v0 = out.vertices.size();
                         build_city_district_structure(parts, d.kind, px, py, loc_fl, pz, hx, hz,
                                                       self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon, lod);
+                        these_shine(v0);
                     }
                 }
             } else {
@@ -881,8 +897,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 append_box_mesh(out.vertices, out.indices, cx_l + 1.8f, loc_fl + 1.05f, cz_l + 4.2f, 1.85f, 1.05f,
                                 1.05f, 1u, 0.52f, 0.48f, 0.42f, 0.18f, lod);
                 if (lod == 0) {
+                    const std::size_t v0 = out.vertices.size();
                     append_brazier(out.vertices, out.indices, cx_l - 3.6f, loc_fl, cz_l - 2.4f, true);
                     append_brazier(out.vertices, out.indices, cx_l + 3.6f, loc_fl, cz_l + 2.4f, true);
+                    these_shine(v0);
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
@@ -1167,6 +1185,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         }
+        these_shine(out.vertices.size()); // Crystals, gypsum, webs and the small plants of the floor do not.
     }
 
     // Gap-Free Radial-Snapped Shoreline-Welded Water + 3D Flooded-Hole Waterfalls
@@ -2467,6 +2486,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         origin_chunk_ = ChunkCoord3D{cx, cy, cz};
         evict_distant_entities_locked();
     }
+    light_shares_.clear();
     const auto p = ensure_plan(cx, cy, cz);
     {
         // Flush pending chunk spawns BEFORE computing spawn clearance so eval_collision_sdf_mm

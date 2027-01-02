@@ -654,7 +654,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
 
     // Realistic Davy Safety Lamp fungal-lipid oil consumption & Subterranean Thermoregulation (§12.1, AP5-B14)
     if (ctrl.lantern_lit && !ctrl.free_fly && !ctrl.is_dead) {
-        ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - 0.22f * dt);
+        ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - kLampOilPerSecond * dt);
         if (ctrl.lamp_oil <= 0.0f) ctrl.lantern_lit = false;
     }
 
@@ -663,18 +663,9 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const float air_temp_c =
         hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
     const float water_temp_c = hydrothermal ? 26.0f : 9.2f;
-    float radiant_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
     const float ly_in_cp =
         (fy + ctrl.eye_height_m) + static_cast<float>((cur_origin.y - cur_cy) * kChunkExtentMm) * 0.001f;
-    for (const auto& lp : cp->lights) {
-        if (lp.r > lp.b * 1.25f) {
-            const float d2 =
-                (fx - lp.lx) * (fx - lp.lx) + (ly_in_cp - lp.ly) * (ly_in_cp - lp.ly) + (fz - lp.lz) * (fz - lp.lz);
-            if (d2 < 36.0f) {
-                radiant_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
-            }
-        }
-    }
+    const float radiant_kw = (ctrl.lantern_lit ? 0.28f : 0.0f) + warmth_of_fires_kw(*cp, fx, ly_in_cp, fz);
     if (ctrl.in_water) {
         ctrl.wetness = std::max(ctrl.wetness, std::min(100.0f, ctrl.submergence * 115.0f));
     } else {

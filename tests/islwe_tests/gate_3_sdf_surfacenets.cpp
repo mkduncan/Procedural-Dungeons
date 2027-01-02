@@ -2491,7 +2491,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 popt.flicker_cap_frac = 0.08f;
                 runtime::FpsControllerState lctrl{};
                 lctrl.lantern_lit = true;
-                lctrl.lamp_oil = 10.0f; // Low-oil sputter regime
+                lctrl.lamp_oil = 5.0f; // Low-oil sputter regime
                 st_sc.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr, &lctrl,
                                          0.0f, 0.0f, &popt);
                 CHECK_MSG(rl.meta[0] <= 4.0f, "max_point_lights=4 not enforced: got " + std::to_string(rl.meta[0]));
@@ -2918,17 +2918,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(k_m0 != k_m1 && k_big != k_trunc,
                           "D7: RenderChunkMeshKey must preserve 64-bit macro & chunk coords");
 
-                // D8: verify Low (48) gets LOD1, High (96) gets LOD0 + LOD1 + LOD2, and Ultra has 160 cache budget
+                // D8: verify Low (72) gets LOD1, High (96) gets LOD0 + LOD1 + LOD2, and Ultra has 160 cache budget
                 auto r_low = *config::resolve_rule_stack("default", seed);
                 config::apply_quality_tier(r_low, config::QualityTier::Low);
                 auto r_high = *config::resolve_rule_stack("default", seed);
                 config::apply_quality_tier(r_high, config::QualityTier::High);
                 auto r_ultra = *config::resolve_rule_stack("default", seed);
                 config::apply_quality_tier(r_ultra, config::QualityTier::Ultra);
-                CHECK_MSG(r_low.presentation.max_cached_chunk_meshes == 48u &&
+                CHECK_MSG(r_low.presentation.max_cached_chunk_meshes == 72u &&
                               r_high.presentation.max_cached_chunk_meshes == 96u &&
                               r_ultra.presentation.max_cached_chunk_meshes == 160u,
-                          "D8: quality tier mesh budgets must be Low=48, High=96, Ultra=160");
+                          "D8: quality tier mesh budgets must be Low=72, High=96, Ultra=160");
 
                 TrackingGpuMeshSink sink;
                 std::vector<render::GpuPresentationVertex> rv;
@@ -2939,7 +2939,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 popt.static_gpu_renderer = &sink;
                 popt.static_chunk_draws_out = &sdraws;
 
-                // Test Low tier (48): LOD0 + LOD1 horizon AND bounded GPU eviction across teleports (D6 + D8)
+                // Test Low tier (72): LOD0 + LOD1 horizon AND bounded GPU eviction across teleports (D6 + D8)
                 {
                     runtime::InfiniteWorldStreamer st_low(seed, 0u, r_low.presentation.max_cached_chunk_meshes, 160u);
                     float lx = 16.384f, ly = 12.4f, lz = 16.384f;
@@ -2948,7 +2948,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                               nullptr, 0.0f, 0.0f, &popt);
                     const auto lod_low = st_low.last_lod_stats();
                     CHECK_MSG(lod_low.lod0_chunks >= 27u && lod_low.lod1_chunks >= 8u,
-                              "D8: Low tier (48) must stream LOD0 + LOD1 horizon (got lod0=" +
+                              "D8: Low tier (72) must stream LOD0 + LOD1 horizon (got lod0=" +
                                   std::to_string(lod_low.lod0_chunks) + " lod1=" + std::to_string(lod_low.lod1_chunks) +
                                   ")");
 

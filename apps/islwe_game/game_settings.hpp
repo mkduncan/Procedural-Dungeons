@@ -29,6 +29,8 @@ struct OwnSettings {
     std::optional<config::InputBindings> bindings;
 };
 
+inline constexpr int kBrightnessSteps = 8;
+
 struct UserSettings {
     float master_vol{0.90f};
     float music_vol{0.55f};
@@ -36,6 +38,7 @@ struct UserSettings {
     float sfx_vol{0.90f};
     float voice_vol{0.95f};
     float fov_deg{66.0f};
+    int brightness_steps{0}; // Quarters of a stop, -kBrightnessSteps to kBrightnessSteps
     bool fullscreen{false};
     bool vsync{true};
     bool controls_hint_seen{false};
@@ -189,6 +192,8 @@ summarize_frame_times(const std::vector<std::uint64_t>& frame_us, const std::vec
 [[nodiscard]] FrameTimeSummary summarize_frame_times(const FrameTimeSamples& samples);
 
 [[nodiscard]] std::uint8_t clamp_render_scale_pct(std::int64_t raw_pct) noexcept;
+// For so many lights the rock around them may be drawn again in one picture of a game.
+[[nodiscard]] std::uint32_t lights_anew_of(config::QualityTier tier) noexcept;
 [[nodiscard]] std::uint16_t render_scale_pct_to_q8(std::uint8_t pct, config::QualityTier fallback_tier) noexcept;
 [[nodiscard]] std::uint8_t step_render_scale_pct(std::uint8_t current_pct, int delta) noexcept;
 [[nodiscard]] std::string format_gpu_choice_label(std::string_view preferred_gpu,

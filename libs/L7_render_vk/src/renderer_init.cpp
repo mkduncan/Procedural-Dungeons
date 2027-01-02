@@ -1,5 +1,6 @@
 #include "renderer_internal.hpp"
 
+#include "eye_comp_spv.hpp"
 #include "fullscreen_vert_spv.hpp"
 #include "hud_frag_spv.hpp"
 #include "hud_vert_spv.hpp"
@@ -332,7 +333,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, qfs.data());
         }
         for (std::uint32_t qi = 0; qi < qf_count; ++qi) {
-            if ((qfs[qi].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0u) continue;
+            constexpr VkQueueFlags needed = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+            if ((qfs[qi].queueFlags & needed) != needed) continue;
             VkBool32 pres = VK_TRUE;
             if (!opts.offscreen) {
                 vkGetPhysicalDeviceSurfaceSupportKHR(pd, qi, s.surface, &pres);
@@ -453,6 +455,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(s.phys_device, &props);
     vkGetPhysicalDeviceMemoryProperties(s.phys_device, &s.mem_props);
+    s.max_image_px = props.limits.maxImageDimension2D;
     s.telem.gpu_name = props.deviceName;
     s.telem.api_version = props.apiVersion;
     s.telem.driver_version = props.driverVersion;
@@ -835,29 +838,21 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        att.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        att.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        att.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         VkAttachmentReference dref{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         sub.pDepthStencilAttachment = &dref;
-        VkSubpassDependency dep{};
-        dep.srcSubpass = 0;
-        dep.dstSubpass = VK_SUBPASS_EXTERNAL;
-        dep.srcStageMask = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        dep.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        dep.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         auto rpi = vk_init<VkRenderPassCreateInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO);
         rpi.attachmentCount = 1u;
         rpi.pAttachments = &att;
         rpi.subpassCount = 1u;
         rpi.pSubpasses = &sub;
-        rpi.dependencyCount = 1u;
-        rpi.pDependencies = &dep;
-        if (vkCreateRenderPass(s.device, &rpi, nullptr, &s.shadow_render_pass) != VK_SUCCESS) {
-            return fail(StatusCode::BackendFailure, "shadow render pass failed");
-        }
+        bool made = vkCreateRenderPass(s.device, &rpi, nullptr, &s.shadow_render_pass) == VK_SUCCESS;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        made = made && vkCreateRenderPass(s.device, &rpi, nullptr, &s.shadow_again_render_pass) == VK_SUCCESS;
+        if (!made) return fail(StatusCode::BackendFailure, "shadow render pass failed");
 
         VkAttachmentDescription atts[2]{};
         atts[0].format = s.light_format;
@@ -900,7 +895,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         main_deps[1].srcSubpass = 0u;
         main_deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
         main_deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        main_deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        main_deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         main_deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         main_deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
@@ -1032,29 +1027,44 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (vkCreateSampler(s.device, &sci, nullptr, &s.nearest_sampler) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "nearest sampler creation failed");
         }
+
+        // Mixes the answers of four places, where the format can do that
+        VkFormatProperties fp{};
+        vkGetPhysicalDeviceFormatProperties(s.phys_device, s.shadow_format, &fp);
+        const bool mixes = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0u;
+        sci.magFilter = mixes ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        sci.minFilter = sci.magFilter;
+        sci.compareEnable = VK_TRUE;
+        sci.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        if (vkCreateSampler(s.device, &sci, nullptr, &s.shadow_sampler) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "shadow sampler creation failed");
+        }
     }
 
     // Descriptor Pool & Layouts (§14.1)
     {
-        VkDescriptorPoolSize ps[2] = {
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 12u},
+        VkDescriptorPoolSize ps[3] = {
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16u},
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4u},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u},
         };
         auto dpci = vk_init<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
         dpci.maxSets = 6u;
-        dpci.poolSizeCount = 2u;
+        dpci.poolSizeCount = 3u;
         dpci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(s.device, &dpci, nullptr, &s.desc_pool) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "descriptor pool creation failed");
         }
 
-        VkDescriptorSetLayoutBinding mb[4]{};
+        VkDescriptorSetLayoutBinding mb[6]{};
         mb[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         mb[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         mb[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         mb[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        mb[4] = {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        mb[5] = {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         auto mdci = vk_init<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-        mdci.bindingCount = 4u;
+        mdci.bindingCount = 6u;
         mdci.pBindings = mb;
         if (vkCreateDescriptorSetLayout(s.device, &mdci, nullptr, &s.main_dsl) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "main descriptor set layout failed");
@@ -1069,7 +1079,14 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "hud descriptor set layout failed");
         }
 
-        if (vkCreateDescriptorSetLayout(s.device, &hdci, nullptr, &s.tone_dsl) != VK_SUCCESS) {
+        constexpr VkShaderStageFlags eye_and_tone = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutBinding tb[2]{};
+        tb[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, eye_and_tone, nullptr};
+        tb[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, eye_and_tone, nullptr};
+        auto tdci = vk_init<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+        tdci.bindingCount = 2u;
+        tdci.pBindings = tb;
+        if (vkCreateDescriptorSetLayout(s.device, &tdci, nullptr, &s.tone_dsl) != VK_SUCCESS) {
             return fail(StatusCode::BackendFailure, "tone descriptor set layout failed");
         }
 
@@ -1090,13 +1107,20 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
     }
 
-    // Create default 1x1 PBR textures, 512x512 glyph atlas, 544B SceneLights UBO, and per-chunk instance offset VBO
+    // Create default 1x1 PBR textures, 512x512 glyph atlas, SceneLights UBO, and per-chunk instance offset VBO
     {
         if (!s.create_buffer(sizeof(SceneLightsUbo), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.lights_ubo,
                              true)) {
             return fail(StatusCode::BackendFailure, "lights UBO creation failed");
         }
+        if (!s.create_buffer(sizeof(EyeState), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.eye_state,
+                             true)) {
+            return fail(StatusCode::BackendFailure, "eye state buffer creation failed");
+        }
+        const EyeState shut{};
+        std::memcpy(s.eye_state.mapped, &shut, sizeof(shut));
         if (!s.create_buffer(4096u, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                              s.instance_offset_vbo, true)) {
@@ -1120,6 +1144,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
         s.uploaded_atlas_gen = 0;
 
+        if (!s.build_reflected_texture()) return fail(StatusCode::BackendFailure, "table of reflection failed");
         s.update_main_descriptors();
         s.update_hud_descriptors();
         s.update_tone_descriptors();
@@ -1169,15 +1194,16 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             {0, sizeof(GpuPresentationVertex), VK_VERTEX_INPUT_RATE_VERTEX},
             {1, sizeof(float) * 3u, VK_VERTEX_INPUT_RATE_INSTANCE},
         };
-        VkVertexInputAttributeDescription vad[2] = {
+        VkVertexInputAttributeDescription vad[3] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
             {1, 1, VK_FORMAT_R32G32B32_SFLOAT, 0},
+            {2, 0, VK_FORMAT_R32G32B32_SFLOAT, 32},
         };
         auto vi =
             vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
         vi.vertexBindingDescriptionCount = 2u;
         vi.pVertexBindingDescriptions = vbd;
-        vi.vertexAttributeDescriptionCount = 2u;
+        vi.vertexAttributeDescriptionCount = 3u;
         vi.pVertexAttributeDescriptions = vad;
         auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(
             VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
@@ -1540,6 +1566,33 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (ur != VK_SUCCESS) return fail(StatusCode::BackendFailure, "tone pipeline failed");
     }
 
+    {
+        // 5. What the eye is used to, from a histogram of the light (§14.5)
+        VkPushConstantRange epcr{VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(EyePushConstants)};
+        auto pl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+        pl.setLayoutCount = 1u;
+        pl.pSetLayouts = &s.tone_dsl;
+        pl.pushConstantRangeCount = 1u;
+        pl.pPushConstantRanges = &epcr;
+        if (vkCreatePipelineLayout(s.device, &pl, nullptr, &s.eye_pipe_layout) != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "eye pipeline layout failed");
+        }
+        VkShaderModule cs = s.make_shader(spirv::kSpirv_eye_comp, spirv::kSpirv_eye_comp_size_bytes);
+        if (!cs) return fail(StatusCode::BackendFailure, "eye shader module failed");
+        auto ci = vk_init<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
+        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                    nullptr,
+                    0,
+                    VK_SHADER_STAGE_COMPUTE_BIT,
+                    cs,
+                    "main",
+                    nullptr};
+        ci.layout = s.eye_pipe_layout;
+        const VkResult er = vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1u, &ci, nullptr, &s.eye_pipeline);
+        vkDestroyShaderModule(s.device, cs, nullptr);
+        if (er != VK_SUCCESS) return fail(StatusCode::BackendFailure, "eye pipeline failed");
+    }
+
     s.telem.upscale_filter = s.opts.upscale_filter;
     s.sync_vram_telemetry();
     s.ok = true;
@@ -1563,11 +1616,15 @@ void VulkanRenderer::shutdown() {
         s.destroy_buffer(s.world_ibo);
         s.destroy_buffer(s.hud_vbo);
         s.destroy_buffer(s.lights_ubo);
+        s.destroy_buffer(s.eye_state);
         s.destroy_image(s.albedo_ao_tex);
         s.destroy_image(s.normal_rm_tex);
         s.destroy_image(s.glyph_atlas_tex);
+        s.destroy_image(s.reflected_tex);
         s.destroy_scene_and_hud_targets();
 
+        if (s.eye_pipeline) vkDestroyPipeline(s.device, s.eye_pipeline, nullptr);
+        if (s.eye_pipe_layout) vkDestroyPipelineLayout(s.device, s.eye_pipe_layout, nullptr);
         if (s.tone_pipeline) vkDestroyPipeline(s.device, s.tone_pipeline, nullptr);
         if (s.tone_pipe_layout) vkDestroyPipelineLayout(s.device, s.tone_pipe_layout, nullptr);
         if (s.hud_pipeline) vkDestroyPipeline(s.device, s.hud_pipeline, nullptr);
@@ -1588,6 +1645,8 @@ void VulkanRenderer::shutdown() {
 
         s.destroy_shadow_cubemap_resources();
         if (s.shadow_render_pass) vkDestroyRenderPass(s.device, s.shadow_render_pass, nullptr);
+        if (s.shadow_again_render_pass) vkDestroyRenderPass(s.device, s.shadow_again_render_pass, nullptr);
+        if (s.shadow_sampler) vkDestroySampler(s.device, s.shadow_sampler, nullptr);
 
         if (s.opts.offscreen) {
             s.destroy_image(s.offscreen_color);
@@ -1625,7 +1684,7 @@ Status VulkanRenderer::reconfigure_shadow_cubemap(std::uint32_t shadow_cubemap_s
         return Status{StatusCode::InvalidArgument, "shadow cubemap size must be in [1, 2048]"};
     }
     auto& s = *impl_;
-    if (shadow_cubemap_size == s.shadow_size && s.shadow_cube_image != VK_NULL_HANDLE) return kStatusOk;
+    if (shadow_cubemap_size == s.shadow_size && s.lamp_cube.image != VK_NULL_HANDLE) return kStatusOk;
     s.wait_render_fence_if_in_flight();
     vkDeviceWaitIdle(s.device);
     if (!s.build_shadow_cubemap_resources(shadow_cubemap_size)) {
@@ -1712,6 +1771,11 @@ Status VulkanRenderer::upload_chunk_mesh(RenderChunkMeshKey key, std::uint64_t g
     }
     cm.index_count = static_cast<std::uint32_t>(indices.size());
     cm.generation = generation;
+    cm.box = {{vertices[0].x, vertices[0].y, vertices[0].z}, {vertices[0].x, vertices[0].y, vertices[0].z}};
+    for (const auto& v : vertices) {
+        cm.box.lo = {std::min(cm.box.lo[0], v.x), std::min(cm.box.lo[1], v.y), std::min(cm.box.lo[2], v.z)};
+        cm.box.hi = {std::max(cm.box.hi[0], v.x), std::max(cm.box.hi[1], v.y), std::max(cm.box.hi[2], v.z)};
+    }
     s.chunk_meshes[key] = cm;
     s.sync_vram_telemetry();
     return kStatusOk;

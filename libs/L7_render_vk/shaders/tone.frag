@@ -3,8 +3,11 @@
 // tone curve, brings it to the size of the target, and encodes it. Nothing before this pass knows of a screen.
 layout(location = 0) in vec2 v_uv;
 layout(set = 0, binding = 0) uniform sampler2D uSceneLight;
-layout(push_constant) uniform TonePush {
+layout(set = 0, binding = 1, std430) readonly buffer Eye {
     float exposure;
+} eye;
+layout(push_constant) uniform TonePush {
+    float fixed_exposure; // 0 = what the eye is used to
     uint filter_mode;    // 0 = the target has the size of the scene, 1 = sharpened bicubic, 2 = bilinear
     uint as_it_is;       // 1 = a view of normals, colours or depth: no exposure and no curve
     uint target_encodes; // 1 = an sRGB target, which encodes what it is given
@@ -17,7 +20,7 @@ vec3 tone_curve(vec3 x) {
 
 vec3 display_linear(vec3 light) {
     vec3 l = max(light, vec3(0.0));
-    return (pc.as_it_is != 0u) ? min(l, vec3(1.0)) : tone_curve(l * pc.exposure);
+    return (pc.as_it_is != 0u) ? min(l, vec3(1.0)) : tone_curve(l * (pc.fixed_exposure > 0.0 ? pc.fixed_exposure : eye.exposure));
 }
 
 // The sharper filter weighs samples by how bright they look and not by how much light they hold, so that one bright

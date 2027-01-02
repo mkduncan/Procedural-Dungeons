@@ -492,9 +492,7 @@ int main(int argc, char** argv) try {
                                     0.0f, &sopts);
         frame.push.mvp = mvp;
         frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
-        frame.push.light_pos_radius = {lx + 0.3f, ly - 0.2f, lz - 0.4f, 16.0f};
-        frame.push.fog_color_density = {0.008f, 0.012f, 0.020f, 0.026f};
-        frame.push.key_color_shade = {1.0f, 0.80f, 0.50f, 0.0f};
+        render::carry_lamp(frame.push, {lx + 0.3f, ly - 0.2f, lz - 0.4f}, render::kLampCandela);
         frame.hud_vertices = hud.vertices();
         frame.render_shadows = true;
         (void)vk.render_frame(frame);

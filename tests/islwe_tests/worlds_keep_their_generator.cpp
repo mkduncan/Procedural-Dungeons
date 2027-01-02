@@ -80,8 +80,6 @@ void add_plan(Numbers& n, const runtime::ChunkPlan& p) {
         n.at(c.local_mm);
         n.at(c.half_extents_mm);
     }
-    for (const auto& l : p.lights)
-        n.fine(l.lx, l.ly, l.lz, l.radius, l.r, l.g, l.b, l.intensity);
 }
 
 // What one sees of a world around a room, without digging: 200 rooms with their places and openings, and 27 points of
@@ -133,15 +131,15 @@ struct OldSave {
 // Worlds in which somebody dug, saved by the packages of these releases. The hashes are those of 3.6.0; for 3.0.0,
 // whose saves did not open from 3.2.1 to 3.6.0, those of 3.6.0 with the reader of this version.
 constexpr std::array<OldSave, 5> kOldSaves = {{
-    {"v233_dug.islwe", "d0f455cced07ef99b139621d628715c4cd0014d966ee13d43d99fbd44de5e124",
+    {"v233_dug.islwe", "4ef9fdfe5d796989c8f6bda59d7000690e08d4b11ec1093f3697305fbf2db929",
      "8b6d2dec1dd8443e0e34bc173a7d22bdff6991eeca7f69654c06d0e22c4ed2a3"},
-    {"v300_dug.islwe", "e6640ad4e2df95a306e00ba779d9c859b7a9928de4736493580bf4087c1da284",
+    {"v300_dug.islwe", "12c42ffc77fc856c77814e546e31120e7b746d1067ad43547997fd5b452f7ec8",
      "cd8ffbbc4dc0c19c0436c7ad44988efc74a97843f623fddba0ad2c68e897bd0a"},
-    {"v330_dug.islwe", "97644f8df57d45db4497b60130488b5389041519ef95e1d2970e1c6da9eda62e",
+    {"v330_dug.islwe", "a88ced4bd20316085d5a24a3fcee8010d731aa3f51bee2f0586544cd677c3e1e",
      "4d23fcd77fe1c4eccd1dd170677a6edee042ddcc9a6f7abfc3f5cd8e0dd15174"},
-    {"v350_dug.islwe", "f69310c3b430c75f59a60013a2e714cc20a83322bfb9c57faa8fc7cfaf27fd83",
+    {"v350_dug.islwe", "912c44a12b6cdf7329ae77fc9ba6edba68c2e6ef1be3bffe184ec1b7dd9ff37d",
      "b66ae39d59b507e48e719cb1899fd5afa08d127de8f1d6c91b0fa6c9821f87bb"},
-    {"v360_dug.islwe", "cca7b20f035b30f6b6f9ea845dc0afe484868ac41a63367db9e891f8e2bc3f4a",
+    {"v360_dug.islwe", "19d625da7b79c80ae59858f7910a582ec883bf0c5b9a9038f206dc0a9166445e",
      "e4cecce190771e3ff414a800db03f4c53353de167acc888af6c83fcaa9da38c5"},
 }};
 

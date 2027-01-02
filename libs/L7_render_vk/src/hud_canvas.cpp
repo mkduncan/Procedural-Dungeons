@@ -44,10 +44,17 @@ void HudCanvas::add_line(float x0, float y0, float x1, float y1, float thick, fl
     vertices_.push_back(v3);
 }
 
-void HudCanvas::add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b,
-                         float a) {
+void HudCanvas::add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b, float a,
+                         float room) {
     if (!atlas_ || utf8_text.empty()) return;
     const auto glyphs = atlas_->shape_and_layout_utf8(utf8_text);
+    float wide = 0.0f;
+    for (const auto& gl : glyphs)
+        wide += static_cast<float>(gl.advance_px);
+    if (wide * scale > room) {
+        y += 0.5f * static_cast<float>(text::GlyphAtlas512::kCellH) * (scale - room / wide);
+        scale = room / wide;
+    }
     const float cw = static_cast<float>(text::GlyphAtlas512::kCellW) * scale;
     const float ch = static_cast<float>(text::GlyphAtlas512::kCellH) * scale;
     float pen_x = x;

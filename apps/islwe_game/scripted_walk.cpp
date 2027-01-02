@@ -33,7 +33,7 @@ constexpr float kPi = std::numbers::pi_v<float>;
 } // namespace
 
 std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept {
-    constexpr std::array<std::pair<std::string_view, WalkFault>, 8> kFaults{
+    constexpr std::array<std::pair<std::string_view, WalkFault>, 9> kFaults{
         {{"none", WalkFault::None},
          {"turned-bodies", WalkFault::TurnedBodies},
          {"missing-chunk", WalkFault::MissingChunk},
@@ -41,7 +41,8 @@ std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept {
          {"stone-in-air", WalkFault::StoneInAir},
          {"paper-wall", WalkFault::PaperWall},
          {"undrawn-wall", WalkFault::UndrawnWall},
-         {"jumping-bodies", WalkFault::JumpingBodies}}};
+         {"jumping-bodies", WalkFault::JumpingBodies},
+         {"light-in-air", WalkFault::LightInAir}}};
     for (const auto& [n, fault] : kFaults)
         if (n == name) return fault;
     return std::nullopt;
@@ -69,6 +70,10 @@ void ScriptedWalk::keep_pace() {
     if (now < due_us_) std::this_thread::sleep_for(std::chrono::microseconds(due_us_ - now));
     // Time that was lost is not made up for: no step comes sooner than a player would have it.
     due_us_ = std::max(now, due_us_) + kStepUs;
+}
+
+float ScriptedWalk::yaw_towards(Vec3Mm from, Vec3Mm to) noexcept {
+    return yaw_to(from, to);
 }
 
 void ScriptedWalk::turn(platform::InputState& in, const PlayState& st, float mouse_sens, float yaw, float pitch,
@@ -187,6 +192,7 @@ void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm fee
         way_ = std::move(way.feet_mm);
         at_ = 1;
         goal_ = c.feet;
+        goal_since_ = step_;
         lever_ = c.lever;
         lost_ = 0;
         return;
@@ -235,6 +241,7 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
     if (step_ == 0) first_eye_ = last_eye_ = stuck_from_ = second_ago_ = eye;
     if (st.fps_ctrl.is_dead) {
         if (step_ % 40 == 0) press(bind.key_jump);
+        if (home_) end_way_home(st, "died");
         way_.clear();
         goal_.reset();
         return;
@@ -262,7 +269,8 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         }
     }
     // For a few seconds in every two minutes it goes without light.
-    const bool dark = !paced() && step_ % 2'400 >= 1'200 && step_ % 2'400 < 1'300;
+    const bool dark =
+        options_.ways_home > 0u ? home_.has_value() : !paced() && step_ % 2'400 >= 1'200 && step_ % 2'400 < 1'300;
     if (st.fps_ctrl.lantern_lit == dark && step_ % 10 == 0) press(bind.key_lantern);
     visited_.insert(cell_of(feet));
     if (const ChunkCoord3D c = chunk_at(feet); chunks_seen_.insert(c).second)
@@ -304,7 +312,8 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         return;
     }
 
-    if (step_ % 10 == 3 && use_what_is_near(streamer.snapshot_entities(), eye, feet, st)) {
+    if (options_.ways_home > 0u && !home_) maybe_go_home(streamer, feet, st);
+    if (!home_ && step_ % 10 == 3 && use_what_is_near(streamer.snapshot_entities(), eye, feet, st)) {
         use_left_ = 12;
         return;
     }
@@ -335,7 +344,26 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
 
     if (way_.empty()) {
         if (!st.fps_ctrl.grounded && !st.fps_ctrl.swimming && lost_ == 0 && step_ > 40) return; // First it lands
-        plan_way(streamer, feet, st.fps_ctrl.lamp_oil);
+        if (home_) {
+            navigation::WalkQuery q;
+            q.start_mm = feet;
+            q.goal_mm = home_->to;
+            q.gate_open = [&streamer](ChunkCoord3D, Vec3Mm under) {
+                return streamer.eval_collision_sdf_mm({under.x, under.y + 900, under.z}) > 200;
+            };
+            auto way = streamer.walk_mesh().find_way(q);
+            if (!way.found || way.feet_mm.size() < 2u) {
+                if (++home_->steps % 200 == 0) end_way_home(st, "no way found");
+                return;
+            }
+            way_ = std::move(way.feet_mm);
+            at_ = 1;
+            goal_ = home_->to;
+            seen_ = feet;
+            seen_ahead_ = 0.0;
+        } else {
+            plan_way(streamer, feet, st.fps_ctrl.lamp_oil);
+        }
         if (way_.empty()) {
             // No floor that it knows leads on. It walks, jumps and digs its way out.
             turn(in, st, sens, static_cast<float>(lost_ / 30 % 8) * 0.785f, 0.0f, kTurn);
@@ -353,7 +381,9 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
     while (at_ < way_.size() && flat_m(way_[at_], feet) < (at_ + 1u == way_.size() ? 0.8 : 0.45))
         ++at_;
     if (at_ >= way_.size()) {
-        if (lever_) {
+        if (home_) {
+            end_way_home(st, flat_m(home_->to, feet) < 2.5 ? "arrived" : "elsewhere");
+        } else if (lever_) {
             levers_tried_.insert(*lever_);
             press(bind.key_interact);
             given_up_.clear(); // What lies behind the gate
@@ -367,6 +397,7 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         way_.clear();
         return;
     }
+    if (home_ && !feels_its_way(in, bind, sens, streamer, st, eye, feet)) return;
     const Vec3Mm next = way_[at_];
     const float yaw = yaw_to(eye, next);
     const float off = std::fabs(wrapped(yaw - st.yaw));
@@ -394,7 +425,14 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         stuck_from_ = eye;
         since_looked_back_ = 0;
     }
-    if (stuck_ >= 5 && goal_) {
+    if (stuck_ >= 5 && home_) {
+        stuck_ = 0;
+        way_.clear(); // It looks for another way there
+        return;
+    }
+    // So long takes no way that it chooses. It moves and does not get there.
+    const bool in_vain = !home_ && step_ - goal_since_ > 2'400;
+    if ((stuck_ >= 5 || in_vain) && goal_) {
         given_up_.insert(cell_of(*goal_));
         ++goals_given_up_;
         note("gave up", eye, "on the way to a place " + std::to_string(std::llround(flat_m(*goal_, eye))) + " m off");

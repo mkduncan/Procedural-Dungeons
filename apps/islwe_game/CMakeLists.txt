@@ -8,12 +8,15 @@ add_executable(islwe_game
     game_hud.cpp
     frame_time_overlay.cpp
     air_words.cpp
+    lamp_words.cpp
     hit_marks.cpp
     first_session_guide.cpp
     game_cli_modes.cpp
     play_core.cpp
     scripted_walk.cpp
     scripted_walk_figures.cpp
+    scripted_walk_home.cpp
+    light_tour.cpp
 )
 target_link_libraries(islwe_game PRIVATE
     ISLWE::core

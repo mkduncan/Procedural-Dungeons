@@ -670,7 +670,107 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
     count_bodies(part, frame, streamer);
     if (part >= 1.0f) count_obstacles(frame, streamer, st);
     if (part >= 1.0f && step_ % 20 == 15) compare_solid_and_drawn(frame, streamer, st);
+    if (part >= 1.0f && step_ % 5 == 2) count_lights_without_a_thing(frame, streamer);
+    count_lights_that_come_and_go(frame, streamer);
     ++frame_;
+}
+
+void ScriptedWalk::count_lights_without_a_thing(const render::RenderFrameDesc& frame,
+                                                runtime::InfiniteWorldStreamer& streamer) {
+    const auto found = things_that_shine_.lights_without(frame, streamer);
+    now().lights += found.looked_at;
+    for (const Vec3& l : found.without) {
+        ++now().lights_without_a_thing;
+        const Vec3Mm at = world_mm(l, streamer.origin_chunk());
+        if (!places_lit_by_nothing_.insert({floor_div(at.x, 1'000), floor_div(at.y, 1'000), floor_div(at.z, 1'000)})
+                 .second)
+            continue;
+        char what[64];
+        std::snprintf(what, sizeof(what), "%.0f m from the eye",
+                      static_cast<double>(std::hypot(l[0] - eye_[0], l[1] - eye_[1], l[2] - eye_[2])));
+        note("light from nothing", at, what);
+    }
+}
+
+// A light that is in view in two frames, one after the other, has to be in both or in neither. What burns out, or is
+// lit by the player, does not count.
+void ScriptedWalk::count_lights_that_come_and_go(const render::RenderFrameDesc& frame,
+                                                 runtime::InfiniteWorldStreamer& streamer) {
+    const ChunkCoord3D origin = streamer.origin_chunk();
+    const Vec3Mm eye = world_mm(eye_, origin);
+    const auto in_view = [](const std::array<float, 16>& view, const Vec3& p) {
+        const float w = view[3] * p[0] + view[7] * p[1] + view[11] * p[2] + view[15];
+        const float x = view[0] * p[0] + view[4] * p[1] + view[8] * p[2] + view[12];
+        const float y = view[1] * p[0] + view[5] * p[1] + view[9] * p[2] + view[13];
+        return w > 0.3f && w < 88.0f && std::fabs(x) < 0.95f * w && std::fabs(y) < 0.95f * w;
+    };
+    std::map<std::uint64_t, LightThere> there;
+    constexpr float kAtOnce = 0.15f; // A light that changes by more of its strength from frame to frame
+    std::optional<std::vector<runtime::LightSource>> asked;
+    const auto sources = [&]() -> const std::vector<runtime::LightSource>& {
+        if (!asked) asked = streamer.light_sources();
+        return *asked;
+    };
+    const auto was_to_be_seen = [&](Vec3Mm at) {
+        return frame_ > 0 && in_view(view_before_, local_m(at, origin_before_)) &&
+               in_view(frame.push.mvp, local_m(at, origin)) && in_sight(streamer, eye_before_, at) &&
+               in_sight(streamer, eye, at);
+    };
+    const auto lasts = [](runtime::ShineOf of) {
+        return of != runtime::ShineOf::Flare && of != runtime::ShineOf::Sparks && of != runtime::ShineOf::Waystone &&
+               of != runtime::ShineOf::GuideMark;
+    };
+    const auto say = [&](const char* how, const LightThere& l) {
+        char what[96];
+        std::snprintf(what, sizeof(what), "of kind %d, %.0f m from the eye", static_cast<int>(l.of),
+                      std::hypot(static_cast<double>(l.at.x - eye.x), static_cast<double>(l.at.y - eye.y),
+                                 static_cast<double>(l.at.z - eye.z)) *
+                          0.001);
+        note(how, l.at, what);
+    };
+    for (std::size_t i = 0; i < static_cast<std::size_t>(frame.lights.meta[0]); ++i) {
+        const auto& p = frame.lights.pos_rad[i];
+        LightThere l{world_mm({p[0], p[1], p[2]}, origin)};
+        const auto before = lights_there_.find(frame.light_ids[i]);
+        if (before != lights_there_.end()) {
+            l.of = before->second.of;
+            l.candela = before->second.candela;
+        } else {
+            double nearest = 1.0;
+            for (const auto& s : sources()) {
+                const double away =
+                    std::hypot(static_cast<double>(s.at_mm.x - l.at.x), static_cast<double>(s.at_mm.y - l.at.y),
+                               static_cast<double>(s.at_mm.z - l.at.z)) *
+                    0.001;
+                if (away < nearest) {
+                    nearest = away;
+                    l.of = s.shine.of;
+                    l.candela = s.shine.candela;
+                }
+            }
+        }
+        l.share = l.candela > 0.0f ? frame.lights.col_int[i][3] / l.candela : 1.0f;
+        const float came = l.share - (before != lights_there_.end() ? before->second.share : 0.0f);
+        if (std::fabs(came) > kAtOnce && lasts(l.of) && was_to_be_seen(l.at)) {
+            ++(came > 0.0f ? now().lights_appeared : now().lights_vanished);
+            say(came > 0.0f ? "light appears" : "light vanishes", l);
+        }
+        there.emplace(frame.light_ids[i], l);
+    }
+    const auto still_shines = [&](const LightThere& l) { // Else somebody put it out
+        return std::ranges::any_of(sources(), [&](const auto& s) {
+            return s.shine.of == l.of && flat_m(s.at_mm, l.at) < 1.0 && std::llabs(s.at_mm.y - l.at.y) < 1'000;
+        });
+    };
+    for (const auto& [id, l] : lights_there_)
+        if (!there.contains(id) && l.share > kAtOnce && lasts(l.of) && was_to_be_seen(l.at) && still_shines(l)) {
+            ++now().lights_vanished;
+            say("light vanishes", l);
+        }
+    lights_there_ = std::move(there);
+    view_before_ = frame.push.mvp;
+    origin_before_ = origin;
+    eye_before_ = eye;
 }
 
 // From the eye through a point of the picture: -1 to 1, to the right and up
@@ -738,6 +838,8 @@ void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::Infinit
             return std::fabs(d.offset_m[0]) < 1.0f && std::fabs(d.offset_m[1]) < 1.0f &&
                    std::fabs(d.offset_m[2]) < 1.0f;
         });
+    } else if (options_.fault == WalkFault::LightInAir && (second == 10 || second == 11)) {
+        put_light_before_eye(frame, look_);
     } else if (options_.fault == WalkFault::PaperWall) {
         if (second == 20 && !fault_at_ && wants_forward_) {
             const Vec3Mm feet = feet_of(last_eye_, st);
@@ -1294,6 +1396,10 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
         c["vanished"] = f.vanished;
         c["longest_gap_frames"] = f.longest_gap_frames;
         j["chunks"] = std::move(c);
+        j["lights"]["in_view"] = f.lights;
+        j["lights"]["without_a_thing"] = f.lights_without_a_thing;
+        j["lights"]["appeared"] = f.lights_appeared;
+        j["lights"]["vanished"] = f.lights_vanished;
         (void)with_streaming;
         return j;
     };
@@ -1319,6 +1425,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     way["hung_at_the_rock"] = hung_;
     way["did_not_get_out"] = static_cast<std::int64_t>(traps_.size());
     way["steps_without_oil"] = steps_without_light_;
+    if (options_.ways_home > 0u) way["ways_home"] = ways_home_report();
     way["before_the_first_hall_mm"] = rounded(before_first_hall_m_);
     way["longest_without_a_hall_mm"] = rounded(std::max(longest_without_hall_m_, since_hall_m_));
     for (const auto& [at, state] : states_)
@@ -1369,6 +1476,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
         dark["least_lit_share_milli"] = rounded(std::ranges::min_element(dark_, {}, &Dark::lit_share)->lit_share);
     }
     root["lamp_off"] = std::move(dark);
+    root["places_lit_by_nothing"] = static_cast<std::int64_t>(places_lit_by_nothing_.size());
 
     JsonValue pace = JsonValue::object();
     const auto paced_s = static_cast<double>(paced_end_us_ > start_us_ ? paced_end_us_ - start_us_ : 0u) * 1e-6;

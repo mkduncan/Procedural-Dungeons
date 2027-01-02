@@ -3518,4 +3518,14 @@ struct ChunkEvalAccelerator {
     }
 };
 
+// What the open fires of a room send to somebody at a place in it
+[[nodiscard]] inline float warmth_of_fires_kw(const ChunkPlan& room, float lx, float ly, float lz) noexcept {
+    float kw = 0.0f;
+    for (const auto& l : room.lights) {
+        const float dx = lx - l.lx, dy = ly - l.ly, dz = lz - l.lz, d2 = dx * dx + dy * dy + dz * dz;
+        if (l.flame() && d2 < 36.0f) kw += 3.2f / (1.0f + 0.35f * d2);
+    }
+    return kw;
+}
+
 } // namespace islwe::runtime::detail

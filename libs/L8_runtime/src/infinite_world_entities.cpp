@@ -1328,28 +1328,25 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         if (last_perception_.player_mlx >= 0) return last_perception_.player_mlx;
         std::vector<simulation::PointLight> lights;
         lights.reserve(128u);
-        auto lamp = [&](StableId id, Vec3Mm at, std::int64_t above_mm, std::int64_t millicandela) {
-            const Vec3Mm lp{at.x, at.y + above_mm, at.z};
-            if (std::llabs(lp.x - player_body_mm.x) > 100'000LL || std::llabs(lp.y - player_body_mm.y) > 100'000LL ||
-                std::llabs(lp.z - player_body_mm.z) > 100'000LL) {
+        auto lamp = [&](StableId id, Vec3Mm at, const Shine& shine) {
+            const Vec3Mm lp{at.x, at.y + std::llround(static_cast<double>(shine.up_m) * 1000.0), at.z};
+            const auto reach_mm = std::llround(static_cast<double>(shine.reach_m) * 1000.0);
+            if (std::llabs(lp.x - player_body_mm.x) > reach_mm || std::llabs(lp.y - player_body_mm.y) > reach_mm ||
+                std::llabs(lp.z - player_body_mm.z) > reach_mm) {
                 return;
             }
-            lights.push_back({id, lp, millicandela});
+            lights.push_back({id, lp, std::llround(static_cast<double>(shine.candela) * 1000.0)});
         };
-        for (const auto& l : ents_work) {
-            if (!l.active) continue;
-            if (l.kind == InteractiveKind::NpcExplorer) lamp(l.id, l.pos_mm, 1'150, 10'000);
-            if (l.kind == InteractiveKind::HoistLift) lamp(l.id, l.pos_mm, 2'000, 10'000);
-            if (l.kind == InteractiveKind::HarvestableFlora) lamp(l.id, l.pos_mm, 650, 300);
-        }
+        for (const auto& l : ents_work)
+            if (const auto shine = shine_of(l.kind, l.subtype); shine && l.active) lamp(l.id, l.pos_mm, *shine);
         for (std::size_t i = 0; i < projs_copy.size(); ++i) {
             if (projs_copy[i].is_flare && projs_copy[i].life_s > 0.0f)
-                lamp(StableId{2ull, i}, projs_copy[i].pos_mm, 180, 150'000);
+                lamp(StableId{2ull, i}, projs_copy[i].pos_mm, kShineOfFlare);
         }
         for (std::size_t i = 0; i < phys_props_snap.size(); ++i) {
             const auto& pp = phys_props_snap[i];
             if (pp.active && pp.lit && pp.kind == PhysicsPropKind::HangingLantern)
-                lamp(StableId{3ull, i}, pp.body.pos_mm, 0, 10'000);
+                lamp(StableId{3ull, i}, pp.body.pos_mm, kShineOfLantern);
         }
         for (const ChunkCoord3D rc : resident_chunks_snap) {
             if (std::max({std::llabs(rc.x - cur_origin.x), std::llabs(rc.y - cur_origin.y),
@@ -1359,11 +1356,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const auto room = plan_of(rc);
             for (std::size_t i = 0; i < room->lights.size(); ++i) {
                 const auto& l = room->lights[i];
-                lamp(StableId{4ull, i}, chunk_local_f_to_mm(rc, l.lx, l.ly, l.lz), 0, 15'000);
+                lamp(StableId{4ull, i}, chunk_local_f_to_mm(rc, l.lx, l.ly, l.lz), shine_of_place(l));
             }
         }
         last_perception_.player_mlx =
-            (ctrl.lantern_lit ? simulation::kOwnLampMlx : 0) +
+            (ctrl.lantern_lit ? std::llround(static_cast<double>(simulation::kOwnLampMlx) *
+                                             static_cast<double>(lamp_flame(ctrl.lamp_oil)))
+                              : 0) +
             simulation::illuminance_mlx(
                 player_body_mm, lights, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p); },
                 last_perception_.work);
@@ -2183,7 +2182,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             if (!(c == cur_origin) && !attached_world_->Hcal.gas_grids.contains(c)) continue;
             const auto room = ensure_plan(c.x, c.y, c.z);
             for (const auto& light : room->lights)
-                if (light.flame && set_off_firedamp(chunk_local_f_to_mm(c, light.lx, light.ly, light.lz))) break;
+                if (light.flame() && set_off_firedamp(chunk_local_f_to_mm(c, light.lx, light.ly, light.lz))) break;
         }
     }
 

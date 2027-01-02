@@ -71,7 +71,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     const float top_w = std::min(max_hud_w, std::min(1068.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
     hud.add_rect(12.0f, 12.0f, top_w, top_h, 0.04f, 0.06f, 0.10f, 0.94f);
     hud.add_rect_outline(12.0f, 12.0f, top_w, top_h, 1.0f, 0.34f, 0.56f, 0.74f, 0.85f);
-    hud.add_text(22.0f, 12.0f + 8.0f * ui_sc, 1.08f * ui_sc, top_bar, 0.94f, 0.97f, 1.0f, 1.0f);
+    hud.add_text(22.0f, 12.0f + 8.0f * ui_sc, 1.08f * ui_sc, top_bar, 0.94f, 0.97f, 1.0f, 1.0f, top_w - 20.0f);
 
     const float row2_y = 18.0f + top_h;
     const float row2_h = 22.0f * ui_sc;
@@ -94,22 +94,22 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     }
     const float bc_x = 20.0f + hp_w;
     const float bc_w = std::min(440.0f * ui_sc, std::max(120.0f, rad_left - bc_x - 12.0f));
-    hud.add_rect(bc_x, row2_y, bc_w, row2_h, 0.03f, 0.07f, 0.10f, 0.82f);
+    hud.add_rect(bc_x, row2_y, bc_w, row2_h, 0.03f, 0.07f, 0.10f, 0.90f);
     hud.add_rect_outline(bc_x, row2_y, bc_w, row2_h, 1.0f, 0.30f, 0.88f, 0.76f, 0.85f);
-    hud.add_text(bc_x + 8.0f, row2_y + 4.0f * ui_sc, 1.00f * ui_sc, bc_bar, 0.78f, 0.98f, 0.92f, 1.0f);
+    hud.add_text(bc_x + 8.0f, row2_y + 4.0f * ui_sc, 1.00f * ui_sc, bc_bar, 0.78f, 0.98f, 0.92f, 1.0f, bc_w - 16.0f);
 
     const float row3_y = row2_y + row2_h + 4.0f;
     char kit_bar[260];
     std::snprintf(
         kit_bar, sizeof(kit_bar),
-        "OIL %.0f%% | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4] Craft | [ESC] Menu",
-        st.fps_ctrl.lamp_oil, st.fps_ctrl.stamina, st.fps_ctrl.body_temp_c,
+        "OIL %.0f MIN | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4] Craft | [ESC] Menu",
+        std::ceil(runtime::lamp_minutes_left(st.fps_ctrl.lamp_oil)), st.fps_ctrl.stamina, st.fps_ctrl.body_temp_c,
         (st.fps_ctrl.wetness > 25.0f ? "[WET]" : ""), env.safety_factor, st.fps_ctrl.collected_flora,
         st.fps_ctrl.collected_ore, st.fps_ctrl.piton_count, st.fps_ctrl.flare_count);
     const float kit_w = std::min(max_hud_w, std::min(960.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
-    hud.add_rect(12.0f, row3_y, kit_w, row2_h, 0.04f, 0.06f, 0.09f, 0.80f);
+    hud.add_rect(12.0f, row3_y, kit_w, row2_h, 0.04f, 0.06f, 0.09f, 0.90f);
     hud.add_rect_outline(12.0f, row3_y, kit_w, row2_h, 1.0f, 0.56f, 0.52f, 0.34f, 0.78f);
-    hud.add_text(20.0f, row3_y + 4.0f * ui_sc, 1.00f * ui_sc, kit_bar, 0.92f, 0.88f, 0.74f, 1.0f);
+    hud.add_text(20.0f, row3_y + 4.0f * ui_sc, 1.00f * ui_sc, kit_bar, 0.92f, 0.88f, 0.74f, 1.0f, kit_w - 16.0f);
     if (pres.locale != "en") {
         const float loc_y = row3_y + row2_h + 4.0f;
         hud.add_rect(12.0f, loc_y, 320.0f * ui_sc, row2_h, 0.05f, 0.07f, 0.11f, 0.84f);
@@ -124,16 +124,27 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         hud.add_rect(hint_x, hint_y, hint_w, hint_h, 0.03f, 0.05f, 0.09f, 0.92f);
         hud.add_rect_outline(hint_x, hint_y, hint_w, hint_h, 2.0f, 0.04f, 0.90f, 0.85f, 1.0f);
         hud.add_text(hint_x + 12.0f, hint_y + 8.0f * ui_sc, 1.00f * ui_sc,
-                     "CONTROLS: CLICK TO CAPTURE MOUSE | ESC RELEASE CURSOR", 0.72f, 0.98f, 0.94f, 1.0f);
+                     "CONTROLS: CLICK TO CAPTURE MOUSE | ESC RELEASE CURSOR", 0.72f, 0.98f, 0.94f, 1.0f,
+                     hint_w - 24.0f);
         hud.add_text(hint_x + 12.0f, hint_y + 29.0f * ui_sc, 1.00f * ui_sc,
                      "WASD Move | Click/H Hammer | E Interact | L Lamp | ESC (uncaptured) Menu", 0.92f, 0.95f, 0.98f,
-                     1.0f);
+                     1.0f, hint_w - 24.0f);
     }
+    float card_y = st.controls_hint.active ? (hint_y + hint_h + 8.0f) : hint_y;
+    const float guide_max_w = std::min(max_hud_w, std::max(320.0f, rad_left - 24.0f));
     if (st.first_session_guide.visible() && !st.pause_menu.open) {
-        const float guide_y = st.controls_hint.active ? (hint_y + hint_h + 8.0f) : hint_y;
-        const float guide_max_w = std::min(max_hud_w, std::max(320.0f, rad_left - 24.0f));
+        const float guide_y = card_y;
+        card_y += 64.0f * ui_sc;
         draw_first_session_guide(hud, width, height, ui_sc, guide_y, guide_max_w, st.first_session_guide, pres.bindings,
                                  GuideHintContext{st.fps_ctrl.lantern_lit, streamer.has_checkpoint_breadcrumb()});
+    }
+    if (st.lamp_told.help_s > 0.0f && !st.pause_menu.open) {
+        const float card_w = std::min(guide_max_w, 680.0f * ui_sc);
+        hud.add_rect(12.0f, card_y, card_w, 56.0f * ui_sc, 0.03f, 0.05f, 0.09f, 0.92f);
+        hud.add_rect_outline(12.0f, card_y, card_w, 56.0f * ui_sc, 2.0f, 0.96f, 0.78f, 0.30f, 0.98f);
+        hud.add_text(24.0f, card_y + 9.0f * ui_sc, ui_sc, dark_help_title(), 0.96f, 0.78f, 0.30f, 1.0f, card_w - 24.0f);
+        hud.add_text(24.0f, card_y + 31.0f * ui_sc, ui_sc, dark_help_words(pres.bindings), 0.94f, 0.96f, 0.99f, 1.0f,
+                     card_w - 24.0f);
     }
 
     // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7,
@@ -143,7 +154,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         const float my0 = 12.0f;
         const float grid_x0 = mx0 + (rad_w - rad_grid_w) * 0.5f;
         const float grid_y0 = my0 + 28.0f * rad_sc;
-        hud.add_rect(mx0, my0, rad_w, rad_h, 0.03f, 0.05f, 0.08f, 0.84f);
+        hud.add_rect(mx0, my0, rad_w, rad_h, 0.03f, 0.05f, 0.08f, 0.92f);
         hud.add_rect_outline(mx0, my0, rad_w, rad_h, 1.2f, 0.34f, 0.62f, 0.78f, 0.88f);
 
         float gyro_deg = std::fmod(st.yaw * (180.0f / 3.14159265f), 360.0f);
@@ -152,7 +163,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         char rhead[96];
         std::snprintf(rhead, sizeof(rhead), "dY=%+lld | GYRO %.0f | MAG %.0f",
                       static_cast<long long>(st.radar_slice_dy), gyro_deg, mag_deg);
-        hud.add_text(mx0 + 6.0f * rad_sc, my0 + 6.0f * rad_sc, rad_sc, rhead, 0.76f, 0.94f, 1.0f, 1.0f);
+        hud.add_text(mx0 + 6.0f * rad_sc, my0 + 6.0f * rad_sc, rad_sc, rhead, 0.76f, 0.94f, 1.0f, 1.0f,
+                     rad_w - 12.0f * rad_sc);
 
         const auto snap = streamer.map_snapshot(rad_r, st.radar_slice_dy);
         for (std::size_t idx_m = 0; idx_m < snap.size(); ++idx_m) {
@@ -234,8 +246,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                              0.95f, 0.32f, 1.0f);
             }
         }
-        hud.add_text(mx0 + 6.0f * rad_sc, my0 + rad_h - 17.0f * rad_sc, rad_sc, "[/] SLICE +UP -DN !GAS TAB", 0.68f,
-                     0.82f, 0.90f, 0.95f);
+        hud.add_text(mx0 + 6.0f * rad_sc, my0 + rad_h - 17.0f * rad_sc, rad_sc, "[/] SLICE +UP -DN !GAS TAB", 0.76f,
+                     0.90f, 0.97f, 1.0f);
     }
 
     if (st.user_settings.show_frame_times) {
@@ -276,7 +288,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         hud.add_rect(cx_px - pr_w * 0.5f, cy_px + 22.0f * ui_sc, pr_w, pr_h, 0.03f, 0.06f, 0.10f, 0.82f);
         hud.add_rect_outline(cx_px - pr_w * 0.5f, cy_px + 22.0f * ui_sc, pr_w, pr_h, 1.0f, 0.90f, 0.72f, 0.32f, 0.90f);
         hud.add_text(cx_px - pr_w * 0.5f + 12.0f * ui_sc, cy_px + 28.0f * ui_sc, 1.05f * ui_sc, prompt, 1.0f, 0.92f,
-                     0.62f, 1.0f);
+                     0.62f, 1.0f, pr_w - 24.0f * ui_sc);
     }
 
     // Queued multi-line accessible closed-caption stack (up to 4 lines, §15.5, AP8-A4)
@@ -288,14 +300,14 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     hud.add_rect(12.0f, cap_y, cap_w, cap_h, 0.03f, 0.05f, 0.08f, 0.84f);
     hud.add_rect_outline(12.0f, cap_y, cap_w, cap_h, 1.0f, 0.42f, 0.48f, 0.56f, 0.72f);
     if (st.caption_queue.empty()) {
-        hud.add_text(22.0f, cap_y + 6.0f * ui_sc, 1.04f * ui_sc, st.caption, 0.92f, 0.88f, 0.62f, 1.0f);
+        hud.add_text(22.0f, cap_y + 6.0f * ui_sc, 1.04f * ui_sc, st.caption, 0.92f, 0.88f, 0.62f, 1.0f, cap_w - 20.0f);
     } else {
         for (std::size_t ci = 0; ci < st.caption_queue.size(); ++ci) {
             const bool latest = (ci + 1u == st.caption_queue.size());
             const float alpha = latest ? 1.0f : 0.78f;
             hud.add_text(22.0f, cap_y + 6.0f * ui_sc + static_cast<float>(ci) * line_h, 1.00f * ui_sc,
                          st.caption_queue[ci].text, latest ? 0.96f : 0.78f, latest ? 0.90f : 0.82f,
-                         latest ? 0.62f : 0.74f, alpha);
+                         latest ? 0.62f : 0.74f, alpha, cap_w - 20.0f);
         }
     }
 

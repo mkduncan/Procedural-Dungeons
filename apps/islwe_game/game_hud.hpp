@@ -5,6 +5,7 @@
 #include "game_saves.hpp"
 #include "game_settings.hpp"
 #include "infinite_world.hpp"
+#include "lamp_words.hpp"
 #include "play_core.hpp"
 
 #include "islwe/render/renderer.hpp"
@@ -52,6 +53,7 @@ struct PlayState : PlayCore {
     UserSettings user_settings{};
     ControlsHintState controls_hint{};
     FirstSessionGuideState first_session_guide{};
+    LampTold lamp_told{};
     bool hammer_hit_rock_this_frame{false};
     PauseMenuState pause_menu{};
     FrameTimeOverlayTracker frametime_overlay{};

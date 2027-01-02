@@ -15,7 +15,8 @@
 - **Click** inside the game viewport (or press **`M`**) to capture the mouse for first-person look.
 - Press **`Esc`** while the mouse is captured to release the cursor. Press **`Esc`** again while uncaptured to open/close the **Pause & Settings Menu**:
   - **Resume / Continue Latest Save / Quick-Save / Quick-Load / Quit**, and the seed of this world below them.
-  - **Quality Tier** (`Low` / `Medium` / `High` / `Ultra`) — changes the shadow of the lamp (none in `Low`), the size of the textures, the number of lights and the dust in the air, and nothing in the world itself. Beside it stand **Resolution Scale**, **Graphics Device**, **VSync** and **Display Mode**
+  - **Brightness** (`-2` to `+2` stops; also in the main menu) multiplies what your eyes are used to. Turn it until you can just see the left one of the three grey marks. It lights nothing that has no light
+  - **Quality Tier** (`Low` / `Medium` / `High` / `Ultra`) — changes how fine the shadows are, how often the shadow of a light follows what moves, the size of the textures and the dust in the air, and nothing in the world itself. Beside it stand **Resolution Scale**, **Graphics Device**, **VSync** and **Display Mode**
   - **Field of View** (`60°–100°`; `settings.json` takes `55°–105°`), **four volumes** (master, music, effects, voice), **Mouse Sensitivity**, **Invert Look Y**, **UI Scale** (`1.00x`, `1.25x`, `1.50x`; `F2` also gives `1.75x`), **Frame Time Display** and **First Steps Guide**
   - **Controls & Key Rebinding** changes 15 keys: the four of walking, jump, crouch, interact, hammer, dig, lamp, flare, chalk, waystone, beacon and the frame time display. All other keys, the mouse buttons and the gamepad buttons can be changed only in the file `settings.json` (`%LOCALAPPDATA%\ProceduralDungeons` on Windows, `${XDG_DATA_HOME:-~/.local/share}/procedural-dungeons` on Linux) or with `--bindings`.
 
@@ -33,7 +34,7 @@
 | Default Input | Action |
 | :--- | :--- |
 | `E` or `Middle Click` (Gamepad `X` / West) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
-| `L` (Gamepad `Y` / North or `LT`) | Light or put out the safety lamp. Its badge says what the flame shows: `LAMP:OK[*]`, `LAMP:HALO[^]` and `LAMP:HISS[!!]` (methane), `LAMP:LEL[!!]` (explosive air), `LAMP:LOW-O2[v]`, `LAMP:OUT[X]` |
+| `L` (Gamepad `Y` / North or `LT`) | Light or put out the safety lamp. Its oil lasts `50` minutes: from `15` minutes on the flame is smaller, from `3` minutes on small. Key `2` makes oil from what fungi give. Its badge says what the flame shows: `LAMP:OK[*]`, `LAMP:HALO[^]` and `LAMP:HISS[!!]` (methane), `LAMP:LEL[!!]` (explosive air), `LAMP:LOW-O2[v]`, `LAMP:OUT[X]` |
 | `H` or `Left Click` (Gamepad `RB` or `RT`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap (while captured; first uncaptured Left Click captures the mouse) |
 | `R` (Gamepad `LB`) | Excavate persistent `Dcal` rock spheres, breach concealed `0.85 m` `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability (`Right Click` defaults to hold-to-look) |
 | `G` | Throw a burning flare, which lights the place and dazzles rock lurkers, or a stone when there are no flares left |

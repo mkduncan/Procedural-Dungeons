@@ -160,9 +160,10 @@ void draw_first_session_guide(render::HudCanvas& hud, std::uint32_t width, std::
 
     hud.add_rect(x0, y0, card_w, card_h, 0.03f, 0.05f, 0.09f, 0.92f);
     hud.add_rect_outline(x0, y0, card_w, card_h, 2.0f, br, bg, bb, 0.98f);
-    hud.add_text(x0 + 12.0f, y0 + 9.0f * sc, sc, format_first_session_guide_title(st), br, bg, bb, 1.0f);
+    hud.add_text(x0 + 12.0f, y0 + 9.0f * sc, sc, format_first_session_guide_title(st), br, bg, bb, 1.0f,
+                 card_w - 24.0f);
     hud.add_text(x0 + 12.0f, y0 + 31.0f * sc, sc, format_first_session_guide_hint(st, bind, ctx), 0.94f, 0.96f, 0.99f,
-                 1.0f);
+                 1.0f, card_w - 24.0f);
 }
 
 } // namespace islwe::game
