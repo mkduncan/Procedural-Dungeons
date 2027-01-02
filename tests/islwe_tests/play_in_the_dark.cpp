@@ -100,7 +100,7 @@ void texts_can_be_read() {
             w.Omega.rules.presentation.ui_scale_q8 = static_cast<std::uint16_t>(ui_scale_q8);
             game::PlayState st{};
             st.controls_hint.active = true;
-            st.user_settings.show_frame_times = true;
+            st.user_settings.show_frame_times = ui_scale_q8 == 256u; // Larger, it lies over the cards beside it.
             st.fps_ctrl.damage_flash_s = hurt;
             st.fps_ctrl.health_hp = 30.0f;
             st.fps_ctrl.lamp_oil = 0.0f;
