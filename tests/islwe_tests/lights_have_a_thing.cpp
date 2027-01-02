@@ -3,7 +3,7 @@
 #include "infinite_world.hpp"
 
 #include "islwe/core/spatial.hpp"
-#include "islwe/render/renderer.hpp"
+#include "islwe/render/render_types.hpp"
 
 #include <algorithm>
 #include <array>
@@ -82,11 +82,24 @@ void lights_come_by_and_by() {
     CHECK(rooms == 3u && came_or_went >= 3u && most < 0.15f && fewest_whole >= 7u);
 }
 
+// What of the world is in a picture of 16 to 9 and 63 degrees of height, for an eye with this view
+[[nodiscard]] std::array<float, 16> in_the_picture(const std::array<float, 16>& view) {
+    constexpr float kNear = 0.10f, kFar = 256.0f;
+    const float high = 1.0f / std::tan(0.55f);
+    std::array<float, 16> m{};
+    for (std::size_t c = 0; c < 16u; c += 4u) {
+        m[c] = view[c] * high * 9.0f / 16.0f;
+        m[c + 1u] = -view[c + 1u] * high;
+        m[c + 2u] = (view[c + 2u] * kFar + (c == 12u ? kNear * kFar : 0.0f)) / (kNear - kFar);
+        m[c + 3u] = -view[c + 2u];
+    }
+    return m;
+}
+
 // The same for somebody who turns round where more lights are in view than a picture has place for: of a light that is
 // in view in two pictures, one after the other, no more than a seventh may come or go between them.
 void lights_stay_when_one_turns_round() {
     runtime::InfiniteWorldStreamer st(seed128_from_u64(42ull, 0ull), 0u);
-    const auto proj = render::make_vulkan_perspective(1.10f, 16.0f / 9.0f, 0.10f, 256.0f);
     std::size_t rooms = 0u, looked_at = 0u, changed = 0u, two_with_one_name = 0u;
     float most = 0.0f;
     for (std::int64_t i = 0; i < 125 && rooms < 3u; ++i) {
@@ -111,8 +124,8 @@ void lights_stay_when_one_turns_round() {
         };
         for (int step = 0; step < 42; ++step) {
             const float yaw = 0.15f * static_cast<float>(step);
-            const auto view = render::mul_mat4(
-                proj, render::make_look_at(x, y, z, x + std::sin(yaw), y, z - std::cos(yaw), 0.0f, 1.0f, 0.0f));
+            const auto view = in_the_picture(
+                render::make_look_at(x, y, z, x + std::sin(yaw), y, z - std::cos(yaw), 0.0f, 1.0f, 0.0f));
             std::vector<render::GpuPresentationVertex> vertices;
             std::vector<std::uint32_t> indices;
             render::SceneLightsUbo picture{};
