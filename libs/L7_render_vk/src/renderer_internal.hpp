@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/spatial.hpp"
 #include "islwe/render/renderer.hpp"
 
 #include <vulkan/vulkan.h>
@@ -55,6 +56,27 @@ struct ChunkMeshGpu {
     VkBufferRes ibo{};
     std::uint32_t index_count{0};
     std::uint64_t generation{0};
+    Box3 box{}; // Of its corners, seen from its chunk
+};
+
+struct DepthCube {
+    VkImage image{VK_NULL_HANDLE};
+    VkDeviceMemory memory{VK_NULL_HANDLE};
+    VkDeviceSize bytes{0};
+    VkImageView view{VK_NULL_HANDLE};
+    std::array<VkImageView, kLightSides> sides{};
+    std::array<VkFramebuffer, kLightSides> framebuffers{};
+};
+
+// A mesh that stands in the way of light, where it is in this picture
+struct ShadowCaster {
+    VkBuffer vbo{VK_NULL_HANDLE};
+    VkBuffer ibo{VK_NULL_HANDLE};
+    std::uint32_t index_count{0};
+    std::uint32_t instance_slot{0};
+    Box3 box{};
+    std::uint64_t stamp{0}; // Of which mesh it is, and in which state
+    std::uint32_t first_index{0};
 };
 
 struct VulkanRenderer::Impl {
@@ -75,6 +97,7 @@ struct VulkanRenderer::Impl {
     VkSurfaceKHR surface{VK_NULL_HANDLE};
     VkPhysicalDevice phys_device{VK_NULL_HANDLE};
     VkPhysicalDeviceMemoryProperties mem_props{};
+    std::uint32_t max_image_px{4096};
     VkDevice device{VK_NULL_HANDLE};
     std::uint32_t queue_family{0};
     VkQueue queue{VK_NULL_HANDLE};
@@ -111,13 +134,22 @@ struct VulkanRenderer::Impl {
 
     // 6-Face Omnidirectional Lantern Depth Cubemap (§14.1)
     std::uint32_t shadow_size{512};
-    VkImage shadow_cube_image{VK_NULL_HANDLE};
-    VkDeviceMemory shadow_cube_mem{VK_NULL_HANDLE};
-    VkDeviceSize shadow_cube_alloc_bytes{0};
-    VkImageView shadow_cube_view{VK_NULL_HANDLE};
-    std::array<VkImageView, 6> shadow_face_views{};
-    std::array<VkFramebuffer, 6> shadow_framebuffers{};
+    DepthCube lamp_cube{};
+    DepthCube lamp_still{}; // What does not move, kept while the lamp stands where it is
+    bool lamp_still_drawn{false};
+    std::array<std::int64_t, 3> lamp_origin{};
+    std::array<float, 4> lamp_seen_from{}; // And how far it reached
+    std::uint64_t lamp_surroundings{0};
     VkRenderPass shadow_render_pass{VK_NULL_HANDLE};
+    VkRenderPass shadow_again_render_pass{VK_NULL_HANDLE}; // Draws over what is there
+
+    // What stands around each light of the world, in one image (light_slots.hpp)
+    LightSlots light_slots{};
+    std::uint32_t light_side_px{0};
+    VkImageRes light_shadows{};
+    VkFramebuffer light_shadows_framebuffer{VK_NULL_HANDLE};
+    VkSampler shadow_sampler{VK_NULL_HANDLE};
+    VkImageRes reflected_tex{}; // What a rough mirror sends back
     VkPipelineLayout shadow_pipe_layout{VK_NULL_HANDLE};
     VkPipeline shadow_pipeline{VK_NULL_HANDLE};
 
@@ -367,165 +399,159 @@ struct VulkanRenderer::Impl {
         return true;
     }
 
-    void destroy_shadow_cubemap_resources() {
-        for (auto& fb : shadow_framebuffers) {
-            if (fb) {
-                vkDestroyFramebuffer(device, fb, nullptr);
-                fb = VK_NULL_HANDLE;
-            }
-        }
-        for (auto& v : shadow_face_views) {
-            if (v) {
-                vkDestroyImageView(device, v, nullptr);
-                v = VK_NULL_HANDLE;
-            }
-        }
-        if (shadow_cube_view) {
-            vkDestroyImageView(device, shadow_cube_view, nullptr);
-            shadow_cube_view = VK_NULL_HANDLE;
-        }
-        if (shadow_cube_image) {
-            vkDestroyImage(device, shadow_cube_image, nullptr);
-            shadow_cube_image = VK_NULL_HANDLE;
-        }
-        if (shadow_cube_mem) {
-            vkFreeMemory(device, shadow_cube_mem, nullptr);
-            shadow_cube_mem = VK_NULL_HANDLE;
-        }
-        if (tracked_vram_bytes >= shadow_cube_alloc_bytes) {
-            tracked_vram_bytes -= shadow_cube_alloc_bytes;
-        } else {
-            tracked_vram_bytes = 0;
-        }
-        shadow_cube_alloc_bytes = 0;
+    void count_bytes_less(VkDeviceSize bytes) noexcept {
+        tracked_vram_bytes -= std::min(tracked_vram_bytes, bytes);
         sync_vram_telemetry();
     }
 
-    bool build_shadow_cubemap_resources(std::uint32_t req_size) {
-        // Atomic build-then-swap: NEVER destroy the live cubemap before the new one succeeds (D13)
-        const std::uint32_t new_size = std::clamp(req_size, 1u, 2048u);
-        VkImage new_img = VK_NULL_HANDLE;
-        VkDeviceMemory new_mem = VK_NULL_HANDLE;
-        VkDeviceSize new_alloc = 0;
-        VkImageView new_cube_view = VK_NULL_HANDLE;
-        std::array<VkImageView, 6> new_face_views{};
-        std::array<VkFramebuffer, 6> new_fbs{};
+    void destroy_depth_cube(DepthCube& c) {
+        for (auto& fb : c.framebuffers)
+            if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+        for (auto& v : c.sides)
+            if (v) vkDestroyImageView(device, v, nullptr);
+        if (c.view) vkDestroyImageView(device, c.view, nullptr);
+        if (c.image) vkDestroyImage(device, c.image, nullptr);
+        if (c.memory) vkFreeMemory(device, c.memory, nullptr);
+        count_bytes_less(c.bytes);
+        c = DepthCube{};
+    }
 
-        auto cleanup_new = [&]() {
-            for (auto& fb : new_fbs) {
-                if (fb) vkDestroyFramebuffer(device, fb, nullptr);
-            }
-            for (auto& v : new_face_views) {
-                if (v) vkDestroyImageView(device, v, nullptr);
-            }
-            if (new_cube_view) vkDestroyImageView(device, new_cube_view, nullptr);
-            if (new_img) vkDestroyImage(device, new_img, nullptr);
-            if (new_mem) vkFreeMemory(device, new_mem, nullptr);
-            if (tracked_vram_bytes >= new_alloc) {
-                tracked_vram_bytes -= new_alloc;
-            } else {
-                tracked_vram_bytes = 0;
-            }
-            new_alloc = 0;
-            sync_vram_telemetry();
-        };
-
-        auto ci = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
-        ci.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-        ci.imageType = VK_IMAGE_TYPE_2D;
-        ci.format = shadow_format;
-        ci.extent = {new_size, new_size, 1u};
-        ci.mipLevels = 1u;
-        ci.arrayLayers = 6u;
-        ci.samples = VK_SAMPLE_COUNT_1_BIT;
-        ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage =
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (vkCreateImage(device, &ci, nullptr, &new_img) != VK_SUCCESS) return false;
-        VkMemoryRequirements mr{};
-        vkGetImageMemoryRequirements(device, new_img, &mr);
-        const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (mt == 0xFFFFFFFFu) {
-            cleanup_new();
-            return false;
-        }
-        auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
-        ai.allocationSize = mr.size;
-        ai.memoryTypeIndex = mt;
-        if (vkAllocateMemory(device, &ai, nullptr, &new_mem) != VK_SUCCESS) {
-            cleanup_new();
-            return false;
-        }
-        new_alloc = mr.size;
-        tracked_vram_bytes += mr.size;
-        if (vkBindImageMemory(device, new_img, new_mem, 0) != VK_SUCCESS) {
-            cleanup_new();
-            return false;
-        }
-        auto cvi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
-        cvi.image = new_img;
-        cvi.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
-        cvi.format = shadow_format;
-        cvi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 6};
-        if (vkCreateImageView(device, &cvi, nullptr, &new_cube_view) != VK_SUCCESS) {
-            cleanup_new();
-            return false;
-        }
-        for (std::uint32_t f = 0; f < 6u; ++f) {
-            auto fvi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
-            fvi.image = new_img;
-            fvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            fvi.format = shadow_format;
-            fvi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, f, 1};
-            if (vkCreateImageView(device, &fvi, nullptr, &new_face_views[f]) != VK_SUCCESS) {
-                cleanup_new();
+    bool make_depth_cube(std::uint32_t size, DepthCube& out) {
+        DepthCube c{};
+        const auto made = [&]() -> bool {
+            auto ci = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+            ci.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+            ci.imageType = VK_IMAGE_TYPE_2D;
+            ci.format = shadow_format;
+            ci.extent = {size, size, 1u};
+            ci.mipLevels = 1u;
+            ci.arrayLayers = kLightSides;
+            ci.samples = VK_SAMPLE_COUNT_1_BIT;
+            ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            if (vkCreateImage(device, &ci, nullptr, &c.image) != VK_SUCCESS) return false;
+            VkMemoryRequirements mr{};
+            vkGetImageMemoryRequirements(device, c.image, &mr);
+            auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+            ai.allocationSize = mr.size;
+            ai.memoryTypeIndex = find_memory_type(mem_props, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            if (ai.memoryTypeIndex == 0xFFFFFFFFu || vkAllocateMemory(device, &ai, nullptr, &c.memory) != VK_SUCCESS) {
                 return false;
             }
-        }
-        if (!use_vk13_dynamic && shadow_render_pass) {
-            for (std::uint32_t f = 0; f < 6u; ++f) {
-                auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
-                fbi.renderPass = shadow_render_pass;
-                fbi.attachmentCount = 1u;
-                fbi.pAttachments = &new_face_views[f];
-                fbi.width = new_size;
-                fbi.height = new_size;
-                fbi.layers = 1u;
-                if (vkCreateFramebuffer(device, &fbi, nullptr, &new_fbs[f]) != VK_SUCCESS) {
-                    cleanup_new();
+            c.bytes = mr.size;
+            tracked_vram_bytes += mr.size;
+            if (vkBindImageMemory(device, c.image, c.memory, 0) != VK_SUCCESS) return false;
+            auto vi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+            vi.image = c.image;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+            vi.format = shadow_format;
+            vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kLightSides};
+            if (vkCreateImageView(device, &vi, nullptr, &c.view) != VK_SUCCESS) return false;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            for (std::uint32_t f = 0; f < kLightSides; ++f) {
+                vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, f, 1};
+                if (vkCreateImageView(device, &vi, nullptr, &c.sides[f]) != VK_SUCCESS) return false;
+                if (!use_vk13_dynamic && !make_depth_framebuffer(c.sides[f], size, size, c.framebuffers[f]))
                     return false;
-                }
             }
-        }
-        // Clear all 6 depth faces to 1.0f and leave in SHADER_READ_ONLY_OPTIMAL so shadow-off frames skip shadow
-        // passes.
-        VkCommandBuffer cb = begin_one_shot();
-        if (!cb) {
-            cleanup_new();
+            return true;
+        }();
+        // Nothing is in the way of light yet
+        if (!made || !clear_depth(c.image, kLightSides)) {
+            destroy_depth_cube(c);
             return false;
         }
-        transition_image(cb, new_img, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_UNDEFINED,
+        destroy_depth_cube(out);
+        out = c;
+        sync_vram_telemetry();
+        return true;
+    }
+
+    bool make_depth_framebuffer(VkImageView view, std::uint32_t w, std::uint32_t h, VkFramebuffer& out) {
+        auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
+        fbi.renderPass = shadow_render_pass;
+        fbi.attachmentCount = 1u;
+        fbi.pAttachments = &view;
+        fbi.width = w;
+        fbi.height = h;
+        fbi.layers = 1u;
+        return vkCreateFramebuffer(device, &fbi, nullptr, &out) == VK_SUCCESS;
+    }
+
+    bool clear_depth(VkImage image, std::uint32_t layers) {
+        VkCommandBuffer cb = begin_one_shot();
+        if (!cb) return false;
+        transition_image(cb, image, VK_IMAGE_ASPECT_DEPTH_BIT, layers, VK_IMAGE_LAYOUT_UNDEFINED,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkClearDepthStencilValue clr{1.0f, 0u};
-        VkImageSubresourceRange rng{VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 6u};
-        vkCmdClearDepthStencilImage(cb, new_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clr, 1u, &rng);
-        transition_image(cb, new_img, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        const VkClearDepthStencilValue nothing{1.0f, 0u};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, layers};
+        vkCmdClearDepthStencilImage(cb, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &nothing, 1u, &all);
+        transition_image(cb, image, VK_IMAGE_ASPECT_DEPTH_BIT, layers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         end_one_shot(cb);
+        return true;
+    }
 
-        // Commit swap: now safe to destroy previous shadow cubemap resources
-        destroy_shadow_cubemap_resources();
-        shadow_size = new_size;
-        shadow_cube_image = new_img;
-        shadow_cube_mem = new_mem;
-        shadow_cube_alloc_bytes = new_alloc;
-        shadow_cube_view = new_cube_view;
-        shadow_face_views = new_face_views;
-        shadow_framebuffers = new_fbs;
+    void destroy_light_shadows() {
+        if (light_shadows_framebuffer) vkDestroyFramebuffer(device, light_shadows_framebuffer, nullptr);
+        light_shadows_framebuffer = VK_NULL_HANDLE;
+        destroy_image(light_shadows);
+        light_side_px = 0u;
+    }
+
+    void destroy_shadow_cubemap_resources() {
+        destroy_depth_cube(lamp_cube);
+        destroy_depth_cube(lamp_still);
+        destroy_light_shadows();
+    }
+
+    // The sides of the lamp are as wide as the setting says, and those of the other lights a half to a quarter of it.
+    bool build_shadow_cubemap_resources(std::uint32_t req_size) {
+        const std::uint32_t size = std::clamp(req_size, 1u, 2048u);
+        DepthCube cube{}, still{};
+        if (!make_depth_cube(size, cube) || !make_depth_cube(size, still)) { // What was there before stays
+            destroy_depth_cube(cube);
+            return false;
+        }
+        const std::uint32_t side = std::min(size > 512u ? 256u : (size > 256u ? 192u : 128u),
+                                            max_image_px / std::max(kLightSidesAcross, kLightSidesDown));
+        if (side != light_side_px) {
+            VkImageRes image{};
+            VkFramebuffer framebuffer = VK_NULL_HANDLE;
+            const std::uint32_t w = side * kLightSidesAcross, h = side * kLightSidesDown;
+            if (!create_image_2d(w, h, shadow_format,
+                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT, image) ||
+                (!use_vk13_dynamic && !make_depth_framebuffer(image.view, w, h, framebuffer)) ||
+                !clear_depth(image.image, 1u)) {
+                if (framebuffer) vkDestroyFramebuffer(device, framebuffer, nullptr);
+                destroy_image(image);
+                destroy_depth_cube(cube);
+                destroy_depth_cube(still);
+                return false;
+            }
+            destroy_light_shadows();
+            light_shadows = image;
+            light_shadows_framebuffer = framebuffer;
+            light_side_px = side;
+            light_slots.forget();
+        }
+        destroy_depth_cube(lamp_cube);
+        destroy_depth_cube(lamp_still);
+        lamp_cube = cube;
+        lamp_still = still;
+        lamp_still_drawn = false;
+        shadow_size = size;
         telem.shadow_cubemap_size = shadow_size;
         sync_vram_telemetry();
         return true;
     }
+
+    bool build_reflected_texture();
+    void draw_shadows(const RenderFrameDesc& frame, const std::vector<ShadowCaster>& casters, bool lamp, bool lights,
+                      SceneLightsUbo& ubo);
 
     VkCommandBuffer begin_one_shot() {
         auto ai = vk_init<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
@@ -670,10 +696,12 @@ struct VulkanRenderer::Impl {
     void update_main_descriptors() {
         VkDescriptorImageInfo img0{linear_sampler, albedo_ao_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorBufferInfo buf1{lights_ubo.buffer, 0, sizeof(SceneLightsUbo)};
-        VkDescriptorImageInfo img2{nearest_sampler, shadow_cube_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo img2{shadow_sampler, lamp_cube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo img3{linear_sampler, normal_rm_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo img4{shadow_sampler, light_shadows.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo img5{linear_clamp_sampler, reflected_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 
-        std::array<VkWriteDescriptorSet, 4> w{};
+        std::array<VkWriteDescriptorSet, 6> w{};
         w[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 0,      0, 1,
                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
         w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 1,      0, 1,
@@ -682,6 +710,10 @@ struct VulkanRenderer::Impl {
                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img2,   nullptr, nullptr};
         w[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 3,      0, 1,
                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img3,   nullptr, nullptr};
+        w[4] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 4,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img4,   nullptr, nullptr};
+        w[5] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 5,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img5,   nullptr, nullptr};
         vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(w.size()), w.data(), 0, nullptr);
     }
 

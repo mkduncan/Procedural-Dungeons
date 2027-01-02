@@ -28,11 +28,17 @@ struct RenderFrameDesc {
     std::vector<GpuPresentationVertex> world_vertices;
     std::vector<std::uint32_t> world_indices;
     std::vector<StaticChunkDraw> static_chunk_draws;
-    std::vector<StaticChunkDraw> static_shadow_chunk_draws;
+    std::vector<StaticChunkDraw> static_shadow_chunk_draws; // All that stand in the way of light, in view or not
+    RockInPicture rock_in_picture{};                        // Of world_indices, if any
     std::vector<HudVertex> hud_vertices;
     PushConstants push{};
     SceneLightsUbo lights{};
-    bool render_shadows{true};
+    std::array<std::uint64_t, kMaxSceneLights>
+        light_ids{}; // The same for a light from picture to picture; 0 = its number
+    // For so many lights in each picture the rock around them may be drawn again; 0 = for all that are in view. Until
+    // it is drawn for the first time, a light is not in the picture.
+    std::uint32_t lights_drawn_anew_each_picture{0};
+    bool render_shadows{true};           // Of the lamp. No light of the world goes through rock.
     std::uint32_t shadow_index_count{0}; // 0 = draw all world_indices; >0 = draw only [0..shadow_index_count)
     float max_flicker_frac{-1.0f};       // <0 = shader default (5.5%); >=0 = explicit GPU flicker amplitude cap
     float eye_time_s{-1.0f};             // When the eye sees it; <0 = the eye is used to this picture at once
@@ -169,6 +175,10 @@ struct RendererTelemetry {
     std::uint32_t shadow_cubemap_size{512};
     std::uint64_t frames_rendered{0};
     EyeState eye{}; // After the last picture whose drawing has ended
+    std::uint32_t last_lights_in_picture{0};
+    std::uint32_t last_lights_waiting{0};    // In reach, and the rock around them is not drawn yet or not as it is now
+    std::uint32_t last_lights_drawn_anew{0}; // The rock around them, on six sides
+    std::uint32_t last_shadow_meshes{0};     // Drawn for that and for the lamp
 };
 
 // What a frame holds before exposure and tone curve: linear light, three floats a pixel, rows from the top (§14.5)

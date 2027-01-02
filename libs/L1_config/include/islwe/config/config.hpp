@@ -132,7 +132,7 @@ struct PresentationConfig {
     std::uint32_t shadow_cubemap_size{512};
     bool shadows_enabled{true};
     bool volumetric_dust_enabled{true};
-    std::uint32_t max_point_lights{16};
+    std::uint32_t max_point_lights{128};
     std::uint32_t max_cached_chunk_meshes{96};
     std::uint32_t max_cached_chunk_plans{320};
     std::uint32_t pbr_texture_size{128};

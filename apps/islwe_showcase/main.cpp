@@ -1038,14 +1038,13 @@ int main(int argc, char** argv) try {
             const auto view = render::make_look_at(0.0f, 0.45f, 1.45f, 0.0f, 0.20f, 0.0f, 0.0f, 1.0f, 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
             frame.push.camera_pos_mode = {0.0f, 0.45f, 1.45f, 0.0f}; // UV PBR mode.
-            frame.push.light_pos_radius = {1.3f, 1.5f, 1.4f, 8.0f};  // Key light (warm studio key)
-            frame.push.fog_color_density = {0.01f, 0.015f, 0.025f, 0.01f};
-            frame.push.key_color_shade = {1.0f, 0.92f, 0.82f, static_cast<float>(shade_mode)};
+            render::carry_lamp(frame.push, {1.3f, 1.5f, 1.4f}, render::kLampCandela,
+                               static_cast<float>(shade_mode)); // Key light (warm studio key)
             frame.lights.meta = {2.0f, time_s, -10.0f, 3.0f};
             frame.lights.pos_rad[0] = {-1.5f, 0.8f, 1.1f, 8.0f}; // Fill light (cool soft fill)
-            frame.lights.col_int[0] = {0.38f, 0.62f, 0.96f, 0.85f};
+            frame.lights.col_int[0] = {0.38f, 0.62f, 0.96f, 4.0f};
             frame.lights.pos_rad[1] = {0.2f, 1.2f, -1.6f, 8.0f}; // Rim light (crisp silhouette backlight)
-            frame.lights.col_int[1] = {0.95f, 0.86f, 0.72f, 1.35f};
+            frame.lights.col_int[1] = {0.95f, 0.86f, 0.72f, 6.0f};
         } else {
             const float cx_scr = static_cast<float>(ropts.width) * 0.5f;
             const float cy_scr = static_cast<float>(ropts.height) * 0.5f;
@@ -1095,16 +1094,11 @@ int main(int argc, char** argv) try {
                                      std::sin(fps_ctrl.camera_roll_rad), std::cos(fps_ctrl.camera_roll_rad), 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
             frame.push.camera_pos_mode = {lx, cam_eff_y, lz, 1.0f};
-            const float rig_r =
-                (light_rig_idx == 2) ? 0.5f : ((light_rig_idx == 1) ? 9.5f : ((light_rig_idx == 3) ? 28.0f : 16.0f));
             const float rig_k =
                 (light_rig_idx == 2) ? 0.12f : ((light_rig_idx == 1) ? 0.55f : ((light_rig_idx == 3) ? 1.45f : 1.0f));
-            const float lamp_r = fps_ctrl.lantern_lit ? rig_r : 0.2f;
-            frame.push.light_pos_radius = {lx + 0.35f, cam_eff_y - 0.20f, lz - 0.35f, lamp_r};
-            frame.push.fog_color_density = {0.008f, 0.012f, 0.020f, 0.028f};
-            const float lk_scale = fps_ctrl.lantern_lit ? rig_k : 0.0f;
-            frame.push.key_color_shade = {1.0f * lk_scale, 0.78f * lk_scale, 0.48f * lk_scale,
-                                          static_cast<float>(shade_mode)};
+            render::carry_lamp(frame.push, {lx + 0.35f, cam_eff_y - 0.20f, lz - 0.35f},
+                               fps_ctrl.lantern_lit ? rig_k * render::kLampCandela : 0.0f,
+                               static_cast<float>(shade_mode));
 
             runtime::ScenePresentationOptions sopts{};
             sopts.max_point_lights = rules.presentation.max_point_lights;
@@ -1118,7 +1112,7 @@ int main(int argc, char** argv) try {
                                         frame.lights, &frame.shadow_index_count, &frame.push.mvp,
                                         show_viewmodels ? &fps_ctrl : nullptr, yaw, pitch, &sopts);
             frame.hud_vertices = hud.vertices();
-            frame.render_shadows = shadows_on && fps_ctrl.lantern_lit;
+            frame.render_shadows = shadows_on;
         }
 
         vk.upload_glyph_atlas(atlas);

@@ -14,7 +14,7 @@ Version `3.7.0` can be played, but its world is still simple:
 - **One room to a chunk.** The world is a grid of chunks of 32.768 m. Each holds one chamber, 18 to 28 m across and always at the same height in its chunk, with a few side rooms and short tubes. Openings in its walls, floor and roof, drawn by lot, lead to the next ones. There are no long winding caves and no wide views.
 - **Nine kinds of room:** natural cavern, flooded grotto, crystal rift, selenite geode, lava tube, vent chamber, dungeon, mine and settlement. The rock decides in part which one it is, and a lot decides the rest. A dungeon or a mine ends with its chunk. A settlement is one chunk, and some have an annex in the next.
 - **Few inhabitants.** Five persons turn up again and again, and each always says the same. There are seven kinds of animal. Two of them hunt you.
-- **Always lit.** Every room has its own light, and the view ends at 96 m. Only the lamp in your hand throws shadows. Water is an opaque surface.
+- **Dark, and lit without bounces.** Light comes only from what you can see shine, and rock stops it. What light does after it has hit a wall is missing, so that a shadow is blacker than it would be. The view ends at 96 m. Water is an opaque surface.
 
 What works well is what you do there: dig anywhere and find it as you left it, bring down a roof or prop it up, read the air from the flame of your lamp, hide from creatures that see, hear and smell you, and stop in the middle of a fight and go on exactly there after loading.
 
@@ -65,7 +65,7 @@ A gamepad works for walking, looking, jumping, crouching, `E`, the lamp, the ham
 These are the gaps that you notice first. The complete list is in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
 
 1. **Shape of the world:** one room to a chunk, as said above. No lock stands inside a dungeon, only in the passage to the next chunk. A mine has one level and does not follow its ore into the next chunk. A settlement is a hall of 28 m, in about half of them with up to eight small buildings.
-2. **Light:** no darkness, no light that bounces off rock, no shadows except those of the lamp, and none at all in the quality `Low`. Fog hides everything beyond 96 m.
+2. **Light:** none that bounces off rock, so that the shadows in a lit hall are black. Nothing beyond 96 m is drawn, not even a fire there.
 3. **Water:** it stands in pools. No river flows through the rooms, and no passage lies under water.
 4. **Life:** nobody trades, works, sleeps or remembers you. A second model beside the rooms computes three holds with their stocks, caravans, history and wildlife, but only in numbers. You meet it mostly where crafting takes from the stock of one hold.
 5. **Sound:** outside mines every room has the same echo. Rivers, wheels and forges have no sound of their own. Voices come from a simple formant synthesizer with a lexicon of 744 words (provenance unconfirmed); on Windows, `Shift+V` takes the voice of the system instead.
@@ -161,12 +161,12 @@ All eight say their version, `3.7.0`, with `--version`, explain themselves with 
 | `gate_2_spatial_and_predicates` | Places in millimetres, exact geometry, and the directions of the camera | `84` | `722` |
 | `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `653` | `124,638` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,256` | `117,700` |
-| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `461` | `1,466` |
+| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `465` | `2,004` |
 | `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `713` | `1,993` |
 | `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `657` | `1,949` |
-| `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `211` | `3,901` |
-| **Gates 1 to 7** | Without a graphics card | **`4,206`** | **`249,594`** |
-| **All** | | **`4,417`** | **`253,495`** |
+| `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `250` | `2,378` |
+| **Gates 1 to 7** | Without a graphics card | **`4,210`** | **`250,132`** |
+| **All** | | **`4,460`** | **`252,510`** |
 
 CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A full run has 15 jobs. Besides the gates they run ten fuzz targets, the address, leak, undefined-behaviour and thread sanitizers, static analysis and coverage, compare the hashes of all four builds, go through every gate of 200 worlds from both sides, and start and play the packaged game in a window. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists the runs.
 

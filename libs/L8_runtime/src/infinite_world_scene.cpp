@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace islwe::runtime {
@@ -22,6 +24,11 @@ StableId picture_id(const LivePhysicsProp& pp) noexcept {
 constexpr float kStirsMps = 0.15f, kWalksMps = 0.38f, kRunsMps = 6.0f;
 constexpr float kOffItsWayRad = 0.07f; // 4 degrees
 constexpr float kTurnsRadPerS = 12.0f;
+
+constexpr float kSeenM = 98.0f; // All rock nearer than this is there, and the veil ends before it
+// Whoever is nearer than this is there, because their room is. What shines of them comes up before, and not at once.
+constexpr float kFolkSeenM = 2.0f * 32.768f;
+constexpr float kFolkInFullM = 44.0f;
 
 float front_on_its_way(float front, float way, float mps) noexcept {
     if (mps < kWalksMps || mps > kRunsMps) return front;
@@ -121,26 +128,43 @@ void InfiniteWorldStreamer::build_render_scene(
     if (pres_opts && pres_opts->static_shadow_chunk_draws_out) pres_opts->static_shadow_chunk_draws_out->clear();
 
     struct RankedLight {
-        float sort_key{};
-        float lx{}, ly{}, lz{}, rad{};
-        float r{}, g{}, b{}, inten{};
+        bool in_view{};   // Its light may fall on something in the picture
+        float sort_key{}; // Less for what matters more to the picture
+        std::uint64_t id{};
+        std::array<float, 4> at{};
+        std::array<float, 4> light{};
     };
     std::vector<RankedLight> all_lights;
-    auto push_ranked_light = [&](float lx, float ly, float lz, float rad, float r, float g, float b, float inten) {
-        const float ddx = lx - cam_lx, ddy = ly - cam_ly, ddz = lz - cam_lz;
-        float score = ddx * ddx + ddy * ddy + ddz * ddz;
-        if (view_proj_cull) {
-            const Aabb3f lbox{lx - rad, ly - rad, lz - rad, lx + rad, ly + rad, lz + rad};
-            if (!frustum_intersects_aabb(*view_proj_cull, lbox)) {
-                score += 10000.0f; // Prioritize visible frustum lights over behind-camera lights (AP2-B12)
-            }
-        }
-        all_lights.push_back({score, lx, ly, lz, rad, r, g, b, inten});
+    std::vector<WorldLightPoint> place_lights; // In metres from the chunk of the player
+    const float flame_flickers = std::min(0.02f, pres_opts ? std::max(pres_opts->flicker_cap_frac, 0.0f) : 0.02f);
+    const auto push_shine = [&](std::uint64_t id, float lx, float ly, float lz, const Shine& s, bool of_folk = false) {
+        ly += s.up_m;
+        const float dx = lx - cam_lx, dy = ly - cam_ly, dz = lz - cam_lz;
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (d >= (of_folk ? kFolkSeenM : kSeenM + s.reach_m)) return;
+        const Aabb3f around{lx - s.reach_m, ly - s.reach_m, lz - s.reach_m,
+                            lx + s.reach_m, ly + s.reach_m, lz + s.reach_m};
+        const bool may_fall_into_view = !view_proj_cull || frustum_intersects_aabb(*view_proj_cull, around);
+        float candela = s.candela;
+        if (s.burns) candela *= 1.0f + flame_flickers * std::sin(time_s * 7.1f + static_cast<float>(id % 628u) * 0.01f);
+        if (of_folk) candela *= std::min((kFolkSeenM - d) / (kFolkSeenM - kFolkInFullM), 1.0f);
+        all_lights.push_back({may_fall_into_view,
+                              d / std::pow(s.candela, 0.25f),
+                              std::max<std::uint64_t>(id, 1u),
+                              {lx, ly, lz, s.reach_m},
+                              {s.rgb[0], s.rgb[1], s.rgb[2], candela}});
     };
-    const auto push_shine = [&](float lx, float ly, float lz, const Shine& s) {
-        push_ranked_light(lx, ly + s.up_m, lz, s.reach_m, s.rgb[0], s.rgb[1], s.rgb[2], s.strength);
+    const auto number_of = [](auto... parts) { // The same for the same light in each picture, and for no other
+        std::uint64_t h = 0xCBF29CE484222325ull;
+        const auto take = [&h](std::uint64_t part) {
+            h ^= part;
+            h = (h ^ (h >> 30u)) * 0xBF58476D1CE4E5B9ull;
+            h = (h ^ (h >> 27u)) * 0x94D049BB133111EBull;
+            h ^= h >> 31u;
+        };
+        (take(static_cast<std::uint64_t>(parts)), ...);
+        return h;
     };
-    float water_y_local = -100.0f;
 
     const ChunkCoord3D cur_origin = origin_chunk();
     const int max_shell = (max_cached_meshes_ >= 48u) ? 3 : 1;
@@ -224,6 +248,33 @@ void InfiniteWorldStreamer::build_render_scene(
                     const int r = std::max({std::abs(dx), std::abs(dy), std::abs(dz)});
                     const ChunkCoord3D c{origin_chunk_.x + dx, origin_chunk_.y + dy, origin_chunk_.z + dz};
 
+                    // Also of what is out of view: its lights may fall into the view.
+                    if (auto pit = plans_.find(c); pit != plans_.end() && pit->second.plan) {
+                        const auto& p = *pit->second.plan;
+                        const float ch_ox = static_cast<float>(dx) * kChunkM;
+                        const float ch_oy = static_cast<float>(dy) * kChunkM;
+                        const float ch_oz = static_cast<float>(dz) * kChunkM;
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            cur_wind_vx = p.wind_vx;
+                            cur_wind_vy = p.wind_vy;
+                            cur_wind_vz = p.wind_vz;
+                        }
+                        if (p.has_water && std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) <= 1) {
+                            const float w_delta = sluice_water_deltas_.count(c) ? sluice_water_deltas_.at(c) : 0.0f;
+                            const auto i = static_cast<std::size_t>(dx + 1 + 3 * (dy + 1) + 9 * (dz + 1));
+                            lights_out.water_levels[i / 4u][i % 4u] = ch_oy + p.water_ly + w_delta;
+                        }
+                        for (std::size_t i = 0; i < p.lights.size(); ++i) {
+                            auto l = p.lights[i];
+                            l.lx += ch_ox;
+                            l.ly += ch_oy;
+                            l.lz += ch_oz;
+                            l.hangs_from_ly += ch_oy;
+                            push_shine(number_of(c.x, c.y, c.z, i), l.lx, l.ly, l.lz, shine_of_place(l));
+                            place_lights.push_back(l);
+                        }
+                    }
+
                     const std::shared_ptr<ChunkMeshEntry> chosen = mesh_to_draw_locked(c, r);
                     if (chosen) {
                         resident_coords.insert(c);
@@ -250,7 +301,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                 const float d2 = (cx_mid - cam_lx) * (cx_mid - cam_lx) +
                                                  (cy_mid - cam_ly) * (cy_mid - cam_ly) +
                                                  (cz_mid - cam_lz) * (cz_mid - cam_lz);
-                                if (r > 1 || d2 > 42.0f * 42.0f) {
+                                if (r > 1 || (use_static_gpu && d2 > 42.0f * 42.0f)) {
                                     if (use_static_gpu)
                                         out_of_view.push_back({.dx = dx,
                                                                .dy = dy,
@@ -282,36 +333,19 @@ void InfiniteWorldStreamer::build_render_scene(
                         else
                             far_chunks.push_back({dx, dy, dz, r, c, chosen, nullptr});
                     }
-
-                    if (r <= 2) {
-                        if (auto pit = plans_.find(c); pit != plans_.end() && pit->second.plan) {
-                            const auto& p = *pit->second.plan;
-                            const float ch_ox = static_cast<float>(dx) * kChunkM;
-                            const float ch_oy = static_cast<float>(dy) * kChunkM;
-                            const float ch_oz = static_cast<float>(dz) * kChunkM;
-                            if (dx == 0 && dy == 0 && dz == 0) {
-                                cur_wind_vx = p.wind_vx;
-                                cur_wind_vy = p.wind_vy;
-                                cur_wind_vz = p.wind_vz;
-                                if (p.has_water) {
-                                    const float w_delta =
-                                        sluice_water_deltas_.count(c) ? sluice_water_deltas_.at(c) : 0.0f;
-                                    water_y_local = p.water_ly + w_delta;
-                                }
-                            }
-                            for (const auto& l : p.lights) {
-                                push_ranked_light(ch_ox + l.lx, ch_oy + l.ly, ch_oz + l.lz, l.radius, l.r, l.g, l.b,
-                                                  l.intensity);
-                            }
-                        }
-                    }
                 }
             }
         }
 
         const float between = pres_opts ? pres_opts->between_steps : 1.0f;
+        const auto is_seen = [&](world::RealizationTier level, bool shines, Vec3Mm at_mm) {
+            if (level >= world::RealizationTier::R3 || !is_to_be_seen(level, shines))
+                return is_to_be_seen(level, shines);
+            const auto at = mm_to_chunk_local_f(at_mm, cur_origin);
+            return std::hypot(at[0] - cam_lx, at[1] - cam_ly, at[2] - cam_lz) < kFolkSeenM;
+        };
         for (const auto& e : population().inhabitants) {
-            if (e.active && e.level >= world::RealizationTier::R3) {
+            if (e.active && is_seen(e.level, shine_of(e.kind, e.subtype).has_value(), e.pos_mm)) {
                 auto at =
                     body_in_picture_locked(e.id, between).value_or(BodyInPicture{e.pos_mm, e.yaw, e.walk_cycle_phase});
                 if (between >= 1.0f) at.at_mm = e.pos_mm; // Somebody may have moved it since the step
@@ -347,7 +381,8 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
         for (const auto& pp : population().things) {
-            if (!pp.active || pp.level < world::RealizationTier::R3) continue;
+            if (!pp.active || !is_seen(pp.level, pp.lit && pp.kind == PhysicsPropKind::HangingLantern, pp.body.pos_mm))
+                continue;
             local_phys_props.push_back(pp);
             if (const auto at = body_in_picture_locked(picture_id(pp), between); at && between < 1.0f)
                 local_phys_props.back().body.pos_mm = at->at_mm;
@@ -412,6 +447,7 @@ void InfiniteWorldStreamer::build_render_scene(
     auto should_emit = [&](float lx, float ly, float lz, float rad, bool casts_shadow) noexcept -> bool {
         if (!cull_objects) return true;
         if (dyn_frustum.intersects_sphere(lx, ly, lz, rad + 0.75f)) return true;
+        if (casts_shadow && !use_static_gpu) return true; // Then all of it stands in the way of the lights.
         if (casts_shadow && shadows_active) {
             const float dx = lx - cam_lx, dy = ly - cam_ly, dz = lz - cam_lz;
             return (dx * dx + dy * dy + dz * dz) <= 22.0f * 22.0f;
@@ -427,13 +463,21 @@ void InfiniteWorldStreamer::build_render_scene(
     std::uint32_t static_uploads_this_frame = 0u;
     const std::uint32_t max_static_uploads = pres_opts ? pres_opts->max_static_gpu_uploads_per_frame : 0u;
     const bool all_in_view = pres_opts && pres_opts->all_in_view_at_once;
+    const auto key_of = [&](const SelectedChunk& sc, std::uint8_t lod) {
+        return render::RenderChunkMeshKey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x, sc.c.y, sc.c.z, lod};
+    };
+    const auto find_on_gpu = [&](SelectedChunk& sc) {
+        for (const std::uint8_t lod : {sc.mesh->lod, std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
+            if (!pres_opts->static_gpu_renderer->has_chunk_mesh(key_of(sc, lod))) continue;
+            sc.on_gpu = key_of(sc, lod);
+            stand_ins.insert(*sc.on_gpu);
+            return;
+        }
+    };
     auto bring_to_gpu = [&](SelectedChunk& sc) {
         if (sc.mesh->indices.empty()) return;
         auto& gpu = *pres_opts->static_gpu_renderer;
-        const auto key_of = [&](std::uint8_t lod) {
-            return render::RenderChunkMeshKey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x, sc.c.y, sc.c.z, lod};
-        };
-        const render::RenderChunkMeshKey key = key_of(sc.mesh->lod);
+        const render::RenderChunkMeshKey key = key_of(sc, sc.mesh->lod);
         const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
         const bool is_there = gpu.has_chunk_mesh(key, gen);
         if (is_there || max_static_uploads == 0u || sc.r == 0 || (all_in_view && sc.in_view) ||
@@ -445,12 +489,8 @@ void InfiniteWorldStreamer::build_render_scene(
             }
             return;
         }
-        for (const std::uint8_t lod : {sc.mesh->lod, std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
-            if (!gpu.has_chunk_mesh(key_of(lod))) continue;
-            sc.on_gpu = key_of(lod);
-            stand_ins.insert(key_of(lod));
-            return;
-        }
+        find_on_gpu(sc);
+        if (sc.on_gpu) return;
         sc.waits = true;
         resident_coords.erase(sc.c);
     };
@@ -466,6 +506,18 @@ void InfiniteWorldStreamer::build_render_scene(
             std::sort(out_of_view.begin(), out_of_view.end(), front_to_back_cmp);
             for (auto& sc : out_of_view)
                 bring_to_gpu(sc);
+        }
+        for (auto& sc : out_of_view)
+            if (!sc.on_gpu && !sc.mesh->indices.empty()) find_on_gpu(sc);
+        // What stands in the way of light does so also where nobody looks.
+        if (auto* const in_the_way = pres_opts->static_shadow_chunk_draws_out) {
+            for (const auto* const list : {&near_chunks, &far_chunks, &out_of_view})
+                for (const auto& sc : *list)
+                    if (sc.on_gpu)
+                        in_the_way->push_back(
+                            {*sc.on_gpu,
+                             {static_cast<float>(sc.dx) * kChunkM, static_cast<float>(sc.dy) * kChunkM,
+                              static_cast<float>(sc.dz) * kChunkM}});
         }
         // What stands in for a chunk that waits goes when its turn has come.
         std::vector<render::RenderChunkMeshKey> later;
@@ -489,13 +541,12 @@ void InfiniteWorldStreamer::build_render_scene(
         const float oz = static_cast<float>(sc.dz) * kChunkM;
 
         if (sc.on_gpu) {
-            const render::StaticChunkDraw draw{*sc.on_gpu, {ox, oy, oz}};
-            pres_opts->static_chunk_draws_out->push_back(draw);
-            if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {
-                pres_opts->static_shadow_chunk_draws_out->push_back(draw);
-                static_shadow_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+            const auto tris = static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+            if (sc.in_view) {
+                pres_opts->static_chunk_draws_out->push_back({*sc.on_gpu, {ox, oy, oz}});
+                static_total_tris += tris;
             }
-            static_total_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+            if (is_near_shadow_caster) static_shadow_tris += tris;
         } else {
             const auto vbase = static_cast<std::uint32_t>(verts_out.size());
             for (const auto& v : sc.mesh->vertices) {
@@ -531,19 +582,29 @@ void InfiniteWorldStreamer::build_render_scene(
     };
 
     // Render near-field 256 mm HeroLOD surface patch for active origin chunk (§7.2 #1)
+    render::RockInPicture rock{};
     if (hero_snap && !hero_snap->indices.empty()) {
         const auto hbase = static_cast<std::uint32_t>(verts_out.size());
+        rock.first_index = static_cast<std::uint32_t>(indices_out.size());
+        rock.index_count = static_cast<std::uint32_t>(hero_snap->indices.size());
+        rock.box = {{1e9f, 1e9f, 1e9f}, {-1e9f, -1e9f, -1e9f}};
+        const Vec3Mm around = hero_snap->changed_around_mm.value_or(Vec3Mm{});
+        rock.state = number_of(hero_snap->coord.x, hero_snap->coord.y, hero_snap->coord.z, hero_snap->edit_epoch,
+                               around.x, around.y, around.z);
         for (auto v : hero_snap->vertices) {
             v.x += hero_move[0];
             v.y += hero_move[1];
             v.z += hero_move[2];
             verts_out.push_back(v);
+            rock.box.lo = {std::min(rock.box.lo[0], v.x), std::min(rock.box.lo[1], v.y), std::min(rock.box.lo[2], v.z)};
+            rock.box.hi = {std::max(rock.box.hi[0], v.x), std::max(rock.box.hi[1], v.y), std::max(rock.box.hi[2], v.z)};
         }
         for (std::uint32_t idx : hero_snap->indices) {
             indices_out.push_back(hbase + idx);
         }
         stats.hero_lod_verts = static_cast<std::uint32_t>(hero_snap->vertices.size());
     }
+    if (pres_opts && pres_opts->rock_in_picture_out) *pres_opts->rock_in_picture_out = rock;
 
     // PASS A: Near LOD0 Solid Terrain + Shadow-Casting 3D Entities/Gates/Hoists/Minecarts.
     for (const auto& sc : near_chunks) {
@@ -662,13 +723,49 @@ void InfiniteWorldStreamer::build_render_scene(
                         0.18f);
     }
 
+    // The flames, the mouths of the forges, the windows and the hanging lanterns of built places, as far as one sees
+    const auto hang_lantern = [&](float x, float y, float z, float yaw, float pitch) {
+        // Instance forged oil lantern (R1) attached at its exact hang_ring semantic anchor (AP6-D29/D30)
+        const auto& tpl_lant = subject_templates_[kTplLantern];
+        append_transformed_template(verts_out, indices_out, tpl_lant.verts, tpl_lant.indices, x, y + 0.16f, z, yaw,
+                                    pitch, 0.92f, 1.32f, 1.12f, 0.78f,
+                                    tpl_lant.anchor_or("hang_ring", {0.0f, 0.24f, 0.0f}));
+        record_template_instance(kTplLantern, &scene_tpl_mask);
+    };
+    for (const auto& l : place_lights) {
+        const float dx = l.lx - cam_lx, dy = l.ly - cam_ly, dz = l.lz - cam_lz;
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > kSeenM * kSeenM || !should_emit(l.lx, l.ly, l.lz, 1.0f, true)) continue;
+        if (l.of == PlaceLight::Fire) {
+            append_flame(verts_out, indices_out, l.lx, l.ly - 0.48f, l.lz, time_s + 3.7f * l.lx);
+        } else if (l.of == PlaceLight::Forge) {
+            append_box_mesh(verts_out, indices_out, l.lx + 0.29f, l.ly - 0.20f, l.lz - 0.35f, 0.02f, 0.20f, 0.26f, 6u,
+                            2.15f, 0.82f, 0.22f, 0.75f);
+        } else if (l.of == PlaceLight::Window && d2 > 30.0f * 30.0f) { // Nearer, the mesh of the chunk has it
+            append_box_mesh(verts_out, indices_out, l.lx + 0.30f, l.ly, l.lz, 0.07f, 0.19f, 0.35f, 5u, 1.85f, 1.16f,
+                            0.46f, 0.0f);
+        } else if (l.of == PlaceLight::Mushrooms && d2 > 30.0f * 30.0f) { // So with these
+            append_box_mesh(verts_out, indices_out, l.lx, l.ly - 0.55f, l.lz, 0.24f, 0.05f, 0.24f, 7u, 0.42f, 1.48f,
+                            1.22f, 0.4f);
+        } else if (l.of == PlaceLight::Lantern) {
+            const float chain = l.hangs_from_ly - l.ly - 0.16f;
+            append_box_mesh(verts_out, indices_out, l.lx, l.ly + 0.16f + 0.5f * chain, l.lz, 0.016f, 0.5f * chain,
+                            0.016f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
+            if (d2 < 40.0f * 40.0f)
+                hang_lantern(l.lx, l.ly, l.lz, 0.0f, 0.0f);
+            else
+                append_box_mesh(verts_out, indices_out, l.lx, l.ly, l.lz, 0.06f, 0.10f, 0.06f, 6u, 2.10f, 1.35f, 0.62f,
+                                0.0f);
+        }
+    }
+
     // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows) (§9.3.2)
     for (const auto& pp : local_phys_props) {
         const auto pl = mm_to_chunk_local_f(pp.body.pos_mm, cur_origin);
         const float px = pl[0], py = pl[1], pz = pl[2];
         if (pp.kind == PhysicsPropKind::HangingLantern) {
             if (pp.lit) {
-                push_shine(px, py, pz, kShineOfLantern);
+                push_shine(number_of(pp.twin, pp.body.id), px, py, pz, kShineOfLantern, true);
             }
             if (!should_emit(px, py, pz, 2.5f, true)) continue;
             if (pp.has_tether) {
@@ -684,12 +781,9 @@ void InfiniteWorldStreamer::build_render_scene(
             const auto lb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
             const float live_yaw = pp.yaw + std::atan2(lb[6], std::max(0.05f, lb[8]));
             const float live_pitch = std::clamp(pp.pitch_tilt - lb[7] * 0.55f, -0.75f, 0.75f);
-            // Instance forged oil lantern (R1) attached at its exact hang_ring semantic anchor (AP6-D29/D30)
-            const auto& tpl_lant = subject_templates_[kTplLantern];
-            const auto hang_anc = tpl_lant.anchor_or("hang_ring", {0.0f, 0.24f, 0.0f});
-            append_transformed_template(verts_out, indices_out, tpl_lant.verts, tpl_lant.indices, px, py + 0.16f, pz,
-                                        live_yaw, live_pitch, 0.92f, 1.32f, 1.12f, 0.78f, hang_anc);
-            record_template_instance(kTplLantern, &scene_tpl_mask);
+            const std::size_t v0 = verts_out.size();
+            hang_lantern(px, py, pz, live_yaw, live_pitch);
+            if (!pp.lit) without_shine(verts_out, v0, verts_out.size());
         } else if (pp.kind == PhysicsPropKind::SupplyCrate) {
             if (!should_emit(px, py, pz, 2.5f, true)) continue;
             const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
@@ -723,12 +817,18 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.active_entities = static_cast<std::uint32_t>(visible_entities.size() + active_projs.size());
     std::vector<DrawnBody>* const bodies_out = pres_opts ? pres_opts->drawn_bodies_out : nullptr;
     if (bodies_out) bodies_out->clear();
+    std::size_t dull_from = verts_out.size(); // What has no light does not shine.
+    bool dull = false;
     for (const auto& e : visible_entities) {
         const auto first_vertex = static_cast<std::uint32_t>(verts_out.size());
+        if (dull) without_shine(verts_out, dull_from, first_vertex);
         if (bodies_out) bodies_out->push_back({e.id, e.kind, e.subtype, e.twin, e.pos_mm, first_vertex, first_vertex});
         const auto el = mm_to_chunk_local_f(e.pos_mm, cur_origin);
         const float lx = el[0], ly = el[1], lz = el[2];
-        if (const auto shine = shine_of(e.kind, e.subtype)) push_shine(lx, ly, lz, *shine);
+        const auto shine = shine_of(e.kind, e.subtype);
+        if (shine) push_shine(number_of(e.id.hi, e.id.lo), lx, ly, lz, *shine, true);
+        dull_from = first_vertex;
+        dull = !shine;
 
         if (e.kind == InteractiveKind::NpcExplorer) {
             if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
@@ -874,6 +974,8 @@ void InfiniteWorldStreamer::build_render_scene(
         }
     }
 
+    if (dull) without_shine(verts_out, dull_from, verts_out.size());
+
     if (bodies_out) { // Each ends where the next one begins. One without vertices is not in the picture.
         std::uint32_t end = static_cast<std::uint32_t>(verts_out.size());
         for (auto b = bodies_out->rbegin(); b != bodies_out->rend(); ++b)
@@ -892,11 +994,12 @@ void InfiniteWorldStreamer::build_render_scene(
     }
 
     // PASS C: Thrown Flares / Stones & Glowing Chalk Wall Blazes
-    for (const auto& pr : active_projs) {
+    for (std::size_t i = 0; i < active_projs.size(); ++i) {
+        const auto& pr = active_projs[i];
         const auto pl = mm_to_chunk_local_f(pr.pos_mm, cur_origin);
         const float lx = pl[0], ly = pl[1], lz = pl[2];
         if (pr.is_flare) {
-            push_shine(lx, ly, lz, kShineOfFlare);
+            push_shine(number_of(ShineOf::Flare, i), lx, ly, lz, kShineOfFlare);
             if (!should_emit(lx, ly, lz, 1.0f, false)) continue;
             append_box_mesh(verts_out, indices_out, lx, ly, lz, 0.09f, 0.05f, 0.16f, 6u, 2.20f, 0.68f, 0.28f, 0.8f);
         } else {
@@ -944,12 +1047,14 @@ void InfiniteWorldStreamer::build_render_scene(
         for (const auto& sp : local_sparks) {
             const auto sl = mm_to_chunk_local_f(sp.pos_mm, cur_origin);
             if (!should_emit(sl[0], sl[1], sl[2], 0.5f, false)) continue;
-            const float fade = std::clamp(sp.life_s / std::max(0.05f, sp.max_life_s), 0.0f, 1.0f);
+            const float fade = sp.glow();
             append_box_mesh(verts_out, indices_out, sl[0], sl[1], sl[2], 0.018f * fade + 0.006f, 0.018f * fade + 0.006f,
                             0.032f * fade + 0.008f, 6u, sp.r * fade, sp.g * fade, sp.b * fade, 0.95f);
         }
-        const auto s0l = mm_to_chunk_local_f(local_sparks.front().pos_mm, cur_origin);
-        push_shine(s0l[0], s0l[1], s0l[2], kShineOfSparks);
+        if (const auto light = light_of_sparks(local_sparks)) {
+            const auto at = mm_to_chunk_local_f(light->at_mm, cur_origin);
+            push_shine(number_of(ShineOf::Sparks), at[0], at[1], at[2], light->shine);
+        }
     }
     for (const auto& sc : near_chunks) {
         if (sc.r > 0 || !sc.plan) continue;
@@ -1002,7 +1107,8 @@ void InfiniteWorldStreamer::build_render_scene(
         if (std::fabs(bc_lx - cam_lx) < 96.0f && std::fabs(bc_lz - cam_lz) < 96.0f) {
             append_breadcrumb_waystone(verts_out, indices_out, bc_lx, bc_ly, bc_lz, time_s, snap_beacon_on,
                                        waystone_flicker_cap);
-            push_shine(bc_lx, bc_ly, bc_lz, snap_beacon_on ? kShineOfBeacon : kShineOfWaystone);
+            push_shine(number_of(ShineOf::Waystone), bc_lx, bc_ly, bc_lz,
+                       snap_beacon_on ? kShineOfBeacon : kShineOfWaystone);
         }
 
         if (snap_beacon_on && snap_beacon_path_mm.size() >= 2u) {
@@ -1020,7 +1126,7 @@ void InfiniteWorldStreamer::build_render_scene(
             std::size_t added_guide_lights = 0;
             for (std::size_t gi = 1; gi < trail_local.size() && added_guide_lights < 3u; gi += stride) {
                 const auto& gp = trail_local[gi];
-                push_shine(gp[0], gp[1], gp[2], kShineOfGuideMark);
+                push_shine(number_of(ShineOf::GuideMark, gi), gp[0], gp[1], gp[2], kShineOfGuideMark);
                 ++added_guide_lights;
             }
         }
@@ -1131,11 +1237,41 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.shadow_triangles += static_shadow_tris;
     last_lod_stats_ = stats;
 
-    std::sort(all_lights.begin(), all_lights.end(),
-              [](const RankedLight& a, const RankedLight& b) { return a.sort_key < b.sort_key; });
-    const std::size_t max_lights = pres_opts ? std::clamp<std::size_t>(pres_opts->max_point_lights, 0u, 16u) : 16u;
-    const std::size_t n_lights = std::min(max_lights, all_lights.size());
-    lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
+    std::ranges::sort(all_lights, [](const RankedLight& a, const RankedLight& b) {
+        return std::tuple(!a.in_view, a.sort_key, a.id) < std::tuple(!b.in_view, b.sort_key, b.id);
+    });
+    // Where more are in view than there is place for, the last of them are dim: it goes by how many come before a
+    // light, so that many at one distance do not go out together. What was in view in the picture before changes by a
+    // twentieth of its strength at most, so that none comes or goes at once when somebody turns round. A quarter of the
+    // places is for those that are on their way out.
+    const std::size_t places =
+        std::min<std::size_t>(pres_opts ? pres_opts->max_point_lights : 128u, render::kMaxSceneLights);
+    const std::size_t steady = places - places / 4u;
+    const auto first_out_of_view = std::ranges::find(all_lights, false, &RankedLight::in_view);
+    const auto how_many_in_view = static_cast<std::size_t>(first_out_of_view - all_lights.begin());
+    const auto end = static_cast<float>(how_many_in_view > steady ? steady : 2u * render::kMaxSceneLights);
+    std::unordered_map<std::uint64_t, float> shares;
+    for (auto l = all_lights.begin(); l != first_out_of_view; ++l) {
+        float share = std::clamp((end - static_cast<float>(l - all_lights.begin())) / (0.2f * end), 0.0f, 1.0f);
+        if (const auto before = light_shares_.find(l->id); before != light_shares_.end() && !all_in_view)
+            share = std::clamp(share, before->second - 0.05f, before->second + 0.05f);
+        shares[l->id] = share;
+    }
+    const auto share_of = [&](const RankedLight& l) { return l.in_view ? shares[l.id] : 1.0f; };
+    std::erase_if(all_lights, [&](const RankedLight& l) { return share_of(l) <= 0.0f; });
+    const auto shown = static_cast<std::size_t>(std::ranges::count(all_lights, true, &RankedLight::in_view));
+    if (shown > places) { // Then those go of which there is least
+        std::ranges::stable_sort(all_lights, [&](const RankedLight& a, const RankedLight& b) {
+            return std::tuple(!a.in_view, -share_of(a)) < std::tuple(!b.in_view, -share_of(b));
+        });
+        for (std::size_t i = places; i < shown; ++i)
+            shares[all_lights[i].id] = 0.0f;
+    }
+    const std::size_t n_lights = std::min(places, all_lights.size());
+    for (std::size_t i = 0; i < n_lights; ++i)
+        all_lights[i].light[3] *= share_of(all_lights[i]);
+    light_shares_ = std::move(shares);
+    lights_out.meta = {static_cast<float>(n_lights), time_s, lights_out.water_levels[3][1], 3.0f};
     const auto in_pattern = [](std::int64_t chunk) {
         const std::int64_t n = render::kPatternChunks;
         return static_cast<float>(((chunk % n) + n) % n) * kChunkM;
@@ -1157,8 +1293,13 @@ void InfiniteWorldStreamer::build_render_scene(
         (silt_turbidity > 0.0f) ? silt_turbidity : (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);
     lights_out.env_params = {dust, piezo_flash, ch4_halo, std::clamp(eff_silt, 0.0f, 1.85f)};
     for (std::size_t i = 0; i < n_lights; ++i) {
-        lights_out.pos_rad[i] = {all_lights[i].lx, all_lights[i].ly, all_lights[i].lz, all_lights[i].rad};
-        lights_out.col_int[i] = {all_lights[i].r, all_lights[i].g, all_lights[i].b, all_lights[i].inten};
+        lights_out.pos_rad[i] = all_lights[i].at;
+        lights_out.col_int[i] = all_lights[i].light;
+    }
+    if (pres_opts && pres_opts->light_ids_out) {
+        pres_opts->light_ids_out->fill(0u);
+        for (std::size_t i = 0; i < n_lights; ++i)
+            (*pres_opts->light_ids_out)[i] = all_lights[i].id;
     }
 }
 

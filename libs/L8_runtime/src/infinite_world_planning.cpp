@@ -1492,6 +1492,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
     if (plan->portal_n) add_horiz_tunnel(plan->portal_n_u, plan->portal_n_v, -3.2f, plan->portal_n_r, 105u);
     if (plan->portal_s) add_horiz_tunnel(plan->portal_s_u, plan->portal_s_v, kChunkM + 3.2f, plan->portal_s_r, 107u);
 
+    std::vector<std::array<float, 3>> stairs; // Where a lantern may hang over them
     auto add_shared_vertical_connection = [&](const generation::speleogenesis::SharedPortal3D& port, float seam_ly,
                                               bool is_upper_owner) {
         const float sx = static_cast<float>(port.offset_u_mm) * 0.001f;
@@ -1559,16 +1560,14 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             const auto top_pt = helix_pt(kSteps);
             push_capsule(plan->spiral_ramps, door_in_x, floor_up + 2.0f, door_in_z, top_pt[0], top_pt[1] + 1.9f,
                          top_pt[2], 2.45f, kRampRad, true, floor_up, top_pt[1], true);
-            plan->lights.push_back({top_pt[0], top_pt[1] + 2.5f, top_pt[2], 14.0f, 1.00f, 0.64f, 0.28f, 1.95f});
-            const auto mid_u = helix_pt(20);
-            plan->lights.push_back({mid_u[0], mid_u[1] + 2.4f, mid_u[2], 13.0f, 1.00f, 0.60f, 0.24f, 1.85f});
+            stairs.push_back(top_pt);
+            stairs.push_back(helix_pt(20));
         } else {
             const auto bot_pt = helix_pt(0);
             push_capsule(plan->spiral_ramps, door_in_x, floor_dn + 2.0f, door_in_z, bot_pt[0], bot_pt[1] + 1.9f,
                          bot_pt[2], 2.45f, kRampRad, true, floor_dn, bot_pt[1], true);
-            plan->lights.push_back({bot_pt[0], bot_pt[1] + 2.5f, bot_pt[2], 14.0f, 0.42f, 0.84f, 1.00f, 1.85f});
-            const auto mid_l = helix_pt(8);
-            plan->lights.push_back({mid_l[0], mid_l[1] + 2.4f, mid_l[2], 13.0f, 0.42f, 0.82f, 1.00f, 1.75f});
+            stairs.push_back(bot_pt);
+            stairs.push_back(helix_pt(8));
         }
     };
 
@@ -1625,7 +1624,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
                 plan->secret_vault_ly = plan->floor_ly + 1.85f;
                 plan->secret_vault_lz = vz;
                 plan->secret_vault_r = sv_r;
-                plan->lights.push_back({vx, plan->floor_ly + 1.8f, vz, 8.5f, 1.00f, 0.78f, 0.28f, 1.9f});
                 break;
             }
         }
@@ -2447,7 +2445,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         }
     }
 
-    if (places_as_drawn || (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon)) {
+    if (places_as_drawn || plan->archetype == ChunkArchetype::AncientDungeon ||
+        plan->archetype == ChunkArchetype::DelverMine || plan->archetype == ChunkArchetype::SubterraneanSettlement) {
         std::array<std::shared_ptr<const ChunkPlan>, 27> only_this{};
         only_this[13] = plan;
         const RockMm rock_mm = [&](double lx, double ly, double lz) {
@@ -2457,9 +2456,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             return ChunkEvalAccelerator::eval_plans_mm_d(
                 world_key_, macro_shift_, Vec3Mm{mm(cx, lx), mm(cy, ly), mm(cz, lz)}, only_this, nullptr, {}, false);
         };
-        build_places(*plan, rock_mm);
+        if (as_drawn) build_places(*plan, rock_mm);
+        light_places(*plan, rock_mm, stairs, as_drawn);
         const float hx = plan->hub_lx, hz = plan->hub_lz;
-        if (plan->archetype == ChunkArchetype::DelverMine && stands(*plan, kMineRails)) {
+        if (places_as_drawn && plan->archetype == ChunkArchetype::DelverMine && stands(*plan, kMineRails)) {
             const auto lay_on_rock = [&](std::size_t tpl, float lx, float lz, float yaw, float scale,
                                          std::array<float, 3> half = {}) {
                 const auto floor = rock_from(rock_mm, lx, plan->floor_ly + 1.5f, lz, -1.0, 3.0);
@@ -2467,7 +2467,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
             };
             lay_on_rock(kTplDamagedMetal, mine_rail_x(*plan) + 2.3f, hz - 3.3f, 0.0f, 1.0f, kPlateHalfM);
             lay_on_rock(kTplLampOil, mine_rail_x(*plan) - 2.1f, hz + 1.8f, 0.3f, 1.35f);
-        } else if (plan->has_settlement && plan->settlement_district_role == 0u) {
+        } else if (places_as_drawn && plan->has_settlement && plan->settlement_district_role == 0u) {
             const auto& hall = plan->hold_shift_m[kHoldHall];
             const auto& bastion = plan->hold_shift_m[kHoldBastion];
             if (stands(*plan, kHoldBastion))
@@ -2639,40 +2639,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
         populate_plan_speleothems(*plan);
     } else {
         plan->speleothems_ready = false;
-    }
-
-    if (as_drawn && plan->archetype == ChunkArchetype::AncientDungeon) {
-        // build_places() has put a light where something burns
-    } else if (plan->archetype == ChunkArchetype::AncientDungeon) {
-        plan->lights.push_back(
-            {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f, true});
-        plan->lights.push_back(
-            {plan->hub_lx + 3.4f, plan->floor_ly + 2.2f, plan->hub_lz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f, true});
-    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement && places_as_drawn) {
-        // build_places() has put a light where something burns
-    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        plan->lights.push_back(
-            {plan->hub_lx - 6.0f, plan->floor_ly + 2.1f, plan->hub_lz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f, true});
-        plan->lights.push_back(
-            {plan->hub_lx + 5.8f, plan->floor_ly + 2.0f, plan->hub_lz + 3.8f, 18.0f, 1.00f, 0.48f, 0.18f, 2.45f, true});
-        plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.6f, plan->hub_lz, 17.0f, 0.98f, 0.78f, 0.46f, 2.05f});
-        plan->lights.push_back(
-            {plan->hub_lx - 6.0f, plan->floor_ly + 2.0f, plan->hub_lz + 5.8f, 15.0f, 0.22f, 0.96f, 0.80f, 1.95f});
-    } else if (plan->archetype == ChunkArchetype::CrystalRift || plan->archetype == ChunkArchetype::SeleniteGeode) {
-        plan->lights.push_back(
-            {plan->hub_lx + 3.0f, plan->floor_ly + 2.4f, plan->hub_lz - 2.5f, 19.0f, 0.30f, 0.80f, 1.00f, 2.5f});
-        plan->lights.push_back(
-            {plan->hub_lx - 3.8f, plan->floor_ly + 2.8f, plan->hub_lz + 2.8f, 16.0f, 0.62f, 0.44f, 1.00f, 2.0f});
-    } else if (plan->archetype == ChunkArchetype::DelverMine) {
-        plan->lights.push_back(
-            {plan->hub_lx, plan->floor_ly + 3.4f, plan->hub_lz - 3.2f, 17.0f, 1.00f, 0.66f, 0.28f, 2.2f});
-        plan->lights.push_back(
-            {plan->hub_lx, plan->floor_ly + 3.4f, plan->hub_lz + 4.0f, 15.0f, 0.96f, 0.62f, 0.26f, 1.8f});
-    } else if (plan->archetype == ChunkArchetype::AbyssalVentChamber) {
-        plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.0f, plan->hub_lz, 19.0f, 1.00f, 0.34f, 0.12f, 2.7f});
-    } else {
-        plan->lights.push_back(
-            {plan->hub_lx + 3.2f, plan->floor_ly + 2.0f, plan->hub_lz + 2.4f, 16.0f, 0.18f, 0.94f, 0.76f, 2.0f});
     }
 
     return plan;

@@ -232,6 +232,15 @@ inline void append_brazier(std::vector<render::GpuPresentationVertex>& verts, st
     }
 }
 
+// A tongue of fire over coals. It moves, and its light stays as it is.
+inline void append_flame(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx, float x,
+                         float foot_y, float z, float time_s) {
+    const float tall = 1.0f + 0.14f * det_sin_f(time_s * 5.3f), lean = 0.05f * det_sin_f(time_s * 3.1f);
+    const std::array<std::pair<float, float>, 4> tongue = {
+        {{0.20f, 0.0f}, {0.24f, 0.14f * tall}, {0.11f, 0.40f * tall}, {0.012f, 0.62f * tall}}};
+    append_lathe_prop(verts, idx, x + lean, foot_y, z - lean, tongue, 7, 0.0f, 0, 6u, 2.05f, 1.02f, 0.30f, 0.65f);
+}
+
 // Fully closed 2-manifold tilted hexagonal crystal prism (includes sealed bottom cap)
 inline void append_tilted_crystal(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                   float bx, float by, float bz, float dir_x, float dir_y, float dir_z, float rad,
@@ -502,6 +511,19 @@ inline void append_biolum_mushroom_cluster(std::vector<render::GpuPresentationVe
                                                              {0.02f, h * 1.18f}}};
         append_lathe_prop(verts, idx, bx + sp[0], floor_y, bz + sp[1], cap, 10, 0.06f, 6, 6u, 0.24f, 1.48f, 1.18f,
                           0.80f);
+    }
+}
+
+// A vertex with more than 1.05 of a colour shines in the picture. What has no light among the lights of the world must
+// not: these have then 1 at most.
+inline void without_shine(std::vector<render::GpuPresentationVertex>& verts, std::size_t from, std::size_t to) {
+    for (std::size_t i = from; i < to; ++i) {
+        auto& v = verts[i];
+        const float most = std::max({v.r, v.g, v.b});
+        if (most <= 1.0f) continue;
+        v.r /= most;
+        v.g /= most;
+        v.b /= most;
     }
 }
 
@@ -1343,7 +1365,7 @@ void build_city_district_structure(Parts& out, generation::constructed::CityDist
                 0.14f, lod);
         out.box(cx, py + 2.45f, cz, ux * 0.80f, 0.12f, uz * 0.78f, 1u, 0.44f, 0.40f, 0.36f, 0.22f, lod);
         if (lod == 0) {
-            out.box(cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.35f, 0.90f, 0.38f, 0.0f, lod);
+            out.box(cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.85f, 1.16f, 0.46f, 0.0f, lod);
         }
         break;
     case CK::MarketQuay:

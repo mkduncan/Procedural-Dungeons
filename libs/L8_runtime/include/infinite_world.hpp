@@ -25,6 +25,7 @@
 #include "islwe/world/stream_director.hpp"
 #include "light_sources.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -39,6 +40,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace islwe::runtime {
@@ -92,13 +94,34 @@ struct SdfLobe3f {
     Aabb3f bounds{};
 };
 
+// What burns or glows at a built place. Each of them is drawn where its light is.
+enum class PlaceLight : std::uint8_t { Fire, Forge, Window, Mushrooms, Lantern };
+
 struct WorldLightPoint {
     float lx{}, ly{}, lz{}; // Chunk-local meters relative to owning ChunkPlan::coord
-    float radius{12.0f};
-    float r{1.0f}, g{0.7f}, b{0.35f};
-    float intensity{1.6f};
-    bool flame{false}; // Something burns there in the open
+    PlaceLight of{PlaceLight::Fire};
+    float hangs_from_ly{}; // The roof over a lantern
+
+    [[nodiscard]] constexpr bool flame() const noexcept { // In the open, where firedamp finds it
+        return of == PlaceLight::Fire || of == PlaceLight::Forge;
+    }
 };
+
+[[nodiscard]] constexpr Shine shine_of_place(const WorldLightPoint& l) noexcept {
+    switch (l.of) {
+    case PlaceLight::Fire:
+        return {ShineOf::Place, 0.0f, 30.0f, render::of_luminance_one({1.00f, 0.56f, 0.22f}), 80.0f, true};
+    case PlaceLight::Forge:
+        return {ShineOf::Place, 0.0f, 30.0f, render::of_luminance_one({1.00f, 0.46f, 0.16f}), 80.0f, true};
+    case PlaceLight::Window:
+        return {ShineOf::Place, 0.0f, 16.0f, kFlameRgb, 3.0f, false};
+    case PlaceLight::Mushrooms:
+        return {ShineOf::Place, 0.0f, 6.0f, kGlowRgb, 0.3f, false};
+    case PlaceLight::Lantern:
+        break;
+    }
+    return kShineOfLantern;
+}
 
 // Solid 3D physical collider for props, columns, timbers, gates, minecarts, boulders & ladders
 enum class ColliderShape : std::uint8_t {
@@ -176,7 +199,10 @@ struct SparkBurstParticle {
     float life_s{0.45f};
     float max_life_s{0.45f};
     float r{1.8f}, g{1.2f}, b{0.45f};
+    [[nodiscard]] float glow() const noexcept { return std::clamp(life_s / std::max(0.05f, max_life_s), 0.0f, 1.0f); }
 };
+// The light of all sparks together comes from the one that glows most, and goes out with it.
+[[nodiscard]] std::optional<LightSource> light_of_sparks(const std::vector<SparkBurstParticle>& sparks);
 
 struct PortalAcousticPath {
     float path_distance_m{1.0f};
@@ -221,15 +247,17 @@ struct DrawnBody {
 };
 
 struct ScenePresentationOptions {
-    std::uint32_t max_point_lights{16};
+    std::uint32_t max_point_lights{static_cast<std::uint32_t>(render::kMaxSceneLights)};
     bool volumetric_dust_enabled{true};
     bool enable_object_frustum_culling{true};
     float flicker_cap_frac{0.08f};
     std::uint32_t max_static_gpu_uploads_per_frame{0u}; // 0 = unlimited (tests/offscreen)
-    bool all_in_view_at_once{false};                    // Whatever the limit
+    bool all_in_view_at_once{false}; // Whatever the limit, and each light at once as strong as it is to be
     render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
-    std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
+    std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr}; // All that are there, in view or not
+    std::array<std::uint64_t, render::kMaxSceneLights>* light_ids_out{nullptr};
+    render::RockInPicture* rock_in_picture_out{nullptr};
     std::vector<DrawnBody>* drawn_bodies_out{nullptr}; // For measurements
     float between_steps{1.0f}; // 1 shows bodies where the last step left them, 0 where the step before it did
 };
@@ -1716,6 +1744,7 @@ private:
     bool auth_body_synced_{false};
     Vec3Mm last_synced_auth_feet_mm_{};
     LodRenderStats last_lod_stats_{};
+    std::unordered_map<std::uint64_t, float> light_shares_; // How much of each light in view the last picture had
 };
 
 // Single unified world-geometry determinism hash report shared by both

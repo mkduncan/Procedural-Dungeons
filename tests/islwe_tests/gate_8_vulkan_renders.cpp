@@ -352,7 +352,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     std::filesystem::create_directories(capture_dir, ec);
 
     auto render_chunk_shot = [&](const char* filename, ChunkCoord3D c, float shade_mode, bool shadows, float ch4_halo,
-                                 const std::string& hud_title) -> BmpStats {
+                                 const std::string& hud_title, bool lamp_alone = false) -> BmpStats {
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true);
         // Back camera slightly off-center while guaranteeing camera stays strictly inside open void.
@@ -373,6 +373,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, ch4_halo, 0.0f, 0.0f, shade_mode, fr.world_vertices,
                                     fr.world_indices, fr.lights, &fr.shadow_index_count);
         CHECK(!fr.world_vertices.empty() && !fr.world_indices.empty());
+        if (lamp_alone) fr.lights.meta[0] = 0.0f;
 
         const auto proj =
             render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
@@ -380,9 +381,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         // Offset lantern slightly to the side of camera so shadows cast visibly behind pillars.
-        fr.push.light_pos_radius = {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f, 18.0f};
-        fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
-        fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, shade_mode};
+        render::carry_lamp(fr.push, {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f}, render::kLampCandela, shade_mode);
         fr.render_shadows = shadows;
 
         render::HudCanvas hud(kW, kH, &atlas);
@@ -425,17 +424,21 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     check_hud_banner_text_legible(shot_lit, kW, kH, 28u, 22u, 620u, 52u, "01_chunk_0_0_0_ancient_dungeon_lit");
     check_reference_image_256x144(shot_lit, kW, kH, "01_ancient_dungeon_256x144.ppm",
                                   "01_chunk_0_0_0_ancient_dungeon_lit");
+    // The lamp alone: its two fires light most of this room, and their light stops at rock either way.
+    const auto shot_lamp = render_chunk_shot("01a_chunk_0_0_0_lamp_alone.bmp", c_dng, 0.0f, true, 0.0f,
+                                             "ANCIENT DUNGEON | LAMP ALONE", true);
     const auto shot_noshad = render_chunk_shot("01b_chunk_0_0_0_no_shadows.bmp", c_dng, 0.0f, false, 0.0f,
-                                               "ANCIENT DUNGEON | SHADOWS OFF COMPARE");
+                                               "ANCIENT DUNGEON | SHADOWS OFF COMPARE", true);
     // Prove 6-face cubemap shadows actively occlude light (pixel delta between shadows ON vs OFF)
     std::uint64_t diff_pixels = 0;
-    for (std::size_t i = 0; i + 2 < shot_lit.rgb.size() && i + 2 < shot_noshad.rgb.size(); i += 3) {
-        const int dr = std::abs(static_cast<int>(shot_lit.rgb[i]) - static_cast<int>(shot_noshad.rgb[i]));
-        const int dg = std::abs(static_cast<int>(shot_lit.rgb[i + 1]) - static_cast<int>(shot_noshad.rgb[i + 1]));
-        const int db = std::abs(static_cast<int>(shot_lit.rgb[i + 2]) - static_cast<int>(shot_noshad.rgb[i + 2]));
+    for (std::size_t i = 0; i + 2 < shot_lamp.rgb.size() && i + 2 < shot_noshad.rgb.size(); i += 3) {
+        const int dr = std::abs(static_cast<int>(shot_lamp.rgb[i]) - static_cast<int>(shot_noshad.rgb[i]));
+        const int dg = std::abs(static_cast<int>(shot_lamp.rgb[i + 1]) - static_cast<int>(shot_noshad.rgb[i + 1]));
+        const int db = std::abs(static_cast<int>(shot_lamp.rgb[i + 2]) - static_cast<int>(shot_noshad.rgb[i + 2]));
         if (dr + dg + db > 12) ++diff_pixels;
     }
     CHECK_MSG(diff_pixels > 5000u, "Shadow cubemap diff_pixels=" + std::to_string(diff_pixels));
+    std::filesystem::remove(capture_dir / "01a_chunk_0_0_0_lamp_alone.bmp", ec);
     std::filesystem::remove(capture_dir / "01b_chunk_0_0_0_no_shadows.bmp", ec);
 
     const auto st02 =
@@ -476,9 +479,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             render::make_look_at(cam_x, cam_y, cam_z, cam_x, cam_y - 0.3f, cam_z - 28.0f, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x + 1.4f, cam_y + 0.4f, cam_z - 2.0f, 24.0f};
-        fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.014f};
-        fr.push.key_color_shade = {1.00f, 0.82f, 0.56f, 4.0f};
+        render::carry_lamp(fr.push, {cam_x + 1.4f, cam_y + 0.4f, cam_z - 2.0f}, render::kLampCandela, 4.0f);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 780.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
@@ -521,9 +522,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                                p0->down_shaft_lz, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {p0->down_shaft_lx, p0->floor_ly + 1.8f, p0->down_shaft_lz, 24.0f};
-        fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.018f};
-        fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
+        render::carry_lamp(fr.push, {p0->down_shaft_lx, p0->floor_ly + 1.8f, p0->down_shaft_lz}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 760.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
@@ -568,9 +567,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                     pitch_12);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x + 0.3f, cam_y - 0.15f, cam_z - 0.3f, 20.0f};
-        fr.push.fog_color_density = {0.008f, 0.012f, 0.018f, 0.020f};
-        fr.push.key_color_shade = {1.00f, 0.78f, 0.48f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x + 0.3f, cam_y - 0.15f, cam_z - 0.3f}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 830.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
@@ -609,9 +606,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                     fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x, cam_y + 0.2f, cam_z, 20.0f};
-        fr.push.fog_color_density = {0.008f, 0.011f, 0.018f, 0.022f};
-        fr.push.key_color_shade = {1.00f, 0.78f, 0.48f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x, cam_y + 0.2f, cam_z}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 800.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
@@ -651,9 +646,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                     fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x + 0.4f, cam_y + 0.3f, cam_z - 0.4f, 16.0f};
-        fr.push.fog_color_density = {0.015f, 0.085f, 0.095f, 0.095f};
-        fr.push.key_color_shade = {0.58f, 0.92f, 0.88f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x + 0.4f, cam_y + 0.3f, cam_z - 0.4f}, render::kLampCandela);
         fr.render_shadows = false;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.03f, 0.10f, 0.12f, 0.94f);
@@ -711,9 +704,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                     fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x - 0.3f, cam_y + 0.25f, cam_z - 0.3f, 20.0f};
-        fr.push.fog_color_density = {0.008f, 0.012f, 0.018f, 0.020f};
-        fr.push.key_color_shade = {1.00f, 0.80f, 0.52f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x - 0.3f, cam_y + 0.25f, cam_z - 0.3f}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
@@ -766,9 +757,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                     fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {sx_l + (dx_h / dl) * 0.8f, wy_l + 1.8f, sz_l + (dz_h / dl) * 0.8f, 22.0f};
-        fr.push.fog_color_density = {0.006f, 0.012f, 0.016f, 0.018f};
-        fr.push.key_color_shade = {0.96f, 0.84f, 0.62f, 0.0f};
+        render::carry_lamp(fr.push, {sx_l + (dx_h / dl) * 0.8f, wy_l + 1.8f, sz_l + (dz_h / dl) * 0.8f},
+                           render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.04f, 0.08f, 0.12f, 0.94f);
@@ -822,9 +812,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                   fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x, cam_y + 0.2f, cam_z, 18.5f};
-        fr.push.fog_color_density = {0.007f, 0.011f, 0.017f, 0.020f};
-        fr.push.key_color_shade = {0.95f, 0.78f, 0.50f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x, cam_y + 0.2f, cam_z}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 860.0f, 44.0f, 0.04f, 0.08f, 0.11f, 0.94f);
@@ -869,9 +857,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                      fr.world_indices, fr.lights, &fr.shadow_index_count, &vp);
         fr.push.mvp = vp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x, cam_y + 0.25f, cam_z, 19.0f};
-        fr.push.fog_color_density = {0.010f, 0.013f, 0.019f, 0.022f};
-        fr.push.key_color_shade = {1.00f, 0.80f, 0.50f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x, cam_y + 0.25f, cam_z}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.94f);
@@ -921,9 +907,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                        fr_sm.world_indices, fr_sm.lights, &fr_sm.shadow_index_count, &vp_sm);
             fr_sm.push.mvp = vp_sm;
             fr_sm.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-            fr_sm.push.light_pos_radius = {cam_x + 0.5f, cam_y + 0.3f, cam_z + 0.5f, 20.0f};
-            fr_sm.push.fog_color_density = {0.010f, 0.014f, 0.020f, 0.018f};
-            fr_sm.push.key_color_shade = {1.00f, 0.82f, 0.54f, 0.0f};
+            render::carry_lamp(fr_sm.push, {cam_x + 0.5f, cam_y + 0.3f, cam_z + 0.5f}, render::kLampCandela);
             fr_sm.render_shadows = true;
             CHECK(vk.render_frame(fr_sm).ok());
         }
@@ -939,9 +923,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                    fr.world_indices, fr.lights, &fr.shadow_index_count, &vp);
         fr.push.mvp = vp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {cam_x + 0.6f, cam_y + 0.3f, cam_z + 0.6f, 22.0f};
-        fr.push.fog_color_density = {0.010f, 0.014f, 0.020f, 0.016f};
-        fr.push.key_color_shade = {1.00f, 0.82f, 0.54f, 0.0f};
+        render::carry_lamp(fr.push, {cam_x + 0.6f, cam_y + 0.3f, cam_z + 0.6f}, render::kLampCandela);
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 880.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.94f);
@@ -1017,14 +999,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto view = render::make_look_at(0.75f, 0.52f, 1.15f, 0.0f, 0.22f, 0.0f, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {0.75f, 0.52f, 1.15f, 0.0f}; // w=0.0 => UV-mode coupled PBR textures.
-        fr.push.light_pos_radius = {1.4f, 1.6f, 1.2f, 12.0f};
-        fr.push.fog_color_density = {0.02f, 0.025f, 0.035f, 0.01f};
-        fr.push.key_color_shade = {1.15f, 0.98f, 0.82f, 0.0f};
+        render::carry_lamp(fr.push, {1.4f, 1.6f, 1.2f}, render::kLampCandela);
         fr.lights.meta = {2.0f, 1.0f, -10.0f, 3.0f};
         fr.lights.pos_rad[0] = {-1.8f, 0.9f, 1.0f, 10.0f};
-        fr.lights.col_int[0] = {0.35f, 0.68f, 1.00f, 1.8f};
+        fr.lights.col_int[0] = {0.35f, 0.68f, 1.00f, 7.2f};
         fr.lights.pos_rad[1] = {0.0f, 1.2f, -1.6f, 10.0f};
-        fr.lights.col_int[1] = {1.00f, 0.65f, 0.25f, 2.0f};
+        fr.lights.col_int[1] = {1.00f, 0.65f, 0.25f, 8.0f};
         fr.render_shadows = true;
 
         render::HudCanvas hud(kW, kH, &atlas);
@@ -1089,7 +1069,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     CHECK_MSG(vk.telemetry().validation_errors == 0u,
               "Vulkan validation errors during Gate 8 rendering: " + std::to_string(vk.telemetry().validation_errors));
 
-    // Commit K (AP7-E22): Per-chunk static GPU buffers, Low-tier 1x1x6 shadow skip, legacy render-pass, non-sRGB & RGBA
+    // Commit K (AP7-E22): Per-chunk static GPU buffers, 1x1x6 shadow skip, legacy render-pass, non-sRGB & RGBA
     // targets
     {
         // 1. Static per-chunk GPU upload / instanced draw / eviction & VRAM accounting
@@ -1108,9 +1088,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto pview = render::make_look_at(16.0f, 12.6f, 20.0f, 16.0f, 12.2f, 12.0f, 0.0f, 1.0f, 0.0f);
         sfd.push.mvp = render::mul_mat4(pproj, pview);
         sfd.push.camera_pos_mode = {16.0f, 12.6f, 20.0f, 1.0f};
-        sfd.push.light_pos_radius = {16.0f, 13.0f, 18.0f, 18.0f};
-        sfd.push.fog_color_density = {0.008f, 0.010f, 0.015f, 0.028f};
-        sfd.push.key_color_shade = {1.0f, 0.80f, 0.50f, 0.0f};
+        render::carry_lamp(sfd.push, {16.0f, 13.0f, 18.0f}, render::kLampCandela);
         sfd.lights.env_params = {0.45f, 0.0f, 0.0f, 0.0f}; // High-tier volumetric dust scatter + 512^2 cubemap shadows
         sfd.render_shadows = true;
         CHECK(vk.render_frame(sfd).ok());
@@ -1120,8 +1098,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(st_hi.valid_header);
         std::filesystem::remove(p_high, ec);
 
-        // Low-tier 1x1x6 pre-cleared shadow cubemap skips shadow pass cleanly, matches render_shadows=false,
-        // AND visibly differs from High-tier shadowed+volumetric render (closes 3.T Gate 8 tier tautology).
+        // A 1x1x6 pre-cleared shadow cubemap skips shadow pass cleanly, matches render_shadows=false,
+        // AND visibly differs from the High-tier render with shadows and dust (closes 3.T Gate 8 tier tautology).
         CHECK(vk.reconfigure_shadow_cubemap(1u).ok());
         CHECK(vk.telemetry().shadow_cubemap_size == 1u);
         sfd.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f}; // Low-tier zero volumetric dust scatter
@@ -1143,10 +1121,9 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const int db = std::abs(static_cast<int>(st_hi.rgb[pi + 2u]) - static_cast<int>(st_l1.rgb[pi + 2u]));
             if (dr + dg + db > 12) ++tier_diff_pixels;
         }
-        CHECK_MSG(
-            tier_diff_pixels > 500u,
-            "3.T: High-tier (512^2 shadows + dust) and Low-tier (1x1x6 no-shadow) renders must visually differ; diff=" +
-                std::to_string(tier_diff_pixels));
+        CHECK_MSG(tier_diff_pixels > 500u,
+                  "3.T: renders with 512^2 shadows and dust and with neither must visually differ; diff=" +
+                      std::to_string(tier_diff_pixels));
         std::filesystem::remove(p_low1, ec);
         std::filesystem::remove(p_low2, ec);
 
@@ -1220,12 +1197,10 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const auto mv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
             mf.push.mvp = render::mul_mat4(mp, mv);
             mf.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 1.0f};
-            mf.push.light_pos_radius = {0.6f, 0.4f, 2.8f, 12.0f};
-            mf.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.015f};
-            mf.push.key_color_shade = {1.0f, 0.86f, 0.72f, 0.0f};
+            render::carry_lamp(mf.push, {0.6f, 0.4f, 2.8f}, render::kLampCandela);
             mf.lights.meta = {1.0f, 1.0f, -99.0f, 1.0f};
             mf.lights.pos_rad[0] = {-0.8f, 0.3f, 2.4f, 10.0f};
-            mf.lights.col_int[0] = {0.85f, 0.92f, 1.00f, 2.5f};
+            mf.lights.col_int[0] = {0.85f, 0.92f, 1.00f, 10.0f};
             mf.render_shadows = false;
             CHECK(vk.render_frame(mf).ok());
             const auto mp_out = capture_dir / (std::string("mat_check_") + tag + ".bmp");
@@ -1272,12 +1247,10 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const auto mv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
             mf.push.mvp = render::mul_mat4(mp, mv);
             mf.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 0.0f};
-            mf.push.light_pos_radius = {0.6f, 0.4f, 2.8f, 12.0f};
-            mf.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.015f};
-            mf.push.key_color_shade = {1.0f, 0.96f, 0.92f, 0.0f};
+            render::carry_lamp(mf.push, {0.6f, 0.4f, 2.8f}, render::kLampCandela);
             mf.lights.meta = {1.0f, 1.0f, -99.0f, 1.0f};
             mf.lights.pos_rad[0] = {-0.8f, 0.3f, 2.4f, 10.0f};
-            mf.lights.col_int[0] = {0.85f, 0.92f, 1.00f, 2.5f};
+            mf.lights.col_int[0] = {0.85f, 0.92f, 1.00f, 10.0f};
             mf.render_shadows = false;
             CHECK(vk.render_frame(mf).ok());
             const auto p_uv_ice = capture_dir / "mat_check_glacial_ice_pbr_uv.bmp";
@@ -1335,9 +1308,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const auto sv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
             sf.push.mvp = render::mul_mat4(sp, sv);
             sf.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 1.0f};
-            sf.push.light_pos_radius = {0.0f, 0.0f, 2.8f, 10.0f};
-            sf.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.01f};
-            sf.push.key_color_shade = {1.0f, 0.96f, 0.92f, 0.0f};
+            render::carry_lamp(sf.push, {0.0f, 0.0f, 2.8f}, render::kLampCandela);
             sf.lights.meta = {0.0f, 1.0f, -99.0f, 1.0f};
             sf.hud_vertices = shud.vertices();
             sf.render_shadows = false;
@@ -1434,6 +1405,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                     auto render_cull_variant = [&](bool enable_obj_cull, std::size_t& out_verts) -> BmpStats {
                         runtime::ScenePresentationOptions popt{};
                         popt.enable_object_frustum_culling = enable_obj_cull;
+                        popt.all_in_view_at_once = true; // Else the lights still change from the heading before.
                         render::RenderFrameDesc fr{};
                         cull_vis.build_render_scene(
                             2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices, fr.world_indices,
@@ -1441,9 +1413,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                         out_verts = fr.world_vertices.size();
                         fr.push.mvp = mvp;
                         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-                        fr.push.light_pos_radius = {cam_x, cam_y + 0.35f, cam_z, 18.0f};
-                        fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
-                        fr.push.key_color_shade = {1.00f, 0.85f, 0.62f, 0.0f};
+                        render::carry_lamp(fr.push, {cam_x, cam_y + 0.35f, cam_z}, render::kLampCandela);
                         fr.render_shadows = use_shadows;
                         const auto p_out =
                             capture_dir / ("cull_h" + std::to_string(heading) + "_s" + std::to_string(shadow_mode) +
@@ -1551,9 +1521,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                     render::make_look_at(cam_x, cam_y, cam_z, lx + 0.4f, ly + 0.15f, lz - 4.2f, 0.0f, 1.0f, 0.0f);
                 fr.push.mvp = render::mul_mat4(proj, view);
                 fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-                fr.push.light_pos_radius = {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f, 18.0f};
-                fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
-                fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
+                render::carry_lamp(fr.push, {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f}, render::kLampCandela);
                 fr.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f};
                 fr.render_shadows = false;
 
@@ -1626,9 +1594,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                 const auto fv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
                 ff.push.mvp = render::mul_mat4(fp, fv);
                 ff.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 1.0f};
-                ff.push.light_pos_radius = {0.0f, 0.0f, 2.8f, 10.0f};
-                ff.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.01f};
-                ff.push.key_color_shade = {1.0f, 0.96f, 0.92f, 0.0f};
+                render::carry_lamp(ff.push, {0.0f, 0.0f, 2.8f}, render::kLampCandela);
                 ff.lights.meta = {0.0f, 1.0f, -99.0f, 1.0f};
                 ff.render_shadows = false;
                 CHECK(fvk.render_frame(ff).ok());

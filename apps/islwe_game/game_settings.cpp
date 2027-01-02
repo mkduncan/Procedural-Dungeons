@@ -1122,4 +1122,18 @@ std::string format_fatal_startup_dialog_message(std::string_view phase, std::str
     return body;
 }
 
+std::uint32_t lights_anew_of(config::QualityTier tier) noexcept {
+    switch (tier) {
+    case config::QualityTier::Low:
+        return 1u;
+    case config::QualityTier::Medium:
+        return 2u;
+    case config::QualityTier::High:
+        return 4u;
+    case config::QualityTier::Ultra:
+        return 6u;
+    }
+    return 1u;
+}
+
 } // namespace islwe::game
