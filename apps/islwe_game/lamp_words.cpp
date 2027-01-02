@@ -7,9 +7,10 @@ namespace islwe::game {
 
 std::string lamp_in_words(LampTold& told, float oil, bool carries_fungi, const config::InputBindings& bind) {
     const float left = runtime::lamp_minutes_left(oil);
-    if (left > runtime::kLampLowMinutes + 1.0f) told.minutes = 60;
     const int now =
         left <= 0.0f ? 0 : (left <= runtime::kLampLastMinutes ? 3 : (left <= runtime::kLampLowMinutes ? 15 : 60));
+    if (left > told.left + 1.0f) told.minutes = now; // There is more again, be it only for some minutes
+    told.left = left;
     if (now >= told.minutes) return {};
     told.minutes = now;
     const std::string more = carries_fungi

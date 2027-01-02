@@ -71,18 +71,20 @@ void the_lamp_burns_down() {
     const config::InputBindings keys{};
     game::LampTold told{};
     std::vector<std::string> said;
-    for (int fill = 0; fill < 2; ++fill) {
-        for (float oil = 100.0f; oil > 0.0f; oil -= 0.05f)
+    for (const float full : {100.0f, 99.0f, 25.0f}) { // The last is what somebody gives who passes by
+        for (float oil = full; oil > 0.0f; oil -= 0.05f)
             if (const auto words = game::lamp_in_words(told, oil, false, keys); !words.empty()) said.push_back(words);
         CHECK(told.help_s == 0.0f);
         if (const auto words = game::lamp_in_words(told, 0.0f, false, keys); !words.empty()) said.push_back(words);
         CHECK(game::lamp_in_words(told, 0.0f, false, keys).empty());
-        CHECK((told.help_s > 0.0f) == (fill == 0)); // What to do in the dark it says once
+        CHECK((told.help_s > 0.0f) == (full == 100.0f)); // What to do in the dark it says once
         told.help_s = 0.0f;
     }
-    CHECK(said.size() == 6u);
-    for (std::size_t i = 0; i < said.size(); ++i)
-        CHECK_MSG(said[i].contains(std::array{"15 minutes", "3 minutes", "used up"}[i % 3u]), said[i]);
+    const std::array words{"15 minutes", "3 minutes", "used up",   "15 minutes",
+                           "3 minutes",  "used up",   "3 minutes", "used up"};
+    CHECK(said.size() == words.size());
+    for (std::size_t i = 0; i < std::min(said.size(), words.size()); ++i)
+        CHECK_MSG(said[i].contains(words[i]), said[i]);
 }
 
 // Each text of the HUD can be read on black rock and on a fire, also with everything on the screen at once
