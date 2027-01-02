@@ -225,6 +225,7 @@ private:
     Vec3 look_{};
     float time_s_{2.5f};
     bool eye_follows_{false}; // Otherwise the eye is used at once to what it sees, as from place to place
+    float eye_time_s_{0.0f};  // Of the last picture of the light
 
     std::int64_t pictures_{0}, lights_{0}, lights_without_{0};
     std::int64_t dark_places_{0}, places_behind_{0}, lit_places_{0};
@@ -251,7 +252,8 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
     st_.fps_ctrl.lantern_lit = lamp;
     look_ = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
     Seen seen;
-    for (const bool depth : {false, true}) {
+    // The depth first, without time for the eye: the light is then seen as the picture before it has left the eye.
+    for (const bool depth : {true, false}) {
         tour_.gather(time_s_, look_, frame_);
         frame_.hud_vertices.clear();
         frame_.capture_screenshot_bmp_path.clear();
@@ -273,7 +275,8 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
                 note("light without a thing", what);
             }
         }
-        frame_.eye_time_s = eye_follows_ ? time_s_ : -1.0f;
+        frame_.eye_time_s = !eye_follows_ ? -1.0f : depth ? eye_time_s_ : time_s_;
+        if (!depth) eye_time_s_ = time_s_;
         if (const Status drawn = vk_.render_frame(frame_); !drawn.ok()) return std::unexpected(drawn);
         if (const Status read = vk_.read_linear_light(depth ? seen.depth : seen.light); !read.ok())
             return std::unexpected(read);
