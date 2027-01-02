@@ -705,7 +705,12 @@ void ScriptedWalk::count_lights_that_come_and_go(const render::RenderFrameDesc& 
         return w > 0.3f && w < 88.0f && std::fabs(x) < 0.95f * w && std::fabs(y) < 0.95f * w;
     };
     std::map<std::uint64_t, LightThere> there;
-    std::optional<std::vector<runtime::LightSource>> sources;
+    constexpr float kAtOnce = 0.15f; // A light that changes by more of its strength from frame to frame
+    std::optional<std::vector<runtime::LightSource>> asked;
+    const auto sources = [&]() -> const std::vector<runtime::LightSource>& {
+        if (!asked) asked = streamer.light_sources();
+        return *asked;
+    };
     const auto was_to_be_seen = [&](Vec3Mm at) {
         return frame_ > 0 && in_view(view_before_, local_m(at, origin_before_)) &&
                in_view(frame.push.mvp, local_m(at, origin)) && in_sight(streamer, eye_before_, at) &&
@@ -725,13 +730,14 @@ void ScriptedWalk::count_lights_that_come_and_go(const render::RenderFrameDesc& 
     };
     for (std::size_t i = 0; i < static_cast<std::size_t>(frame.lights.meta[0]); ++i) {
         const auto& p = frame.lights.pos_rad[i];
-        LightThere l{world_mm({p[0], p[1], p[2]}, origin), {}};
-        if (const auto before = lights_there_.find(frame.light_ids[i]); before != lights_there_.end()) {
+        LightThere l{world_mm({p[0], p[1], p[2]}, origin)};
+        const auto before = lights_there_.find(frame.light_ids[i]);
+        if (before != lights_there_.end()) {
             l.of = before->second.of;
+            l.candela = before->second.candela;
         } else {
-            if (!sources) sources = streamer.light_sources();
             double nearest = 1.0;
-            for (const auto& s : *sources) {
+            for (const auto& s : sources()) {
                 const double away =
                     std::hypot(static_cast<double>(s.at_mm.x - l.at.x), static_cast<double>(s.at_mm.y - l.at.y),
                                static_cast<double>(s.at_mm.z - l.at.z)) *
@@ -739,17 +745,25 @@ void ScriptedWalk::count_lights_that_come_and_go(const render::RenderFrameDesc& 
                 if (away < nearest) {
                     nearest = away;
                     l.of = s.shine.of;
+                    l.candela = s.shine.candela;
                 }
             }
-            if (lasts(l.of) && was_to_be_seen(l.at)) {
-                ++now().lights_appeared;
-                say("light appears", l);
-            }
+        }
+        l.share = l.candela > 0.0f ? frame.lights.col_int[i][3] / l.candela : 1.0f;
+        const float came = l.share - (before != lights_there_.end() ? before->second.share : 0.0f);
+        if (std::fabs(came) > kAtOnce && lasts(l.of) && was_to_be_seen(l.at)) {
+            ++(came > 0.0f ? now().lights_appeared : now().lights_vanished);
+            say(came > 0.0f ? "light appears" : "light vanishes", l);
         }
         there.emplace(frame.light_ids[i], l);
     }
+    const auto still_shines = [&](const LightThere& l) { // Else somebody put it out
+        return std::ranges::any_of(sources(), [&](const auto& s) {
+            return s.shine.of == l.of && flat_m(s.at_mm, l.at) < 1.0 && std::llabs(s.at_mm.y - l.at.y) < 1'000;
+        });
+    };
     for (const auto& [id, l] : lights_there_)
-        if (!there.contains(id) && lasts(l.of) && was_to_be_seen(l.at)) {
+        if (!there.contains(id) && l.share > kAtOnce && lasts(l.of) && was_to_be_seen(l.at) && still_shines(l)) {
             ++now().lights_vanished;
             say("light vanishes", l);
         }

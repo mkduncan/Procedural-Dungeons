@@ -1,6 +1,7 @@
 # The measuring walk and the census of worlds (docs/walk/README.md).
 #   By hand (workflow_dispatch), for the figures of a release: an hour of play in the worlds 42, 777 and 2026 and a
-#   second time in 42, a census of 200 worlds, the eight pictures, and a tour of their lights.
+#   second time in 42, a census of 200 worlds, the eight pictures, a tour of their lights, and ten ways back to a lit
+#   room without the lamp in each of them.
 #   On a pull request that changes the walk or the census: five minutes of play, twice, and once with each fault that
 #   can be put in on purpose. Two walks have to give the same figures, and each fault has to be counted.
 name: Walk and census
@@ -271,6 +272,52 @@ jobs:
         with:
           name: light
           path: out/
+          retention-days: 14
+
+  home:
+    name: Ways back without the lamp (${{ matrix.seed }})
+    if: github.event_name != 'pull_request'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [42, 777, 2026]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Lavapipe
+        timeout-minutes: 10
+        run: bash scripts/apt_install_resilient.sh mesa-vulkan-drivers libvulkan1 libasound2-dev libxcb1 libwayland-client0 libwayland-cursor0
+
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+
+      - name: Walk, and go back in the dark
+        run: |
+          set -euo pipefail
+          tar -xzf package/*.tar.gz -C package
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          cd package/Procedural-Dungeons-*/
+          time ./bin/islwe_game --play --seed ${{ matrix.seed }} --quality low --walk 5400 --walk-paced 0 \
+            --walk-picture-every 1000000 --walk-home 10 --walk-out "$GITHUB_WORKSPACE/out"
+
+      - name: In eight of ten places it comes back
+        run: |
+          set -o pipefail
+          python3 scripts/walk_report.py home out/walk.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: home-${{ matrix.seed }}
+          path: out/walk.json
           retention-days: 14
 
   compare:

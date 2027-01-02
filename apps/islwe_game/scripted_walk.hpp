@@ -56,7 +56,7 @@ struct WalkOptions {
 struct WayHome {
     Vec3Mm from{}, to{};
     double length_m{0.0};
-    std::int64_t steps{0}, flares{0}, strikes{0};
+    std::int64_t steps{0}, flares{0}, strikes{0}, blind_steps{0};
     bool arrived{false};
     std::string ended;
 };
@@ -257,7 +257,9 @@ private:
     std::vector<WayHome> ways_home_;
     Vec3Mm seen_{};          // The farthest floor along the way that it has seen
     double seen_ahead_{0.0}; // So far it is along the way
-    int strike_wait_{0};     // Steps until it strikes or throws again
+    Vec3Mm unseen_{};        // The first floor behind it that it did not see
+    double unseen_ahead_{0.0};
+    int strike_wait_{0}; // Steps until it strikes or throws again
     bool throws_{false};
     std::uint32_t flares_before_{0};
 
@@ -287,6 +289,8 @@ private:
     struct LightThere {
         Vec3Mm at{};
         runtime::ShineOf of{};
+        float candela{0.0f}; // Of the thing itself
+        float share{1.0f};   // So much of that is in the picture
     };
     std::map<std::uint64_t, LightThere> lights_there_; // In the frame before
     std::array<float, 16> view_before_{};

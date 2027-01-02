@@ -86,11 +86,12 @@ void ScriptedWalk::maybe_go_home(runtime::InfiniteWorldStreamer& streamer, Vec3M
 void ScriptedWalk::end_way_home(PlayState& st, const std::string& how) {
     home_->ended = how;
     home_->arrived = how == "arrived";
-    std::printf("[walk] way home %zu: %.0f m from %lld %lld %lld, %s after %.0f s, %lld flares, %lld strikes\n",
+    std::printf("[walk] way home %zu: %.0f m from %lld %lld %lld, %s after %.0f s, %lld flares, %lld strikes, "
+                "%lld steps that it did not see\n",
                 ways_home_.size() + 1u, home_->length_m, static_cast<long long>(home_->from.x / 1000),
                 static_cast<long long>(home_->from.y / 1000), static_cast<long long>(home_->from.z / 1000), how.c_str(),
                 static_cast<double>(home_->steps) * 0.05, static_cast<long long>(home_->flares),
-                static_cast<long long>(home_->strikes));
+                static_cast<long long>(home_->strikes), static_cast<long long>(home_->blind_steps));
     std::cout << std::flush;
     ways_home_.push_back(*home_);
     home_.reset();
@@ -119,23 +120,25 @@ bool ScriptedWalk::feels_its_way(platform::InputState& in, const config::InputBi
     if (strike_wait_ > 0 || home_->steps % 5 == 1) {
         Vec3Mm from = feet;
         double gone = 0.0;
-        for (std::size_t i = at_; i < way_.size() && gone < 12.0; ++i) {
+        bool dark = false;
+        for (std::size_t i = at_; i < way_.size() && gone < 12.0 && !dark; ++i) {
             const double part_m = flat_m(from, way_[i]);
             const auto parts = static_cast<std::int64_t>(part_m / 0.6) + 1;
-            bool dark = false;
             for (std::int64_t k = 1; k <= parts && !dark; ++k) {
                 const Vec3Mm p{from.x + (way_[i].x - from.x) * k / parts, from.y + (way_[i].y - from.y) * k / parts,
                                from.z + (way_[i].z - from.z) * k / parts};
                 const double ahead = gone + part_m * static_cast<double>(k) / static_cast<double>(parts);
-                if (ahead > 0.9 && !lit(p)) {
+                if (ahead <= 0.9 || flat_m(p, feet) < 0.8) continue; // It stands there
+                if (!lit(p)) {
                     dark = true;
+                    unseen_ = p;
+                    unseen_ahead_ = ahead;
                 } else if (ahead > seen_ahead_) {
                     seen_ = p;
                     seen_ahead_ = ahead;
                     strike_wait_ = 0;
                 }
             }
-            if (dark) break;
             gone += part_m;
             from = way_[i];
         }
@@ -151,13 +154,20 @@ bool ScriptedWalk::feels_its_way(platform::InputState& in, const config::InputBi
     if (strike_wait_ > 0) {
         --strike_wait_;
         turn(in, st, sens, yaw_towards(eye, next), throws_ ? 0.1f : -1.1f, 0.3f);
-        if (strike_wait_ == 18)
+        if (strike_wait_ == 18) {
             in.keys[throws_ ? bind.key_flare : bind.key_hammer] =
                 in.keys_pressed[throws_ ? bind.key_flare : bind.key_hammer] = true;
+            ++(throws_ ? home_->flares : home_->strikes);
+        }
+        if (strike_wait_ == 0 && unseen_ahead_ > 0.0) {
+            // That showed nothing of the floor. It feels for the next step with a foot.
+            seen_ = unseen_;
+            seen_ahead_ = unseen_ahead_;
+            ++home_->blind_steps;
+        }
         return false;
     }
     throws_ = !burning && st.fps_ctrl.flare_count > 0u;
-    ++(throws_ ? home_->flares : home_->strikes);
     strike_wait_ = throws_ ? 40 : 26; // It turns, throws or strikes, and looks
     return false;
 }
@@ -173,6 +183,7 @@ JsonValue ScriptedWalk::ways_home_report() const {
         j["seconds"] = w.steps / 20;
         j["flares"] = w.flares;
         j["strikes"] = w.strikes;
+        j["blind_steps"] = w.blind_steps;
         j["ended"] = w.ended;
         all.mutable_array().push_back(std::move(j));
     }

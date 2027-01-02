@@ -94,7 +94,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     }
     const float bc_x = 20.0f + hp_w;
     const float bc_w = std::min(440.0f * ui_sc, std::max(120.0f, rad_left - bc_x - 12.0f));
-    hud.add_rect(bc_x, row2_y, bc_w, row2_h, 0.03f, 0.07f, 0.10f, 0.82f);
+    hud.add_rect(bc_x, row2_y, bc_w, row2_h, 0.03f, 0.07f, 0.10f, 0.90f);
     hud.add_rect_outline(bc_x, row2_y, bc_w, row2_h, 1.0f, 0.30f, 0.88f, 0.76f, 0.85f);
     hud.add_text(bc_x + 8.0f, row2_y + 4.0f * ui_sc, 1.00f * ui_sc, bc_bar, 0.78f, 0.98f, 0.92f, 1.0f);
 
@@ -107,7 +107,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         (st.fps_ctrl.wetness > 25.0f ? "[WET]" : ""), env.safety_factor, st.fps_ctrl.collected_flora,
         st.fps_ctrl.collected_ore, st.fps_ctrl.piton_count, st.fps_ctrl.flare_count);
     const float kit_w = std::min(max_hud_w, std::min(960.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
-    hud.add_rect(12.0f, row3_y, kit_w, row2_h, 0.04f, 0.06f, 0.09f, 0.80f);
+    hud.add_rect(12.0f, row3_y, kit_w, row2_h, 0.04f, 0.06f, 0.09f, 0.90f);
     hud.add_rect_outline(12.0f, row3_y, kit_w, row2_h, 1.0f, 0.56f, 0.52f, 0.34f, 0.78f);
     hud.add_text(20.0f, row3_y + 4.0f * ui_sc, 1.00f * ui_sc, kit_bar, 0.92f, 0.88f, 0.74f, 1.0f);
     if (pres.locale != "en") {
@@ -152,7 +152,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
         const float my0 = 12.0f;
         const float grid_x0 = mx0 + (rad_w - rad_grid_w) * 0.5f;
         const float grid_y0 = my0 + 28.0f * rad_sc;
-        hud.add_rect(mx0, my0, rad_w, rad_h, 0.03f, 0.05f, 0.08f, 0.84f);
+        hud.add_rect(mx0, my0, rad_w, rad_h, 0.03f, 0.05f, 0.08f, 0.92f);
         hud.add_rect_outline(mx0, my0, rad_w, rad_h, 1.2f, 0.34f, 0.62f, 0.78f, 0.88f);
 
         float gyro_deg = std::fmod(st.yaw * (180.0f / 3.14159265f), 360.0f);
@@ -243,8 +243,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                              0.95f, 0.32f, 1.0f);
             }
         }
-        hud.add_text(mx0 + 6.0f * rad_sc, my0 + rad_h - 17.0f * rad_sc, rad_sc, "[/] SLICE +UP -DN !GAS TAB", 0.68f,
-                     0.82f, 0.90f, 0.95f);
+        hud.add_text(mx0 + 6.0f * rad_sc, my0 + rad_h - 17.0f * rad_sc, rad_sc, "[/] SLICE +UP -DN !GAS TAB", 0.76f,
+                     0.90f, 0.97f, 1.0f);
     }
 
     if (st.user_settings.show_frame_times) {

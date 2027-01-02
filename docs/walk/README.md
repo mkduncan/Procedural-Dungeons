@@ -184,6 +184,7 @@ python scripts/walk_report.py table out/walk.json          # what a player meets
 python scripts/walk_report.py notes out/walk.json          # where each fault was seen
 python scripts/walk_report.py same a/walk.json b/walk.json # whether two walks agree
 python scripts/walk_report.py census census.jsonl          # what the worlds are like
+python scripts/walk_report.py home out/walk.json           # with --walk-home 10: the ways back to a lit room without the lamp
 ```
 
 `--walk` needs a device that draws; software Vulkan is enough. Five minutes of the game take about as long, an hour about 40 minutes. In CI it is the workflow [`Walk and census`](../../.github/workflows/walk.yml), started by hand for a release. Its artifacts, unpacked into one folder for the walks and one for the census, then give this page a new column:

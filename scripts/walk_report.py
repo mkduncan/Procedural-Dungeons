@@ -10,6 +10,7 @@
   walk_report.py png <folder>                 turns the pictures of a walk into PNG files
   walk_report.py census <census.jsonl>...     what the worlds are like, over all seeds of each file, as Markdown
   walk_report.py light <light.json>...        what the tour of lights measured (`--light-tour`), as Markdown
+  walk_report.py home <walk.json>...          fails when `--walk-home` came back in fewer than eight of ten places
 """
 
 from __future__ import annotations
@@ -66,7 +67,9 @@ def rows(walk: dict) -> list[tuple[str, str]]:
             there = [w for w in home if w["ended"] == "arrived"]
             out.append(("ways back to a lit room without the lamp", f"{len(there)} of {len(home)}"
                         + (f", {min(w['length_dm'] for w in home) / 10:.0f} to {max(w['length_dm'] for w in home) / 10:.0f} m, "
-                           f"at most {max(w['seconds'] for w in home)} s" if home else "")))
+                           f"at most {max(w['seconds'] for w in home)} s, {sum(w['flares'] for w in home)} flares, "
+                           f"{sum(w['strikes'] for w in home)} strikes, {sum(w['blind_steps'] for w in home)} steps not seen"
+                           if home else "")))
     if "met" in walk:
         met = walk["met"]
         out.append(("longest way without a hall 12 m wide", f"{way['longest_without_a_hall_mm'] / 1000:.0f} m; "
@@ -340,6 +343,21 @@ def light(paths: list[str]) -> int:
     return 0
 
 
+def home(paths: list[str]) -> int:
+    """Whether somebody without a lamp comes back to a lit room in eight of ten places, in each world."""
+    lost = 0
+    for path in paths:
+        ways = load(path)["way"]["ways_home"]
+        there = sum(1 for w in ways if w["ended"] == "arrived")
+        good = len(ways) >= 10 and 10 * there >= 8 * len(ways)
+        lost += not good
+        print(f"{'OK' if good else 'FAIL'}: {path}: back in {there} of {len(ways)} places")
+        for w in ways:
+            print(f"    {w['length_dm'] / 10:.0f} m from {w['from_m']}: {w['ended']} after {w['seconds']} s, {w['flares']} flares, "
+                  f"{w['strikes']} strikes, {w['blind_steps']} steps that it did not see")
+    return 1 if lost else 0
+
+
 def self_test() -> int:
     """A walk as the game writes it, in small: what differs has to be found, and a fault that does not show as well."""
     bodies = {"steps": 1000, "front_differs_over_10_degrees": 900, "unknown_shape": 0, "frames": 3000, "frames_with_a_jump": 900,
@@ -412,6 +430,11 @@ def self_test() -> int:
         lines.write_text((json.dumps(world) + "\n") * 2, encoding="utf-8")
         assert census([str(lines)]) == 0 and "2 of 4 (50.00 %)" in said.getvalue() and "DelverMine 100.00 %" in said.getvalue()
         assert light([write("light", tour)]) == 0 and "50 of 200 lit (25.00 %)" in said.getvalue()
+        for arrived, wanted in ((8, 0), (7, 1)):
+            ways = [{"length_dm": 700, "from_m": [1, 2, 3], "ended": "arrived" if i < arrived else "too slow", "seconds": 60, "flares": 2,
+                     "strikes": 5, "blind_steps": 0} for i in range(10)]
+            path = write("home", {**walk, "way": {**walk["way"], "ways_home": ways}})
+            assert home([path]) == wanted and table([path]) == 0
     print("OK: walk_report.py self-test passed.")
     return 0
 
@@ -435,6 +458,8 @@ def main(argv: list[str]) -> int:
         return census(argv[2:])
     if len(argv) >= 3 and argv[1] == "light":
         return light(argv[2:])
+    if len(argv) >= 3 and argv[1] == "home":
+        return home(argv[2:])
     print(__doc__, file=sys.stderr)
     return 2
 
