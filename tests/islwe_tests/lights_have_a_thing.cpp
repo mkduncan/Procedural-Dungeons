@@ -24,7 +24,7 @@ namespace {
 // rooms with many lights, ten centimetres from picture to picture.
 void lights_come_by_and_by() {
     runtime::InfiniteWorldStreamer st(seed128_from_u64(42ull, 0ull), 0u);
-    std::size_t rooms = 0u, steps = 0u, came_or_went = 0u;
+    std::size_t rooms = 0u, steps = 0u, came_or_went = 0u, fewest_whole = 99u;
     float most = 0.0f;
     for (std::int64_t i = 0; i < 125 && rooms < 3u; ++i) {
         const ChunkCoord3D c{i % 5 - 2, i / 25 - 2, i / 5 % 5 - 2};
@@ -66,6 +66,9 @@ void lights_come_by_and_by() {
             };
             for (const auto& [id, part] : now)
                 change(part - (before.contains(id) ? before[id] : 0.0f), !before.contains(id));
+            if (step == 0)
+                fewest_whole = std::min(fewest_whole, static_cast<std::size_t>(std::ranges::count_if(
+                                                          now, [](const auto& l) { return l.second > 0.9f; })));
             for (const auto& [id, part] : before)
                 if (!now.contains(id)) change(part, true);
             before = std::move(now);
@@ -73,8 +76,10 @@ void lights_come_by_and_by() {
         }
     }
     std::cout << "[5.25] " << steps << " steps in " << rooms << " rooms: " << came_or_went
-              << " times a light came or went, and at most " << most << " of its strength changed in one step\n";
-    CHECK(rooms == 3u && came_or_went >= 3u && most < 0.15f);
+              << " times a light came or went, and at most " << most
+              << " of its strength changed in one step; where there are 12 places, " << fewest_whole
+              << " lights or more have their full strength\n";
+    CHECK(rooms == 3u && came_or_went >= 3u && most < 0.15f && fewest_whole >= 7u);
 }
 
 // The same for somebody who turns round where more lights are in view than a picture has place for: of a light that is

@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -1243,18 +1242,19 @@ void InfiniteWorldStreamer::build_render_scene(
     std::ranges::sort(all_lights, [](const RankedLight& a, const RankedLight& b) {
         return std::tuple(!a.in_view, a.sort_key, a.id) < std::tuple(!b.in_view, b.sort_key, b.id);
     });
-    // Where more are in view than there is place for, the last of them are dim. What was in view in the picture before
-    // changes by a twentieth of its strength at most, so that none comes or goes at once when somebody turns round.
-    // A quarter of the places is for those that are on their way out.
+    // Where more are in view than there is place for, the last of them are dim: it goes by how many come before a
+    // light, so that many at one distance do not go out together. What was in view in the picture before changes by a
+    // twentieth of its strength at most, so that none comes or goes at once when somebody turns round. A quarter of the
+    // places is for those that are on their way out.
     const std::size_t places =
         std::min<std::size_t>(pres_opts ? pres_opts->max_point_lights : 128u, render::kMaxSceneLights);
     const std::size_t steady = places - places / 4u;
     const auto first_out_of_view = std::ranges::find(all_lights, false, &RankedLight::in_view);
     const auto how_many_in_view = static_cast<std::size_t>(first_out_of_view - all_lights.begin());
-    const float end = how_many_in_view > steady ? all_lights[steady].sort_key : std::numeric_limits<float>::max();
+    const auto end = static_cast<float>(how_many_in_view > steady ? steady : 2u * render::kMaxSceneLights);
     std::unordered_map<std::uint64_t, float> shares;
     for (auto l = all_lights.begin(); l != first_out_of_view; ++l) {
-        float share = std::clamp((end - l->sort_key) / (0.2f * end), 0.0f, 1.0f);
+        float share = std::clamp((end - static_cast<float>(l - all_lights.begin())) / (0.2f * end), 0.0f, 1.0f);
         if (const auto before = light_shares_.find(l->id); before != light_shares_.end() && !all_in_view)
             share = std::clamp(share, before->second - 0.05f, before->second + 0.05f);
         shares[l->id] = share;
