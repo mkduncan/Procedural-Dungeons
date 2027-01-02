@@ -105,6 +105,30 @@ void reflected(float ndotv, float rough, float& of_f0, float& rest) noexcept {
     return seen;
 }
 
+// The triangles of a picture that has no meshes of its own for the rock, in runs of neighbours: a light gets only those
+// that stand around it.
+[[nodiscard]] std::vector<ShadowCaster> in_runs(const RenderFrameDesc& frame, std::uint32_t count, VkBuffer vbo,
+                                                VkBuffer ibo) {
+    constexpr std::uint32_t kRun = 3u * 512u;
+    std::vector<ShadowCaster> runs;
+    for (std::uint32_t first = 0; first < count; first += kRun) {
+        ShadowCaster run{vbo, ibo, std::min(kRun, count - first)};
+        run.first_index = first;
+        run.box.lo.fill(1.0e9f);
+        run.box.hi.fill(-1.0e9f);
+        for (std::uint32_t i = first; i < first + run.index_count; ++i) {
+            const auto& v = frame.world_vertices[frame.world_indices[i]];
+            const std::array<float, 3> at{v.x, v.y, v.z};
+            for (std::size_t k = 0; k < 3u; ++k) {
+                run.box.lo[k] = std::min(run.box.lo[k], at[k]);
+                run.box.hi[k] = std::max(run.box.hi[k], at[k]);
+            }
+        }
+        runs.push_back(run);
+    }
+    return runs;
+}
+
 constexpr VkPipelineStageFlags2 kDepthStages =
     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 constexpr VkAccessFlags2 kDepthAccess =
@@ -149,6 +173,9 @@ void VulkanRenderer::Impl::draw_shadows(const RenderFrameDesc& frame, const std:
     const bool any_moving = moving_count > 0u && world_vbo.buffer && world_ibo.buffer;
     // A picture without meshes that stay is made of corners that are new each time. All of them stand in the way then.
     const bool all_is_moving = casters.empty();
+    const auto runs = all_is_moving && any_moving && lights
+                          ? in_runs(frame, moving_count, world_vbo.buffer, world_ibo.buffer)
+                          : std::vector<ShadowCaster>{};
 
     const auto surroundings = [&](const std::array<float, 3>& at, float reach) {
         std::uint64_t h = all_is_moving ? telem.frames_rendered + 1u : 0xCBF29CE484222325ull;
@@ -173,13 +200,13 @@ void VulkanRenderer::Impl::draw_shadows(const RenderFrameDesc& frame, const std:
         vkCmdPushConstants(cmd_buf, shadow_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(ShadowPushConstants), &spc);
         const VkDeviceSize off = 0;
-        if (moving && any_moving) {
+        if (moving && any_moving && runs.empty()) {
             vkCmdBindVertexBuffers(cmd_buf, 0u, 1u, &world_vbo.buffer, &off);
             vkCmdBindIndexBuffer(cmd_buf, world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(cmd_buf, moving_count, 1u, 0u, 0, 0u);
         }
         if (!still) return;
-        for (const auto& c : casters) {
+        for (const auto& c : all_is_moving ? runs : casters) {
             if (!c.box.near_to(at, reach) || !box_on_side(c.box, at, side)) continue;
             vkCmdBindVertexBuffers(cmd_buf, 0u, 1u, &c.vbo, &off);
             vkCmdBindIndexBuffer(cmd_buf, c.ibo, 0, VK_INDEX_TYPE_UINT32);
@@ -325,7 +352,7 @@ void VulkanRenderer::Impl::draw_shadows(const RenderFrameDesc& frame, const std:
             for (std::uint32_t side = 0; side < kLightSides; ++side) {
                 const VkOffset2D corner{field.x + static_cast<std::int32_t>(side % 3u * px),
                                         field.y + static_cast<std::int32_t>(side / 3u * px)};
-                draw_side(l.from_m, l.reach_m, side, corner, px, true, all_is_moving);
+                draw_side(l.from_m, l.reach_m, side, corner, px, true, false);
             }
         }
         end();
