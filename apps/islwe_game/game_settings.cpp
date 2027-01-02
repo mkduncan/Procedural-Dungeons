@@ -277,6 +277,10 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("fov_deg"); it != obj.end() && it->second.is_int()) {
         out.fov_deg = std::clamp(static_cast<float>(it->second.as_int()), 55.0f, 105.0f);
     }
+    if (auto it = obj.find("brightness_steps"); it != obj.end() && it->second.is_int()) {
+        out.brightness_steps =
+            static_cast<int>(std::clamp<std::int64_t>(it->second.as_int(), -kBrightnessSteps, kBrightnessSteps));
+    }
     if (auto it = obj.find("fullscreen"); it != obj.end() && it->second.is_bool()) {
         out.fullscreen = it->second.as_bool();
     }
@@ -361,6 +365,7 @@ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s
     j["sfx_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.sfx_vol * 100.0f));
     j["voice_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.voice_vol * 100.0f));
     j["fov_deg"] = static_cast<std::int64_t>(std::llround(settings.fov_deg));
+    j["brightness_steps"] = static_cast<std::int64_t>(settings.brightness_steps);
     j["fullscreen"] = settings.fullscreen;
     j["vsync"] = settings.vsync;
     j["controls_hint_seen"] = settings.controls_hint_seen;
@@ -413,6 +418,21 @@ void type_seed(const platform::InputState& in, PauseMenuState& menu) {
     }
 }
 
+} // namespace
+
+namespace {
+// Three greys as the game shows them: what it shows in a dark corner, on a wall in the light of the lamp, and near it
+void draw_brightness_marks(render::HudCanvas& hud, float x, float y, float sc, int steps) {
+    const float size = 30.0f * sc;
+    hud.add_rect(x, y, 15.0f * size, 1.8f * size, 0.0f, 0.0f, 0.0f, 1.0f);
+    float at = x + 0.4f * size;
+    for (const float light : {0.006f, 0.035f, 0.16f}) {
+        const float shown = render::shown_value(light * std::exp2(static_cast<float>(steps) * 0.25f));
+        hud.add_rect(at, y + 0.4f * size, size, size, shown, shown, shown, 1.0f);
+        at += 1.6f * size;
+    }
+    hud.add_text(at, y + 0.65f * size, sc, "Turn until you can just see the left mark.", 0.56f, 0.60f, 0.64f, 1.0f);
+}
 } // namespace
 
 void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,
@@ -475,7 +495,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     int item_count = 0;
     switch (menu.page) {
     case 0:
-        item_count = menu.main_menu ? 4 + 2 * saved_rows : 7;
+        item_count = menu.main_menu ? 5 + 2 * saved_rows : 8;
         break;
     case 1:
         item_count = 17;
@@ -502,7 +522,10 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
     // In a low window with large text, the rows shrink until the whole list fits above the lines at the bottom.
-    const float footer_h = ((menu.page == 3 && menu.expeditions.size() > expedition_rows) ? 54.0f : 30.0f) * sc;
+    const float footer_h = (menu.page == 0                                                      ? 122.0f
+                            : menu.page == 3 && menu.expeditions.size() > expedition_rows ? 54.0f
+                                                                                          : 30.0f) *
+                           sc;
     const float full_row_h = (menu.page == 2 ? 23.0f : (menu.page == 1 ? 26.0f : 31.0f)) * sc;
     const float row_h = std::min(full_row_h, (ph - 56.0f * sc - footer_h) / static_cast<float>(item_count));
     const float row_sc = sc * row_h / full_row_h;
@@ -533,6 +556,20 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
             if (sel && (in.keys_pressed[0x27] || stick_x > 0)) delta_out = +1;
         }
         cur_y += row_h;
+    };
+
+    const auto brightness_row = [&](int idx) {
+        bool act = false;
+        int d = 0;
+        char value[32];
+        const int steps = settings.brightness_steps;
+        std::snprintf(value, sizeof(value), steps == 0 ? "< 0 >" : "< %+.2f >", static_cast<double>(steps) * 0.25);
+        draw_row(idx, "Brightness", value, act, d);
+        if (!act && d == 0) return;
+        const int next = steps + (d < 0 ? -1 : 1);
+        settings.brightness_steps =
+            act && next > kBrightnessSteps ? -kBrightnessSteps : std::clamp(next, -kBrightnessSteps, kBrightnessSteps);
+        if (!save_user_settings(settings_path, settings)) menu.status_banner = "Failed to save settings.json";
     };
 
     if (menu.page == 0) {
@@ -574,6 +611,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 menu.cursor = 0;
                 menu.rebind_slot = -1;
             }
+            brightness_row(row++);
             draw_row(row++, "Leave", "[QUIT]", act, d);
             if (act) {
                 (void)save_user_settings(settings_path, settings);
@@ -609,14 +647,17 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
                 menu.cursor = 0;
                 menu.rebind_slot = -1;
             }
-            draw_row(6, "Save Settings & Quit to Desktop", "[QUIT]", act, d);
+            brightness_row(6);
+            draw_row(7, "Save Settings & Quit to Desktop", "[QUIT]", act, d);
             if (act) {
                 (void)save_user_settings(settings_path, settings);
                 menu.quit_requested = true;
             }
             hud.add_text(px + 24.0f, cur_y + 8.0f * sc, sc, "Seed of this world: " + menu.seed_text, 0.92f, 0.95f,
                          0.98f, 1.0f);
+            cur_y += 26.0f * sc;
         }
+        draw_brightness_marks(hud, px + 24.0f, cur_y + 8.0f * sc, sc, settings.brightness_steps);
     } else if (menu.page == 1) {
         bool act = false;
         int d = 0;

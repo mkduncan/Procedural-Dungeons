@@ -12,7 +12,6 @@ namespace islwe::render {
 
 namespace {
 
-constexpr float kExposure = 0.96f; // How much light makes a bright picture (§14.5)
 
 // IEEE 754 half -> float, as the 16-bit targets store it
 [[nodiscard]] float half_to_float(std::uint16_t h) noexcept {
@@ -180,6 +179,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         const std::uint64_t wt0 = platform::Platform::monotonic_time_us();
         s.wait_render_fence_if_in_flight();
         s.flush_retired_chunk_buffers();
+        std::memcpy(&s.telem.eye, s.eye_state.mapped, sizeof(EyeState));
         if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
             std::uint64_t ts[5]{0, 0, 0, 0, 0};
             if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 5u, sizeof(ts), ts, sizeof(std::uint64_t),
@@ -522,6 +522,31 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdDraw(s.cmd_buf, static_cast<std::uint32_t>(frame.hud_vertices.size()), 1, 0, 0);
     };
 
+    auto look = [&]() {
+        if (raw_view) return;
+        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_COMPUTE, s.eye_pipeline);
+        vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_COMPUTE, s.eye_pipe_layout, 0, 1, &s.tone_ds, 0,
+                                nullptr);
+        EyePushConstants epc{};
+        if (s.eye_open && frame.eye_time_s >= 0.0f)
+            epc.elapsed_s = s.eye_time_s >= 0.0f ? std::max(frame.eye_time_s - s.eye_time_s, 0.0f) : 0.0f;
+        s.eye_time_s = frame.eye_time_s;
+        epc.brightness = std::exp2(std::clamp(frame.brightness_stops, -kBrightnessStops, kBrightnessStops));
+        vkCmdPushConstants(s.cmd_buf, s.eye_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(epc), &epc);
+        vkCmdDispatch(s.cmd_buf, 1u, 1u, 1u);
+        auto b = vk_init<VkBufferMemoryBarrier>(VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER);
+        b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_HOST_READ_BIT;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.buffer = s.eye_state.buffer;
+        b.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(s.cmd_buf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0u, 0u, nullptr, 1u,
+                             &b, 0u, nullptr);
+        s.eye_open = true;
+    };
+
     auto draw_tone = [&]() {
         vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.tone_pipeline);
         vkCmdSetViewport(s.cmd_buf, 0, 1, &hud_vp);
@@ -529,7 +554,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.tone_pipe_layout, 0, 1, &s.tone_ds, 0,
                                 nullptr);
         TonePushConstants tpc{};
-        tpc.exposure = kExposure;
+        tpc.fixed_exposure = frame.fixed_exposure;
         tpc.filter_mode = same_size ? 0u : (s.telem.upscale_filter == RenderUpscaleFilter::Bilinear ? 2u : 1u);
         tpc.as_it_is = raw_view ? 1u : 0u;
         tpc.target_encodes = s.telem.is_srgb ? 1u : 0u;
@@ -579,9 +604,11 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
         s.transition_image_sync2(s.cmd_buf, s.scene_color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        look();
         s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -675,6 +702,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         if (s.ts_query_pool) {
             vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
         }
+        look();
         auto trp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
         trp.renderPass = s.tone_render_pass;
         trp.framebuffer = s.tone_framebuffers[img_idx];
@@ -799,6 +827,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     } else {
         s.wait_render_fence_if_in_flight();
         s.flush_retired_chunk_buffers();
+        std::memcpy(&s.telem.eye, s.eye_state.mapped, sizeof(EyeState));
         if (s.ts_query_pool) {
             std::uint64_t ts[5]{0, 0, 0, 0, 0};
             if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 5u, sizeof(ts), ts, sizeof(std::uint64_t),

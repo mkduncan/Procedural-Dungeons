@@ -1136,6 +1136,11 @@ void InfiniteWorldStreamer::build_render_scene(
     const std::size_t max_lights = pres_opts ? std::clamp<std::size_t>(pres_opts->max_point_lights, 0u, 16u) : 16u;
     const std::size_t n_lights = std::min(max_lights, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
+    const auto in_pattern = [](std::int64_t chunk) {
+        const std::int64_t n = render::kPatternChunks;
+        return static_cast<float>(((chunk % n) + n) % n) * kChunkM;
+    };
+    lights_out.pattern_origin = {in_pattern(cur_origin.x), in_pattern(cur_origin.y), in_pattern(cur_origin.z), 0.0f};
     const bool dust_enabled = !pres_opts || pres_opts->volumetric_dust_enabled;
     float dust = dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
     if (dust_enabled) { // The air near a fall is thick with it, and clears again.

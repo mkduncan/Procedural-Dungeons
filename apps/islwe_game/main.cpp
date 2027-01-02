@@ -1873,6 +1873,8 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     frame.hud_vertices = hud.vertices();
     frame.render_shadows = pres.shadows_enabled && st.fps_ctrl.lantern_lit;
     frame.max_flicker_frac = flicker_cap;
+    frame.eye_time_s = st.frame_num == 0u ? -1.0f : time_s; // At the start the eye is used to what it sees
+    frame.brightness_stops = static_cast<float>(st.user_settings.brightness_steps) * 0.25f;
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
 }
 

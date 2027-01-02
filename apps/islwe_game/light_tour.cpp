@@ -223,6 +223,7 @@ private:
     ThingsThatShine things_;
     Vec3 look_{};
     float time_s_{2.5f};
+    bool eye_follows_{false}; // Otherwise the eye is used at once to what it sees, as from place to place
 
     std::int64_t pictures_{0}, lights_{0}, lights_without_{0};
     std::int64_t dark_places_{0}, places_behind_{0}, lit_places_{0};
@@ -270,6 +271,7 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
                 note("light without a thing", what);
             }
         }
+        frame_.eye_time_s = eye_follows_ ? time_s_ : -1.0f;
         if (const Status drawn = vk_.render_frame(frame_); !drawn.ok()) return std::unexpected(drawn);
         if (const Status read = vk_.read_linear_light(depth ? seen.depth : seen.light); !read.ok())
             return std::unexpected(read);
@@ -366,10 +368,13 @@ Status Tour::go() {
             double sum = 0.0;
             for (std::size_t k = 0; k < seen->light.rgb.size(); k += 3u)
                 sum += static_cast<double>(luminance(&seen->light.rgb[k]));
+            sum *= static_cast<double>(vk_.telemetry().eye.exposure);
             least = std::min(least, sum);
             most = std::max(most, sum);
             time_s_ += 0.05f;
+            eye_follows_ = true;
         }
+        eye_follows_ = false;
         still_.push_back(most > 0.0 ? (most - least) / most : 0.0);
     }
     for (const auto& place : places.borders) {

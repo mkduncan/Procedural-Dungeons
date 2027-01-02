@@ -7,7 +7,8 @@ islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/presentation.fra
 islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/hud.vert"          "${_spv_dir}/hud_vert_spv.hpp"          "kSpirv_hud_vert"          "none")
 islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/hud.frag"          "${_spv_dir}/hud_frag_spv.hpp"          "kSpirv_hud_frag"          "0:0")
 islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.vert"   "${_spv_dir}/fullscreen_vert_spv.hpp"   "kSpirv_fullscreen_vert"   "none")
-islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/tone.frag"         "${_spv_dir}/tone_frag_spv.hpp"         "kSpirv_tone_frag"         "0:0")
+islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/tone.frag"         "${_spv_dir}/tone_frag_spv.hpp"         "kSpirv_tone_frag"         "0:0,0:1")
+islwe_compile_spirv_header("${CMAKE_CURRENT_SOURCE_DIR}/shaders/eye.comp"          "${_spv_dir}/eye_comp_spv.hpp"          "kSpirv_eye_comp"          "0:0,0:1")
 
 set(_gen_headers
     "${_spv_dir}/shadow_cube_vert_spv.hpp"
@@ -18,6 +19,7 @@ set(_gen_headers
     "${_spv_dir}/hud_frag_spv.hpp"
     "${_spv_dir}/fullscreen_vert_spv.hpp"
     "${_spv_dir}/tone_frag_spv.hpp"
+    "${_spv_dir}/eye_comp_spv.hpp"
 )
 
 add_library(islwe_render_vk STATIC
