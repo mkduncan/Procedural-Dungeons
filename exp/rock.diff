@@ -1,0 +1,1207 @@
+diff --git a/libs/L1_config/include/islwe/config/config.hpp b/libs/L1_config/include/islwe/config/config.hpp
+index ac32c96..ce958a0 100644
+--- a/libs/L1_config/include/islwe/config/config.hpp
++++ b/libs/L1_config/include/islwe/config/config.hpp
+@@ -32,8 +32,9 @@ enum class DeviceClass : std::uint8_t {
+ enum class WorldGenerator : std::uint32_t {
+     V300 = 3, // Every world made before 3.7.0; those of 2.x and the first of 3.x say 2
+     V370 = 4,
++    V380 = 5,
+ };
+-inline constexpr WorldGenerator kNewestGenerator = WorldGenerator::V370;
++inline constexpr WorldGenerator kNewestGenerator = WorldGenerator::V380;
+ 
+ struct IdentityConfig {
+     std::string preset_id{"default"};
+@@ -158,8 +159,9 @@ struct RuleStack {
+ [[nodiscard]] Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed,
+                                                    WorldGenerator generator = kNewestGenerator);
+ [[nodiscard]] constexpr WorldGenerator generator_of(const IdentityConfig& identity) noexcept {
+-    return identity.generator_epoch < static_cast<std::uint32_t>(WorldGenerator::V370) ? WorldGenerator::V300
+-                                                                                       : WorldGenerator::V370;
++    if (identity.generator_epoch < static_cast<std::uint32_t>(WorldGenerator::V370)) return WorldGenerator::V300;
++    return identity.generator_epoch < static_cast<std::uint32_t>(WorldGenerator::V380) ? WorldGenerator::V370
++                                                                                       : WorldGenerator::V380;
+ }
+ 
+ [[nodiscard]] Blake3Hash compute_identity_hash(const RuleStack& stack);
+diff --git a/libs/L4_persistence/src/container_v2.cpp b/libs/L4_persistence/src/container_v2.cpp
+index 4ccd5e4..4bf8ba6 100644
+--- a/libs/L4_persistence/src/container_v2.cpp
++++ b/libs/L4_persistence/src/container_v2.cpp
+@@ -41,7 +41,10 @@ Blake3Hash generator_bundle_hash(config::WorldGenerator generator) noexcept {
+         blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.0.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
+     static const Blake3Hash kV370 =
+         blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.7.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
+-    return generator == config::WorldGenerator::V300 ? kV300 : kV370;
++    static const Blake3Hash kV380 =
++        blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.8.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
++    if (generator == config::WorldGenerator::V300) return kV300;
++    return generator == config::WorldGenerator::V370 ? kV370 : kV380;
+ }
+ 
+ Blake3Hash default_generator_bundle_hash() noexcept {
+@@ -112,7 +115,7 @@ std::optional<config::WorldGenerator> generator_named_by(const FileHeaderV2& h)
+     const auto names = [&h](const Blake3Hash& bundle) {
+         return std::memcmp(h.generator_bundle_hash, bundle.data(), 32u) == 0;
+     };
+-    for (const auto g : {config::WorldGenerator::V370, config::WorldGenerator::V300}) {
++    for (const auto g : {config::WorldGenerator::V380, config::WorldGenerator::V370, config::WorldGenerator::V300}) {
+         if (names(generator_bundle_hash(g))) return g;
+     }
+     // A save that was converted from V2 names the generators of V2.
+diff --git a/libs/L4_physics/src/physics.cpp b/libs/L4_physics/src/physics.cpp
+index 756b8c9..7cd3f03 100644
+--- a/libs/L4_physics/src/physics.cpp
++++ b/libs/L4_physics/src/physics.cpp
+@@ -12,15 +12,64 @@ namespace {
+ 
+ inline constexpr std::int64_t kFloorNotFoundMm = std::numeric_limits<std::int64_t>::min() / 2;
+ 
++inline constexpr std::int64_t kLeastRoomMm = 80; // No farther than that does a body come into the rock with its axis
++
++// Where a body has the least room, and how much. Ankles, waist and crown need half a radius each (§7.2). The eyes are
++// up to 40 mm over the crown that is asked, and old rock has steps of more than that (§7.3): they keep kLeastRoomMm.
++struct Room {
++    Vec3Mm at{};
++    std::int64_t mm{std::numeric_limits<std::int64_t>::max()};
++};
++inline Room least_room(const PhysicsWorld::SdfMmFn& sdf, Vec3Mm feet_mm, std::int32_t height_mm,
++                       std::int32_t radius_mm) {
++    Room least;
++    if (!sdf) return least;
++    const auto ask = [&](std::int64_t up_mm, std::int64_t less_mm) {
++        const Vec3Mm at{feet_mm.x, feet_mm.y + up_mm, feet_mm.z};
++        const std::int64_t mm = sdf(at) + less_mm;
++        if (mm < least.mm) least = Room{at, mm};
++    };
++    ask(350, 0);
++    ask(height_mm / 2, 0);
++    ask(height_mm - 120, 0);
++    ask(height_mm - 80, radius_mm / 2 - kLeastRoomMm);
++    return least;
++}
++
+ inline bool has_clearance(const PhysicsWorld::SdfMmFn& sdf, Vec3Mm feet_mm, std::int32_t height_mm,
+                           std::int32_t radius_mm) {
+-    if (!sdf) return true;
+-    // Check ankles, waist, and crown inside open void (sdf >= +radius_mm/2, §7.2)
+-    const std::int64_t d_low = sdf(Vec3Mm{feet_mm.x, feet_mm.y + 350, feet_mm.z});
+-    const std::int64_t d_mid = sdf(Vec3Mm{feet_mm.x, feet_mm.y + height_mm / 2, feet_mm.z});
+-    const std::int64_t d_head = sdf(Vec3Mm{feet_mm.x, feet_mm.y + height_mm - 120, feet_mm.z});
+-    const std::int64_t margin = radius_mm / 2;
+-    return (d_low >= margin) && (d_mid >= margin) && (d_head >= margin);
++    return least_room(sdf, feet_mm, height_mm, radius_mm).mm >= radius_mm / 2;
++}
++
++// A body that has too little room may go where it has more, so that it gets out again by itself.
++inline bool may_go(const PhysicsWorld::SdfMmFn& sdf, const CharacterBody& body, Vec3Mm to_mm) {
++    const std::int64_t room_mm = least_room(sdf, to_mm, body.height_mm, body.radius_mm).mm;
++    if (room_mm >= body.radius_mm / 2) return true;
++    const Vec3Mm feet{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
++    return room_mm > least_room(sdf, feet, body.height_mm, body.radius_mm).mm;
++}
++
++// A body that hangs over the edge of something slides off it: a step to the side where it has more room at the height
++// that it cannot get down to, and not less than now at its own height.
++inline bool slide_off(const PhysicsWorld::SdfMmFn& sdf, CharacterBody& body, std::int64_t down_to_y_mm,
++                      std::int32_t dt_ms) {
++    constexpr std::int64_t kAroundMm = 70LL, kSpeedMmS = 1'200LL;
++    const std::int64_t x = body.pos.x_mm, z = body.pos.z_mm;
++    const Room tight = least_room(sdf, Vec3Mm{x, down_to_y_mm, z}, body.height_mm, body.radius_mm);
++    const Vec3Mm& at = tight.at;
++    const std::int64_t nx = sdf(Vec3Mm{at.x + kAroundMm, at.y, at.z}) - sdf(Vec3Mm{at.x - kAroundMm, at.y, at.z});
++    const std::int64_t nz = sdf(Vec3Mm{at.x, at.y, at.z + kAroundMm}) - sdf(Vec3Mm{at.x, at.y, at.z - kAroundMm});
++    const auto n = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(nx * nx + nz * nz)));
++    if (n <= 21LL) return false; // What it rests on is under it: 0.15 * (2 * 70 mm)
++    const std::int64_t way_mm = std::max<std::int64_t>(1LL, (kSpeedMmS * dt_ms) / 1000LL);
++    const Vec3Mm to{x + (nx * way_mm) / n, body.pos.y_mm, z + (nz * way_mm) / n};
++    if (least_room(sdf, Vec3Mm{to.x, down_to_y_mm, to.z}, body.height_mm, body.radius_mm).mm <= tight.mm ||
++        !may_go(sdf, body, to)) {
++        return false;
++    }
++    body.pos.x_mm = to.x;
++    body.pos.z_mm = to.z;
++    return true;
+ }
+ 
+ // Room for somebody who gets up to `height_mm`. Between its waist and its crown has_clearance() does not feel a plate
+@@ -361,6 +410,10 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
+             stepped_up_this_step = true;
+             return;
+         }
++        if (may_go(sdf_mm_fn, body, Vec3Mm{nx, body.pos.y_mm, nz})) {
++            coord += delta;
++            return;
++        }
+         // Multi-tick smooth Mantle check while climbing/swimming if ledge <= 1350 mm AND full 1800 mm standing
+         // clearance exists (§12.1, AP5-B16). Probe across capsule radius onto the ledge lip!
+         if (body.mode == LocomotionMode::Climb || body.mode == LocomotionMode::Swim) {
+@@ -407,9 +460,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
+     // 5. Vertical kinematics
+     if (body.mode == LocomotionMode::Climb) {
+         const std::int64_t next_y = body.pos.y_mm + dy;
+-        if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, next_y, body.pos.z_mm}, body.height_mm, body.radius_mm)) {
+-            body.pos.y_mm = next_y;
+-        }
++        if (may_go(sdf_mm_fn, body, Vec3Mm{body.pos.x_mm, next_y, body.pos.z_mm})) body.pos.y_mm = next_y;
+         body.vel_mm_s.y = vy;
+         body.grounded = false;
+     } else if (body.mode == LocomotionMode::Swim) {
+@@ -419,17 +470,13 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
+         const std::int64_t max_buoy_step =
+             std::max<std::int64_t>(1LL, (2400LL * static_cast<std::int64_t>(dt_ms)) / 1000LL);
+         const std::int64_t step_y = std::clamp<std::int64_t>(diff, -max_buoy_step, max_buoy_step);
+-        if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm + step_y, body.pos.z_mm}, body.height_mm,
+-                          body.radius_mm)) {
++        if (may_go(sdf_mm_fn, body, Vec3Mm{body.pos.x_mm, body.pos.y_mm + step_y, body.pos.z_mm}))
+             body.pos.y_mm += step_y;
+-        }
+         body.vel_mm_s.y = (step_y * 1000LL) / dt_ms;
+         body.grounded = false;
+     } else if (body.mode == LocomotionMode::SubmergedDive) {
+         const std::int64_t next_y = body.pos.y_mm + dy;
+-        if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, next_y, body.pos.z_mm}, body.height_mm, body.radius_mm)) {
+-            body.pos.y_mm = next_y;
+-        }
++        if (may_go(sdf_mm_fn, body, Vec3Mm{body.pos.x_mm, next_y, body.pos.z_mm})) body.pos.y_mm = next_y;
+         body.vel_mm_s.y = vy;
+         body.grounded = false;
+     } else if (!stepped_up_this_step) {
+@@ -460,13 +507,26 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
+             body.vel_mm_s.y = 0;
+             body.grounded = true;
+         } else {
+-            if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, cand_y, body.pos.z_mm}, body.height_mm,
+-                              body.radius_mm)) {
++            const Vec3Mm next{body.pos.x_mm, cand_y, body.pos.z_mm};
++            const Room room = least_room(sdf_mm_fn, next, body.height_mm, body.radius_mm);
++            // In old rock a body can have too little room on the way down to a floor where it has enough (§7.3). It
++            // falls on, as long as its axis stays out of the rock.
++            const bool falls_on =
++                room.mm >= body.radius_mm / 2 ||
++                (body.vel_mm_s.y <= 0 && room.mm >= kLeastRoomMm && fl > kFloorNotFoundMm / 2 &&
++                 has_clearance(sdf_mm_fn, Vec3Mm{next.x, fl, next.z}, body.height_mm, body.radius_mm)) ||
++                may_go(sdf_mm_fn, body, next);
++            body.grounded = false;
++            if (falls_on) {
+                 body.pos.y_mm = cand_y;
++            } else if (body.vel_mm_s.y > 0) {
++                body.vel_mm_s.y = 0;
+             } else {
++                // It rests with its side on something: it slides off, or stands there and can walk and jump
+                 body.vel_mm_s.y = 0;
++                body.grounded = true;
++                (void)slide_off(sdf_mm_fn, body, cand_y, dt_ms);
+             }
+-            body.grounded = false;
+         }
+     }
+ 
+diff --git a/libs/L8_runtime/include/infinite_world.hpp b/libs/L8_runtime/include/infinite_world.hpp
+index a0e5840..7c59a10 100644
+--- a/libs/L8_runtime/include/infinite_world.hpp
++++ b/libs/L8_runtime/include/infinite_world.hpp
+@@ -489,6 +489,7 @@ struct ChunkPlan {
+     // Base rock color (vertex tint) and primary surface material tag
+     float rock_r{0.56f}, rock_g{0.53f}, rock_b{0.48f}, rock_wet{0.22f};
+     std::uint16_t primary_mat_id{0};
++    bool stones_blend{false}; // Where two stones meet, the unevenness goes over from one to the other (since 3.8.0)
+ 
+     Aabb3f expanded_bounds_3d{};
+     AabbMm expanded_bounds_mm{};
+diff --git a/libs/L8_runtime/include/infinite_world_internal.hpp b/libs/L8_runtime/include/infinite_world_internal.hpp
+index f97e326..b0c1c64 100644
+--- a/libs/L8_runtime/include/infinite_world_internal.hpp
++++ b/libs/L8_runtime/include/infinite_world_internal.hpp
+@@ -505,6 +505,80 @@ struct ReliefAxisMemo {
+     ReliefAxisMemo() noexcept : grad(), val(), has_xz(false) {}
+ };
+ 
++// How uneven the rock is at a point: of which stone, and how much of that is left near floors and things. Since 3.8.0
++// both change over half a metre. In older worlds they change at once, and the surface of the rock has a step there.
++struct Unevenness {
++    bool blends{false};
++    bool any{false};
++    std::uint16_t stone{0};
++    double of_1{0.0}, of_7{0.0}; // Parts of the stones 1 and 7; what is left to 1 is as uneven as the other stones
++    double damp{1.0};
++
++    static double over_half_a_metre(double m) noexcept { return std::clamp(m * 2.0, 0.0, 1.0); }
++
++    // The opening with this stone is `deeper_m` larger here than what was there before; if it is not larger, it changes
++    // nothing. So a part of the world that is left out because others are larger by 0.5 m is not missed.
++    void is_of(std::uint16_t mat, double deeper_m, double least = 1.0) noexcept {
++        if (!(deeper_m > 0.0)) return;
++        stone = mat;
++        if (blends) take(mat, std::min(over_half_a_metre(deeper_m), least));
++    }
++    void take(std::uint16_t mat, double part) noexcept {
++        const double is_1 = mat == 1u ? 1.0 : 0.0, is_7 = mat == 7u ? 1.0 : 0.0;
++        if (!any || part >= 1.0) { // To the bit, so that what was there before is forgotten
++            any = true;
++            of_1 = is_1;
++            of_7 = is_7;
++            return;
++        }
++        of_1 += (is_1 - of_1) * part;
++        of_7 += (is_7 - of_7) * part;
++    }
++    // No more than `least` is left inside a zone whose border is `inside_m` away
++    void calms(double least, double inside_m) noexcept {
++        if (!(inside_m > 0.0)) return;
++        if (blends) least += (1.0 - least) * (1.0 - over_half_a_metre(inside_m));
++        damp = std::min(damp, least);
++    }
++    // Over a floor: `over_m` above it, in an opening whose wall is `in_m` away
++    void calms_floor(double least, double over_m, double in_m, double reach_m) noexcept {
++        if (!(over_m < in_m + reach_m && in_m > -1.2)) return;
++        if (blends) {
++            calms(least, std::min(in_m + reach_m - over_m, in_m + 1.2));
++        } else {
++            damp = std::min(damp, least);
++        }
++    }
++    void calms_circle(double least, double d2, double r2, double r) noexcept {
++        if (!(d2 < r2)) return;
++        if (blends) {
++            calms(least, r - math::fast_sqrt_d(d2));
++        } else {
++            damp = std::min(damp, least);
++        }
++    }
++
++    // The stone, if there is only one
++    [[nodiscard]] bool is_one() const noexcept {
++        return !blends || of_1 >= 1.0 || of_7 >= 1.0 || (of_1 <= 0.0 && of_7 <= 0.0);
++    }
++    [[nodiscard]] std::uint16_t one() const noexcept {
++        if (!blends) return stone;
++        return of_1 >= 1.0 ? std::uint16_t{1} : (of_7 >= 1.0 ? std::uint16_t{7} : std::uint16_t{0});
++    }
++    // A number that each of the three kinds has
++    [[nodiscard]] double mean(double for_1, double for_7, double for_others) const noexcept {
++        if (is_one()) return one() == 1u ? for_1 : (one() == 7u ? for_7 : for_others);
++        return of_1 * for_1 + of_7 * for_7 + std::max(0.0, 1.0 - of_1 - of_7) * for_others;
++    }
++    // `relief_of(stone)` in metres
++    template <typename F> [[nodiscard]] double relief_m(F&& relief_of) const noexcept {
++        if (is_one()) return relief_of(one());
++        return mean(of_1 > 0.0 ? relief_of(std::uint16_t{1}) : 0.0, of_7 > 0.0 ? relief_of(std::uint16_t{7}) : 0.0,
++                    of_1 + of_7 < 1.0 ? relief_of(std::uint16_t{0}) : 0.0);
++    }
++};
++
+ // WorldKey-keyed integer-millimetre geological rock relief in binary64 meters (zero float coordinate drift, AP1-B4/B6)
+ inline double rock_geological_relief_from_samples_m_d(Vec3Mm w_mm, const math::GradNoise3Sample& g1, std::int64_t n2_q,
+                                                       std::uint16_t mat_id) noexcept {
+@@ -569,7 +643,8 @@ ISLWE_FORCEINLINE double rock_geological_relief_from_samples_memo_m_d(Vec3Mm w_m
+ 
+ inline double rock_geological_relief_cached_memo_m_d(const math::CachedGradNoise3& g_cache,
+                                                      const math::CachedValueNoise3& v_cache, MacroCoord macro,
+-                                                     Vec3Mm p_mm, std::uint16_t mat_id, ReliefAxisMemo& memo) noexcept {
++                                                     Vec3Mm p_mm, const Unevenness& rough,
++                                                     ReliefAxisMemo& memo) noexcept {
+     const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
+                       p_mm.z + macro.z * kMacroExtentMm};
+     const auto g1 = g_cache.sample_memo(w_mm, memo.grad);
+@@ -577,11 +652,13 @@ inline double rock_geological_relief_cached_memo_m_d(const math::CachedGradNoise
+                        w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                        w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+     const std::int64_t n2_q = v_cache.sample_memo(w2_mm, memo.val);
+-    return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, memo);
++    return rough.relief_m([&](std::uint16_t mat_id) noexcept {
++        return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, memo);
++    });
+ }
+ 
+ inline double rock_geological_relief_lazy_memo_m_d(math::CachedGradNoise3& g_cache, math::CachedValueNoise3& v_cache,
+-                                                   MacroCoord macro, Vec3Mm p_mm, std::uint16_t mat_id,
++                                                   MacroCoord macro, Vec3Mm p_mm, const Unevenness& rough,
+                                                    ReliefAxisMemo& memo) noexcept {
+     const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
+                       p_mm.z + macro.z * kMacroExtentMm};
+@@ -590,11 +667,13 @@ inline double rock_geological_relief_lazy_memo_m_d(math::CachedGradNoise3& g_cac
+                        w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                        w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+     const std::int64_t n2_q = v_cache.sample_lazy_memo(w2_mm, memo.val);
+-    return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, memo);
++    return rough.relief_m([&](std::uint16_t mat_id) noexcept {
++        return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, memo);
++    });
+ }
+ 
+ inline double rock_geological_relief_m_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
+-                                         std::uint16_t mat_id) noexcept {
++                                         const Unevenness& rough) noexcept {
+     const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
+                       p_mm.z + macro.z * kMacroExtentMm};
+     const auto g1 = math::grad_noise3_q16(wk, 101u, w_mm, 7142LL);
+@@ -602,12 +681,13 @@ inline double rock_geological_relief_m_d(const WorldKey& wk, MacroCoord macro, V
+                        w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                        w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+     const std::int64_t n2_q = math::value_noise3_q16(wk, 202u, w2_mm, 3226LL);
+-    return rock_geological_relief_from_samples_m_d(w_mm, g1, n2_q, mat_id);
++    return rough.relief_m(
++        [&](std::uint16_t mat_id) noexcept { return rock_geological_relief_from_samples_m_d(w_mm, g1, n2_q, mat_id); });
+ }
+ 
+ inline double rock_geological_relief_cached_m_d(const math::CachedGradNoise3& g_cache,
+                                                 const math::CachedValueNoise3& v_cache, MacroCoord macro, Vec3Mm p_mm,
+-                                                std::uint16_t mat_id) noexcept {
++                                                const Unevenness& rough) noexcept {
+     const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
+                       p_mm.z + macro.z * kMacroExtentMm};
+     const auto g1 = g_cache.sample(w_mm);
+@@ -615,7 +695,8 @@ inline double rock_geological_relief_cached_m_d(const math::CachedGradNoise3& g_
+                        w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                        w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+     const std::int64_t n2_q = v_cache.sample(w2_mm);
+-    return rock_geological_relief_from_samples_m_d(w_mm, g1, n2_q, mat_id);
++    return rough.relief_m(
++        [&](std::uint16_t mat_id) noexcept { return rock_geological_relief_from_samples_m_d(w_mm, g1, n2_q, mat_id); });
+ }
+ 
+ // =============================================================================
+@@ -649,7 +730,7 @@ struct ChunkEvalAccelerator {
+         std::uint8_t shell_kind{0};
+         bool has_extra_lobes{false};
+         bool has_secret_vault{false};
+-        double sv_lx{}, sv_ly{}, sv_lz{}, sv_r{}, sv_damp_r2{};
++        double sv_lx{}, sv_ly{}, sv_lz{}, sv_r{}, sv_damp_r{}, sv_damp_r2{};
+         bool has_water{false};
+         bool is_settlement{false};
+         bool portal_down{false};
+@@ -657,8 +738,8 @@ struct ChunkEvalAccelerator {
+         bool has_damp_zones{false};
+         double floor_rx_den{4.0}, floor_rz_den{4.0};
+         double down_lx{}, down_lz{}, down_r0{}, down_r1{}, down_r1_guard_sq{}, down_r_range{}, down_base_y{},
+-            down_lip_y{}, down_damp_r2{};
+-        double up_lx{}, up_lz{}, up_shoal_r{}, up_shoal_r2{}, up_damp_r2{};
++            down_lip_y{}, down_damp_r{}, down_damp_r2{};
++        double up_lx{}, up_lz{}, up_shoal_r{}, up_shoal_r2{}, up_damp_r{}, up_damp_r2{};
+         std::uint16_t mat_id{0};
+     };
+     struct TaggedCapsule {
+@@ -747,6 +828,7 @@ struct ChunkEvalAccelerator {
+     // eval_mm_d and eval_plans_mm_d give the same bits in the whole domain. Not so where a solid model reaches into it:
+     // only the plans count the depth in the rock outside the box of each part of the model.
+     bool same_as_plans{true};
++    bool blends{false}; // Unevenness::blends
+     bool uniform_mat{true};
+     std::uint16_t single_mat_id{0};
+     math::CachedGradNoise3 relief_grad_{};
+@@ -930,8 +1012,8 @@ struct ChunkEvalAccelerator {
+             ch.sv_ly = static_cast<double>(nb->secret_vault_ly);
+             ch.sv_lz = static_cast<double>(nb->secret_vault_lz);
+             ch.sv_r = static_cast<double>(nb->secret_vault_r);
+-            const double damp_r = ch.sv_r + 1.5;
+-            ch.sv_damp_r2 = damp_r * damp_r;
++            ch.sv_damp_r = ch.sv_r + 1.5;
++            ch.sv_damp_r2 = ch.sv_damp_r * ch.sv_damp_r;
+             include_aabb(ch.sv_lx - ch.sv_r, ch.sv_ly - 1.95, ch.sv_lz - ch.sv_r, ch.sv_lx + ch.sv_r, ch.sv_ly + 1.95,
+                          ch.sv_lz + ch.sv_r, false);
+         }
+@@ -961,8 +1043,8 @@ struct ChunkEvalAccelerator {
+             ch.down_r_range = std::max(ch.down_r1 - ch.down_r0, 0.2);
+             ch.down_base_y = ch.floor_ly - (ch.is_settlement ? 0.85 : 0.45);
+             ch.down_lip_y = ch.is_settlement ? (ch.water_ly - 0.16) : (ch.floor_ly + 0.24);
+-            const double dr = sr + 2.4;
+-            ch.down_damp_r2 = dr * dr;
++            ch.down_damp_r = sr + 2.4;
++            ch.down_damp_r2 = ch.down_damp_r * ch.down_damp_r;
+         }
+         if (nb->portal_up) {
+             ch.up_lx = static_cast<double>(nb->up_shaft_lx);
+@@ -970,8 +1052,8 @@ struct ChunkEvalAccelerator {
+             const double ur = static_cast<double>(nb->up_shaft_r);
+             ch.up_shoal_r = ur + 1.35;
+             ch.up_shoal_r2 = ch.up_shoal_r * ch.up_shoal_r;
+-            const double dr = ur + 1.8;
+-            ch.up_damp_r2 = dr * dr;
++            ch.up_damp_r = ur + 1.8;
++            ch.up_damp_r2 = ch.up_damp_r * ch.up_damp_r;
+         }
+         return ch;
+     }
+@@ -1808,6 +1890,7 @@ struct ChunkEvalAccelerator {
+         speleothems.reserve(16);
+         held_plans.reserve(neighbors.size());
+         bool first_m = true;
++        blends = blends_stones(neighbors);
+         uniform_mat = true;
+         for (const auto& nb : neighbors) {
+             if (!nb) continue;
+@@ -2060,6 +2143,25 @@ struct ChunkEvalAccelerator {
+         }
+     }
+ 
++    [[nodiscard]] static bool
++    blends_stones(const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors) noexcept {
++        for (const auto& nb : neighbors)
++            if (nb) return nb->stones_blend;
++        return false;
++    }
++
++    // What grew in an opening: its stone counts within 120 mm of it
++    static void grown_stone(Unevenness& rough, std::uint16_t mat, double d_sp, double& d_world) noexcept {
++        if (rough.blends) {
++            const std::uint16_t was = rough.stone;
++            rough.is_of(mat, d_world - d_sp, Unevenness::over_half_a_metre(0.62 - d_sp));
++            if (d_sp > 0.12) rough.stone = was;
++        } else if (d_sp <= 0.12) {
++            rough.is_of(mat, d_world - d_sp);
++        }
++        d_world = std::min(d_world, d_sp);
++    }
++
+     // Single authoritative chunk-relative binary64 evaluator returning exact millimetres (V3 solid-negative: <0 solid,
+     // >0 void, §7.3)
+     [[nodiscard]] static double eval_plans_mm_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
+@@ -2067,8 +2169,8 @@ struct ChunkEvalAccelerator {
+                                                 std::uint16_t* mat_id_out = nullptr, SdfEditEvalHook edit_hook = {},
+                                                 bool include_speleothems = true) noexcept {
+         double d_world = -16.384;
+-        std::uint16_t best_mat = 0;
+-        double near_floor_damp = 1.0;
++        Unevenness rough;
++        rough.blends = blends_stones(neighbors);
+ 
+         for (const auto& nb : neighbors) {
+             if (!nb) continue;
+@@ -2082,35 +2184,27 @@ struct ChunkEvalAccelerator {
+             double d_ch = -eval_chamber_shell_local_d(*nb, lx, ly, lz);
+             const double y_fl = eval_chamber_floor_ly_d(*nb, lx, lz);
+             const double d_fl = ly - y_fl;
+-            if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+-                near_floor_damp = std::min(near_floor_damp, 0.22);
+-            }
++            rough.calms_floor(0.22, d_fl, d_ch, 0.6);
+             if (nb->has_secret_vault) {
+                 const double svdx = lx - static_cast<double>(nb->secret_vault_lx);
+                 const double svdz = lz - static_cast<double>(nb->secret_vault_lz);
+                 const double svr = static_cast<double>(nb->secret_vault_r) + 1.5;
+-                if (svdx * svdx + svdz * svdz < svr * svr) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.08);
+-                }
++                rough.calms_circle(0.08, svdx * svdx + svdz * svdz, svr * svr, svr);
+             }
+             if (nb->has_water && nb->portal_down) {
+                 const double fdx = lx - static_cast<double>(nb->down_shaft_lx);
+                 const double fdz = lz - static_cast<double>(nb->down_shaft_lz);
+                 const double fr = static_cast<double>(nb->down_shaft_r) + 2.4;
+-                if (fdx * fdx + fdz * fdz < fr * fr) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.05);
+-                }
++                rough.calms_circle(0.05, fdx * fdx + fdz * fdz, fr * fr, fr);
+             }
+             if (nb->has_water && nb->portal_up) {
+                 const double fdx = lx - static_cast<double>(nb->up_shaft_lx);
+                 const double fdz = lz - static_cast<double>(nb->up_shaft_lz);
+                 const double fr = static_cast<double>(nb->up_shaft_r) + 1.8;
+-                if (fdx * fdx + fdz * fdz < fr * fr) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.05);
+-                }
++                rough.calms_circle(0.05, fdx * fdx + fdz * fdz, fr * fr, fr);
+             }
+             d_ch = std::min(d_ch, d_fl);
+-            if (d_ch > d_world) best_mat = nb->primary_mat_id;
++            rough.is_of(nb->primary_mat_id, d_ch - d_world);
+             d_world = smax_d(d_world, d_ch, 1.25);
+         }
+ 
+@@ -2131,10 +2225,10 @@ struct ChunkEvalAccelerator {
+                     const double fb = static_cast<double>(cap.floor_b);
+                     const double cap_fl = fa + (fb - fa) * h_param;
+                     const double cfl_d = ly - cap_fl;
+-                    if (cfl_d < dc + 0.6 && dc > -1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
++                    rough.calms_floor(0.18, cfl_d, dc, 0.6);
+                     dc = std::min(dc, cfl_d);
+                 }
+-                if (dc > d_world) best_mat = nb->primary_mat_id;
++                rough.is_of(nb->primary_mat_id, dc - d_world);
+                 d_world = smax_d(d_world, dc, 1.15);
+             }
+         }
+@@ -2170,11 +2264,9 @@ struct ChunkEvalAccelerator {
+                 const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
+                 const double d_deck =
+                     math::fast_sqrt_d(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
+-                if (d_deck < d_world) {
+-                    best_mat = nb->primary_mat_id;
+-                    d_world = d_deck;
+-                }
+-                if (math::fast_fabs_d(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
++                rough.is_of(nb->primary_mat_id, d_world - d_deck);
++                d_world = std::min(d_world, d_deck);
++                rough.calms(0.10, 0.60 - math::fast_fabs_d(d_deck));
+             }
+         }
+ 
+@@ -2194,10 +2286,10 @@ struct ChunkEvalAccelerator {
+                     const double fa = static_cast<double>(ramp.floor_a), fb = static_cast<double>(ramp.floor_b);
+                     const double rfl = fa + (fb - fa) * h_param;
+                     const double rfl_d = ly - rfl;
+-                    if (rfl_d < dr + 0.7 && dr > -1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
++                    rough.calms_floor(0.10, rfl_d, dr, 0.7);
+                     dr = std::min(dr, rfl_d);
+                 }
+-                if (dr > d_world) best_mat = nb->primary_mat_id;
++                rough.is_of(nb->primary_mat_id, dr - d_world);
+                 d_world = smax_d(d_world, dr, 0.50);
+             }
+         }
+@@ -2214,7 +2306,7 @@ struct ChunkEvalAccelerator {
+                 if (!aabb3f_contains_d(shaft.bounds, lx, ly, lz)) continue;
+                 double h_unused = 0.0;
+                 const double ds = -eval_capsule_d(shaft, lx, ly, lz, h_unused);
+-                if (ds > d_world) best_mat = nb->primary_mat_id;
++                rough.is_of(nb->primary_mat_id, ds - d_world);
+                 d_world = smax_d(d_world, ds, 0.85);
+             }
+             if (nb->csg_graph && nb->csg_root != geometry::SdfGraph::kInvalidNode) {
+@@ -2223,7 +2315,7 @@ struct ChunkEvalAccelerator {
+                     const double d_csg =
+                         static_cast<double>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk, nullptr, lb_mm)) *
+                         0.001;
+-                    if (d_csg > d_world) best_mat = nb->primary_mat_id;
++                    rough.is_of(nb->primary_mat_id, d_csg - d_world);
+                     d_world = std::max(d_world, d_csg);
+                 }
+             }
+@@ -2232,10 +2324,8 @@ struct ChunkEvalAccelerator {
+         for (const auto& nb : neighbors) {
+             if (!nb || !nb->mega_vault.active) continue;
+             const double d_mv = eval_mega_cavern_vault_m_d(nb->mega_vault, p_mm);
+-            if (d_mv > d_world) {
+-                d_world = d_mv;
+-                best_mat = nb->primary_mat_id;
+-            }
++            rough.is_of(nb->primary_mat_id, d_mv - d_world);
++            d_world = std::max(d_world, d_mv);
+         }
+ 
+         if (include_speleothems) {
+@@ -2251,13 +2341,8 @@ struct ChunkEvalAccelerator {
+                     if (!aabb3f_contains_d(sp.bounds, lx, ly, lz)) continue;
+                     double h_unused = 0.0;
+                     const double d_sp = eval_capsule_d(sp, lx, ly, lz, h_unused);
+-                    if (d_sp < 0.60) {
+-                        near_floor_damp = std::min(near_floor_damp, 0.08);
+-                    }
+-                    if (d_sp < d_world) {
+-                        d_world = d_sp;
+-                        if (d_sp <= 0.12) best_mat = sp.mat_id;
+-                    }
++                    rough.calms(0.08, 0.60 - d_sp);
++                    grown_stone(rough, sp.mat_id, d_sp, d_world);
+                 }
+             }
+         }
+@@ -2269,13 +2354,13 @@ struct ChunkEvalAccelerator {
+                 const double edit_delta = math::fast_fabs_d(static_cast<double>(edited_mm - base_mm) * 0.001);
+                 const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
+                 d_world = static_cast<double>(edited_mm) * 0.001;
+-                near_floor_damp = std::min(near_floor_damp, edit_damp);
++                rough.damp = std::min(rough.damp, edit_damp);
+             }
+         }
+ 
+-        if (mat_id_out) *mat_id_out = best_mat;
++        if (mat_id_out) *mat_id_out = rough.stone;
+         if (d_world < -2.4 || d_world > 3.2) return d_world * 1000.0;
+-        return (d_world - rock_geological_relief_m_d(wk, macro, p_mm, best_mat) * near_floor_damp) * 1000.0;
++        return (d_world - rock_geological_relief_m_d(wk, macro, p_mm, rough) * rough.damp) * 1000.0;
+     }
+ 
+     [[nodiscard]] static float eval_plans_mm(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
+@@ -2285,28 +2370,22 @@ struct ChunkEvalAccelerator {
+     }
+ 
+     ISLWE_FORCEINLINE static void accum_chamber_damp_zones(const TaggedChamber& ch, double lx, double lz,
+-                                                           bool may_hit_damp, double& near_floor_damp) noexcept {
++                                                           bool may_hit_damp, Unevenness& rough) noexcept {
+         if (may_hit_damp && ch.has_damp_zones) {
+             if (ch.has_secret_vault) {
+                 const double svdx = lx - ch.sv_lx;
+                 const double svdz = lz - ch.sv_lz;
+-                if (svdx * svdx + svdz * svdz < ch.sv_damp_r2) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.08);
+-                }
++                rough.calms_circle(0.08, svdx * svdx + svdz * svdz, ch.sv_damp_r2, ch.sv_damp_r);
+             }
+             if (ch.has_water && ch.portal_down) {
+                 const double fdx = lx - ch.down_lx;
+                 const double fdz = lz - ch.down_lz;
+-                if (fdx * fdx + fdz * fdz < ch.down_damp_r2) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.05);
+-                }
++                rough.calms_circle(0.05, fdx * fdx + fdz * fdz, ch.down_damp_r2, ch.down_damp_r);
+             }
+             if (ch.has_water && ch.portal_up) {
+                 const double fdx = lx - ch.up_lx;
+                 const double fdz = lz - ch.up_lz;
+-                if (fdx * fdx + fdz * fdz < ch.up_damp_r2) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.05);
+-                }
++                rough.calms_circle(0.05, fdx * fdx + fdz * fdz, ch.up_damp_r2, ch.up_damp_r);
+             }
+         }
+     }
+@@ -2318,8 +2397,8 @@ struct ChunkEvalAccelerator {
+                                               bool* is_exact_out = nullptr, double sign_max_rel_any = 1.131,
+                                               double pos_early_m = 0.0) const noexcept {
+         double d_world = -16.384;
+-        std::uint16_t best_mat = 0;
+-        double near_floor_damp = 1.0;
++        Unevenness rough;
++        rough.blends = blends;
+         const bool can_early_pos_pre_sr =
+             SignOnly && !HasEdits && (cm.sloped_ramps == 0ull) && (cm.speleothems == 0ull);
+         const bool can_early_pos_post_sr = SignOnly && !HasEdits && (cm.speleothems == 0ull);
+@@ -2334,7 +2413,7 @@ struct ChunkEvalAccelerator {
+             const double ly = static_cast<double>(p_mm.y - ch.origin_mm.y) * 0.001;
+             const double lz = static_cast<double>(p_mm.z - ch.origin_mm.z) * 0.001;
+ 
+-            const bool can_fl_damp = NeedRelief && (near_floor_damp > 0.22);
++            const bool can_fl_damp = NeedRelief && (rough.damp > 0.22);
+             const double need = can_fl_damp ? (std::min(d_world - 1.25, -1.2) - 1e-6) : (d_world - 1.25 - 1e-6);
+             const double cdx =
+                 (lx < ch.shell_min_x) ? (ch.shell_min_x - lx) : ((lx > ch.shell_max_x) ? (lx - ch.shell_max_x) : 0.0);
+@@ -2344,7 +2423,7 @@ struct ChunkEvalAccelerator {
+                 (lz < ch.shell_min_z) ? (ch.shell_min_z - lz) : ((lz > ch.shell_max_z) ? (lz - ch.shell_max_z) : 0.0);
+             const double cheb = std::max({cdx, cdy, cdz});
+             if (cheb > 0.0 && (ch.shell_lb_bias - cheb * ch.shell_lb_slope) <= need) {
+-                if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, near_floor_damp);
++                if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, rough);
+                 continue;
+             }
+ 
+@@ -2368,8 +2447,7 @@ struct ChunkEvalAccelerator {
+                     if (need < 0.0) {
+                         const double req_k0 = 1.0 + (-need) * ch.ell_inv_min_r_ax + 1e-4;
+                         if (u2 >= req_k0 * req_k0) {
+-                            if constexpr (NeedRelief)
+-                                accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, near_floor_damp);
++                            if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, rough);
+                             continue;
+                         }
+                     }
+@@ -2394,7 +2472,7 @@ struct ChunkEvalAccelerator {
+                     const double req_need = -need + 0.25 * ch.smin_k + 1e-4;
+                     const double req_k0_need = 1.0 + req_need * ch.ell_inv_min_r_ax + 1e-4;
+                     if (bx >= req_need && u2 >= req_k0_need * req_k0_need) {
+-                        if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, near_floor_damp);
++                        if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, rough);
+                         continue;
+                     }
+                 }
+@@ -2421,18 +2499,16 @@ struct ChunkEvalAccelerator {
+             if (!shell_done) {
+                 d_ch = -eval_chamber_shell_precomp_d(ch, lx, ly, lz);
+             }
+-            if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, near_floor_damp);
++            if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, may_hit_damp, rough);
+             if (d_ch <= need) continue;
+ 
+             const double y_fl = ch.has_water ? eval_chamber_floor_precomp_d(ch, lx, lz) : ch.floor_ly;
+             const double d_fl = ly - y_fl;
+             if constexpr (NeedRelief) {
+-                if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.22);
+-                }
++                rough.calms_floor(0.22, d_fl, d_ch, 0.6);
+             }
+             d_ch = std::min(d_ch, d_fl);
+-            if (d_ch > d_world) best_mat = ch.mat_id;
++            rough.is_of(ch.mat_id, d_ch - d_world);
+             d_world = smax_pos_d(d_world, d_ch, 1.25);
+             if constexpr (SignOnly) {
+                 if (can_early_pos_pre_sr && d_world > sign_max_rel_any) {
+@@ -2449,7 +2525,7 @@ struct ChunkEvalAccelerator {
+             const double lz = static_cast<double>(p_mm.z - tc.origin_mm.z) * 0.001;
+             if (!capsule_aabb_contains(tc, lx, ly, lz)) continue;
+             const bool can_damp =
+-                NeedRelief && (near_floor_damp > 0.18) && tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
++                NeedRelief && (rough.damp > 0.18) && tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
+             const double need = can_damp ? std::min(d_world - 1.15, -1.2) : (d_world - 1.15);
+             double h_param = 0.0;
+             double dc = 0.0;
+@@ -2458,11 +2534,11 @@ struct ChunkEvalAccelerator {
+                 const double cap_fl = tc.floor_a + (tc.floor_b - tc.floor_a) * h_param;
+                 const double cfl_d = ly - cap_fl;
+                 if constexpr (NeedRelief) {
+-                    if (cfl_d < dc + 0.6 && dc > -1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
++                    rough.calms_floor(0.18, cfl_d, dc, 0.6);
+                 }
+                 dc = std::min(dc, cfl_d);
+             }
+-            if (dc > d_world) best_mat = tc.mat_id;
++            rough.is_of(tc.mat_id, dc - d_world);
+             d_world = smax_pos_d(d_world, dc, 1.15);
+             if constexpr (SignOnly) {
+                 if (can_early_pos_pre_sr && d_world > sign_max_rel_any) {
+@@ -2478,7 +2554,7 @@ struct ChunkEvalAccelerator {
+             const double ly = static_cast<double>(p_mm.y - tr.origin_mm.y) * 0.001;
+             const double lz = static_cast<double>(p_mm.z - tr.origin_mm.z) * 0.001;
+             if (!capsule_aabb_contains(tr, lx, ly, lz)) continue;
+-            const double thresh = (NeedRelief && near_floor_damp > 0.10 ? std::max(d_world, 0.60) : d_world) + 1e-6;
++            const double thresh = (NeedRelief && rough.damp > 0.10 ? std::max(d_world, 0.60) : d_world) + 1e-6;
+             if (ly < tr.min_fl - 1.44 - thresh || ly > tr.max_fl + thresh) continue;
+             const double pax = lx - tr.ax, paz = lz - tr.az;
+             const double along = pax * tr.tx + paz * tr.tz;
+@@ -2498,12 +2574,10 @@ struct ChunkEvalAccelerator {
+                 const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
+                 d_deck = math::fast_sqrt_d(oa * oa + op * op + ov * ov);
+             }
+-            if (d_deck < d_world) {
+-                best_mat = tr.mat_id;
+-                d_world = d_deck;
+-            }
++            rough.is_of(tr.mat_id, d_world - d_deck);
++            d_world = std::min(d_world, d_deck);
+             if constexpr (NeedRelief) {
+-                if (math::fast_fabs_d(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
++                rough.calms(0.10, 0.60 - math::fast_fabs_d(d_deck));
+             }
+         }
+ 
+@@ -2514,7 +2588,7 @@ struct ChunkEvalAccelerator {
+             const double lz = static_cast<double>(p_mm.z - tr.origin_mm.z) * 0.001;
+             if (!capsule_aabb_contains(tr, lx, ly, lz)) continue;
+             const bool can_damp =
+-                NeedRelief && (near_floor_damp > 0.10) && tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
++                NeedRelief && (rough.damp > 0.10) && tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
+             const double need = can_damp ? std::min(d_world - 0.50, -1.2) : (d_world - 0.50);
+             double h_param = 0.0;
+             double dr = 0.0;
+@@ -2523,11 +2597,11 @@ struct ChunkEvalAccelerator {
+                 const double rfl = tr.floor_a + (tr.floor_b - tr.floor_a) * h_param;
+                 const double rfl_d = ly - rfl;
+                 if constexpr (NeedRelief) {
+-                    if (rfl_d < dr + 0.7 && dr > -1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
++                    rough.calms_floor(0.10, rfl_d, dr, 0.7);
+                 }
+                 dr = std::min(dr, rfl_d);
+             }
+-            if (dr > d_world) best_mat = tr.mat_id;
++            rough.is_of(tr.mat_id, dr - d_world);
+             d_world = smax_050_d(d_world, dr);
+             if constexpr (SignOnly) {
+                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
+@@ -2546,7 +2620,7 @@ struct ChunkEvalAccelerator {
+             double h_unused = 0.0;
+             double ds = 0.0;
+             if (!eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_world - 0.85, h_unused, ds)) continue;
+-            if (ds > d_world) best_mat = ts.mat_id;
++            rough.is_of(ts.mat_id, ds - d_world);
+             d_world = smax_pos_d(d_world, ds, 0.85);
+             if constexpr (SignOnly) {
+                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
+@@ -2563,7 +2637,7 @@ struct ChunkEvalAccelerator {
+             const std::int64_t lb_mm = math::fast_floor_i64(d_world * 1000.0) - 2LL;
+             const double d_csg =
+                 static_cast<double>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, lb_mm)) * 0.001;
+-            if (d_csg > d_world) best_mat = tc.mat_id;
++            rough.is_of(tc.mat_id, d_csg - d_world);
+             d_world = std::max(d_world, d_csg);
+             if constexpr (SignOnly) {
+                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
+@@ -2575,10 +2649,8 @@ struct ChunkEvalAccelerator {
+ 
+         for (const auto& mv : mega_vaults) {
+             const double d_mv = eval_mega_cavern_vault_m_d(mv.spec, p_mm);
+-            if (d_mv > d_world) {
+-                d_world = d_mv;
+-                best_mat = mv.mat_id;
+-            }
++            rough.is_of(mv.mat_id, d_mv - d_world);
++            d_world = std::max(d_world, d_mv);
+             if constexpr (SignOnly) {
+                 if (can_early_pos_post_sr && d_world > sign_max_rel_any) {
+                     if (is_exact_out) *is_exact_out = false;
+@@ -2595,12 +2667,9 @@ struct ChunkEvalAccelerator {
+             if (!capsule_aabb_contains(sp, lx, ly, lz)) continue;
+             const double d_sp = eval_tagged_capsule_raw_d(sp, lx, ly, lz);
+             if constexpr (NeedRelief) {
+-                if (d_sp < 0.60) near_floor_damp = std::min(near_floor_damp, 0.08);
+-            }
+-            if (d_sp < d_world) {
+-                d_world = d_sp;
+-                if (d_sp <= 0.12) best_mat = sp.mat_id;
++                rough.calms(0.08, 0.60 - d_sp);
+             }
++            grown_stone(rough, sp.mat_id, d_sp, d_world);
+         }
+ 
+         if constexpr (HasEdits) {
+@@ -2611,13 +2680,13 @@ struct ChunkEvalAccelerator {
+                     const double edit_delta = math::fast_fabs_d(static_cast<double>(edited_mm - base_mm) * 0.001);
+                     const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
+                     d_world = static_cast<double>(edited_mm) * 0.001;
+-                    near_floor_damp = std::min(near_floor_damp, edit_damp);
++                    rough.damp = std::min(rough.damp, edit_damp);
+                 }
+             }
+         }
+ 
+         if constexpr (WantMat) {
+-            if (mat_id_out) *mat_id_out = best_mat;
++            if (mat_id_out) *mat_id_out = rough.stone;
+         }
+         if constexpr (!NeedRelief) {
+             if constexpr (SignOnly) {
+@@ -2633,8 +2702,7 @@ struct ChunkEvalAccelerator {
+             }
+             if constexpr (SignOnly || EarlyNegSolid) {
+                 constexpr double kPad = SafeMmRoundMargin ? 0.0021 : 1e-4;
+-                const double rel_bound =
+-                    ((best_mat == 1u) ? 0.165 : ((best_mat == 7u) ? 0.90 : 1.15)) * near_floor_damp + kPad;
++                const double rel_bound = rough.mean(0.165, 0.90, 1.15) * rough.damp + kPad;
+                 if constexpr (SignOnly) {
+                     if (d_world > pos_early_m + rel_bound) {
+                         if (is_exact_out) *is_exact_out = false;
+@@ -2654,29 +2722,16 @@ struct ChunkEvalAccelerator {
+                                       p_mm.z + macro_shift_.z * kMacroExtentMm};
+                     const auto g_st = relief_grad_.sample_val_only_memo(w_mm, relief_memo->grad);
+                     const double n1 = static_cast<double>(g_st.val) * (1.0 / 65536.0);
+-                    double base_rel = 0.0;
+-                    double rem_lo = 0.0;
+-                    double rem_hi = 0.0;
+-                    if (best_mat == 1u) {
+-                        base_rel = n1 * 0.10;
+-                        rem_lo = -0.0505;
+-                        rem_hi = 0.0505;
+-                    } else if (best_mat == 7u) {
+-                        base_rel = n1 * 0.40;
+-                        rem_lo = -0.465;
+-                        rem_hi = 0.417;
+-                    } else {
+-                        base_rel = n1 * 0.44;
+-                        rem_lo = -0.671;
+-                        rem_hi = 0.671;
+-                    }
++                    const double base_rel = rough.mean(n1 * 0.10, n1 * 0.40, n1 * 0.44);
++                    const double rem_lo = rough.mean(-0.0505, -0.465, -0.671);
++                    const double rem_hi = rough.mean(0.0505, 0.417, 0.671);
+                     if constexpr (SignOnly) {
+-                        if (d_world > pos_early_m + (base_rel + rem_hi) * near_floor_damp + kMemoPad) {
++                        if (d_world > pos_early_m + (base_rel + rem_hi) * rough.damp + kMemoPad) {
+                             if (is_exact_out) *is_exact_out = false;
+                             return early_pos_ret_mm;
+                         }
+                     }
+-                    if (d_world < (base_rel + rem_lo) * near_floor_damp - kMemoPad) {
++                    if (d_world < (base_rel + rem_lo) * rough.damp - kMemoPad) {
+                         if constexpr (SignOnly) {
+                             if (is_exact_out) *is_exact_out = false;
+                         }
+@@ -2687,12 +2742,13 @@ struct ChunkEvalAccelerator {
+                                        w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                                        w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+                     const std::int64_t n2_q = relief_val_.sample_memo(w2_mm, relief_memo->val);
+-                    const double rel_m =
+-                        rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, best_mat, *relief_memo);
++                    const double rel_m = rough.relief_m([&](std::uint16_t mat_id) noexcept {
++                        return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, *relief_memo);
++                    });
+                     if constexpr (SignOnly) {
+                         if (is_exact_out) *is_exact_out = true;
+                     }
+-                    return (d_world - rel_m * near_floor_damp) * 1000.0;
++                    return (d_world - rel_m * rough.damp) * 1000.0;
+                 }
+                 if constexpr (SignOnly) {
+                     if (is_exact_out) *is_exact_out = true;
+@@ -2700,10 +2756,10 @@ struct ChunkEvalAccelerator {
+             }
+             const double rel_m =
+                 (relief_memo != nullptr)
+-                    ? rock_geological_relief_cached_memo_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, best_mat,
++                    ? rock_geological_relief_cached_memo_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, rough,
+                                                              *relief_memo)
+-                    : rock_geological_relief_cached_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, best_mat);
+-            return (d_world - rel_m * near_floor_damp) * 1000.0;
++                    : rock_geological_relief_cached_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, rough);
++            return (d_world - rel_m * rough.damp) * 1000.0;
+         }
+     }
+ 
+@@ -2844,8 +2900,8 @@ struct ChunkEvalAccelerator {
+         }
+ 
+         double d_world = -16.384;
+-        std::uint16_t best_mat = 0;
+-        double near_floor_damp = 1.0;
++        Unevenness rough;
++        rough.blends = blends;
+ 
+         auto eval_chamber_item = [&](const TaggedChamber& ch) noexcept {
+             if (!ch.global_bounds_mm.contains(p_mm)) return;
+@@ -2854,31 +2910,7 @@ struct ChunkEvalAccelerator {
+             const double lz = static_cast<double>(p_mm.z - ch.origin_mm.z) * 0.001;
+ 
+             auto check_damp_zones = [&]() noexcept {
+-                if constexpr (NeedRelief) {
+-                    if (ch.has_damp_zones) {
+-                        if (ch.has_secret_vault) {
+-                            const double svdx = lx - ch.sv_lx;
+-                            const double svdz = lz - ch.sv_lz;
+-                            if (svdx * svdx + svdz * svdz < ch.sv_damp_r2) {
+-                                near_floor_damp = std::min(near_floor_damp, 0.08);
+-                            }
+-                        }
+-                        if (ch.has_water && ch.portal_down) {
+-                            const double fdx = lx - ch.down_lx;
+-                            const double fdz = lz - ch.down_lz;
+-                            if (fdx * fdx + fdz * fdz < ch.down_damp_r2) {
+-                                near_floor_damp = std::min(near_floor_damp, 0.05);
+-                            }
+-                        }
+-                        if (ch.has_water && ch.portal_up) {
+-                            const double fdx = lx - ch.up_lx;
+-                            const double fdz = lz - ch.up_lz;
+-                            if (fdx * fdx + fdz * fdz < ch.up_damp_r2) {
+-                                near_floor_damp = std::min(near_floor_damp, 0.05);
+-                            }
+-                        }
+-                    }
+-                }
++                if constexpr (NeedRelief) accum_chamber_damp_zones(ch, lx, lz, true, rough);
+             };
+ 
+             const double need = NeedRelief ? (std::min(d_world - 1.25, -1.2) - 1e-6) : (d_world - 1.25 - 1e-6);
+@@ -2903,12 +2935,10 @@ struct ChunkEvalAccelerator {
+             const double y_fl = eval_chamber_floor_precomp_d(ch, lx, lz);
+             const double d_fl = ly - y_fl;
+             if constexpr (NeedRelief) {
+-                if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+-                    near_floor_damp = std::min(near_floor_damp, 0.22);
+-                }
++                rough.calms_floor(0.22, d_fl, d_ch, 0.6);
+             }
+             d_ch = std::min(d_ch, d_fl);
+-            if (d_ch > d_world) best_mat = ch.mat_id;
++            rough.is_of(ch.mat_id, d_ch - d_world);
+             d_world = smax_d(d_world, d_ch, 1.25);
+         };
+ 
+@@ -2926,11 +2956,11 @@ struct ChunkEvalAccelerator {
+                 const double cap_fl = tc.floor_a + (tc.floor_b - tc.floor_a) * h_param;
+                 const double cfl_d = ly - cap_fl;
+                 if constexpr (NeedRelief) {
+-                    if (cfl_d < dc + 0.6 && dc > -1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
++                    rough.calms_floor(0.18, cfl_d, dc, 0.6);
+                 }
+                 dc = std::min(dc, cfl_d);
+             }
+-            if (dc > d_world) best_mat = tc.mat_id;
++            rough.is_of(tc.mat_id, dc - d_world);
+             d_world = smax_d(d_world, dc, 1.15);
+         };
+ 
+@@ -2960,12 +2990,10 @@ struct ChunkEvalAccelerator {
+                 const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
+                 d_deck = math::fast_sqrt_d(oa * oa + op * op + ov * ov);
+             }
+-            if (d_deck < d_world) {
+-                best_mat = tr.mat_id;
+-                d_world = d_deck;
+-            }
++            rough.is_of(tr.mat_id, d_world - d_deck);
++            d_world = std::min(d_world, d_deck);
+             if constexpr (NeedRelief) {
+-                if (math::fast_fabs_d(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
++                rough.calms(0.10, 0.60 - math::fast_fabs_d(d_deck));
+             }
+         };
+ 
+@@ -2983,11 +3011,11 @@ struct ChunkEvalAccelerator {
+                 const double rfl = tr.floor_a + (tr.floor_b - tr.floor_a) * h_param;
+                 const double rfl_d = ly - rfl;
+                 if constexpr (NeedRelief) {
+-                    if (rfl_d < dr + 0.7 && dr > -1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
++                    rough.calms_floor(0.10, rfl_d, dr, 0.7);
+                 }
+                 dr = std::min(dr, rfl_d);
+             }
+-            if (dr > d_world) best_mat = tr.mat_id;
++            rough.is_of(tr.mat_id, dr - d_world);
+             d_world = smax_d(d_world, dr, 0.50);
+         };
+ 
+@@ -3000,7 +3028,7 @@ struct ChunkEvalAccelerator {
+             double h_unused = 0.0;
+             double ds = 0.0;
+             if (!eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_world - 0.85, h_unused, ds)) return;
+-            if (ds > d_world) best_mat = ts.mat_id;
++            rough.is_of(ts.mat_id, ds - d_world);
+             d_world = smax_pos_d(d_world, ds, 0.85);
+         };
+ 
+@@ -3010,7 +3038,7 @@ struct ChunkEvalAccelerator {
+             const std::int64_t lb_mm = math::fast_floor_i64(d_world * 1000.0) - 2LL;
+             const double d_csg =
+                 static_cast<double>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, lb_mm)) * 0.001;
+-            if (d_csg > d_world) best_mat = tc.mat_id;
++            rough.is_of(tc.mat_id, d_csg - d_world);
+             d_world = std::max(d_world, d_csg);
+         };
+ 
+@@ -3022,12 +3050,9 @@ struct ChunkEvalAccelerator {
+             if (!capsule_aabb_contains(sp, lx, ly, lz)) return;
+             const double d_sp = eval_tagged_capsule_raw_d(sp, lx, ly, lz);
+             if constexpr (NeedRelief) {
+-                if (d_sp < 0.60) near_floor_damp = std::min(near_floor_damp, 0.08);
+-            }
+-            if (d_sp < d_world) {
+-                d_world = d_sp;
+-                if (d_sp <= 0.12) best_mat = sp.mat_id;
++                rough.calms(0.08, 0.60 - d_sp);
+             }
++            grown_stone(rough, sp.mat_id, d_sp, d_world);
+         };
+ 
+         for (const auto& ch : chambers)
+@@ -3044,10 +3069,8 @@ struct ChunkEvalAccelerator {
+             eval_csg_item(tc);
+         for (const auto& mv : mega_vaults) {
+             const double d_mv = eval_mega_cavern_vault_m_d(mv.spec, p_mm);
+-            if (d_mv > d_world) {
+-                d_world = d_mv;
+-                best_mat = mv.mat_id;
+-            }
++            rough.is_of(mv.mat_id, d_mv - d_world);
++            d_world = std::max(d_world, d_mv);
+         }
+         for (const auto& sp : speleothems)
+             eval_speleothem_item(sp);
+@@ -3059,18 +3082,17 @@ struct ChunkEvalAccelerator {
+                 const double edit_delta = math::fast_fabs_d(static_cast<double>(edited_mm - base_mm) * 0.001);
+                 const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
+                 d_world = static_cast<double>(edited_mm) * 0.001;
+-                near_floor_damp = std::min(near_floor_damp, edit_damp);
++                rough.damp = std::min(rough.damp, edit_damp);
+             }
+         }
+ 
+-        if (mat_id_out) *mat_id_out = best_mat;
++        if (mat_id_out) *mat_id_out = rough.stone;
+         if constexpr (!NeedRelief) {
+             return d_world * 1000.0;
+         } else {
+             if (d_world < -2.4 || d_world > 3.2) return d_world * 1000.0;
+-            return (d_world -
+-                    rock_geological_relief_cached_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, best_mat) *
+-                        near_floor_damp) *
++            return (d_world - rock_geological_relief_cached_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, rough) *
++                                  rough.damp) *
+                    1000.0;
+         }
+     }
+diff --git a/libs/L8_runtime/src/infinite_world_planning.cpp b/libs/L8_runtime/src/infinite_world_planning.cpp
+index 386ee20..7d206c4 100644
+--- a/libs/L8_runtime/src/infinite_world_planning.cpp
++++ b/libs/L8_runtime/src/infinite_world_planning.cpp
+@@ -1372,6 +1372,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::build_plan_core(std::int
+     plan->rock_b = rock[2];
+     plan->rock_wet = rock[3];
+     plan->primary_mat_id = 0u;
++    plan->stones_blend = generator() >= config::WorldGenerator::V380;
+ 
+     if (plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit ||
+         plan->cave.process == generation::speleogenesis::CaveProcess::EpiphreaticKeyhole ||
+@@ -2856,33 +2857,27 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
+                     d_ch = -ChunkEvalAccelerator::eval_chamber_shell_precomp_d(local_ch, lx, ly, lz);
+                 }
+                 const double d_fl = ly - col_y_fl;
+-                double local_damp = 1.0;
+-                if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+-                    local_damp = 0.22;
+-                }
++                Unevenness rough;
++                rough.blends = plan->stones_blend;
++                rough.is_of(plan->primary_mat_id, 1.0);
++                rough.calms_floor(0.22, d_fl, d_ch, 0.6);
+                 if (plan->has_secret_vault) {
+                     const double svdx = lx - static_cast<double>(plan->secret_vault_lx);
+                     const double svdz = lz - static_cast<double>(plan->secret_vault_lz);
+                     const double svr = static_cast<double>(plan->secret_vault_r) + 1.5;
+-                    if (svdx * svdx + svdz * svdz < svr * svr) {
+-                        local_damp = std::min(local_damp, 0.08);
+-                    }
++                    rough.calms_circle(0.08, svdx * svdx + svdz * svdz, svr * svr, svr);
+                 }
+                 if (plan->has_water && plan->portal_down) {
+                     const double fdx = lx - static_cast<double>(plan->down_shaft_lx);
+                     const double fdz = lz - static_cast<double>(plan->down_shaft_lz);
+                     const double fr = static_cast<double>(plan->down_shaft_r) + 2.4;
+-                    if (fdx * fdx + fdz * fdz < fr * fr) {
+-                        local_damp = std::min(local_damp, 0.05);
+-                    }
++                    rough.calms_circle(0.05, fdx * fdx + fdz * fdz, fr * fr, fr);
+                 }
+                 if (plan->has_water && plan->portal_up) {
+                     const double fdx = lx - static_cast<double>(plan->up_shaft_lx);
+                     const double fdz = lz - static_cast<double>(plan->up_shaft_lz);
+                     const double fr = static_cast<double>(plan->up_shaft_r) + 1.8;
+-                    if (fdx * fdx + fdz * fdz < fr * fr) {
+-                        local_damp = std::min(local_damp, 0.05);
+-                    }
++                    rough.calms_circle(0.05, fdx * fdx + fdz * fdz, fr * fr, fr);
+                 }
+                 d_ch = std::min(d_ch, d_fl);
+                 double d_field = smax_pos_d(-16.384, d_ch, 1.25);
+@@ -2895,7 +2890,7 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
+                     if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, hp, dc)) return;
+                     if (tc.has_floor) {
+                         const double cfl_d = ly - (tc.floor_a + (tc.floor_b - tc.floor_a) * hp);
+-                        if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
++                        rough.calms_floor(0.18, cfl_d, dc, 0.6);
+                         dc = std::min(dc, cfl_d);
+                     }
+                     d_field = smax_pos_d(d_field, dc, 1.15);
+@@ -2935,7 +2930,7 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
+                     const double d_deck =
+                         math::fast_sqrt_d(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
+                     if (d_deck < d_field) d_field = d_deck;
+-                    if (math::fast_fabs_d(d_deck) < 0.60) local_damp = std::min(local_damp, 0.10);
++                    rough.calms(0.10, 0.60 - math::fast_fabs_d(d_deck));
+                 }
+ 
+                 auto eval_rmp = [&](const ChunkEvalAccelerator::TaggedCapsule& tr) noexcept {
+@@ -2946,7 +2941,7 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
+                     if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, hp, dr)) return;
+                     if (tr.has_floor) {
+                         const double rfl_d = ly - (tr.floor_a + (tr.floor_b - tr.floor_a) * hp);
+-                        if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
++                        rough.calms_floor(0.10, rfl_d, dr, 0.7);
+                         dr = std::min(dr, rfl_d);
+                     }
+                     d_field = smax_050_d(d_field, dr);
+@@ -3019,8 +3014,8 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
+                         relief_caches_ready = true;
+                     }
+                     d_field -= rock_geological_relief_lazy_memo_m_d(local_relief_grad, local_relief_val, macro_shift,
+-                                                                    g_mm, plan->primary_mat_id, relief_memo) *
+-                               local_damp;
++                                                                    g_mm, rough, relief_memo) *
++                               rough.damp;
+                 }
+                 return math::fast_llround_i64(d_field * 1000.0);
+             }
+diff --git a/libs/L8_runtime/src/infinite_world_sdf.cpp b/libs/L8_runtime/src/infinite_world_sdf.cpp
+index 63474ad..77a80f3 100644
+--- a/libs/L8_runtime/src/infinite_world_sdf.cpp
++++ b/libs/L8_runtime/src/infinite_world_sdf.cpp
+@@ -157,6 +157,10 @@ std::array<float, 3> InfiniteWorldStreamer::view_from(float lx_m, float ly_m, fl
+         for (std::size_t axis = 0; axis < 3u; ++axis)
+             at[axis] += slope[axis] * (kFromRockM - std::max(room, 0.0f));
+     }
++    // Deep in rock, or between two walls, the slope leads nowhere. The body below has room: down to there.
++    constexpr float kLeastM = 0.1f;
++    for (float down = 0.0f; eval_local_sdf(at[0], at[1], at[2]) < kLeastM && down < 1.5f; down += 0.1f)
++        at = {lx_m, ly_m - down, lz_m};
+     return at;
+ }
+ 
