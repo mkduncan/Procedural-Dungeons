@@ -185,6 +185,11 @@ struct Places {
     return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
 }
 
+// What the tone curve of tone.frag makes of it
+[[nodiscard]] float on_screen(float light) noexcept {
+    return std::clamp(light * (2.51f * light + 0.03f) / (light * (2.43f * light + 0.59f) + 0.14f), 0.0f, 1.0f);
+}
+
 class Tour {
 public:
     Tour(const LightTour& tour, const world::World& w, render::VulkanRenderer& vk,
@@ -214,6 +219,11 @@ private:
     [[nodiscard]] std::expected<Seen, Status> look(float yaw, float pitch, bool lamp, const std::string& name);
     void sort_points(const Seen& seen, const std::string& name);
     void note(const std::string& kind, std::string what) { notes_.push_back(kind + ": " + std::move(what)); }
+    void note_share(const std::string& kind, double share, const std::string& name) {
+        char what[48];
+        std::snprintf(what, sizeof(what), "%.2f %% apart, in ", 100.0 * share);
+        note(kind, what + name);
+    }
 
     const LightTour& tour_;
     const world::World& world_;
@@ -371,10 +381,13 @@ Status Tour::go() {
             const auto seen = look(place.yaw, -0.05f, false, i == 0 ? name : std::string{});
             if (!seen) return seen.error();
             if (i == 0) sort_points(*seen, name);
+            const float exposure = vk_.telemetry().eye.exposure;
             double sum = 0.0;
-            for (std::size_t k = 0; k < seen->light.rgb.size(); k += 3u)
-                sum += static_cast<double>(luminance(&seen->light.rgb[k]));
-            sum *= static_cast<double>(vk_.telemetry().eye.exposure);
+            for (std::size_t k = 0; k < seen->light.rgb.size(); k += 3u) {
+                const float* l = &seen->light.rgb[k];
+                const Vec3 shown{on_screen(l[0] * exposure), on_screen(l[1] * exposure), on_screen(l[2] * exposure)};
+                sum += static_cast<double>(luminance(shown.data()));
+            }
             least = std::min(least, sum);
             most = std::max(most, sum);
             time_s_ += 0.05f;
@@ -382,10 +395,15 @@ Status Tour::go() {
         }
         eye_follows_ = false;
         still_.push_back(most > 0.0 ? (most - least) / most : 0.0);
+        note_share("brightness of the picture within a second", still_.back(), name);
     }
     for (const auto& place : places.borders) {
         const ChunkCoord3D east = chunk_of(place.eye), west{east.x - 1, east.y, east.z};
         const std::string name = "border-" + std::to_string(borders_.size());
+        // Who lives on each side comes when one stands there. After a look from both, both see the same people and
+        // things.
+        stand(place.eye, west);
+        stand(place.eye, east);
         stand(place.eye, west);
         const auto a = look(place.yaw, -0.05f, true, name + "-west");
         if (!a) return a.error();
@@ -401,6 +419,7 @@ Status Tour::go() {
             apart += static_cast<double>(std::fabs(one - other));
         }
         borders_.push_back(sum > 0.0 ? apart / sum : 0.0);
+        note_share("light from both sides of a border", borders_.back(), name);
     }
     return kStatusOk;
 }
@@ -478,17 +497,16 @@ ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrame
     for (const auto& v : frame.world_vertices)
         if (std::max({v.r, v.g, v.b}) > kBright) shines_at(v.x, v.y, v.z);
     const ChunkCoord3D origin = streamer.origin_chunk();
+    std::erase_if(of_rock_, [](const auto& b) { return b.second.mesh.expired(); });
     for (const auto& d : frame.static_chunk_draws) {
         if (without.empty()) break;
         const ChunkCoord3D c{origin.x + std::lround(d.offset_m[0] / kChunkM),
                              origin.y + std::lround(d.offset_m[1] / kChunkM),
                              origin.z + std::lround(d.offset_m[2] / kChunkM)};
-        std::shared_ptr<const runtime::ChunkMeshEntry> mesh;
-        for (std::uint8_t lod = 0; lod < 3u && !mesh; ++lod)
-            mesh = streamer.resident_mesh(c, lod);
+        const auto mesh = streamer.resident_mesh(c, d.key.lod); // The one that is drawn: a coarser one shows less.
         if (!mesh) continue;
         auto& bright = of_rock_[c];
-        if (bright.mesh != mesh) {
+        if (bright.mesh.lock() != mesh) {
             bright.mesh = mesh;
             bright.at.clear();
             for (const auto& v : mesh->vertices)

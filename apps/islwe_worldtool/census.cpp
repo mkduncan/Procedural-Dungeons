@@ -338,8 +338,10 @@ JsonValue Part::light(runtime::InfiniteWorldStreamer& streamer) const {
                              floor_div(eye.z, kChunkExtentMm)};
         bool reached = false;
         for (int k = 0; k < 27 && !reached; ++k) {
-            const auto it = lights.find({c.x + k % 3 - 1, c.y + k / 3 % 3 - 1, c.z + k / 9 - 1});
-            if (it == lights.end()) continue;
+            // Around the part that is counted there are lights as well.
+            const ChunkCoord3D beside{c.x + k % 3 - 1, c.y + k / 3 % 3 - 1, c.z + k / 9 - 1};
+            const auto [it, beyond] = lights.try_emplace(beside);
+            if (beyond) it->second = streamer.planned_lights(beside);
             reached = std::ranges::any_of(it->second, [&](const runtime::LightSource& l) {
                 return std::hypot(static_cast<double>(l.at_mm.x - eye.x), static_cast<double>(l.at_mm.y - eye.y),
                                   static_cast<double>(l.at_mm.z - eye.z)) <

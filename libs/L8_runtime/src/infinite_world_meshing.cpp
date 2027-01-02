@@ -2486,6 +2486,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         origin_chunk_ = ChunkCoord3D{cx, cy, cz};
         evict_distant_entities_locked();
     }
+    light_shares_.clear();
     const auto p = ensure_plan(cx, cy, cz);
     {
         // Flush pending chunk spawns BEFORE computing spawn clearance so eval_collision_sdf_mm

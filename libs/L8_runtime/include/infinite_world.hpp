@@ -25,6 +25,7 @@
 #include "islwe/world/stream_director.hpp"
 #include "light_sources.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -39,6 +40,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace islwe::runtime {
@@ -197,7 +199,10 @@ struct SparkBurstParticle {
     float life_s{0.45f};
     float max_life_s{0.45f};
     float r{1.8f}, g{1.2f}, b{0.45f};
+    [[nodiscard]] float glow() const noexcept { return std::clamp(life_s / std::max(0.05f, max_life_s), 0.0f, 1.0f); }
 };
+// The light of all sparks together comes from the one that glows most, and goes out with it.
+[[nodiscard]] std::optional<LightSource> light_of_sparks(const std::vector<SparkBurstParticle>& sparks);
 
 struct PortalAcousticPath {
     float path_distance_m{1.0f};
@@ -1757,6 +1762,7 @@ private:
     bool auth_body_synced_{false};
     Vec3Mm last_synced_auth_feet_mm_{};
     LodRenderStats last_lod_stats_{};
+    std::unordered_map<std::uint64_t, float> light_shares_; // How much of each light in view the last picture had
 };
 
 // Single unified world-geometry determinism hash report shared by both
