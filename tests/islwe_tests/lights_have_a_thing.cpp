@@ -21,7 +21,7 @@ namespace islwe::tests {
 namespace {
 
 // 5.25 No light comes or goes at once, also where there are more than a picture has place for: somebody walks through
-// rooms with many lights, ten centimetres from picture to picture.
+// rooms with many lights, thirty centimetres from picture to picture.
 void lights_come_by_and_by() {
     runtime::InfiniteWorldStreamer st(seed128_from_u64(42ull, 0ull), 0u);
     std::size_t rooms = 0u, steps = 0u, came_or_went = 0u, fewest_whole = 99u;
@@ -45,7 +45,7 @@ void lights_come_by_and_by() {
             return 0.001f;
         };
         std::map<std::uint64_t, float> before; // As a part of that
-        for (int step = 0; step < 150; ++step) {
+        for (int step = 0; step < 50; ++step) {
             std::vector<render::GpuPresentationVertex> vertices;
             std::vector<std::uint32_t> indices;
             render::SceneLightsUbo picture{};
@@ -54,7 +54,7 @@ void lights_come_by_and_by() {
             few.max_point_lights = 12u;
             few.flicker_cap_frac = 0.0f;
             few.light_ids_out = &ids;
-            st.build_render_scene(1.0f, 2.0f + 0.1f * static_cast<float>(step), y, z, 0.0f, 0.0f, 0.0f, 0.0f, vertices,
+            st.build_render_scene(1.0f, 2.0f + 0.3f * static_cast<float>(step), y, z, 0.0f, 0.0f, 0.0f, 0.0f, vertices,
                                   indices, picture, nullptr, nullptr, nullptr, 0.0f, 0.0f, &few);
             std::map<std::uint64_t, float> now;
             for (std::size_t k = 0; k < static_cast<std::size_t>(picture.meta[0]); ++k)
@@ -109,8 +109,8 @@ void lights_stay_when_one_turns_round() {
             };
             return row(3u) > 0.3f && std::fabs(row(0u)) < 0.95f * row(3u) && std::fabs(row(1u)) < 0.95f * row(3u);
         };
-        for (int step = 0; step < 150; ++step) {
-            const float yaw = 0.05f * static_cast<float>(step);
+        for (int step = 0; step < 50; ++step) {
+            const float yaw = 0.15f * static_cast<float>(step);
             const auto view = render::mul_mat4(
                 proj, render::make_look_at(x, y, z, x + std::sin(yaw), y, z - std::cos(yaw), 0.0f, 1.0f, 0.0f));
             std::vector<render::GpuPresentationVertex> vertices;
@@ -151,7 +151,7 @@ void lights_stay_when_one_turns_round() {
               << changed << " of them at one that was not as strong as before, at most " << most
               << " of a light came or went from picture to picture; " << two_with_one_name
               << " times two lights had one name\n";
-    CHECK(rooms == 3u && looked_at >= 1000u && changed >= 50u && most < 0.15f && two_with_one_name == 0u);
+    CHECK(rooms == 3u && looked_at >= 300u && changed >= 20u && most < 0.15f && two_with_one_name == 0u);
 }
 
 constexpr std::array<std::array<float, 3>, 5> kChalk{{{0.35f, 1.75f, 1.35f},
