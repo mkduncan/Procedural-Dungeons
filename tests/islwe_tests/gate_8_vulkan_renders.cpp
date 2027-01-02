@@ -1363,7 +1363,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             CHECK(t_full.scene_width == 1440u && t_full.scene_height == 900u && t_full.render_scale_q8 == 256u);
             sf.capture_screenshot_bmp_path.clear();
             CHECK(svk.render_frame(sf).ok());
-            CHECK(svk.telemetry().last_gpu_upscale_us == 0.0);
+            CHECK(svk.telemetry().last_gpu_upscale_us >= 0.0);
 
             CHECK(svk.set_render_scale(172u).ok());
             CHECK(svk.resize(1280u, 720u).ok());

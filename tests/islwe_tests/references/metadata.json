@@ -53,6 +53,15 @@
         "06_crystal_rift_256x144.ppm",
         "07_flooded_grotto_256x144.ppm"
       ]
+    },
+    {
+      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=514bbcce872eca064451c2886b91afc49eecff9c; run_id=53230824861)",
+      "generated_utc": "2027-01-02T01:45:02Z",
+      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+      "references": [
+        "09_asset_pbr_turntable_256x144.ppm"
+      ]
     }
   ],
   "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
