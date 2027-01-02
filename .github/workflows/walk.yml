@@ -250,6 +250,10 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 scripts/walk_report.py faults walks turned-bodies jumping-bodies missing-chunk weak-roofs stone-in-air paper-wall undrawn-wall
 
+      - name: After an hour a step takes at most 1.2 times as long as at the start
+        if: ${{ github.event_name != 'pull_request' && !cancelled() }}
+        run: python3 scripts/walk_report.py steady walks/walk-42-first/walk.json walks/walk-777-first/walk.json walks/walk-2026-first/walk.json
+
       - name: All walks side by side
         if: github.event_name != 'pull_request'
         run: |

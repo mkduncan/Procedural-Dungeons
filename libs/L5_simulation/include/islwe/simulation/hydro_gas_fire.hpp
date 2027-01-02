@@ -75,13 +75,17 @@ inline constexpr std::uint32_t kEnergySubtypeThermal = 3u;
 [[nodiscard]] std::int64_t chamber_wall_heat_capacity_mJ_per_mK(const world::HydroChamberNode& c) noexcept;
 [[nodiscard]] std::int64_t total_hydro_thermal_energy_mJ(const world::World& w) noexcept;
 
+// Each step of this file writes its receipts into `book`, whose accounts are those of the world. The other form writes
+// them to `out_flux`, or commits them when nobody asks for them.
+
 // Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1, 120 kHz ticks)
 void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book);
 
 // Injects conserved water volume from chamber into chunk-local 32x32 FlashFloodGrid (§8.1)
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
                               int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx,
-                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
+                              tx::FluxBook* out_flux = nullptr);
 
 // Appends an AquiferFlood event to Theta and injects a conserved FlashFloodGrid surge when chunk is R4 (§8.1, AP4-A1)
 bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D target_chunk,
@@ -122,6 +126,7 @@ inline constexpr std::int64_t kSurgeCellAreaMm2 = 1'048'576LL;
 // Steps coupled multi-chunk 2.5D well-balanced Audusse/HLL shallow-water surge grids conservatively into sump nodes
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
 
 // Applies quadratic hydrodynamic drag from active FlashFloodGrids to submerged Jolt debris shards (§8.1).
 // Returns the number of shards that received a non-zero drag impulse.
@@ -142,6 +147,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
 // Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol & 1 mJ conservation (§9.1)
 void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                             std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
 
 // Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
 [[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m,
@@ -150,19 +156,23 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
 // Exothermic pyrite Acid Mine Drainage: O2 consumption, pH -> 563, dissolved mg, yellowboy, 6x corrosion (§8.2)
 void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
 
 // Ice-cave freeze-thaw phase coupling: 334 kJ/kg (334,000 mJ/mL) across 273,150 mK + cyclic GSI damage (§8.2)
 void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                                      std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
 
 // 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
 // (§9.1)
 void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                                     std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
 
 // Conservative Fourier heat conduction between chamber gas, rock/ice walls & cross-chunk conduits (§9.2, §9.2.1)
 void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
+void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book);
 
 // Injects an olfaction scent plume into a chamber for downwind conduit advection (§11.4, AP4-C6)
 void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16);
@@ -183,6 +193,8 @@ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t inte
 // Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§9.1, §9.2.1, 120 kHz ticks)
 FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
                                           std::vector<tx::FluxReceipt>* out_flux = nullptr,
+                                          physics::JoltDebrisWorld* debris = nullptr);
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book,
                                           physics::JoltDebrisWorld* debris = nullptr);
 
 // Applies firedamp deflagration blast impulses from FireStepReport to a JoltDebrisWorld (§9.2)

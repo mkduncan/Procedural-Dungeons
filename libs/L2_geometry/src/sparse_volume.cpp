@@ -50,6 +50,7 @@ void SparseChunkVolume::clear() {
     compaction_count_ = 0;
     compacted_edit_count_ = 0;
     edit_log_.clear();
+    compacted_hash_.reset();
 }
 
 std::shared_ptr<SparseChunkVolume> SparseChunkVolume::clone() const {
@@ -93,6 +94,7 @@ std::size_t SparseChunkVolume::procedural_brick_count() const noexcept {
 }
 
 void SparseChunkVolume::certify_bricks(const ProceduralEvalFn& base_eval, std::int64_t lipschitz_q16) {
+    compacted_hash_.reset();
     if (!base_eval) return;
     const std::int64_t l_q16 = std::max<std::int64_t>(lipschitz_q16, 65536LL);
     const std::int64_t cert_margin_mm = ((kBrickHalfDiagCeilMm * l_q16 + 65535LL) >> 16) + 1LL;
@@ -116,6 +118,7 @@ void SparseChunkVolume::certify_bricks(const ProceduralEvalFn& base_eval, std::i
 }
 
 void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_fn) {
+    compacted_hash_.reset();
     if (!interval_fn) return;
     for (int bz = 0; bz < kBricksPerChunkAxis; ++bz) {
         for (int by = 0; by < kBricksPerChunkAxis; ++by) {
@@ -138,6 +141,7 @@ void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_
 }
 
 void SparseChunkVolume::certify_bricks_interval_hierarchical(const BrickIntervalFn& interval_fn) {
+    compacted_hash_.reset();
     if (!interval_fn) return;
     constexpr int kOctExtentMm = kBrickExtentMm * 4;
     constexpr int kSuperExtentMm = kBrickExtentMm * 2;
@@ -296,6 +300,7 @@ void SparseChunkVolume::try_collapse_brick(std::size_t bi) noexcept {
 }
 
 void SparseChunkVolume::compact_delta_chain() {
+    compacted_hash_.reset();
     for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
         if (tags_[bi] == BrickTag::Materialized) {
             try_collapse_brick(bi);
@@ -315,6 +320,7 @@ BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
 }
 
 void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval, JobSystem* jobs) {
+    compacted_hash_.reset();
     edit_log_.push_back(delta);
 
     const std::int64_t pad =
@@ -695,6 +701,8 @@ SparseChunkVolume::deserialize_compacted_bricks(std::span<const std::uint8_t> by
 }
 
 Blake3Hash SparseChunkVolume::compute_compacted_hash() const {
+    const std::lock_guard lock(hash_mutex_);
+    if (compacted_hash_) return *compacted_hash_;
     std::vector<std::uint8_t> buf;
     buf.reserve(64u + materialized_count_ * (4u + kVoxelsPerBrick * 4u));
     append_u32_le(buf, compaction_count_);
@@ -713,7 +721,7 @@ Blake3Hash SparseChunkVolume::compute_compacted_hash() const {
             }
         }
     }
-    return blake3_hash(buf);
+    return compacted_hash_.emplace(blake3_hash(buf));
 }
 
 } // namespace islwe::geometry

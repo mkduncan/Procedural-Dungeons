@@ -167,6 +167,13 @@ struct RendererTelemetry {
     std::uint64_t frames_rendered{0};
 };
 
+// What a frame holds before exposure and tone curve: linear light, three floats a pixel, rows from the top (§14.5)
+struct LinearPicture {
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    std::vector<float> rgb;
+};
+
 // Production Vulkan 1.3 GGX PBR + 6-Face Omnidirectional Lantern Shadow Cubemap + 2D HUD Renderer (§14)
 class VulkanRenderer : public StaticGpuMeshSink {
 public:
@@ -205,6 +212,9 @@ public:
 
     // Captures last rendered swapchain or offscreen image to 24-bit bottom-up .bmp (§14.1)
     Status capture_screenshot_bmp(const std::filesystem::path& out_bmp_path);
+
+    // Reads the light of the last frame, at the size of the scene and without the HUD, for measurements
+    Status read_linear_light(LinearPicture& out);
 
     [[nodiscard]] bool initialized() const noexcept override;
     [[nodiscard]] RendererTelemetry telemetry() const;

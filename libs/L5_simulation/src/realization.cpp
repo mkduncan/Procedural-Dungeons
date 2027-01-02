@@ -78,7 +78,7 @@ std::vector<RealizationTier> assign_realization_levels(std::span<const Realizati
 
 bool book_realization(world::World& w, std::span<const RealizationMove> moves) {
     constexpr auto kMass = tx::ConservedQuantity::BiomassMg;
-    std::vector<tx::FluxReceipt> receipts;
+    const auto receipts = w.new_book();
     for (const RealizationMove& m : moves) {
         const std::int64_t adult_mg = species_catalog()[m.species].adult_mass_mg;
         const StableId herd = herd_account(w, m.room), one_by_one = one_by_one_account(w, m.room);
@@ -98,15 +98,14 @@ bool book_realization(world::World& w, std::span<const RealizationMove> moves) {
             encode_u64_le(scope.data() + 16, w.flux_gate.revision());
             // A loaded world counts its revisions anew, and can come to one that has booked this herd before the save.
             StableId id;
-            std::uint64_t index = receipts.size();
+            std::uint64_t index = receipts->whole.size();
             do {
                 encode_u64_le(scope.data() + 24, index);
                 id = derive_stable_id(w.Omega.world_key, "ISLWE/REALIZE/PROMOTE", scope,
                                       static_cast<std::uint64_t>(w.Omega.now.ticks));
                 index += std::uint64_t{1} << 32u;
             } while (w.flux_gate.knows(id));
-            receipts.push_back(
-                {id, herd, from, to, w.Omega.now.ticks, kMass, m.species, std::llabs(animals) * adult_mg});
+            receipts->add({id, herd, from, to, w.Omega.now.ticks, kMass, m.species, std::llabs(animals) * adult_mg});
         };
         const std::int64_t came =
             m.after.in_herd + m.after.one_by_one + m.died - m.before.in_herd - m.before.one_by_one;
@@ -116,8 +115,8 @@ bool book_realization(world::World& w, std::span<const RealizationMove> moves) {
         if (came < 0) book(StableId{}, herd, came);
         book(one_by_one, StableId{}, m.died);
     }
-    if (receipts.empty()) return true;
-    if (!w.flux_gate.commit_batch(receipts, w.flux_gate.revision(), 0u)) return false;
+    if (receipts->empty()) return true;
+    if (!w.flux_gate.commit_book(receipts)) return false; // Not the last book of the world, which a save holds
     ++w.level_bookings;
     return true;
 }

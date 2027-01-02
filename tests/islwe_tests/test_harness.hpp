@@ -42,6 +42,7 @@ void gate_6_persistence_crash_recovery_sandbox();
 void gate_7_media_audio_klatt_bidi();
 #ifndef ISLWE_HEADLESS_ONLY
 void hits_show_where_they_came_from();
+void light_and_dark();
 bool rock_is_marked_overhead(const runtime::FpsControllerState& ctrl);
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures);
 #endif
@@ -53,6 +54,7 @@ void levels_by_distance();
 void rock_without_holes();
 void bodies_face_their_way();
 void receipts_come_once();
+void large_worlds();
 void rock_far_away();
 void rooms_left_behind();
 void save_of_3_5_0(const std::filesystem::path& dir);

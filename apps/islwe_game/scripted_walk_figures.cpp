@@ -343,7 +343,7 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
 }
 
 void ScriptedWalk::end_step(const world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
-    if (step_ % 6'000 == 5'999) {
+    if (step_ % kStepsOfFiveMinutes == kStepsOfFiveMinutes - 1) {
         const Vec3Mm eye = player_mm(streamer, st);
         const auto live = streamer.live_state_hashes();
         char buf[160];
@@ -1376,6 +1376,16 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
     pace["paced_seconds_milli"] = rounded(paced_s);
     pace["first_complete_view_frames"] = complete_after_frames_;
     pace["first_complete_view_ms"] = rounded(complete_after_s_);
+    for (const std::size_t part : {0u, 1u}) {
+        JsonValue each = JsonValue::array();
+        for (std::size_t i = 0; i < took_us_.size(); ++i) {
+            const auto from = static_cast<std::int64_t>(i) * kStepsOfFiveMinutes;
+            const std::int64_t n = std::min(kStepsOfFiveMinutes, step_ - from);
+            each.mutable_array().emplace_back(static_cast<std::int64_t>(took_us_[i][part]) /
+                                              std::max<std::int64_t>(n, 1));
+        }
+        pace[part == 0u ? "step_us" : "check_us"] = std::move(each);
+    }
     root["pace"] = std::move(pace);
 
     JsonValue memory = JsonValue::array();

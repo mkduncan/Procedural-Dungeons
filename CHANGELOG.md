@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed behaviour
+- **The picture is computed in linear light** of 16-bit floats, and a pass of its own applies the tone curve and brings it to the size of the window. Where nothing is drawn, the picture is black.
+
+### Fixed
+- **A long evening stays smooth.** Each step of the world went through every room that you had ever been near, and for each of them through all ways, roofs, doors and receipts, so that the game got slower with every room. Now it knows which ways, roofs and doors belong to a room, and looks again only where something changed. Nothing that happens in the world is different for it: after each of the steps that were compared, in three worlds after five minutes, half an hour and an hour of a walk, its state is that of `3.7.0` to the last bit.
+
+### Added (measurement)
+- **The scenes S01, S12 and S13 of the specification for light.** The renderer of the game draws two rooms with a wall between them, a hall with 128 lights, and a white furnace. The tests read the light before exposure and tone curve, and compare it with a small path tracer on the same triangles. Each rule that does not hold yet is written down with its figure, and the test fails on the day on which it holds, so that it is made a rule then.
+
 ## [3.7.0] - 2027-01-01
 
 *(What you meet in the caves is right now. People and animals look where they go, the rock stays where you dig, roofs hold until something brings them down, and in new worlds what you see in a settlement, a mine or a dungeon is what stops you. The game begins with a menu, each expedition is a world of its own, and the game no longer fills the memory while you play. **The world itself is as simple as before:** one room to each part of the world of 32.768 m, always at the same height in it. `4.0.0` is to change that. A save of `3.6.0` opens in `3.7.0`, and its world keeps its rock and its places. Targets `ISLWE-MONO-SPEC-3.0` [`SPECIFICATION.md`](SPECIFICATION.md) version `3.0.21`, Appendix B `0` open items: `SpecificationClosed`, **not** `ConformancePassing` or `CommercialAccepted`. Conformance ledger: `4/121` parent units and `210/477` requirement lines `verified`, by a stricter meaning of the word than in `v3.6.0` (see "Changed (records)"). The CI run on the tagged commit, the comparison of the four targets, coverage and timings are appended by `release.yml` below.)*

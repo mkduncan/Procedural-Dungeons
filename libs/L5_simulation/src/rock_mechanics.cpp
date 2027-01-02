@@ -636,13 +636,15 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
     const std::size_t n = w.Rho.spans.size();
     if (n == 0) return rep;
 
-    auto chunk_water_sat_state = [&](ChunkCoord3D cc) noexcept -> std::int8_t {
+    w.lists->look(w);
+    auto chunk_water_sat_state = [&](std::size_t span) noexcept -> std::int8_t {
         // Returns 1 if >= 85% saturated, -1 if < 75% (or absent), 0 in hysteresis band [75%, 85%).
         bool found = false;
         bool high = false;
         bool low = true;
-        for (const auto& ch : w.Hcal.chambers) {
-            if (ch.chunk != cc || ch.capacity_mL <= 0LL) continue;
+        for (const std::uint32_t ci : w.lists->chambers_at(w.lists->of_span(span))) {
+            const auto& ch = w.Hcal.chambers[ci];
+            if (ch.capacity_mL <= 0LL) continue;
             found = true;
             if (ch.water_mL * 100LL >= ch.capacity_mL * 85LL) {
                 high = true;
@@ -672,7 +674,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (sp.collapsed) return {};
         SpanEval ev{};
         world::StructuralSpan eff = sp;
-        const std::int8_t sat = chunk_water_sat_state(sp.chunk);
+        const std::int8_t sat = chunk_water_sat_state(idx);
         if (sat == 1 && !sp.pore_water_saturated) {
             ev.sat_enter = true;
             eff.pore_water_saturated = true;
@@ -681,10 +683,16 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             ev.sat_exit = true;
             eff.pore_water_saturated = false;
         }
-        ev.sf_q16 = compute_hoek_brown_sf_q16(eff);
+        world::RoofCheck& check = w.Rho.checks[idx];
+        if (const world::RoofCheck::From from = world::RoofCheck::from_of(eff); check.from != from) {
+            check.from = from;
+            check.safety_factor_q16 = compute_hoek_brown_sf_q16(eff);
+            check.may_burst = check_deep_rockburst_risk(eff);
+        }
+        ev.sf_q16 = check.safety_factor_q16;
         ev.precursor = (!eff.precursor_pop_emitted && ev.sf_q16 >= 65536LL && ev.sf_q16 < 81920LL);
         ev.collapse = (ev.sf_q16 < 65536LL);
-        ev.rockburst = (!eff.rockburst_triggered && check_deep_rockburst_risk(eff));
+        ev.rockburst = (!eff.rockburst_triggered && check.may_burst);
         return ev;
     };
 
@@ -789,7 +797,13 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         }
     };
 
-    if (jobs && jobs->worker_count() > 1u && n >= 64u) {
+    // Most roofs are the same as in the step before, for which one thread is enough. Those of a world that was just
+    // loaded, or made, were never computed.
+    w.Rho.checks.resize(n);
+    std::size_t anew = 0;
+    for (std::size_t i = 0; i < n; ++i)
+        anew += !w.Rho.spans[i].collapsed && w.Rho.checks[i].from == world::RoofCheck::From{};
+    if (jobs && jobs->worker_count() > 1u && anew >= 64u) {
         jobs->parallel_for_deterministic(n, eval_one, commit_one);
     } else {
         for (std::size_t i = 0; i < n; ++i)

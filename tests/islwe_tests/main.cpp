@@ -192,6 +192,7 @@ int main(int argc, char** argv) try {
     run_gate(5, "ecology_economy_epistemic_realization", [&] {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();
         if (other_tests) receipts_come_once();
+        if (other_tests) large_worlds();
         if (other_tests) rooms_left_behind();
         if (long_views) rock_without_holes();
         if (!long_tests) return;
@@ -208,8 +209,10 @@ int main(int argc, char** argv) try {
 #ifndef ISLWE_HEADLESS_ONLY
     if (should_run(8)) {
         if (!skip_gpu) {
-            run_gate(8, "vulkan_shadowed_ggx_screenshots",
-                     [&]() { gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures); });
+            run_gate(8, "vulkan_shadowed_ggx_screenshots", [&]() {
+                gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
+                light_and_dark();
+            });
         } else {
             std::cout << "[Gate 8] SKIPPED (--skip-gpu)\n";
             if (selected_gates.contains(8)) {

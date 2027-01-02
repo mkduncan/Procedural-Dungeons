@@ -166,6 +166,7 @@ They are taken by [`scripts/walk_pictures.py`](../../scripts/walk_pictures.py), 
 | The lamp off | For five seconds every two minutes: how bright the picture is, from 0 to 255, and how much of it is not black |
 | The farthest rock in the picture | The last distance at which at least 20 pixels in the middle of a picture can be told from the haze. From 95 m on, all distances look the same in the picture of the depths |
 | Memory | What the system says that the program holds, every ten seconds |
+| A step of the world | How long the machine works on one of the 20 steps of a second, on average over each five minutes, without the picture and without what the walk itself counts. A build for tests computes a hash of the whole world once a second, to check itself; that takes longer in a larger world, no player's build does it, and it is kept apart (`check_us`) |
 
 The first 630 seconds (`paced` in the table of the worlds) run at the pace of the clock. Meshes come there as soon as they come to a player. After that (`settled`) the walk goes as fast as it can, and waits for each mesh, so that **two walks in one world give the same figures** on any machine. Only counts of pixels and lines of sight may differ, by ten at most among the thousand million of an hour, because lamps flicker and plants sway by the clock. CI walks twice in the world `42` and compares.
 
@@ -182,10 +183,11 @@ islwe_worldtool census --start 1 --count 200 > census.jsonl
 python scripts/walk_report.py table out/walk.json          # what a player meets
 python scripts/walk_report.py notes out/walk.json          # where each fault was seen
 python scripts/walk_report.py same a/walk.json b/walk.json # whether two walks agree
+python scripts/walk_report.py steady out/walk.json         # whether a step takes longer at the end than at the start
 python scripts/walk_report.py census census.jsonl          # what the worlds are like
 ```
 
-`--walk` needs a device that draws; software Vulkan is enough. Five minutes of the game take about as long, an hour about 40 minutes. In CI it is the workflow [`Walk and census`](../../.github/workflows/walk.yml), started by hand for a release. Its artifacts, unpacked into one folder for the walks and one for the census, then give this page a new column:
+`--walk` needs a device that draws; software Vulkan is enough. Five minutes of the game take about as long, an hour about 40 minutes. In CI it is the workflow [`Walk and census`](../../.github/workflows/walk.yml), started by hand for a release. There a step may take at most 1.2 times as long in the last five minutes of an hour as in the first. Its artifacts, unpacked into one folder for the walks and one for the census, then give this page a new column:
 
 ```
 python scripts/walk_page.py keep 3.7.0 walks census/census.jsonl   # docs/walk/3.7.0/, without the notes

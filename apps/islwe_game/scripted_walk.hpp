@@ -78,6 +78,9 @@ public:
     [[nodiscard]] bool paced() const noexcept { return step_ < options_.paced_steps; }
     // At the pace of the clock: waits until the next step is due
     void keep_pace();
+    // How long the world took for this step, without what is drawn and what is counted. `check_us` of it went to the
+    // hash with which a build for tests checks itself once a second.
+    void took(std::uint64_t us, std::uint64_t check_us);
     // What the player does in this step
     void steer(platform::InputState& in, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
                PlayState& st);
@@ -101,6 +104,7 @@ public:
 
 private:
     static constexpr std::int64_t kDigs = 60;
+    static constexpr std::int64_t kStepsOfFiveMinutes = 6'000;
     using Cell = std::tuple<std::int64_t, std::int64_t, std::int64_t>;
 
     // Counted once for the part at the pace of the clock and once for the rest
@@ -197,6 +201,7 @@ private:
     std::array<Figures, 2> figures_{};
     std::int64_t step_{0}, frame_{0};
     std::uint64_t start_us_{0}, paced_end_us_{0}, due_us_{0};
+    std::vector<std::array<std::uint64_t, 2>> took_us_; // For each five minutes, the steps and the hash of the build
 
     // The player
     std::vector<Vec3Mm> way_;
