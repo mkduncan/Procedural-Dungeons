@@ -28,6 +28,7 @@ using runtime::RockCells;
 constexpr float kChunkM = 32.768f;
 constexpr float kBright = 1.05f;      // A vertex with more of a colour shines
 constexpr float kThingM = 1.5f;       // So near its light is what shines
+constexpr float kMoteM = 0.04f;       // What is smaller is dust in the light of the lamp, and no light comes from it
 constexpr float kThingsSeenM = 88.0f; // So far a thing that shines has to be drawn
 constexpr float kMarginM = 0.5f;      // The rock is drawn so exactly
 constexpr float kRockM = 0.5f;        // So much of it stops a light without doubt
@@ -569,8 +570,19 @@ ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrame
             return (l[0] - x) * (l[0] - x) + (l[1] - y) * (l[1] - y) + (l[2] - z) * (l[2] - z) < kThingM * kThingM;
         });
     };
-    for (const auto& v : frame.world_vertices)
-        if (std::max({v.r, v.g, v.b}) > kBright) shines_at(v.x, v.y, v.z);
+    const auto& corners = frame.world_vertices;
+    const auto bright = [](const render::GpuPresentationVertex& v) { return std::max({v.r, v.g, v.b}) > kBright; };
+    const auto apart = [](const render::GpuPresentationVertex& p, const render::GpuPresentationVertex& q) {
+        return std::hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+    };
+    for (std::size_t i = 0; i + 2u < frame.world_indices.size(); i += 3u) {
+        const auto &a = corners[frame.world_indices[i]], &b = corners[frame.world_indices[i + 1u]],
+                   &c = corners[frame.world_indices[i + 2u]];
+        if (!bright(a) && !bright(b) && !bright(c)) continue;
+        if (std::max({apart(a, b), apart(b, c), apart(c, a)}) < kMoteM) continue;
+        for (const auto* v : {&a, &b, &c})
+            if (bright(*v)) shines_at(v->x, v->y, v->z);
+    }
     const ChunkCoord3D origin = streamer.origin_chunk();
     std::erase_if(of_rock_, [](const auto& b) { return b.second.mesh.expired(); });
     for (const auto& d : frame.static_chunk_draws) {
