@@ -1,0 +1,45 @@
+WORLD saves/777/world_6000.islwe: rooms 156 ways 225 nodes 381 edges 450 doors 0
+HASH 100 7571ce70fde03e55
+HASH 200 c6192bb4e562e8bd
+HASH 300 21b58165aea98aab
+HASH 400 0848b52b757be2ec
+WORLD saves/777/world_36000.islwe: rooms 713 ways 1077 nodes 1790 edges 2154 doors 0
+HASH 100 e164d7bef2e7e446
+HASH 200 627e71566af05573
+HASH 300 24fbca03715ca225
+HASH 400 fa9f514631a37aec
+WORLD saves/777/world_72000.islwe: rooms 1057 ways 1615 nodes 2672 edges 3230 doors 0
+HASH 100 3ab4574b8d41b010
+HASH 200 1d928c5b7f726b91
+HASH 300 f6a071a845d52dcf
+HASH 400 4f771dc8dfedd72f
+WORLD saves/2026/world_6000.islwe: rooms 133 ways 201 nodes 334 edges 402 doors 0
+HASH 100 9a1132c80c23e7fc
+HASH 200 a17d66f35bd1d47e
+HASH 300 55ebcc4a7bbf8930
+HASH 400 7d968aecf0480d15
+WORLD saves/2026/world_36000.islwe: rooms 319 ways 499 nodes 818 edges 998 doors 1
+HASH 100 3858352f3d65d769
+HASH 200 cdc1407233667ecc
+HASH 300 7a9ffc95f2c71080
+HASH 400 6c9be92544d518cd
+WORLD saves/2026/world_72000.islwe: rooms 925 ways 1459 nodes 2384 edges 2918 doors 3
+HASH 100 e06e4a82df25e887
+HASH 200 86e91353fc66757d
+HASH 300 02a2982b5e3f64a3
+HASH 400 dd9e45b41e82eff6
+WORLD saves/42/world_6000.islwe: rooms 103 ways 151 nodes 254 edges 302 doors 1
+HASH 100 fb91a84db44e8160
+HASH 200 92e472f0ec2b197c
+HASH 300 9e40b5f8dde4296f
+HASH 400 4c75d2eee7cc4617
+WORLD saves/42/world_36000.islwe: rooms 497 ways 760 nodes 1257 edges 1520 doors 2
+HASH 100 6ff718d6e3eb335a
+HASH 200 266112afaf5cefc5
+HASH 300 b33f3a0b93e16d1c
+HASH 400 3238fcbbd51720e4
+WORLD saves/42/world_72000.islwe: rooms 1041 ways 1628 nodes 2669 edges 3256 doors 2
+HASH 100 035ae47e919e6305
+HASH 200 60aeae36b2245c68
+HASH 300 84237d506fd0a1b0
+HASH 400 7238141e7967c41a
