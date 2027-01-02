@@ -467,17 +467,16 @@ ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrame
     for (const auto& v : frame.world_vertices)
         if (std::max({v.r, v.g, v.b}) > kBright) shines_at(v.x, v.y, v.z);
     const ChunkCoord3D origin = streamer.origin_chunk();
+    std::erase_if(of_rock_, [](const auto& b) { return b.second.mesh.expired(); });
     for (const auto& d : frame.static_chunk_draws) {
         if (without.empty()) break;
         const ChunkCoord3D c{origin.x + std::lround(d.offset_m[0] / kChunkM),
                              origin.y + std::lround(d.offset_m[1] / kChunkM),
                              origin.z + std::lround(d.offset_m[2] / kChunkM)};
-        std::shared_ptr<const runtime::ChunkMeshEntry> mesh;
-        for (std::uint8_t lod = 0; lod < 3u && !mesh; ++lod)
-            mesh = streamer.resident_mesh(c, lod);
+        const auto mesh = streamer.resident_mesh(c, d.key.lod); // The one that is drawn: a coarser one shows less.
         if (!mesh) continue;
         auto& bright = of_rock_[c];
-        if (bright.mesh != mesh) {
+        if (bright.mesh.lock() != mesh) {
             bright.mesh = mesh;
             bright.at.clear();
             for (const auto& v : mesh->vertices)
