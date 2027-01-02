@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **What to do in the dark.** When your lamp goes out for want of oil, the game says once what is left to you: a flare, sparks from the hammer, and the way to your waystone. `L` without oil says why nothing burns.
 
 ### Fixed
-- **Patterns on rock go on where one part of the world ends and the next begins.** Cracks, lichen and masonry started anew every 32.768 m, so that a wall had a line across it, and the same wall looked different from both sides of that line: 22.7 % on average in the world of 42, and up to 33.5 %.
+- **Patterns on rock go on where one part of the world ends and the next begins.** Cracks, lichen and masonry started anew every 32.768 m, so that a wall had a line across it, and the same wall looked different from both sides of that line: 22.7 % on average in the world of 42, and up to 33.5 %. Rock near water was wet only while you stood in the part of the world that the water is in; now it is wet from wherever you look.
 
 ### Added (measurement)
 - **The scenes S01, S12 and S13 of the specification for light.** The renderer of the game draws two rooms with a wall between them, a hall with 128 lights, and a white furnace. The tests read the light before exposure and tone curve, and compare it with a small path tracer on the same triangles. Each rule that does not hold yet is written down with its figure, and the test fails on the day on which it holds, so that it is made a rule then.
