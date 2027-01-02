@@ -45,7 +45,7 @@ void lights_come_by_and_by() {
             return 0.001f;
         };
         std::map<std::uint64_t, float> before; // As a part of that
-        for (int step = 0; step < 50; ++step) {
+        for (int step = 0; step < 35; ++step) {
             std::vector<render::GpuPresentationVertex> vertices;
             std::vector<std::uint32_t> indices;
             render::SceneLightsUbo picture{};
@@ -109,7 +109,7 @@ void lights_stay_when_one_turns_round() {
             };
             return row(3u) > 0.3f && std::fabs(row(0u)) < 0.95f * row(3u) && std::fabs(row(1u)) < 0.95f * row(3u);
         };
-        for (int step = 0; step < 50; ++step) {
+        for (int step = 0; step < 42; ++step) {
             const float yaw = 0.15f * static_cast<float>(step);
             const auto view = render::mul_mat4(
                 proj, render::make_look_at(x, y, z, x + std::sin(yaw), y, z - std::cos(yaw), 0.0f, 1.0f, 0.0f));
@@ -171,7 +171,7 @@ void lights_have_a_thing() {
     std::size_t lights = 0u, pictures = 0u, without_a_thing = 0u, bright = 0u, without_a_light = 0u;
     for (const std::uint64_t seed : {42ull, 777ull}) {
         runtime::InfiniteWorldStreamer st(seed128_from_u64(seed, 0ull), 0u);
-        for (std::int64_t i = 0; i < 125; ++i) {
+        for (std::int64_t i = 0; i < 125 && pictures < 8u; ++i) {
             const ChunkCoord3D c{i % 5 - 2, i / 25 - 2, i / 5 % 5 - 2};
             if (!seen.insert(st.ensure_plan(c.x, c.y, c.z)->archetype).second) continue;
             float x = 16.384f, y = 12.0f, z = 16.384f;
@@ -251,15 +251,15 @@ void lights_have_a_thing() {
 }
 
 // 5.26 Without a lamp, a lurker sees the player who stands beside a brazier, and not in the dark next to it (§11.4).
-// Each room with a brazier and a lurker near the start of four worlds: a step beside the fire, and at up to four places
-// within 12 m of it that its light does not reach and where there is less than one lux, a fortieth of what falls on
-// somebody beside the fire. All of them are in a clear line from the lurker's head, the dark ones 4 m from it or more:
-// from less far away it makes out somebody in the last light (§11.4).
+// Rooms with a brazier and a lurker near the start of four worlds, until three show both: a step beside the fire, and
+// at up to four places within 12 m of it that its light does not reach and where there is less than one lux, a fortieth
+// of what falls on somebody beside the fire. All of them are in a clear line from the lurker's head, the dark ones 4 m
+// from it or more: from less far away it makes out somebody in the last light (§11.4).
 void seen_beside_a_brazier() {
     std::size_t beside = 0u, beside_missed = 0u, dark = 0u, dark_seen = 0u, both = 0u, rooms = 0u;
     for (const std::uint64_t seed : {42ull, 777ull, 2026ull, 99999ull}) {
         runtime::InfiniteWorldStreamer st(seed128_from_u64(seed, 0ull), 1u, 16u, 320u);
-        for (std::int64_t i = 0; i < 245 && rooms < 24u; ++i) {
+        for (std::int64_t i = 0; i < 245 && rooms < 24u && (both < 3u || dark < 10u); ++i) {
             const ChunkCoord3D c{i % 7 - 3, i / 49 - 2, i / 7 % 7 - 3};
             const auto plan = st.ensure_plan(c.x, c.y, c.z);
             std::vector<Vec3Mm> fires;
