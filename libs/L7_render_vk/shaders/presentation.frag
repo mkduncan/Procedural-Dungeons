@@ -15,7 +15,7 @@ layout(push_constant) uniform Push {
 
 layout(set = 0, binding = 0) uniform sampler2D uAlbedoAo;
 layout(set = 0, binding = 1, std140) uniform SceneLights {
-    vec4 meta;          // x=count, y=time_s, z=water_y_m, w=flags (bit0=is_srgb, bit1=shadows_on)
+    vec4 meta;          // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
     vec4 env_params;    // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
     vec4 pos_rad[16];
     vec4 col_int[16];
@@ -203,10 +203,6 @@ vec4 eval_ashlar_2d(vec2 uv, float row_h, float col_w) {
     return vec4(mortar, b_hash, grad_x, grad_y);
 }
 
-vec3 aces_tonemap(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
-
 vec3 perturb_normal_cotangent(vec3 n, vec3 wp, vec2 uv, vec2 t_xy) {
     vec3 dp1 = dFdx(wp), dp2 = dFdy(wp);
     vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
@@ -298,7 +294,6 @@ void main() {
     vec3 n = n_geom;
 
     int flags = int(uLights.meta.w + 0.5);
-    bool is_srgb = (flags & 1) != 0;
     bool shadows_on = (flags & 2) != 0;
     bool has_flicker_cap = (flags & 4) != 0;
     float flick_amp = has_flicker_cap ? min(0.055, float((flags >> 3) & 127) * 0.001) : 0.055;
@@ -584,15 +579,15 @@ void main() {
     float shade_mode = pc.key_color_shade.w;
     if (shade_mode > 0.5 && shade_mode < 1.5) {
         vec3 nc = n * 0.5 + 0.5;
-        out_color = vec4(is_srgb ? pow(nc, vec3(2.2)) : nc, 1.0); return;
+        out_color = vec4(pow(nc, vec3(2.2)), 1.0); return;
     }
     if (shade_mode >= 1.5 && shade_mode < 2.5) {
         vec3 ac = clamp(albedo, 0.0, 1.0);
-        out_color = vec4(is_srgb ? ac : pow(ac, vec3(1.0 / 2.2)), 1.0); return;
+        out_color = vec4(ac, 1.0); return;
     }
     if (shade_mode >= 2.5 && shade_mode < 3.5) {
         vec3 dc = vec3(exp(-cam_dist * 0.042));
-        out_color = vec4(is_srgb ? pow(dc, vec3(2.2)) : dc, 1.0); return;
+        out_color = vec4(pow(dc, vec3(2.2)), 1.0); return;
     }
     if (shade_mode >= 3.5) { // Shade Mode 4: Real-Time 3-Tier LOD Visualizer (LOD0=Emerald, LOD1=Amber, LOD2=Azure)
         vec3 lod_c = (lod_tier == 0) ? vec3(0.16, 0.85, 0.42)
@@ -600,7 +595,7 @@ void main() {
                                       : vec3(0.22, 0.56, 0.96));
         float lam = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 0.8, 0.4))), 0.0);
         vec3 c = lod_c * lam * ao;
-        out_color = vec4(is_srgb ? pow(c, vec3(2.2)) : c, 1.0); return;
+        out_color = vec4(pow(c, vec3(2.2)), 1.0); return;
     }
 
     // Primary Player Lantern + 6-Face Omnidirectional Cubemap 12-Tap Vogel PCF Shadow
@@ -702,7 +697,5 @@ void main() {
     }
     float horizon_veil = 1.0 - smoothstep(64.0, 96.0, cam_dist);
     float fog_t = clamp(exp(-cam_dist * eff_fog_d) * horizon_veil, 0.0, 1.0);
-    vec3 fogged = mix(eff_fog_c, lit, fog_t);
-    vec3 mapped = aces_tonemap(fogged * 0.96);
-    out_color = vec4(is_srgb ? mapped : pow(mapped, vec3(1.0 / 2.2)), 1.0);
+    out_color = vec4(mix(eff_fog_c, lit, fog_t), 1.0);
 }
