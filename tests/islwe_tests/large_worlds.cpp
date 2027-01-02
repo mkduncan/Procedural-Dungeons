@@ -36,7 +36,7 @@ ChunkCoord3D chunk_at(const QuantizedWorldPoint& p) {
 // A small world with everything that opens and closes a passage, often several at one place. Some ends lead nowhere.
 struct RandomWorld {
     std::mt19937_64 draw;
-    world::World w{};
+    world::World w;
 
     explicit RandomWorld(std::uint64_t seed) : draw(seed) { grow(); }
 
@@ -231,6 +231,7 @@ void rust_one_by_one(world::World& w, std::int32_t timber_lasts_mm) {
 // What the two leave behind, for a comparison
 auto passages_of(const world::World& w) {
     std::vector<std::array<std::int64_t, 5>> all;
+    all.reserve(w.Gamma.edges.size() + w.Hcal.conduits.size() + w.Rho.spans.size());
     for (const auto& e : w.Gamma.edges)
         all.push_back({e.capabilities, e.blocked, e.has_door, e.door_open, 0});
     for (const auto& e : w.Hcal.conduits)
@@ -346,6 +347,7 @@ void roofs_are_computed_again() {
         world::World fresh = w;
         fresh.Rho.checks.clear();
         std::vector<std::int64_t> before;
+        before.reserve(w.Rho.spans.size());
         for (const auto& r : w.Rho.spans)
             before.push_back(r.safety_factor_q16);
         (void)simulation::structure::step_rock_mechanics(w, nullptr, 6'000);

@@ -162,7 +162,7 @@ inline void commit_or_append_flux(world::World& w, std::vector<tx::FluxReceipt>&
     const auto book = w.new_book();
     for (const auto& r : batch)
         book->add(r);
-    (void)w.commit_book(book);
+    (void)w.commit_book(book).has_value();
 }
 
 // Moves dripping water into a chamber and books it. The transaction id does not take a number from
@@ -2028,11 +2028,12 @@ void step_passages(world::World& w) {
     };
     const auto door_state = [&](std::size_t gi, const world::TopologyEdge& ge, std::uint32_t a,
                                 std::uint32_t b) -> const bool* {
-        if (const bool* open = door_of(StableId{0xD002ED6Eull, static_cast<std::uint64_t>(gi)})) return open;
+        if (const bool* open = door_of(StableId{0xD002ED6Eull, static_cast<std::uint64_t>(gi)}); open != nullptr)
+            return open;
         if (ge.from < w.Gamma.nodes.size())
-            if (const bool* open = door_of(w.Gamma.nodes[ge.from].id)) return open;
+            if (const bool* open = door_of(w.Gamma.nodes[ge.from].id); open != nullptr) return open;
         if (ge.to < w.Gamma.nodes.size())
-            if (const bool* open = door_of(w.Gamma.nodes[ge.to].id)) return open;
+            if (const bool* open = door_of(w.Gamma.nodes[ge.to].id); open != nullptr) return open;
         if (!ge.has_door) return nullptr;
         if (!knows_door_things) {
             knows_door_things = true;
@@ -2066,7 +2067,7 @@ void step_passages(world::World& w) {
         const std::uint32_t a = at.of_node(ge.from), b = at.of_node(ge.to);
         if (const Between* gate = last_between(gates, a, b, kGateEnd)) set(ge.capabilities, kCapFluid, gate->open);
         if (!w.Dcal.door_states.empty()) {
-            if (const bool* state = door_state(gi, ge, a, b)) {
+            if (const bool* state = door_state(gi, ge, a, b); state != nullptr) {
                 const bool open = *state;
                 ge.has_door = true;
                 ge.door_open = open;

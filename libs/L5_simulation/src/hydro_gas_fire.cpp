@@ -515,7 +515,7 @@ inline void flush_chamber_gas_with_flux(world::World& w, tx::FluxBook& book, std
 template <typename Step> auto with_own_book(world::World& w, std::vector<tx::FluxReceipt>* out, Step&& step) {
     const auto hand_over = [&](const std::shared_ptr<tx::FluxBook>& book) {
         if (out == nullptr) {
-            (void)w.commit_book(book);
+            (void)w.commit_book(book).has_value();
             return;
         }
         std::ranges::copy(w.flux_gate.receipts_of(*book), std::back_inserter(*out));
@@ -951,7 +951,7 @@ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, 
     const std::shared_ptr<tx::FluxBook> own = out_flux == nullptr ? w.new_book() : nullptr;
     emit_flux_checked(w, out_flux != nullptr ? *out_flux : *own, "ISLWE/FLUX/SURGE-IN", donor_chamber_idx, d_oid,
                       sg_oid, tx::ConservedQuantity::WaterMilliliters, 0u, take);
-    if (own && seeded_ok) (void)w.commit_book(own);
+    if (own && seeded_ok) (void)w.commit_book(own).has_value();
     return true;
 }
 
@@ -990,7 +990,7 @@ bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, Chu
             const auto book = w.new_book();
             emit_flux_checked(w, *book, "ISLWE/FLUX/AQUIFER", donor_chamber_idx, d_oid, r_oid,
                               tx::ConservedQuantity::WaterMilliliters, 0u, take);
-            (void)w.commit_book(book);
+            (void)w.commit_book(book).has_value();
         }
     }
     return take > 0;
@@ -1783,7 +1783,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
         } else if (parent_already_has_grid) {
             (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, 0LL);
         }
-        (void)w.commit_book(promo_flux);
+        (void)w.commit_book(promo_flux).has_value();
     }
     return grid;
 }
