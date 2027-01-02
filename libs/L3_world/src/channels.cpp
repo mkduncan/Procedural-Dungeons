@@ -418,6 +418,13 @@ std::vector<ScheduledEvent> TemporalChannel::pop_due(WorldTime now) {
     return due;
 }
 
+World::World() = default;
+World::World(const World& other) = default;
+World::World(World&& other) noexcept = default;
+World& World::operator=(const World& other) = default;
+World& World::operator=(World&& other) noexcept = default;
+World::~World() = default;
+
 World World::create(const Seed128& seed, const config::RuleStack& rules) {
     World w{};
     w.Omega.master_seed = seed;
@@ -442,14 +449,33 @@ WorldSnapshotHeader World::snapshot_header() const noexcept {
     return hdr;
 }
 
+std::shared_ptr<tx::FluxBook> World::new_book() const {
+    const auto book = std::make_shared<tx::FluxBook>();
+    book->world_key = Omega.world_key;
+    book->tick = Omega.now.ticks;
+    return book;
+}
+
+Result<void> World::commit_book(const std::shared_ptr<const tx::FluxBook>& book) {
+    if (book->empty()) return {};
+    auto committed = flux_gate.commit_book(book);
+    if (committed.has_value()) last_book = book;
+    return committed;
+}
+
+std::vector<std::uint8_t> World::upgx_of_last_batch() const {
+    if (!last_book) return last_upgx_batch;
+    return tx::serialize_upgx_batch(flux_gate.receipts_of(*last_book)).value_or(std::vector<std::uint8_t>{});
+}
+
 std::vector<std::uint8_t> World::upgx_batch_for_save() const {
     const auto since_last_step = flux_gate.committed_receipts_of(Omega.now.ticks);
-    if (since_last_step.empty()) return last_upgx_batch;
-    auto receipts = tx::deserialize_upgx_batch(last_upgx_batch).value_or(std::vector<tx::FluxReceipt>{});
+    if (since_last_step.empty()) return upgx_of_last_batch();
+    auto receipts = tx::deserialize_upgx_batch(upgx_of_last_batch()).value_or(std::vector<tx::FluxReceipt>{});
     for (const auto& r : since_last_step)
         if (std::ranges::find(receipts, r.transaction_id, &tx::FluxReceipt::transaction_id) == receipts.end())
             receipts.push_back(r);
-    return tx::serialize_upgx_batch(receipts).value_or(last_upgx_batch);
+    return tx::serialize_upgx_batch(receipts).value_or(upgx_of_last_batch());
 }
 
 void World::drop_derivable_caches() {

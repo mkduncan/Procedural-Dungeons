@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed behaviour
 - **The picture is computed in linear light** of 16-bit floats, and a pass of its own applies the tone curve and brings it to the size of the window. Where nothing is drawn, the picture is black.
 
+### Fixed
+- **A long evening stays smooth.** Each step of the world went through every room that you had ever been near, and for each of them through all ways, roofs, doors and receipts, so that the game got slower with every room. Now it knows which ways, roofs and doors belong to a room, and looks again only where something changed. Nothing that happens in the world is different for it: after each of the steps that were compared, in three worlds after five minutes, half an hour and an hour of a walk, its state is that of `3.7.0` to the last bit.
+
 ### Added (measurement)
 - **The scenes S01, S12 and S13 of the specification for light.** The renderer of the game draws two rooms with a wall between them, a hall with 128 lights, and a white furnace. The tests read the light before exposure and tone curve, and compare it with a small path tracer on the same triangles. Each rule that does not hold yet is written down with its figure, and the test fails on the day on which it holds, so that it is made a rule then.
 

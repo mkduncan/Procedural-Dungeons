@@ -1,6 +1,7 @@
 add_library(islwe_world STATIC
     src/channels.cpp
     src/flux_ledger.cpp
+    src/step_lists.cpp
     src/stream_director.cpp
     src/mod_sandbox.cpp
     src/population.cpp

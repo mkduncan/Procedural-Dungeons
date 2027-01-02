@@ -6,8 +6,11 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -90,17 +93,16 @@ inline std::int64_t chamber_piezo_head_mm(const world::HydroChamberNode& c) noex
     return chamber_water_level_mm(c) + p_head_mm;
 }
 
-inline world::SpatialGasGrid* find_active_gas_grid_for_chamber(world::World& w, std::uint32_t chamber_idx) noexcept {
-    if (chamber_idx >= w.Hcal.chambers.size() || w.Hcal.gas_grids.empty()) return nullptr;
-    if (auto it = w.Hcal.gas_grids.find(w.Hcal.chambers[chamber_idx].chunk);
-        it != w.Hcal.gas_grids.end() && it->second.active && it->second.parent_chamber_idx == chamber_idx) {
-        return &it->second;
-    }
+// The grid of cells that holds the air of each room, or none
+std::vector<world::SpatialGasGrid*> active_gas_grids_of_chambers(world::World& w) {
+    std::vector<world::SpatialGasGrid*> grids(w.Hcal.chambers.size(), nullptr);
     for (auto& [cc, grid] : w.Hcal.gas_grids) {
-        (void)cc;
-        if (grid.active && grid.parent_chamber_idx == chamber_idx) return &grid;
+        if (!grid.active || grid.parent_chamber_idx >= grids.size()) continue;
+        auto& first = grids[grid.parent_chamber_idx];
+        // That at its own place, else the first one
+        if (first == nullptr || cc == w.Hcal.chambers[grid.parent_chamber_idx].chunk) first = &grid;
     }
-    return nullptr;
+    return grids;
 }
 
 inline std::array<std::int64_t, 8> sum_grid_layer_all(const world::SpatialGasGrid& g, int y) noexcept {
@@ -279,13 +281,23 @@ inline StableId make_hydro_flux_tx(world::World& w, std::string_view tag, std::u
     return derive_stable_id_v3(w.Omega.world_key, tag, 10u, scope, w.next_flux_tx_ordinal++);
 }
 
+// The account of an owner. One that has no balance yet begins with what was there before the step.
+inline tx::FluxAccount seeded_account(world::World& w, StableId oid, tx::ConservedQuantity qty,
+                                      std::uint32_t subtype_id, std::int64_t pre_amount) {
+    const tx::FluxAccount account = w.flux_gate.account(oid, qty, subtype_id);
+    w.flux_gate.seed(account, pre_amount);
+    return account;
+}
+
 inline bool ensure_flux_owner_seeded(world::World& w, StableId oid, tx::ConservedQuantity qty, std::uint32_t subtype_id,
                                      std::int64_t pre_amount) {
     if (oid.is_null()) return false;
-    if (!w.flux_gate.has_balance(oid, qty, subtype_id)) {
-        return w.flux_gate.set_balance(oid, qty, subtype_id, std::max<std::int64_t>(0LL, pre_amount)).has_value();
-    }
+    (void)seeded_account(w, oid, qty, subtype_id, pre_amount);
     return true;
+}
+
+inline tx::FluxAccount heat_account(world::World& w, StableId oid, std::int64_t pre_mJ) {
+    return seeded_account(w, oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, pre_mJ);
 }
 
 inline bool ensure_water_owner_seeded(world::World& w, StableId oid, std::int64_t pre_water_mL) {
@@ -428,24 +440,36 @@ inline void sync_chamber_temp_from_grids(world::World& w, std::uint32_t ci) noex
     ch.gas_heat_rem_mJ = floor_mod(sum_q, cap);
 }
 
-inline void emit_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
-                              std::uint32_t scope_ci, StableId from_oid, StableId to_oid, tx::ConservedQuantity qty,
-                              std::uint32_t subtype_id, std::int64_t amount) {
+// Writes the next receipt of a step into its book (§4.2). `passage` is one more than the number of the passage, where
+// that is what it went through. `tag` has to last as long as the program.
+inline void emit_flux_checked(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
+                              StableId from_oid, StableId to_oid, tx::ConservedQuantity qty, std::uint32_t subtype_id,
+                              std::int64_t amount, std::uint32_t passage = 0u) {
     if (amount <= 0LL || (from_oid.is_null() && to_oid.is_null()) || from_oid == to_oid) return;
-    flux_vec.push_back(tx::FluxReceipt{make_hydro_flux_tx(w, tag, scope_ci), to_oid.is_null() ? from_oid : to_oid,
-                                       from_oid, to_oid, w.Omega.now.ticks, qty, subtype_id, amount});
+    const auto account = [&](StableId owner) {
+        return owner.is_null() ? tx::kOutsideAccount : w.flux_gate.account(owner, qty, subtype_id);
+    };
+    const tx::FluxAccount from = account(from_oid), to = account(to_oid);
+    book.lines.push_back(tx::FluxLine{tag, w.next_flux_tx_ordinal++, amount, from, to, scope_ci, passage});
 }
 
-inline void emit_gas_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
-                                  std::uint32_t scope_ci, StableId from_oid, StableId to_oid, world::GasSpecies sp,
-                                  std::int64_t amount) {
-    emit_flux_checked(w, flux_vec, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::GasMicromoles,
+// The same between two accounts that are known already
+inline void emit_flux_between(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
+                              tx::FluxAccount from, tx::FluxAccount to, std::int64_t amount,
+                              std::uint32_t passage = 0u) {
+    if (amount <= 0LL || from == to) return;
+    book.lines.push_back(tx::FluxLine{tag, w.next_flux_tx_ordinal++, amount, from, to, scope_ci, passage});
+}
+
+inline void emit_gas_flux_checked(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
+                                  StableId from_oid, StableId to_oid, world::GasSpecies sp, std::int64_t amount) {
+    emit_flux_checked(w, book, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::GasMicromoles,
                       static_cast<std::uint32_t>(sp), amount);
 }
 
-inline void emit_heat_flux_checked(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::string_view tag,
-                                   std::uint32_t scope_ci, StableId from_oid, StableId to_oid, std::int64_t amount) {
-    emit_flux_checked(w, flux_vec, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::EnergyMilliJ,
+inline void emit_heat_flux_checked(world::World& w, tx::FluxBook& book, const char* tag, std::uint32_t scope_ci,
+                                   StableId from_oid, StableId to_oid, std::int64_t amount) {
+    emit_flux_checked(w, book, tag, scope_ci, from_oid, to_oid, tx::ConservedQuantity::EnergyMilliJ,
                       kEnergySubtypeThermal, amount);
 }
 
@@ -462,7 +486,7 @@ inline std::int64_t total_gg_sp(const world::SpatialGasGrid& g, std::size_t s) n
     return sum;
 }
 
-inline void flush_chamber_gas_with_flux(world::World& w, std::vector<tx::FluxReceipt>& flux_vec, std::uint32_t ci,
+inline void flush_chamber_gas_with_flux(world::World& w, tx::FluxBook& book, std::uint32_t ci,
                                         world::HydroChamberNode& ch, world::SpatialGasGrid& g) {
     const StableId ch_oid = hydro_chamber_flux_owner(w, ci);
     const StableId gg_oid = gas_grid_flux_owner(g.chunk);
@@ -482,18 +506,28 @@ inline void flush_chamber_gas_with_flux(world::World& w, std::vector<tx::FluxRec
                 moved += v;
             }
         }
-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-FLUSH", ci, ch_oid, gg_oid,
-                              static_cast<world::GasSpecies>(s), moved);
+        emit_gas_flux_checked(w, book, "ISLWE/FLUX/GAS-FLUSH", ci, ch_oid, gg_oid, static_cast<world::GasSpecies>(s),
+                              moved);
     }
 }
 
-inline void commit_local_flux_if_needed(world::World& w, const std::vector<tx::FluxReceipt>* out_flux,
-                                        const std::vector<tx::FluxReceipt>& local_flux) {
-    if (out_flux != nullptr || local_flux.empty()) return;
-    if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
-        if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
-            w.last_upgx_batch = std::move(*upgx);
+// Writes what `step` books into `out`, or commits it where nobody asks for it
+template <typename Step> auto with_own_book(world::World& w, std::vector<tx::FluxReceipt>* out, Step&& step) {
+    const auto hand_over = [&](const std::shared_ptr<tx::FluxBook>& book) {
+        if (out == nullptr) {
+            (void)w.commit_book(book).has_value();
+            return;
         }
+        std::ranges::copy(w.flux_gate.receipts_of(*book), std::back_inserter(*out));
+    };
+    const auto book = w.new_book();
+    if constexpr (std::is_void_v<decltype(step(*book))>) {
+        step(*book);
+        hand_over(book);
+    } else {
+        auto result = step(*book);
+        hand_over(book);
+        return result;
     }
 }
 
@@ -576,12 +610,9 @@ std::int64_t total_hydro_water_and_ice_mass_mg(const world::World& w) noexcept {
     return total_mg;
 }
 
-void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
+void step_hydrology(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
-
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
 
     const std::size_t n_ch = w.Hcal.chambers.size();
     const std::size_t n_ed = w.Hcal.conduits.size();
@@ -751,12 +782,13 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
         }
     }
 
+    w.lists->look(w);
     // Pass 3: Proportional scaling in ascending ConnectionId order so no donor goes negative and no receiver overflows
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
         const WideInt128 avail_w = wide_from_u64(static_cast<std::uint64_t>(snap_water[ci]));
         if (wide_cmp_u(sum_out[ci], avail_w) <= 0) continue;
         std::int64_t assigned = 0LL;
-        for (std::size_t ei = 0; ei < n_ed; ++ei) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
             auto& p = pending[ei];
             if (!p.active || p.donor_ci != ci || p.transfer_mL <= 0) continue;
             const WideInt128 scaled =
@@ -765,7 +797,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
             assigned += p.transfer_mL;
         }
         std::int64_t rem = snap_water[ci] - assigned;
-        for (std::size_t ei = 0; ei < n_ed && rem > 0; ++ei) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
+            if (rem <= 0) break;
             auto& p = pending[ei];
             if (!p.active || p.donor_ci != ci || p.raw_mL <= p.transfer_mL) continue;
             const std::int64_t add = std::min<std::int64_t>(rem, p.raw_mL - p.transfer_mL);
@@ -781,12 +814,12 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
         if (!p.active || p.transfer_mL <= 0 || p.sluice_surge_r4) continue;
         sum_in[p.recv_ci] = wide_add(sum_in[p.recv_ci], wide_from_u64(static_cast<std::uint64_t>(p.transfer_mL)));
     }
+    std::vector<std::int64_t> pre_recv_cap(n_ed, 0LL);
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
         const WideInt128 room_w = wide_from_u64(static_cast<std::uint64_t>(snap_room[ci]));
         if (wide_cmp_u(sum_in[ci], room_w) <= 0) continue;
         std::int64_t assigned = 0LL;
-        std::vector<std::int64_t> pre_recv_cap(n_ed, 0LL);
-        for (std::size_t ei = 0; ei < n_ed; ++ei) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
             auto& p = pending[ei];
             if (!p.active || p.recv_ci != ci || p.sluice_surge_r4 || p.transfer_mL <= 0) continue;
             pre_recv_cap[ei] = p.transfer_mL;
@@ -796,7 +829,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
             assigned += p.transfer_mL;
         }
         std::int64_t rem = snap_room[ci] - assigned;
-        for (std::size_t ei = 0; ei < n_ed && rem > 0; ++ei) {
+        for (const std::uint32_t ei : w.lists->conduits_of(ci)) {
+            if (rem <= 0) break;
             auto& p = pending[ei];
             if (!p.active || p.recv_ci != ci || p.sluice_surge_r4 || pre_recv_cap[ei] <= p.transfer_mL) continue;
             const std::int64_t add = std::min<std::int64_t>(rem, pre_recv_cap[ei] - p.transfer_mL);
@@ -806,8 +840,10 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
     }
 
     // Pass 4: Seed ConservationGate from pre-commit snapshot, commit transfers & FluxReceipts in ascending ei order
+    std::vector<tx::FluxAccount> water_of(n_ch);
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
-        (void)ensure_water_owner_seeded(w, hydro_chamber_flux_owner(w, ci), snap_water[ci]);
+        water_of[ci] = seeded_account(w, hydro_chamber_flux_owner(w, ci), tx::ConservedQuantity::WaterMilliliters, 0u,
+                                      snap_water[ci]);
     }
     for (std::size_t ei = 0; ei < n_ed; ++ei) {
         auto& edge = w.Hcal.conduits[ei];
@@ -833,14 +869,12 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
         }
 
         if (p.sluice_surge_r4) {
-            if (inject_flash_flood_surge(w, p.donor_ci, recv.chunk, 16, 16, transfer_mL, p.recv_ci, &flux_vec)) {
+            if (inject_flash_flood_surge(w, p.donor_ci, recv.chunk, 16, 16, transfer_mL, p.recv_ci, &book)) {
                 edge.last_water_flux_mL = p.a_to_b ? transfer_mL : -transfer_mL;
             } else {
                 edge.last_water_flux_mL = 0;
             }
         } else {
-            const StableId d_oid = hydro_chamber_flux_owner(w, p.donor_ci);
-            const StableId r_oid = hydro_chamber_flux_owner(w, p.recv_ci);
             const std::int64_t recv_water_pre = std::max<std::int64_t>(0LL, recv.water_mL);
             if (snap_dissolved[p.donor_ci] > 0 && snap_water[p.donor_ci] > 0 && donor.dissolved_mass_mg > 0) {
                 const WideInt128 mnum = wide_mul_u64(static_cast<std::uint64_t>(snap_dissolved[p.donor_ci]),
@@ -852,14 +886,13 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
                                                 : static_cast<std::int64_t>(mq.lo);
                 const std::int64_t adv_mg = std::min<std::int64_t>(donor.dissolved_mass_mg, raw_mg);
                 if (adv_mg > 0) {
-                    (void)ensure_flux_owner_seeded(w, d_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
-                                                   snap_dissolved[p.donor_ci]);
-                    (void)ensure_flux_owner_seeded(w, r_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
-                                                   snap_dissolved[p.recv_ci]);
-                    flux_vec.push_back(tx::FluxReceipt{
-                        make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-ADV", static_cast<std::uint32_t>(ei)),
-                        StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid, w.Omega.now.ticks,
-                        tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd, adv_mg});
+                    const auto dissolved_in = [&](std::uint32_t ci) {
+                        return seeded_account(w, hydro_chamber_flux_owner(w, ci), tx::ConservedQuantity::MassMg,
+                                              kMassSubtypeDissolvedAmd, snap_dissolved[ci]);
+                    };
+                    const tx::FluxAccount from = dissolved_in(p.donor_ci), to = dissolved_in(p.recv_ci);
+                    emit_flux_between(w, book, "ISLWE/FLUX/AMD-ADV", static_cast<std::uint32_t>(ei), from, to, adv_mg,
+                                      static_cast<std::uint32_t>(ei) + 1u);
                     donor.dissolved_mass_mg -= adv_mg;
                     recv.dissolved_mass_mg += adv_mg;
                 }
@@ -876,10 +909,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
                     recv.pH_q8 = std::clamp<std::int32_t>(static_cast<std::int32_t>(w_avg.lo), 563, 3584);
                 }
             }
-            flux_vec.push_back(
-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/HYDRO", static_cast<std::uint32_t>(ei)),
-                                StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid,
-                                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, transfer_mL});
+            emit_flux_between(w, book, "ISLWE/FLUX/HYDRO", static_cast<std::uint32_t>(ei), water_of[p.donor_ci],
+                              water_of[p.recv_ci], transfer_mL, static_cast<std::uint32_t>(ei) + 1u);
             donor.water_mL -= transfer_mL;
             recv.water_mL += transfer_mL;
             edge.last_water_flux_mL = p.a_to_b ? transfer_mL : -transfer_mL;
@@ -889,19 +920,11 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::Flux
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(n_ch); ++ci) {
         update_sealed_air_bell_pressure(w, ci, w.Hcal.chambers[ci]);
     }
-
-    if (out_flux == nullptr && !local_flux.empty()) {
-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
-                w.last_upgx_batch = std::move(*upgx);
-            }
-        }
-    }
 }
 
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
                               int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx,
-                              std::vector<tx::FluxReceipt>* out_flux) {
+                              tx::FluxBook* out_flux) {
     if (donor_chamber_idx >= w.Hcal.chambers.size() || target_sump_idx >= w.Hcal.chambers.size()) return false;
     auto& donor = w.Hcal.chambers[donor_chamber_idx];
     const std::int64_t take = std::clamp<std::int64_t>(volume_mL, 0LL, donor.water_mL);
@@ -925,24 +948,10 @@ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, 
     donor.water_mL -= take;
     grid.water_mL[static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx)] += take;
 
-    const tx::FluxReceipt rc{make_hydro_flux_tx(w, "ISLWE/FLUX/SURGE-IN", donor_chamber_idx),
-                             sg_oid,
-                             d_oid,
-                             sg_oid,
-                             w.Omega.now.ticks,
-                             tx::ConservedQuantity::WaterMilliliters,
-                             0u,
-                             take};
-    if (out_flux != nullptr) {
-        out_flux->push_back(rc);
-    } else if (seeded_ok) {
-        const std::array<tx::FluxReceipt, 1> batch{rc};
-        if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
-            if (auto upgx = tx::serialize_upgx_batch(batch)) {
-                w.last_upgx_batch = std::move(*upgx);
-            }
-        }
-    }
+    const std::shared_ptr<tx::FluxBook> own = out_flux == nullptr ? w.new_book() : nullptr;
+    emit_flux_checked(w, out_flux != nullptr ? *out_flux : *own, "ISLWE/FLUX/SURGE-IN", donor_chamber_idx, d_oid,
+                      sg_oid, tx::ConservedQuantity::WaterMilliliters, 0u, take);
+    if (own && seeded_ok) (void)w.commit_book(own).has_value();
     return true;
 }
 
@@ -978,14 +987,10 @@ bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, Chu
         donor.water_mL -= take;
         recv.water_mL += take;
         if (seeded_ok) {
-            const std::array<tx::FluxReceipt, 1> batch{
-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AQUIFER", donor_chamber_idx), r_oid, d_oid, r_oid,
-                                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, take}};
-            if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
-                if (auto upgx = tx::serialize_upgx_batch(batch)) {
-                    w.last_upgx_batch = std::move(*upgx);
-                }
-            }
+            const auto book = w.new_book();
+            emit_flux_checked(w, *book, "ISLWE/FLUX/AQUIFER", donor_chamber_idx, d_oid, r_oid,
+                              tx::ConservedQuantity::WaterMilliliters, 0u, take);
+            (void)w.commit_book(book).has_value();
         }
     }
     return take > 0;
@@ -1231,8 +1236,7 @@ inline HllFaceResult eval_hll_face(std::int64_t zL_um, std::int64_t hL_um, std::
 
 } // namespace
 
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
-                            std::vector<tx::FluxReceipt>* out_flux) {
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.surge_grids.empty()) return;
 
@@ -1306,8 +1310,6 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         std::vector<SpillDelta> external_spills;
     };
     std::vector<GridScratch> scratches(grids.size());
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
     std::vector<std::map<ChunkCoord3D, std::int64_t>> sub_spills(grids.size());
 
     // Clear per-grid flux accumulators once for the full step
@@ -1539,9 +1541,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             for (const auto& [tcc, amt] : sub_spills[gi]) {
                 if (amt <= 0) continue;
                 const StableId dst_sg = surge_grid_flux_owner(tcc);
-                flux_vec.push_back(tx::FluxReceipt{
-                    make_hydro_flux_tx(w, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi)), dst_sg, src_sg,
-                    dst_sg, w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, amt});
+                emit_flux_checked(w, book, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi), src_sg, dst_sg,
+                                  tx::ConservedQuantity::WaterMilliliters, 0u, amt);
             }
         }
 
@@ -1640,9 +1641,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
                                                                     static_cast<std::uint64_t>(prev_cell));
                 }
                 sump.water_mL += drain;
-                flux_vec.push_back(tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/F2-DRAIN", grid.target_sump_node),
-                                                   sump_oid, sg_oid, sump_oid, w.Omega.now.ticks,
-                                                   tx::ConservedQuantity::WaterMilliliters, 0u, drain});
+                emit_flux_checked(w, book, "ISLWE/FLUX/F2-DRAIN", grid.target_sump_node, sg_oid, sump_oid,
+                                  tx::ConservedQuantity::WaterMilliliters, 0u, drain);
             }
         }
 
@@ -1674,13 +1674,6 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             grid.active = false;
             grid.hu_mm2_s.fill(0LL);
             grid.hv_mm2_s.fill(0LL);
-        }
-    }
-    if (out_flux == nullptr && !local_flux.empty()) {
-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
-                w.last_upgx_batch = std::move(*upgx);
-            }
         }
     }
 }
@@ -1749,7 +1742,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
     if (gate_active && parent_chamber_idx < w.Hcal.chambers.size()) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, parent_chamber_idx);
         const StableId gg_oid = gas_grid_flux_owner(chunk);
-        std::vector<tx::FluxReceipt> promo_flux;
+        const auto promo_flux = w.new_book();
         for (std::size_t s = 0u; s < 8u; ++s) {
             const std::int64_t s_tot = std::max<std::int64_t>(0LL, base_zones[0][s]) +
                                        std::max<std::int64_t>(0LL, base_zones[1][s]) +
@@ -1759,7 +1752,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
                                                static_cast<std::uint32_t>(s), s_tot);
                 (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
                                                static_cast<std::uint32_t>(s), 0LL);
-                emit_gas_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-GAS-IN", parent_chamber_idx, ch_oid, gg_oid,
+                emit_gas_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-GAS-IN", parent_chamber_idx, ch_oid, gg_oid,
                                       static_cast<world::GasSpecies>(s), s_tot);
             }
         }
@@ -1777,20 +1770,20 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
                 // here where one that was not left books two, and the next number is part of the hash of the world.
                 const std::uint64_t number = w.next_flux_tx_ordinal;
                 if (ch_bal > 0LL) {
-                    emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
+                    emit_heat_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
                                            ch_bal);
                 }
                 w.next_flux_tx_ordinal = number;
-                emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-EXO", parent_chamber_idx, StableId{}, gg_oid,
+                emit_heat_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-HEAT-EXO", parent_chamber_idx, StableId{}, gg_oid,
                                        e_gas - ch_bal);
             } else {
-                emit_heat_flux_checked(w, promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
+                emit_heat_flux_checked(w, *promo_flux, "ISLWE/FLUX/R4-HEAT-IN", parent_chamber_idx, ch_oid, gg_oid,
                                        e_gas);
             }
         } else if (parent_already_has_grid) {
             (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, 0LL);
         }
-        commit_local_flux_if_needed(w, nullptr, promo_flux);
+        (void)w.commit_book(promo_flux).has_value();
     }
     return grid;
 }
@@ -1819,8 +1812,7 @@ std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) n
     return tot + total_spatial_gas_umol(w, sp);
 }
 
-void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
-                            std::vector<tx::FluxReceipt>* out_flux) {
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.gas_grids.empty()) return;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
@@ -2179,9 +2171,6 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         if (!sc.external_spills.empty() || !sc.external_heat_spills.empty()) any_spill = true;
     }
 
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
-
     if (any_spill) {
         // Seed pre-step grid balances ONCE before applying spills
         for (std::size_t gi = 0; gi < grids.size(); ++gi) {
@@ -2234,11 +2223,11 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         if (any_spill) {
             const StableId src_oid = gas_grid_flux_owner(keys[gi]);
             for (const auto& [key, amt] : gas_spill_agg) {
-                emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-SPILL", static_cast<std::uint32_t>(gi), src_oid,
+                emit_gas_flux_checked(w, book, "ISLWE/FLUX/GAS-SPILL", static_cast<std::uint32_t>(gi), src_oid,
                                       gas_grid_flux_owner(key.first), static_cast<world::GasSpecies>(key.second), amt);
             }
             for (const auto& [tcc, amt] : heat_spill_agg) {
-                emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/HEAT-SPILL", static_cast<std::uint32_t>(gi), src_oid,
+                emit_heat_flux_checked(w, book, "ISLWE/FLUX/HEAT-SPILL", static_cast<std::uint32_t>(gi), src_oid,
                                        gas_grid_flux_owner(tcc), amt);
             }
         }
@@ -2247,8 +2236,6 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
     for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(touched_parents.size()); ++ci) {
         if (touched_parents[ci] != 0u) sync_chamber_temp_from_grids(w, ci);
     }
-
-    commit_local_flux_if_needed(w, out_flux, local_flux);
 }
 
 SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m, std::uint8_t gas_zone,
@@ -2261,12 +2248,9 @@ SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, flo
     return evaluate_safety_lamp(tmp, static_cast<std::uint8_t>(cy));
 }
 
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
-                             std::vector<tx::FluxReceipt>* out_flux) {
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
 
     const std::size_t n = w.Hcal.chambers.size();
     struct AmdMark {
@@ -2368,12 +2352,14 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         static_cast<std::int32_t>(std::min<std::int64_t>(65535LL, std::max<std::int64_t>(0LL, base_units)));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
     const std::int32_t lasts_mm = lasting_timber_mm(w, false);
+    w.lists->look(w);
+    std::vector<std::uint8_t> seized; // Of each place, whether rust has seized its gates
     for (std::size_t i = 0; i < n; ++i) {
         const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
         if (marks[i].ch_o2_debit > 0) {
             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
                                            static_cast<std::uint32_t>(world::GasSpecies::O2), marks[i].pre_ch_o2);
-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), ch_oid, StableId{},
+            emit_gas_flux_checked(w, book, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), ch_oid, StableId{},
                                   world::GasSpecies::O2, marks[i].ch_o2_debit);
         }
         if (marks[i].grid_o2_debit > 0) {
@@ -2393,7 +2379,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
                     (void)ensure_flux_owner_seeded(w, gg_oid, tx::ConservedQuantity::GasMicromoles,
                                                    static_cast<std::uint32_t>(world::GasSpecies::O2), pre_tot);
                     (void)add_umol_to_grid_layer(grid, 0, static_cast<std::size_t>(world::GasSpecies::O2), -take);
-                    emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), gg_oid,
+                    emit_gas_flux_checked(w, book, "ISLWE/FLUX/AMD-O2", static_cast<std::uint32_t>(i), gg_oid,
                                           StableId{}, world::GasSpecies::O2, take);
                     rem -= take;
                 }
@@ -2403,16 +2389,12 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
             if (marks[i].dissolved_add_mg > 0) {
                 (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd,
                                                marks[i].pre_dissolved_mg);
-                flux_vec.push_back(
-                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-GEN", static_cast<std::uint32_t>(i)), ch_oid,
-                                    StableId{}, ch_oid, w.Omega.now.ticks, tx::ConservedQuantity::MassMg,
-                                    kMassSubtypeDissolvedAmd, marks[i].dissolved_add_mg});
+                emit_flux_checked(w, book, "ISLWE/FLUX/AMD-GEN", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
+                                  tx::ConservedQuantity::MassMg, kMassSubtypeDissolvedAmd, marks[i].dissolved_add_mg);
             }
             if (marks[i].exotherm_mJ > 0) {
-                flux_vec.push_back(
-                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AMD-HEAT", static_cast<std::uint32_t>(i)), ch_oid,
-                                    StableId{}, ch_oid, w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ,
-                                    kEnergySubtypeAmdExotherm, marks[i].exotherm_mJ});
+                emit_flux_checked(w, book, "ISLWE/FLUX/AMD-HEAT", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
+                                  tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeAmdExotherm, marks[i].exotherm_mJ);
             }
         }
         if (marks[i].reacted && marks[i].ochre_inc > 0u) {
@@ -2426,31 +2408,22 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§9.3.1, AP4-C4)
         if (marks[i].damp && base_corr > 0) {
             const std::int32_t corr_step = marks[i].acidic ? (base_corr * 6) : base_corr;
-            for (auto& sp : w.Rho.spans) {
-                if (sp.chunk != marks[i].chunk) continue;
+            const std::uint32_t place = w.lists->of_chamber(i);
+            for (const std::uint32_t si : w.lists->spans_at(place)) {
+                auto& sp = w.Rho.spans[si];
                 sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + corr_step);
                 if (sp.iron_corrosion_u16 >= 49'152) {
                     // Severe iron corrosion (>= 75%) seizes iron portcullis gates in sp.chunk & weakens corroded bolts
                     // (AP4-C4, 2.9)
-                    for (auto& edge : w.Gamma.edges) {
-                        const bool in_chunk =
-                            (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk) ||
-                            (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == sp.chunk);
-                        if (in_chunk && edge.has_door) {
+                    if (seized.empty()) seized.resize(w.lists->places(), 0u);
+                    if (seized[place] == 0u) {
+                        seized[place] = 1u;
+                        for (const std::uint32_t gi : w.lists->edges_at(place)) {
+                            auto& edge = w.Gamma.edges[gi];
+                            if (!edge.has_door) continue;
                             if (edge.door_open || !edge.blocked) ++w.N.version;
                             edge.door_open = false;
                             edge.blocked = true;
-                        }
-                    }
-                    for (const auto& ent : w.E.entities) {
-                        const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
-                                              floor_div(ent.pos.y_mm, kChunkExtentMm),
-                                              floor_div(ent.pos.z_mm, kChunkExtentMm)};
-                        if (ec != sp.chunk) continue;
-                        if (w.Dcal.door_states.find(ent.id) != w.Dcal.door_states.end() ||
-                            ent.tag.find("portcullis") != std::string::npos ||
-                            ent.tag.find("door") != std::string::npos || ent.tag.find("gate") != std::string::npos) {
-                            w.Dcal.door_states[ent.id] = false;
                         }
                     }
                     if (!sp.collapsed && sp.shoring_support_mm > lasts_mm && bolt_decay > 0) {
@@ -2460,18 +2433,20 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
             }
         }
     }
-
-    if (out_flux == nullptr && !local_flux.empty()) {
-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
-                w.last_upgx_batch = std::move(*upgx);
-            }
+    if (seized.empty()) return;
+    for (const auto& ent : w.E.entities) {
+        const std::uint32_t place =
+            w.lists->of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                     floor_div(ent.pos.z_mm, kChunkExtentMm)});
+        if (place == world::StepLists::kNowhere || seized[place] == 0u) continue;
+        if (w.Dcal.door_states.contains(ent.id) || ent.tag.find("portcullis") != std::string::npos ||
+            ent.tag.find("door") != std::string::npos || ent.tag.find("gate") != std::string::npos) {
+            w.Dcal.door_states[ent.id] = false;
         }
     }
 }
 
-void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
-                                     std::vector<tx::FluxReceipt>* out_flux) {
+void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
 
@@ -2489,9 +2464,6 @@ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, Job
         }
     }
     if (!any_active) return;
-
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
 
     const std::size_t n = w.Hcal.chambers.size();
     struct PhaseMark {
@@ -2592,43 +2564,29 @@ void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, Job
             (void)ensure_water_owner_seeded(w, ch_oid, mk.pre_water_mL);
             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
                                            mk.pre_ice_mg);
-            flux_vec.push_back(tx::FluxReceipt{
-                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-W", static_cast<std::uint32_t>(i)), ch_oid, ch_oid, StableId{},
-                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL});
-            flux_vec.push_back(tx::FluxReceipt{
-                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-I", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
-                w.Omega.now.ticks, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg});
-            flux_vec.push_back(tx::FluxReceipt{
-                make_hydro_flux_tx(w, "ISLWE/FLUX/FREEZE-Q", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
-                w.Omega.now.ticks, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
+            emit_flux_checked(w, book, "ISLWE/FLUX/FREEZE-W", static_cast<std::uint32_t>(i), ch_oid, StableId{},
+                              tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL);
+            emit_flux_checked(w, book, "ISLWE/FLUX/FREEZE-I", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
+                              tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg);
+            emit_flux_checked(w, book, "ISLWE/FLUX/FREEZE-Q", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
+                              tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ);
         } else {
             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce,
                                            mk.pre_ice_mg);
             (void)ensure_water_owner_seeded(w, ch_oid, mk.pre_water_mL);
-            flux_vec.push_back(tx::FluxReceipt{
-                make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-I", static_cast<std::uint32_t>(i)), ch_oid, ch_oid, StableId{},
-                w.Omega.now.ticks, tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg});
-            flux_vec.push_back(tx::FluxReceipt{
-                make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-W", static_cast<std::uint32_t>(i)), ch_oid, StableId{}, ch_oid,
-                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL});
-            flux_vec.push_back(
-                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-Q", static_cast<std::uint32_t>(i)), ch_oid,
-                                StableId{}, ice_melt_heat_sink_owner(ch_oid), w.Omega.now.ticks,
-                                tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
+            emit_flux_checked(w, book, "ISLWE/FLUX/THAW-I", static_cast<std::uint32_t>(i), ch_oid, StableId{},
+                              tx::ConservedQuantity::MassMg, kMassSubtypeGlacialIce, ice_dm_mg);
+            emit_flux_checked(w, book, "ISLWE/FLUX/THAW-W", static_cast<std::uint32_t>(i), StableId{}, ch_oid,
+                              tx::ConservedQuantity::WaterMilliliters, 0u, mk.dm_mL);
+            book.add(tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/THAW-Q", static_cast<std::uint32_t>(i)), ch_oid,
+                                     StableId{}, ice_melt_heat_sink_owner(ch_oid), w.Omega.now.ticks,
+                                     tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeLatentFusion, mk.q_latent_mJ});
         }
         if (mk.cycle_completed) {
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk != mk.chunk || sp.collapsed) continue;
                 sp.gsi = std::max<std::int32_t>(15, sp.gsi - 2);
                 sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
-            }
-        }
-    }
-
-    if (out_flux == nullptr && !local_flux.empty()) {
-        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
-            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
-                w.last_upgx_batch = std::move(*upgx);
             }
         }
     }
@@ -2656,15 +2614,11 @@ std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D obser
     return 0;
 }
 
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
-                                    std::vector<tx::FluxReceipt>* out_flux) {
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
     w.Hcal.barometric_phase_ticks += dt_ticks;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
-
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
 
     // Clear per-tick Helmholtz wind whistle fields on resident Psi entries (§9.1)
     for (auto& [cc, psi] : w.Psi.chunks) {
@@ -2677,11 +2631,10 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
     // 0. Ensure any residual gas in R4-promoted chambers is flushed into their active SpatialGasGrid
     // so chamber gas and spatial grid gas never split into separate pools.
     const std::size_t nc = w.Hcal.chambers.size();
-    std::vector<world::SpatialGasGrid*> chamber_grids(nc, nullptr);
+    const std::vector<world::SpatialGasGrid*> chamber_grids = active_gas_grids_of_chambers(w);
     for (std::size_t ci = 0; ci < nc; ++ci) {
-        chamber_grids[ci] = find_active_gas_grid_for_chamber(w, static_cast<std::uint32_t>(ci));
         if (chamber_grids[ci] != nullptr) {
-            flush_chamber_gas_with_flux(w, flux_vec, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
+            flush_chamber_gas_with_flux(w, book, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
                                         *chamber_grids[ci]);
         }
     }
@@ -2758,11 +2711,11 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             const StableId ch_oid = hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(ci));
             (void)ensure_flux_owner_seeded(w, ch_oid, tx::ConservedQuantity::GasMicromoles,
                                            static_cast<std::uint32_t>(world::GasSpecies::CH4), coal_pre_ch4[ci]);
-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/COAL-CH4", static_cast<std::uint32_t>(ci), StableId{},
-                                  ch_oid, world::GasSpecies::CH4, coal_emits[ci]);
+            emit_gas_flux_checked(w, book, "ISLWE/FLUX/COAL-CH4", static_cast<std::uint32_t>(ci), StableId{}, ch_oid,
+                                  world::GasSpecies::CH4, coal_emits[ci]);
         }
         if (chamber_grids[ci] != nullptr) {
-            flush_chamber_gas_with_flux(w, flux_vec, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
+            flush_chamber_gas_with_flux(w, book, static_cast<std::uint32_t>(ci), w.Hcal.chambers[ci],
                                         *chamber_grids[ci]);
         }
     }
@@ -2842,12 +2795,12 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                         } else {
                             recv.gas_umol[1][s] += moved;
                         }
-                        (void)ensure_flux_owner_seeded(w, donor_oid, tx::ConservedQuantity::GasMicromoles,
-                                                       static_cast<std::uint32_t>(s), pre_d_tot);
-                        (void)ensure_flux_owner_seeded(w, recv_oid, tx::ConservedQuantity::GasMicromoles,
-                                                       static_cast<std::uint32_t>(s), pre_r_tot);
-                        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/GAS-WIND", static_cast<std::uint32_t>(ei),
-                                              donor_oid, recv_oid, static_cast<world::GasSpecies>(s), moved);
+                        const tx::FluxAccount from = seeded_account(w, donor_oid, tx::ConservedQuantity::GasMicromoles,
+                                                                    static_cast<std::uint32_t>(s), pre_d_tot);
+                        const tx::FluxAccount to = seeded_account(w, recv_oid, tx::ConservedQuantity::GasMicromoles,
+                                                                  static_cast<std::uint32_t>(s), pre_r_tot);
+                        emit_flux_between(w, book, "ISLWE/FLUX/GAS-WIND", static_cast<std::uint32_t>(ei), from, to,
+                                          moved);
                     }
                 }
                 // Advective sensible heat transport across conduit (equilibrium-clamped, exact 0 mJ drift)
@@ -2887,12 +2840,10 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                         }
                         if (g_hot != nullptr) sync_chamber_temp_from_grids(w, d_to_r ? donor_ci : recv_ci);
                         if (g_cold != nullptr) sync_chamber_temp_from_grids(w, d_to_r ? recv_ci : donor_ci);
-                        (void)ensure_flux_owner_seeded(w, hot_oid, tx::ConservedQuantity::EnergyMilliJ,
-                                                       kEnergySubtypeThermal, pre_hot_e);
-                        (void)ensure_flux_owner_seeded(w, cold_oid, tx::ConservedQuantity::EnergyMilliJ,
-                                                       kEnergySubtypeThermal, pre_cold_e);
-                        emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/HEAT-WIND", static_cast<std::uint32_t>(ei),
-                                               hot_oid, cold_oid, applied);
+                        const tx::FluxAccount hot = heat_account(w, hot_oid, pre_hot_e);
+                        const tx::FluxAccount cold = heat_account(w, cold_oid, pre_cold_e);
+                        emit_flux_between(w, book, "ISLWE/FLUX/HEAT-WIND", static_cast<std::uint32_t>(ei), hot, cold,
+                                          applied);
                     }
                 }
             }
@@ -3000,23 +2951,14 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             mix_chamber(b, gb);
         }
     }
-
-    commit_local_flux_if_needed(w, out_flux, local_flux);
 }
 
-void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
-                             std::vector<tx::FluxReceipt>* out_flux) {
+void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, tx::FluxBook& book) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
 
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
-
     const std::size_t n = w.Hcal.chambers.size();
-    std::vector<world::SpatialGasGrid*> ch_grids(n, nullptr);
-    for (std::size_t i = 0u; i < n; ++i) {
-        ch_grids[i] = find_active_gas_grid_for_chamber(w, static_cast<std::uint32_t>(i));
-    }
+    const std::vector<world::SpatialGasGrid*> ch_grids = active_gas_grids_of_chambers(w);
 
     struct CondDelta {
         std::int64_t dQ_gas_to_wall{0LL};
@@ -3029,16 +2971,15 @@ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* 
     auto eval_wall_gas = [&](std::size_t i) {
         auto& ch = w.Hcal.chambers[i];
         auto* g = ch_grids[i];
+        if (g == nullptr && ch.temperature_mK == ch.wall_temperature_mK && ch.gas_heat_rem_mJ == 0LL &&
+            ch.wall_heat_rem_mJ == 0LL) {
+            return;
+        }
         const std::int64_t c_gas = chamber_gas_heat_capacity_mJ_per_mK(ch);
         const std::int64_t c_wall = chamber_wall_heat_capacity_mJ_per_mK(ch);
         const std::int64_t e_gas = (g != nullptr) ? sum_grid_thermal_mJ(*g) : chamber_gas_energy_mJ_exact(ch);
         const std::int64_t e_wall = chamber_wall_energy_mJ_exact(ch);
         const std::int64_t t_gas = floor_div(e_gas, c_gas);
-        if (g == nullptr && t_gas == static_cast<std::int64_t>(ch.wall_temperature_mK) && ch.gas_heat_rem_mJ == 0LL &&
-            ch.wall_heat_rem_mJ == 0LL) {
-            return;
-        }
-
         const bool is_ice = (ch.ice_mass_mg > 0LL || t_gas <= 273'150LL || ch.wall_temperature_mK <= 273'150);
         const std::int64_t k_mW_mK = is_ice ? 2'200LL : 2'800LL;
         const std::int64_t alpha_bp = std::clamp<std::int64_t>(
@@ -3077,17 +3018,11 @@ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* 
         const StableId gas_oid = (ch_grids[i] != nullptr) ? gas_grid_flux_owner(ch_grids[i]->chunk)
                                                           : hydro_chamber_flux_owner(w, static_cast<std::uint32_t>(i));
         const StableId wall_oid = chamber_wall_flux_owner(w, static_cast<std::uint32_t>(i));
-        (void)ensure_flux_owner_seeded(w, gas_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
-                                       d.pre_gas_e);
-        (void)ensure_flux_owner_seeded(w, wall_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal,
-                                       d.pre_wall_e);
-        if (d.dQ_gas_to_wall > 0LL) {
-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), gas_oid,
-                                   wall_oid, d.dQ_gas_to_wall);
-        } else {
-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), wall_oid,
-                                   gas_oid, -d.dQ_gas_to_wall);
-        }
+        const tx::FluxAccount gas = heat_account(w, gas_oid, d.pre_gas_e);
+        const tx::FluxAccount wall = heat_account(w, wall_oid, d.pre_wall_e);
+        const bool warms = d.dQ_gas_to_wall > 0LL;
+        emit_flux_between(w, book, "ISLWE/FLUX/WALL-COND", static_cast<std::uint32_t>(i), warms ? gas : wall,
+                          warms ? wall : gas, warms ? d.dQ_gas_to_wall : -d.dQ_gas_to_wall);
     }
 
     // Pass 2: Cross-chunk / cross-chamber wall <-> wall rock/ice Fourier heat conduction in canonical conduit order
@@ -3110,24 +3045,18 @@ void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* 
         const std::int64_t dQ = heat_transfer_toward_eq_mJ(e_wa, c_wa, e_wb, c_wb, alpha_bp);
         if (dQ == 0LL) continue;
 
-        const StableId wa_oid = chamber_wall_flux_owner(w, edge.node_a);
-        const StableId wb_oid = chamber_wall_flux_owner(w, edge.node_b);
-        (void)ensure_flux_owner_seeded(w, wa_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, e_wa);
-        (void)ensure_flux_owner_seeded(w, wb_oid, tx::ConservedQuantity::EnergyMilliJ, kEnergySubtypeThermal, e_wb);
+        const tx::FluxAccount at_a = heat_account(w, chamber_wall_flux_owner(w, edge.node_a), e_wa);
+        const tx::FluxAccount at_b = heat_account(w, chamber_wall_flux_owner(w, edge.node_b), e_wb);
         if (dQ > 0LL) {
             const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(a, -dQ);
             (void)apply_chamber_wall_heat_delta_mJ(b, actual);
-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wa_oid, wb_oid,
-                                   actual);
+            emit_flux_between(w, book, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), at_a, at_b, actual);
         } else {
             const std::int64_t actual = -apply_chamber_wall_heat_delta_mJ(b, dQ);
             (void)apply_chamber_wall_heat_delta_mJ(a, actual);
-            emit_heat_flux_checked(w, flux_vec, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), wb_oid, wa_oid,
-                                   actual);
+            emit_flux_between(w, book, "ISLWE/FLUX/ROCK-COND", static_cast<std::uint32_t>(ei), at_b, at_a, actual);
         }
     }
-
-    commit_local_flux_if_needed(w, out_flux, local_flux);
 }
 
 SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, std::uint8_t gas_zone) noexcept {
@@ -3218,14 +3147,11 @@ std::vector<std::size_t> cells_that_burn(const world::SpatialGasGrid& grid, Vec3
 
 } // namespace
 
-FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
-                                          std::vector<tx::FluxReceipt>* out_flux, physics::JoltDebrisWorld* debris) {
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks, tx::FluxBook& book,
+                                          physics::JoltDebrisWorld* debris) {
     ScopedDeterministicFp fp_guard;
     FireStepReport rep{};
     if (dt_ticks <= 0) return rep;
-
-    std::vector<tx::FluxReceipt> local_flux;
-    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
 
     for (auto& [cc, psi] : w.Psi.chunks) {
         (void)cc;
@@ -3237,15 +3163,17 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
     // a whole, a fire that stands in the layer would burn it otherwise, and the blast would not be where the flame is.
     const std::size_t n_fires = w.Rho.fires.size();
     const std::size_t first = (n_fires > 0u && w.Rho.fires.back().met_firedamp_mm) ? n_fires - 1u : 0u;
+    const std::vector<world::SpatialGasGrid*> ch_grids = active_gas_grids_of_chambers(w);
+    w.lists->look(w);
     for (std::size_t k = 0; k < n_fires; ++k) {
         auto& fire = w.Rho.fires[(first + k) % n_fires];
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
         auto& ch = w.Hcal.chambers[fire.chamber_index];
-        world::SpatialGasGrid* fg = find_active_gas_grid_for_chamber(w, fire.chamber_index);
+        world::SpatialGasGrid* fg = ch_grids[fire.chamber_index];
         const StableId ch_oid = hydro_chamber_flux_owner(w, fire.chamber_index);
         const StableId gas_oid = (fg != nullptr) ? gas_grid_flux_owner(fg->chunk) : ch_oid;
         if (fg != nullptr) {
-            flush_chamber_gas_with_flux(w, flux_vec, fire.chamber_index, ch, *fg);
+            flush_chamber_gas_with_flux(w, book, fire.chamber_index, ch, *fg);
         }
         const std::uint8_t z = std::min<std::uint8_t>(fire.gas_zone, 2u);
         const std::int64_t tot = (fg != nullptr) ? sum_grid_zone_total(*fg, z) : zone_total_umol(ch, z);
@@ -3275,7 +3203,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                 ch.gas_umol[z][si] = std::max<std::int64_t>(0LL, ch.gas_umol[z][si] + delta);
             }
         };
-        auto add_fire_heat_mK = [&](std::int32_t heat_add_mK, std::int32_t cap_mK, std::string_view tag) {
+        auto add_fire_heat_mK = [&](std::int32_t heat_add_mK, std::int32_t cap_mK, const char* tag) {
             if (heat_add_mK <= 0 || ch.temperature_mK >= cap_mK) return;
             const std::int64_t c_gas = chamber_gas_heat_capacity_mJ_per_mK(ch);
             const std::int64_t pre_e = (fg != nullptr) ? sum_grid_thermal_mJ(*fg) : chamber_gas_energy_mJ_exact(ch);
@@ -3290,7 +3218,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             } else {
                 (void)apply_chamber_gas_heat_delta_mJ(ch, dQ_mJ);
             }
-            emit_heat_flux_checked(w, flux_vec, tag, fire.chamber_index, StableId{}, gas_oid, dQ_mJ);
+            emit_heat_flux_checked(w, book, tag, fire.chamber_index, StableId{}, gas_oid, dQ_mJ);
         };
 
         const std::int64_t o2_avail = get_zone_species(world::GasSpecies::O2);
@@ -3338,13 +3266,13 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                 add_zone_species(world::GasSpecies::CO2, react_ch4);
                 add_zone_species(world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
             }
-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CH4", fire.chamber_index, gas_oid, StableId{},
+            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-CH4", fire.chamber_index, gas_oid, StableId{},
                                   world::GasSpecies::CH4, react_ch4);
-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-O2", fire.chamber_index, gas_oid, StableId{},
+            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-O2", fire.chamber_index, gas_oid, StableId{},
                                   world::GasSpecies::O2, react_ch4 * 2LL);
-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-CO2", fire.chamber_index, StableId{}, gas_oid,
+            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-CO2", fire.chamber_index, StableId{}, gas_oid,
                                   world::GasSpecies::CO2, react_ch4);
-            emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-H2O", fire.chamber_index, StableId{}, gas_oid,
+            emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-H2O", fire.chamber_index, StableId{}, gas_oid,
                                   world::GasSpecies::H2O_vapor, react_ch4 * 2LL);
 
             ch.pressure_Pa = std::min<std::int32_t>(650'000, ch.pressure_Pa + 240'000);
@@ -3387,7 +3315,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                 pulsed_ch[adj_idx] = 1u;
                 const std::int64_t vapor_push = get_zone_species(world::GasSpecies::H2O_vapor) / 8LL;
                 if (vapor_push > 0) {
-                    world::SpatialGasGrid* adj_g = find_active_gas_grid_for_chamber(w, adj_idx);
+                    world::SpatialGasGrid* adj_g = ch_grids[adj_idx];
                     const StableId adj_oid =
                         (adj_g != nullptr) ? gas_grid_flux_owner(adj_g->chunk) : hydro_chamber_flux_owner(w, adj_idx);
                     const std::int64_t pre_adj_v =
@@ -3402,7 +3330,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                     } else {
                         adj.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::H2O_vapor)] += vapor_push;
                     }
-                    emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/BLAST-PUSH", adj_idx, gas_oid, adj_oid,
+                    emit_gas_flux_checked(w, book, "ISLWE/FLUX/BLAST-PUSH", adj_idx, gas_oid, adj_oid,
                                           world::GasSpecies::H2O_vapor, vapor_push);
                 }
             }
@@ -3510,13 +3438,13 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         add_zone_species(world::GasSpecies::CO2, co2_add);
         add_zone_species(world::GasSpecies::CO, co_add);
         add_zone_species(world::GasSpecies::H2O_vapor, h2o_add);
-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-O2", fire.chamber_index, gas_oid, StableId{},
+        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-O2", fire.chamber_index, gas_oid, StableId{},
                               world::GasSpecies::O2, o2_burn_umol);
-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-CO2", fire.chamber_index, StableId{}, gas_oid,
+        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-CO2", fire.chamber_index, StableId{}, gas_oid,
                               world::GasSpecies::CO2, co2_add);
-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-CO", fire.chamber_index, StableId{}, gas_oid,
+        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-CO", fire.chamber_index, StableId{}, gas_oid,
                               world::GasSpecies::CO, co_add);
-        emit_gas_flux_checked(w, flux_vec, "ISLWE/FLUX/FIRE-H2O", fire.chamber_index, StableId{}, gas_oid,
+        emit_gas_flux_checked(w, book, "ISLWE/FLUX/FIRE-H2O", fire.chamber_index, StableId{}, gas_oid,
                               world::GasSpecies::H2O_vapor, h2o_add);
         {
             auto& surf = w.M.chunks[ch.chunk];
@@ -3531,8 +3459,9 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
             const std::int32_t burn_shoring_mm =
                 static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
             const std::int32_t lasts_mm = lasting_timber_mm(w, true);
-            for (auto& sp : w.Rho.spans) {
-                if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > lasts_mm) {
+            for (const std::uint32_t si : w.lists->spans_at(w.lists->of_chamber(fire.chamber_index))) {
+                auto& sp = w.Rho.spans[si];
+                if (!sp.collapsed && sp.shoring_support_mm > lasts_mm) {
                     sp.shoring_support_mm = std::max(lasts_mm, sp.shoring_support_mm - burn_shoring_mm);
                 }
             }
@@ -3540,8 +3469,47 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         ++rep.fires_burned;
     }
 
-    commit_local_flux_if_needed(w, out_flux, local_flux);
     return rep;
+}
+
+void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_hydrology(w, dt_ticks, book); });
+}
+
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                            std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_flash_flood_grids(w, dt_ticks, jobs, book); });
+}
+
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                            std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_spatial_gas_grids(w, dt_ticks, jobs, book); });
+}
+
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                             std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_acid_mine_drainage(w, dt_ticks, jobs, book); });
+}
+
+void step_freeze_thaw_phase_coupling(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                                     std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_freeze_thaw_phase_coupling(w, dt_ticks, jobs, book); });
+}
+
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                                    std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_three_zone_gases_and_wind(w, dt_ticks, jobs, book); });
+}
+
+void step_thermal_conduction(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                             std::vector<tx::FluxReceipt>* out_flux) {
+    with_own_book(w, out_flux, [&](tx::FluxBook& book) { step_thermal_conduction(w, dt_ticks, jobs, book); });
+}
+
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks,
+                                          std::vector<tx::FluxReceipt>* out_flux, physics::JoltDebrisWorld* debris) {
+    return with_own_book(w, out_flux,
+                         [&](tx::FluxBook& book) { return step_fire_and_deflagration(w, dt_ticks, book, debris); });
 }
 
 std::uint32_t apply_firedamp_blasts_to_jolt_bodies(const FireStepReport& rep, physics::JoltDebrisWorld& debris) {

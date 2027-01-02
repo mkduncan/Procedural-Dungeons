@@ -337,7 +337,7 @@ public:
         return out;
     }
 
-    world::World w{};
+    world::World w;
     std::unique_ptr<InfiniteWorldStreamer> st;
     runtime::FpsControllerState ctrl{};
     float lx{0.0f}, ly{0.0f}, lz{0.0f};

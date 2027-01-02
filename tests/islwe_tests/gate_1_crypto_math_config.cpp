@@ -33,6 +33,7 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -667,6 +668,22 @@ void gate_1_crypto_math_config() {
             CHECK(wide_div_s(wide_neg(num), den) == wide_neg(den));
             CHECK(wide_div_s(wide_neg(num), wide_neg(den)) == den);
             CHECK(wide_div_s(num, WideInt128{0, 0}) == (WideInt128{0, 0}));
+
+            // Any two numbers, long and short ones and those beside a power of two: quotient * den + remainder is num
+            std::mt19937_64 draw(20270102u);
+            const auto half = [&draw]() -> std::uint64_t {
+                const unsigned bits = static_cast<unsigned>(draw() % 64u);
+                return draw() % 3u == 0u ? (1ull << bits) + draw() % 3u - 1u : draw() >> bits;
+            };
+            std::size_t wrong = 0u;
+            for (int i = 0; i < 20'000; ++i) {
+                const WideInt128 n{half(), draw() % 4u == 0u ? 0u : half()};
+                const WideInt128 d{half(), draw() % 4u == 0u ? half() : 0u};
+                if (wide_is_zero(d)) continue;
+                const auto r = wide_divmod_u(n, d);
+                wrong += wide_add(wide_mul(r.quotient, d), r.remainder) != n || wide_cmp_u(r.remainder, d) >= 0;
+            }
+            CHECK(wrong == 0u);
 
             // Signed wide_mul_i64(INT64_MIN, INT64_MIN) == +2^126 (lo=0, hi=0x4000000000000000)
             const auto min_sq =
