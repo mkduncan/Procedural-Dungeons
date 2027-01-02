@@ -35,10 +35,10 @@ Phases 5 to 12 of §16.5 are open. Parts of Phases 5, 6, 7 and 9 were built befo
 
 ## Tests
 
-The full run of release 3.7.0 is run [`53187455687`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53187455687) on commit `c69f530`, whose files are those of `v3.7.0` (`15` of `15` jobs). It executed **`249,880`** assertions at `4,391` places in the tests:
+The full run of release 3.7.0 is run [`53187455687`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53187455687) on commit `c69f530`, whose files are those of `v3.7.0` (`15` of `15` jobs). With the tests that came after it, a run executes **`252,718`** assertions at `4,403` places in the tests:
 
 - Gate 1 (`1,126` at `382`), Gate 2 (`722` at `84`), Gate 3 (`124,638` at `653`), Gate 4 (`117,700` at `1,256`)
-- Gate 5 (`1,337` at `459`), Gate 6 (`1,993` at `713`), Gate 7 (`1,941` at `656`), Gate 8 (`423` at `188`)
+- Gate 5 (`1,337` at `459`), Gate 6 (`1,993` at `713`), Gate 7 (`1,941` at `656`), Gate 8 (`3,261` at `200`)
 
 - **One world on four targets:** `70` of `70` hashes over the seeds `42`, `108`, `777`, `2026` and `99999` are the same on Windows (MSVC), Linux (GCC 14 and Clang 18) and ARM64.
 - **Budgets:** All four builds enforce the limits of §16.3.1 for the simulation, the meshing, the sound, memory and stalls. The time of a frame is not among them, because CI has no graphics card.
