@@ -25,7 +25,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: cf0af0b56250a18b773c6fbd4b1213c80a95877c
+        ref: 64dcc01d4645ed215808554465fe624288f86ff6
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -74,17 +74,13 @@ jobs:
 
         set +e
 
-        ISLWE_VK_VALIDATION=1 ISLWE_REQUIRE_VK_VALIDATION=1 ./build/determinism/tests/islwe_tests/islwe_tests --gate 8 --capture-dir out/captures > out/gate8.txt 2>&1
+        ISLWE_VK_VALIDATION=1 ISLWE_REQUIRE_VK_VALIDATION=1 timeout 1500 ./build/determinism/tests/islwe_tests/islwe_tests --capture-dir out/captures > out/tests.txt 2>&1
 
-        echo "exit $?" >> out/gate8.txt
+        echo "exit $?" >> out/tests.txt
 
-        ./build/determinism/tests/islwe_tests/islwe_tests --gate 7 > out/gate7.txt 2>&1
+        grep -E ''FAIL|exit|Passed|passed|\[5\.2[45]\]'' out/tests.txt | tail -150
 
-        echo "exit $?" >> out/gate7.txt
-
-        grep -vE ''^\s*$'' out/gate8.txt | tail -150
-
-        tail -15 out/gate7.txt
+        python3 scripts/verify_doc_counts.py --test-log out/tests.txt | tail -30
 
         exit 0
 
