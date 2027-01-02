@@ -164,7 +164,7 @@ public:
         return out;
     }
     [[nodiscard]] std::size_t waiting() const noexcept { return waiting_; }
-    void forget() { slots_ = {}; }
+    void forget() { slots_.assign(kMaxSceneLights, {}); }
 
 private:
     static float length(const std::array<float, 3>& v) noexcept {
@@ -178,7 +178,7 @@ private:
         return slots_[s].held ? picture_ - slots_[s].last_asked : picture_ + 1u;
     }
 
-    std::array<Slot, kMaxSceneLights> slots_{};
+    std::vector<Slot> slots_ = std::vector<Slot>(kMaxSceneLights);
     std::vector<std::size_t> of_light_;
     std::uint64_t picture_{0};
     std::size_t waiting_{0};

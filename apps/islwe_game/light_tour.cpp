@@ -275,6 +275,7 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
                 note("light without a thing", what);
             }
         }
+        if (!eye_follows_) frame_.lights_drawn_anew_each_picture = 0u; // At a new place all lights are there at once.
         frame_.eye_time_s = !eye_follows_ ? -1.0f : depth ? eye_time_s_ : time_s_;
         if (!depth) eye_time_s_ = time_s_;
         if (const Status drawn = vk_.render_frame(frame_); !drawn.ok()) return std::unexpected(drawn);
@@ -457,13 +458,15 @@ ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrame
     Found found;
     std::vector<Vec3>& without = found.without;
     const auto& m = frame.push.mvp;
+    const auto& eye = frame.push.camera_pos_mode;
     for (std::size_t i = 0; i < count; ++i) {
         const Vec3 l{frame.lights.pos_rad[i][0], frame.lights.pos_rad[i][1], frame.lights.pos_rad[i][2]};
         const auto clip = [&](std::size_t row) {
             return m[row] * l[0] + m[row + 4u] * l[1] + m[row + 8u] * l[2] + m[row + 12u];
         };
         const float ahead = clip(3u); // Metres
-        if (ahead > 0.0f && ahead < kThingsSeenM && std::fabs(clip(0u)) < ahead && std::fabs(clip(1u)) < ahead)
+        if (std::hypot(l[0] - eye[0], l[1] - eye[1], l[2] - eye[2]) < kThingsSeenM && ahead > 0.0f &&
+            std::fabs(clip(0u)) < ahead && std::fabs(clip(1u)) < ahead)
             without.push_back(l);
     }
     found.looked_at = static_cast<std::int64_t>(without.size());
