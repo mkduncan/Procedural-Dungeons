@@ -140,6 +140,10 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet tone_ds{VK_NULL_HANDLE};
     VkPipelineLayout tone_pipe_layout{VK_NULL_HANDLE};
     VkPipeline tone_pipeline{VK_NULL_HANDLE};
+    VkPipelineLayout eye_pipe_layout{VK_NULL_HANDLE};
+    VkPipeline eye_pipeline{VK_NULL_HANDLE};
+    bool eye_open{false}; // False until the eye has seen a picture
+    float eye_time_s{-1.0f};
 
     VkDescriptorSetLayout hud_dsl{VK_NULL_HANDLE};
     VkDescriptorSet hud_ds{VK_NULL_HANDLE};
@@ -148,6 +152,7 @@ struct VulkanRenderer::Impl {
 
     // GPU Resources
     VkBufferRes lights_ubo{};
+    VkBufferRes eye_state{};
     VkBufferRes world_vbo{};
     VkBufferRes world_ibo{};
     VkBufferRes instance_offset_vbo{};
@@ -689,11 +694,15 @@ struct VulkanRenderer::Impl {
 
     void update_tone_descriptors() {
         if (tone_ds == VK_NULL_HANDLE || linear_clamp_sampler == VK_NULL_HANDLE) return;
-        if (scene_color.view == VK_NULL_HANDLE) return;
+        if (scene_color.view == VK_NULL_HANDLE || eye_state.buffer == VK_NULL_HANDLE) return;
         VkDescriptorImageInfo img0{linear_clamp_sampler, scene_color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, tone_ds, 0,      0, 1,
-                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
-        vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
+        VkDescriptorBufferInfo buf1{eye_state.buffer, 0, sizeof(EyeState)};
+        std::array<VkWriteDescriptorSet, 2> w{};
+        w[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, tone_ds, 0,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
+        w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, tone_ds, 1,      0, 1,
+                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,      nullptr, &buf1,   nullptr};
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(w.size()), w.data(), 0, nullptr);
     }
 
     void destroy_scene_and_hud_targets() {

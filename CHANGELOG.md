@@ -7,10 +7,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed behaviour
+- **Your eyes get used to the light.** In the dark the picture gets brighter within a few seconds, and beside a forge darker within half a second, so that one can read both the forge and the passage beside it. This multiplies light that is there and adds none: what has no light stays black.
 - **The picture is computed in linear light** of 16-bit floats, and a pass of its own applies the tone curve and brings it to the size of the window. Where nothing is drawn, the picture is black.
+
+### Added
+- **Brightness** stands in the main menu and in the pause menu, and moves what your eyes are used to by up to two stops in each direction. Three grey marks beside it show how far to go: turn until you can just see the left one.
+
+### Fixed
+- **Patterns on rock go on where one part of the world ends and the next begins.** Cracks, lichen and masonry started anew every 32.768 m, so that a wall had a line across it, and the same wall looked different from both sides of that line: 22.7 % on average in the world of 42, and up to 33.5 %.
 
 ### Added (measurement)
 - **The scenes S01, S12 and S13 of the specification for light.** The renderer of the game draws two rooms with a wall between them, a hall with 128 lights, and a white furnace. The tests read the light before exposure and tone curve, and compare it with a small path tracer on the same triangles. Each rule that does not hold yet is written down with its figure, and the test fails on the day on which it holds, so that it is made a rule then.
+- **What the walk and the census say about light.** `--light-tour` takes the game through 40 places of a world and measures the light itself: at points that no light reaches, behind half a metre of rock or more, on the same wall from both sides of the border between two parts of the world, and from one second to the next while nothing moves. The walk counts the lights in its pictures that come from nothing one can see, and the census finds rooms that no light reaches by the lights that the game puts there. `--fault light-in-air` hangs a light where there is nothing, and each of them finds it.
 
 ## [3.7.0] - 2027-01-01
 

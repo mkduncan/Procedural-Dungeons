@@ -1,0 +1,86 @@
+#version 460
+// How far the eye is used to the light of the picture (§14.5). Looks at 64 x 36 places of the linear picture, sorts them by
+// brightness, and lets the exposure follow: fast into the light, slowly into the dark. Where there is no light at all it
+// makes none, because it is a factor; and it stops at a greatest factor, so that what is black stays black.
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0) uniform sampler2D uSceneLight;
+layout(set = 0, binding = 1, std430) buffer Eye {
+    float exposure;  // What the last pass multiplies light with
+    float used_to;   // log2 of the luminance that the eye is used to
+    float sees;      // log2 of the luminance that it looks at
+    float lit_share; // How much of the picture has light in it
+} eye;
+layout(push_constant) uniform EyePush {
+    float elapsed_s;  // Since the picture before; below 0 the eye is used to what it sees at once
+    float brightness; // The setting, as a factor
+} pc;
+
+const int ACROSS = 64;
+const int PLACES = ACROSS * 36;
+const int BINS = 64;
+const float LOWEST = -14.0; // log2 of a luminance that counts as no light
+const float STOPS = 24.0;   // From the lowest to the highest bin
+const float IN_BIN = 64.0;  // Steps in which the place within a bin is added up
+shared uint count[BINS];
+shared uint within[BINS];
+
+// The light to which a surface of middle brightness is taken, for a picture as bright as REFERENCE. A darker room looks
+// darker and a brighter one brighter, but far less than they are.
+const float MIDDLE = 0.11;
+const float REFERENCE = 0.1;
+const float FOLLOWS = 0.3;
+const float GREATEST = 64.0;
+const float INTO_LIGHT_S = 0.35;
+const float INTO_DARK_S = 1.8;
+
+float luminance(vec2 uv) {
+    return dot(max(textureLod(uSceneLight, uv, 0.0).rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main() {
+    uint me = gl_LocalInvocationIndex;
+    if (me < uint(BINS)) {
+        count[me] = 0u;
+        within[me] = 0u;
+    }
+    barrier();
+    vec2 cell = 1.0 / vec2(float(ACROSS), float(PLACES / ACROSS));
+    for (int at = int(me); at < PLACES; at += int(gl_WorkGroupSize.x)) {
+        vec2 mid = (vec2(float(at % ACROSS), float(at / ACROSS)) + 0.5) * cell;
+        float l = 0.25 * (luminance(mid + cell * vec2(-0.25, -0.25)) + luminance(mid + cell * vec2(0.25, -0.25))
+                        + luminance(mid + cell * vec2(-0.25, 0.25)) + luminance(mid + cell * vec2(0.25, 0.25)));
+        float bin = (log2(max(l, 1e-9)) - LOWEST) * (float(BINS) / STOPS);
+        if (!(bin >= 0.0)) continue;
+        bin = min(bin, float(BINS) - 0.001);
+        atomicAdd(count[int(bin)], 1u);
+        atomicAdd(within[int(bin)], uint(fract(bin) * IN_BIN));
+    }
+    barrier();
+    if (me != 0u) return;
+
+    float lit = 0.0;
+    for (int b = 0; b < BINS; ++b) lit += float(count[b]);
+    // The eye goes by the brighter half of what has light, without the brightest twentieth: a flame does not blind it.
+    float from = lit * 0.50, to = lit * 0.95, before = 0.0, sum = 0.0, taken = 0.0;
+    for (int b = 0; b < BINS; ++b) {
+        float n = float(count[b]);
+        float share = max(min(before + n, to) - max(before, from), 0.0);
+        if (share > 0.0) {
+            sum += share * (float(b) + (float(within[b]) / n + 0.5) / IN_BIN);
+            taken += share;
+        }
+        before += n;
+    }
+    float darkest = log2(REFERENCE * pow(MIDDLE / (GREATEST * REFERENCE), 1.0 / (1.0 - FOLLOWS))); // Here GREATEST is reached
+    float sees = (lit >= 3.0) ? max(LOWEST + (sum / taken) * (STOPS / float(BINS)), darkest) : darkest;
+    float used_to = sees;
+    if (pc.elapsed_s >= 0.0) {
+        float s = (sees > eye.used_to) ? INTO_LIGHT_S : INTO_DARK_S;
+        used_to = sees + (eye.used_to - sees) * exp(-pc.elapsed_s / s);
+    }
+    float l = exp2(used_to);
+    eye.exposure = min(MIDDLE * pow(l / REFERENCE, FOLLOWS) / l, GREATEST) * pc.brightness;
+    eye.used_to = used_to;
+    eye.sees = sees;
+    eye.lit_share = lit / float(PLACES);
+}

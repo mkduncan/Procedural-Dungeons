@@ -33,7 +33,7 @@ constexpr float kPi = std::numbers::pi_v<float>;
 } // namespace
 
 std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept {
-    constexpr std::array<std::pair<std::string_view, WalkFault>, 8> kFaults{
+    constexpr std::array<std::pair<std::string_view, WalkFault>, 9> kFaults{
         {{"none", WalkFault::None},
          {"turned-bodies", WalkFault::TurnedBodies},
          {"missing-chunk", WalkFault::MissingChunk},
@@ -41,7 +41,8 @@ std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept {
          {"stone-in-air", WalkFault::StoneInAir},
          {"paper-wall", WalkFault::PaperWall},
          {"undrawn-wall", WalkFault::UndrawnWall},
-         {"jumping-bodies", WalkFault::JumpingBodies}}};
+         {"jumping-bodies", WalkFault::JumpingBodies},
+         {"light-in-air", WalkFault::LightInAir}}};
     for (const auto& [n, fault] : kFaults)
         if (n == name) return fault;
     return std::nullopt;

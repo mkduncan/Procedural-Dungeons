@@ -29,6 +29,8 @@ struct OwnSettings {
     std::optional<config::InputBindings> bindings;
 };
 
+inline constexpr int kBrightnessSteps = 8;
+
 struct UserSettings {
     float master_vol{0.90f};
     float music_vol{0.55f};
@@ -36,6 +38,7 @@ struct UserSettings {
     float sfx_vol{0.90f};
     float voice_vol{0.95f};
     float fov_deg{66.0f};
+    int brightness_steps{0}; // Quarters of a stop, -kBrightnessSteps to kBrightnessSteps
     bool fullscreen{false};
     bool vsync{true};
     bool controls_hint_seen{false};

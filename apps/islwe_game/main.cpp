@@ -5,6 +5,7 @@
 #include "game_settings.hpp"
 #include "hit_marks.hpp"
 #include "infinite_world.hpp"
+#include "light_tour.hpp"
 #include "loopback_server.hpp"
 #include "main_menu.hpp"
 #include "play_core.hpp"
@@ -1872,6 +1873,8 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
     frame.hud_vertices = hud.vertices();
     frame.render_shadows = pres.shadows_enabled && st.fps_ctrl.lantern_lit;
     frame.max_flicker_frac = flicker_cap;
+    frame.eye_time_s = st.frame_num == 0u ? -1.0f : time_s; // At the start the eye is used to what it sees
+    frame.brightness_stops = static_cast<float>(st.user_settings.brightness_steps) * 0.25f;
     frame.capture_screenshot_bmp_path = capture_screenshot_bmp_path;
 }
 
@@ -2528,7 +2531,10 @@ int run_play(const tools::CliArgs& args) {
     const bool walking = args.has("walk");
     if (walking && no_gpu)
         return game::emit_game_cli_error("--walk looks at pictures, so it needs a device that draws");
-    const bool offscreen = args.has("offscreen") || no_gpu || walking;
+    const bool touring = args.has("light-tour");
+    if (touring && no_gpu)
+        return game::emit_game_cli_error("--light-tour looks at pictures, so it needs a device that draws");
+    const bool offscreen = args.has("offscreen") || no_gpu || walking || touring;
     const bool live = !offscreen || walking; // Loads and steps as it does for a player
     render::RenderFrameDesc picture{};
     std::optional<game::ScriptedWalk> walk;
@@ -3145,6 +3151,24 @@ int run_play(const tools::CliArgs& args) {
     }
     if (!emit_loading_progress("ready", "Entering cavern...", 100)) {
         return quit_during_loading();
+    }
+
+    if (touring) {
+        game::LightTour tour{.out_dir = args.get("light-tour", "light"),
+                             .put_light_in = args.has("light-without-source"),
+                             .aspect = static_cast<float>(ropts.width) / static_cast<float>(ropts.height),
+                             .tier = config::quality_tier_lower_name(w.Omega.rules.presentation.quality_tier),
+                             .gather = {}};
+        tour.gather = [&](float time_s, std::array<float, 3> look, render::RenderFrameDesc& frame) {
+            const ChunkCoord3D oc = streamer_ptr->origin_chunk();
+            prepare_play_render_frame(ropts.width, ropts.height, w, *streamer_ptr,
+                                      *streamer_ptr->ensure_plan(oc.x, oc.y, oc.z), st.last_env, st, plat.input(),
+                                      atlas, time_s, 1.0f, look[0], look[1], look[2], {}, &vk, frame);
+        };
+        const int done = game::run_light_tour(tour, w, vk, *streamer_ptr, st);
+        vk.shutdown();
+        plat.shutdown();
+        return done;
     }
 
     audio::Mixer mixer;
@@ -3847,7 +3871,8 @@ int main(int argc, char** argv) {
                 << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
                 << "                  [--startup-log <path>] [--no-messagebox]\n"
                 << "                  [--walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>] "
-                   "[--walk-picture-every <steps>] [--walk-fault <name>]]\n";
+                   "[--walk-picture-every <steps>] [--walk-fault <name>]]\n"
+                << "                  [--light-tour <dir> [--light-without-source]]\n";
             return 0;
         }
         const auto threads_res = args.try_get_i64("threads", 0);

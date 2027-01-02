@@ -53,21 +53,51 @@ static_assert(sizeof(ShadowPushConstants) == 80, "ShadowPushConstants must be 80
 
 // 16-Byte Push Constants of the last pass: light -> exposure and tone curve -> picture (§14.5)
 struct TonePushConstants {
-    float exposure{1.0f};
+    float fixed_exposure{0.0f};      // 0 = what the eye is used to
     std::uint32_t filter_mode{0};    // 0 = same size, 1 = sharpened bicubic, 2 = bilinear
     std::uint32_t as_it_is{0};       // 1 = a view of normals, colours or depth: no exposure and no curve
     std::uint32_t target_encodes{1}; // 1 = an sRGB target, which encodes what it is given
 };
 static_assert(sizeof(TonePushConstants) == 16, "TonePushConstants must be 16 bytes");
 
-// Exact 544-Byte std140 SceneLights Uniform Buffer (§14.1)
+// What the eye is used to, kept on the device from picture to picture (eye.comp)
+struct EyeState {
+    float exposure{1.0f};  // What light is multiplied with before the tone curve
+    float used_to{0.0f};   // log2 of the luminance that the eye is used to
+    float sees{0.0f};      // log2 of the luminance that it looks at
+    float lit_share{0.0f}; // How much of the picture has light in it
+};
+static_assert(sizeof(EyeState) == 16, "EyeState must be 16 bytes");
+
+struct EyePushConstants {
+    float elapsed_s{-1.0f};
+    float brightness{1.0f};
+};
+static_assert(sizeof(EyePushConstants) == 8, "EyePushConstants must be 8 bytes");
+
+// The setting "Brightness" moves the exposure by up to so many stops each way. It is a factor, so that it lights
+// nothing that has no light.
+inline constexpr float kBrightnessStops = 2.0f;
+
+// The value from 0 to 1 that the last pass writes for a grey light after exposure: tone curve and sRGB, as in tone.frag
+[[nodiscard]] inline float shown_value(float light) noexcept {
+    const float x = std::max(light, 0.0f);
+    const float curve = std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
+    return curve <= 0.0031308f ? 12.92f * curve : 1.055f * std::pow(curve, 1.0f / 2.4f) - 0.055f;
+}
+
+// The patterns on rock repeat after this many chunks (presentation.frag).
+inline constexpr std::int64_t kPatternChunks = 8;
+
+// Exact 560-Byte std140 SceneLights Uniform Buffer (§14.1)
 struct SceneLightsUbo {
     std::array<float, 4> meta{};       // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
     std::array<float, 4> env_params{}; // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
     std::array<std::array<float, 4>, 16> pos_rad{};
     std::array<std::array<float, 4>, 16> col_int{};
+    std::array<float, 4> pattern_origin{}; // xyz=where the origin of the picture lies in kPatternChunks chunks (m)
 };
-static_assert(sizeof(SceneLightsUbo) == 544, "SceneLightsUbo must be exactly 544 bytes");
+static_assert(sizeof(SceneLightsUbo) == 560, "SceneLightsUbo must be exactly 560 bytes");
 
 struct RenderChunkMeshKey {
     std::int64_t macro_x{};

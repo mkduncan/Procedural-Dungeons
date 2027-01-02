@@ -137,6 +137,9 @@ void InfiniteWorldStreamer::build_render_scene(
         }
         all_lights.push_back({score, lx, ly, lz, rad, r, g, b, inten});
     };
+    const auto push_shine = [&](float lx, float ly, float lz, const Shine& s) {
+        push_ranked_light(lx, ly + s.up_m, lz, s.reach_m, s.rgb[0], s.rgb[1], s.rgb[2], s.strength);
+    };
     float water_y_local = -100.0f;
 
     const ChunkCoord3D cur_origin = origin_chunk();
@@ -665,7 +668,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float px = pl[0], py = pl[1], pz = pl[2];
         if (pp.kind == PhysicsPropKind::HangingLantern) {
             if (pp.lit) {
-                push_ranked_light(px, py, pz, 11.5f, 1.00f, 0.75f, 0.40f, 1.65f);
+                push_shine(px, py, pz, kShineOfLantern);
             }
             if (!should_emit(px, py, pz, 2.5f, true)) continue;
             if (pp.has_tether) {
@@ -725,9 +728,9 @@ void InfiniteWorldStreamer::build_render_scene(
         if (bodies_out) bodies_out->push_back({e.id, e.kind, e.subtype, e.twin, e.pos_mm, first_vertex, first_vertex});
         const auto el = mm_to_chunk_local_f(e.pos_mm, cur_origin);
         const float lx = el[0], ly = el[1], lz = el[2];
+        if (const auto shine = shine_of(e.kind, e.subtype)) push_shine(lx, ly, lz, *shine);
 
         if (e.kind == InteractiveKind::NpcExplorer) {
-            push_ranked_light(lx, ly + 1.15f, lz, 11.0f, 1.0f, 0.76f, 0.42f, 1.55f);
             if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
             const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
             const auto& tpl_hm = subject_templates_[kTplSurveyHammer];
@@ -739,7 +742,6 @@ void InfiniteWorldStreamer::build_render_scene(
             record_template_instance(kTplSurveyHammer, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::HostilePredator) {
             if (e.subtype == 0u) {
-                push_ranked_light(lx, ly + 1.05f, lz, 7.5f, 0.22f, 0.95f, 0.88f, 1.25f);
                 if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
                 append_turned_body(verts_out, indices_out, lx, ly, lz, e.yaw, [&](auto& verts, auto& indices) {
                     append_echo_stalker(verts, indices, e.walk_cycle_phase, e.windup_s);
@@ -752,11 +754,9 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         } else if (e.kind == InteractiveKind::HarvestableFlora) {
             if (e.subtype == 2u) {
-                push_ranked_light(lx, ly + 0.85f, lz, 8.5f, 1.00f, 0.28f, 0.24f, 1.35f);
                 if (!should_emit(lx, ly + 0.6f, lz, 3.0f, true)) continue;
                 append_vent_tubeworm_colony(verts_out, indices_out, lx, ly, lz, 0u);
             } else {
-                push_ranked_light(lx, ly + 0.65f, lz, 9.5f, 0.20f, 0.98f, 0.82f, 1.55f);
                 if (!should_emit(lx, ly + 0.6f, lz, 3.0f, true)) continue;
                 const auto& tpl_fl = subject_templates_[kTplGlowFlora];
                 append_biolum_mushroom_cluster(verts_out, indices_out, lx, ly, lz);
@@ -852,7 +852,6 @@ void InfiniteWorldStreamer::build_render_scene(
                                         1.30f);
             record_template_instance(kTplLampOil, &scene_tpl_mask);
         } else if (e.kind == InteractiveKind::HoistLift) {
-            push_ranked_light(lx, ly + 2.0f, lz, 11.5f, 1.0f, 0.72f, 0.36f, 1.55f);
             const float top_ly = static_cast<float>(e.rail_max_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
             const float hoist_min_y = ly - 0.16f;
             const float hoist_max_y = std::max(ly + 2.8f, top_ly + 3.2f);
@@ -897,7 +896,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const auto pl = mm_to_chunk_local_f(pr.pos_mm, cur_origin);
         const float lx = pl[0], ly = pl[1], lz = pl[2];
         if (pr.is_flare) {
-            push_ranked_light(lx, ly + 0.18f, lz, 15.0f, 1.0f, 0.42f, 0.18f, 2.35f);
+            push_shine(lx, ly, lz, kShineOfFlare);
             if (!should_emit(lx, ly, lz, 1.0f, false)) continue;
             append_box_mesh(verts_out, indices_out, lx, ly, lz, 0.09f, 0.05f, 0.16f, 6u, 2.20f, 0.68f, 0.28f, 0.8f);
         } else {
@@ -950,7 +949,7 @@ void InfiniteWorldStreamer::build_render_scene(
                             0.032f * fade + 0.008f, 6u, sp.r * fade, sp.g * fade, sp.b * fade, 0.95f);
         }
         const auto s0l = mm_to_chunk_local_f(local_sparks.front().pos_mm, cur_origin);
-        push_ranked_light(s0l[0], s0l[1], s0l[2], 5.5f, 1.0f, 0.68f, 0.28f, 1.35f);
+        push_shine(s0l[0], s0l[1], s0l[2], kShineOfSparks);
     }
     for (const auto& sc : near_chunks) {
         if (sc.r > 0 || !sc.plan) continue;
@@ -1003,9 +1002,7 @@ void InfiniteWorldStreamer::build_render_scene(
         if (std::fabs(bc_lx - cam_lx) < 96.0f && std::fabs(bc_lz - cam_lz) < 96.0f) {
             append_breadcrumb_waystone(verts_out, indices_out, bc_lx, bc_ly, bc_lz, time_s, snap_beacon_on,
                                        waystone_flicker_cap);
-            push_ranked_light(bc_lx, bc_ly + 0.75f, bc_lz, snap_beacon_on ? 14.0f : 9.5f,
-                              snap_beacon_on ? 0.30f : 1.00f, snap_beacon_on ? 1.00f : 0.82f,
-                              snap_beacon_on ? 0.86f : 0.28f, snap_beacon_on ? 2.15f : 1.45f);
+            push_shine(bc_lx, bc_ly, bc_lz, snap_beacon_on ? kShineOfBeacon : kShineOfWaystone);
         }
 
         if (snap_beacon_on && snap_beacon_path_mm.size() >= 2u) {
@@ -1023,7 +1020,7 @@ void InfiniteWorldStreamer::build_render_scene(
             std::size_t added_guide_lights = 0;
             for (std::size_t gi = 1; gi < trail_local.size() && added_guide_lights < 3u; gi += stride) {
                 const auto& gp = trail_local[gi];
-                push_ranked_light(gp[0], gp[1] + 0.35f, gp[2], 7.5f, 0.28f, 0.96f, 0.84f, 1.25f);
+                push_shine(gp[0], gp[1], gp[2], kShineOfGuideMark);
                 ++added_guide_lights;
             }
         }
@@ -1139,6 +1136,11 @@ void InfiniteWorldStreamer::build_render_scene(
     const std::size_t max_lights = pres_opts ? std::clamp<std::size_t>(pres_opts->max_point_lights, 0u, 16u) : 16u;
     const std::size_t n_lights = std::min(max_lights, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
+    const auto in_pattern = [](std::int64_t chunk) {
+        const std::int64_t n = render::kPatternChunks;
+        return static_cast<float>(((chunk % n) + n) % n) * kChunkM;
+    };
+    lights_out.pattern_origin = {in_pattern(cur_origin.x), in_pattern(cur_origin.y), in_pattern(cur_origin.z), 0.0f};
     const bool dust_enabled = !pres_opts || pres_opts->volumetric_dust_enabled;
     float dust = dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
     if (dust_enabled) { // The air near a fall is thick with it, and clears again.

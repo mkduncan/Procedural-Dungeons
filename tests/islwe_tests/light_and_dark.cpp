@@ -83,6 +83,9 @@ double light_falls(double d, double reach) {
 struct Bench {
     render::VulkanRenderer vk;
     render::LinearPicture picture;
+    std::array<float, 4> pattern_origin{};
+    float eye_time_s{-1.0f};
+    float brightness_stops{0.0f};
 
     bool start(std::uint32_t shadow_size) {
         render::RendererInitOptions o{};
@@ -127,6 +130,9 @@ struct Bench {
         f.push.key_color_shade = {c, c, c, 0.0f};
         f.render_shadows = lamp.candela > 0.0;
         f.max_flicker_frac = 0.0f;
+        f.eye_time_s = eye_time_s;
+        f.brightness_stops = brightness_stops;
+        f.lights.pattern_origin = pattern_origin;
         f.lights.meta = {0.0f, 0.0f, -1000.0f, 0.0f};
         const std::size_t n = std::min(lights.size(), f.lights.pos_rad.size());
         f.lights.meta[0] = static_cast<float>(n);
@@ -385,6 +391,82 @@ void nothing_shines_by_itself(Bench& b) {
     known_red(most == 0.0, "S01: no material shines by itself");
 }
 
+// A wall of all materials across the border of two parts of the world, drawn from one place with the origin of the
+// picture first in the one and then in the other. The second border is the one at which the patterns begin again.
+void patterns_go_on(Bench& b) {
+    constexpr double kPart = 32.768;
+    for (const int border : {1, static_cast<int>(render::kPatternChunks)}) {
+        std::array<std::vector<double>, 2> seen;
+        for (const int side : {0, 1}) {
+            const int origin = border - 1 + side;
+            const double x0 = side == 0 ? kPart : 0.0;
+            Scene samples;
+            for (int lod = 0; lod < 3; ++lod) {
+                for (int mat = 0; mat <= 12; ++mat) {
+                    const double x = x0 - 2.0 + 0.3 * mat, y = 5.0 + lod;
+                    samples.quad({x, y, 7.0}, {x + 0.3, y, 7.0}, {x + 0.3, y + 1.0, 7.0}, {x, y + 1.0, 7.0},
+                                 static_cast<float>(100 + mat + 20 * lod));
+                }
+            }
+            b.pattern_origin = {static_cast<float>((origin % static_cast<int>(render::kPatternChunks)) * kPart), 0.0f,
+                                0.0f, 0.0f};
+            const Camera cam{{x0, 6.5, 10.0}, {x0, 6.5, 7.0}};
+            seen[static_cast<std::size_t>(side)] = b.draw(samples, cam, {{x0 + 1.0, 7.0, 9.5}, 15.0, 18.5}, {}, true);
+        }
+        b.pattern_origin = {};
+        double off = 0.0;
+        for (std::size_t i = 0; i < seen[0].size(); ++i)
+            off += std::fabs(seen[0][i] - seen[1][i]);
+        off /= static_cast<double>(seen[0].size()) * mean(seen[0]);
+        std::printf("[S13] one wall from both sides of border %d: %.3f %% apart\n", border, 100.0 * off);
+        CHECK_MSG(off <= 0.005, "a wall looks different from the two sides of a border: " + std::to_string(off));
+    }
+}
+
+// The eye gets used to the light within a second and to the dark within seconds, never goes past it, and shows nothing
+// where there is no light.
+void the_eye(Bench& b) {
+    CHECK(b.matter({0.5, 1.0, 0.0}));
+    const Scene room = two_rooms(Between::Wall);
+    const Camera cam{{-11.5, 1.6, 3.4}, {-2.0, 1.6, -1.0}};
+    const auto look = [&](double candela) {
+        (void)b.draw(room, cam, {{-5.0, 2.5, 0.5}, candela, 24.0}, {});
+        return std::log2(static_cast<double>(b.vk.telemetry().eye.exposure));
+    };
+    const double in_light = look(60.0), in_dark = look(0.6);
+    std::printf("[Eye] exposure in the light %.3f, in the dark %.3f\n", std::exp2(in_light), std::exp2(in_dark));
+    CHECK(in_dark > in_light + 2.0);
+    for (const float stops : {2.0f, -2.0f, 5.0f}) { // More than two stops is two stops
+        b.brightness_stops = stops;
+        CHECK(std::fabs(look(60.0) - in_light - std::clamp(stops, -2.0f, 2.0f)) < 0.001);
+    }
+    b.brightness_stops = 0.0f;
+    for (const bool into_the_dark : {true, false}) {
+        const double from = into_the_dark ? in_light : in_dark, to = into_the_dark ? in_dark : in_light;
+        b.eye_time_s = -1.0f;
+        (void)look(into_the_dark ? 60.0 : 0.6);
+        double way = 0.0, took_s = 0.0;
+        bool steady = true;
+        for (int i = 1; i <= 600 && way < 0.9; ++i) {
+            b.eye_time_s = static_cast<float>(i) / 60.0f;
+            const double now = (look(into_the_dark ? 0.6 : 60.0) - from) / (to - from);
+            steady = steady && now >= way - 1e-4 && now <= 1.0 + 1e-4;
+            way = now;
+            took_s = b.eye_time_s;
+        }
+        std::printf("[Eye] %s: nine tenths of the way after %.2f s\n",
+                    into_the_dark ? "into the dark" : "into the light", took_s);
+        CHECK(steady && way >= 0.9);
+        CHECK(into_the_dark ? (took_s >= 2.5 && took_s <= 6.0) : (took_s >= 0.3 && took_s <= 1.5));
+    }
+    b.eye_time_s = -1.0f;
+    b.brightness_stops = render::kBrightnessStops;
+    (void)b.draw(Scene{}, cam, {{0.0, 0.0, 0.0}, 0.0, 24.0}, {});
+    CHECK(std::all_of(b.picture.rgb.begin(), b.picture.rgb.end(), [](float v) { return v == 0.0f; }));
+    CHECK(b.vk.telemetry().eye.lit_share == 0.0f);
+    b.brightness_stops = 0.0f;
+}
+
 } // namespace
 
 void light_and_dark() {
@@ -395,6 +477,8 @@ void light_and_dark() {
     falls_with_the_square(b);
     white_furnace(b);
     nothing_shines_by_itself(b);
+    patterns_go_on(b);
+    the_eye(b);
     CHECK(b.vk.set_render_scale(192u).ok());
     CHECK(!b.vk.read_linear_light(b.picture).ok()); // The new target holds no picture yet
     CHECK(b.vk.telemetry().validation_errors == 0u);

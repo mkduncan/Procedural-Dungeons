@@ -55,6 +55,8 @@ public:
     }
 
     [[nodiscard]] JsonValue report() const;
+    // How much of the floor no light reaches, by what is drawn there
+    [[nodiscard]] JsonValue light(runtime::InfiniteWorldStreamer& streamer) const;
 
 private:
     [[nodiscard]] std::size_t cell(int x, int y, int z) const noexcept {
@@ -303,6 +305,56 @@ JsonValue Part::report() const {
     return j;
 }
 
+JsonValue Part::light(runtime::InfiniteWorldStreamer& streamer) const {
+    constexpr std::array<const char*, 11> kNames{
+        "of the place", "hanging lantern", "lamp of a person", "stalker",  "tubeworms", "fungus",
+        "hoist",        "flare",           "sparks",           "waystone", "guide mark"};
+    std::map<ChunkCoord3D, std::vector<runtime::LightSource>> lights;
+    std::map<std::string, std::pair<std::int64_t, std::int64_t>> by_kind; // Blocks, and those without a light
+    JsonValue j = JsonValue::object();
+    std::map<std::string, std::int64_t> sources;
+    for (std::int64_t i = 0; i < part_.across * part_.across * part_.up; ++i) {
+        const ChunkCoord3D c{low_.x + i % part_.across, low_.y + i / (part_.across * part_.across),
+                             low_.z + i / part_.across % part_.across};
+        const auto& here = lights[c] = streamer.planned_lights(c);
+        for (const auto& l : here)
+            ++sources[kNames[static_cast<std::size_t>(l.shine.of)]];
+        auto& [all, without] = by_kind[runtime::chunk_archetype_name(streamer.ensure_plan(c.x, c.y, c.z)->archetype)];
+        ++all;
+        without += here.empty() ? 1 : 0;
+    }
+    for (const auto& [name, n] : sources)
+        j["sources"][name] = n;
+    for (const auto& [kind, n] : by_kind) {
+        j["blocks"][kind]["all"] = n.first;
+        j["blocks"][kind]["without_a_light"] = n.second;
+    }
+    std::int64_t dark = 0;
+    for (const auto& f : floors_) {
+        const Vec3Mm eye{low_.x * kChunkExtentMm + f.x * 1'024 + 512,
+                         low_.y * kChunkExtentMm + std::llround((static_cast<double>(f.height_m) + 1.5) * 1000.0),
+                         low_.z * kChunkExtentMm + f.z * 1'024 + 512};
+        const ChunkCoord3D c{floor_div(eye.x, kChunkExtentMm), floor_div(eye.y, kChunkExtentMm),
+                             floor_div(eye.z, kChunkExtentMm)};
+        bool reached = false;
+        for (int k = 0; k < 27 && !reached; ++k) {
+            // Around the part that is counted there are lights as well.
+            const ChunkCoord3D beside{c.x + k % 3 - 1, c.y + k / 3 % 3 - 1, c.z + k / 9 - 1};
+            const auto [it, beyond] = lights.try_emplace(beside);
+            if (beyond) it->second = streamer.planned_lights(beside);
+            reached = std::ranges::any_of(it->second, [&](const runtime::LightSource& l) {
+                return std::hypot(static_cast<double>(l.at_mm.x - eye.x), static_cast<double>(l.at_mm.y - eye.y),
+                                  static_cast<double>(l.at_mm.z - eye.z)) <
+                       static_cast<double>(l.shine.reach_m) * 1000.0;
+            });
+        }
+        dark += reached ? 0 : 1;
+    }
+    j["floors_out_of_reach_milli"] =
+        floors_.empty() ? std::int64_t{0} : dark * 1000 / static_cast<std::int64_t>(floors_.size());
+    return j;
+}
+
 // Each built place with its size, over as many blocks as it takes
 JsonValue built_places(runtime::InfiniteWorldStreamer& streamer, const CensusPart& part, ChunkCoord3D low) {
     enum class Built : std::uint8_t { Settlement, Dungeon, Mine };
@@ -421,7 +473,9 @@ JsonValue take_census(const Seed128& seed, const CensusPart& part) {
     auto streamer = std::make_unique<runtime::InfiniteWorldStreamer>(seed, 1u, 32u, blocks * 3u + 400u);
     const ChunkCoord3D low{part.middle.x - part.across / 2, part.middle.y - part.up / 2,
                            part.middle.z - part.across / 2};
-    JsonValue j = Part(*streamer, part).report();
+    const Part rock(*streamer, part);
+    JsonValue j = rock.report();
+    j["light"] = rock.light(*streamer);
     j["seed"] = hex_encode(seed);
     j["version"] = std::string(kEngineVersion);
 

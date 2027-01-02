@@ -105,4 +105,57 @@ std::vector<WorldInteractiveEntity> InfiniteWorldStreamer::planned_inhabitants(C
     return there;
 }
 
+namespace {
+
+void add_shine(std::vector<LightSource>& out, const Shine& shine, Vec3Mm at) {
+    out.push_back({shine, {at.x, at.y + std::llround(static_cast<double>(shine.up_m) * 1000.0), at.z}});
+}
+
+void add_lights_of_plan(std::vector<LightSource>& out, const ChunkPlan& plan) {
+    for (const auto& l : plan.lights)
+        out.push_back({{ShineOf::Place, 0.0f, l.radius, {l.r, l.g, l.b}, l.intensity},
+                       chunk_local_f_to_mm(plan.coord, l.lx, l.ly, l.lz)});
+}
+
+} // namespace
+
+std::vector<LightSource> InfiniteWorldStreamer::planned_lights(ChunkCoord3D c) {
+    std::vector<LightSource> out;
+    add_lights_of_plan(out, *ensure_plan(c.x, c.y, c.z));
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        std::erase_if(population().things, [c](const auto& thing) { return thing.home_chunk == c; });
+    }
+    for (const auto& e : planned_inhabitants(c))
+        if (const auto shine = shine_of(e.kind, e.subtype); shine && e.active) add_shine(out, *shine, e.pos_mm);
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (const auto& thing : population().things)
+        if (thing.home_chunk == c && thing.lit && thing.kind == PhysicsPropKind::HangingLantern)
+            add_shine(out, kShineOfLantern, thing.body.pos_mm);
+    return out;
+}
+
+std::vector<LightSource> InfiniteWorldStreamer::light_sources() const {
+    std::vector<LightSource> out;
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    for (const auto& [c, cached] : plans_)
+        if (cached.plan && std::max({std::llabs(c.x - origin_chunk_.x), std::llabs(c.y - origin_chunk_.y),
+                                     std::llabs(c.z - origin_chunk_.z)}) <= 2)
+            add_lights_of_plan(out, *cached.plan);
+    for (const auto& e : population().inhabitants)
+        if (const auto shine = shine_of(e.kind, e.subtype); shine && e.active && e.level >= world::RealizationTier::R3)
+            add_shine(out, *shine, e.pos_mm);
+    for (const auto& thing : population().things)
+        if (thing.active && thing.lit && thing.kind == PhysicsPropKind::HangingLantern &&
+            thing.level >= world::RealizationTier::R3)
+            add_shine(out, kShineOfLantern, thing.body.pos_mm);
+    for (const auto& thrown : projectiles_)
+        if (thrown.is_flare) add_shine(out, kShineOfFlare, thrown.pos_mm);
+    if (!spark_particles_.empty()) add_shine(out, kShineOfSparks, spark_particles_.front().pos_mm);
+    if (has_breadcrumb_)
+        add_shine(out, beacon_active_ ? kShineOfBeacon : kShineOfWaystone,
+                  {breadcrumb_mm_.x, breadcrumb_mm_.y - 300, breadcrumb_mm_.z});
+    return out;
+}
+
 } // namespace islwe::runtime

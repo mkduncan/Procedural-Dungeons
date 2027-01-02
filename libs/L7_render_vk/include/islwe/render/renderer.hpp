@@ -35,6 +35,9 @@ struct RenderFrameDesc {
     bool render_shadows{true};
     std::uint32_t shadow_index_count{0}; // 0 = draw all world_indices; >0 = draw only [0..shadow_index_count)
     float max_flicker_frac{-1.0f};       // <0 = shader default (5.5%); >=0 = explicit GPU flicker amplitude cap
+    float eye_time_s{-1.0f};             // When the eye sees it; <0 = the eye is used to this picture at once
+    float brightness_stops{0.0f};        // The setting, -kBrightnessStops to kBrightnessStops
+    float fixed_exposure{0.0f};          // 0 = what the eye is used to
     std::filesystem::path capture_screenshot_bmp_path; // When non-empty, copies BEFORE vkQueuePresentKHR
 };
 
@@ -165,6 +168,7 @@ struct RendererTelemetry {
     RenderUpscaleFilter upscale_filter{RenderUpscaleFilter::SharpenedBicubic};
     std::uint32_t shadow_cubemap_size{512};
     std::uint64_t frames_rendered{0};
+    EyeState eye{}; // After the last picture whose drawing has ended
 };
 
 // What a frame holds before exposure and tone curve: linear light, three floats a pixel, rows from the top (§14.5)

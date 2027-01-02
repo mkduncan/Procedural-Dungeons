@@ -14,6 +14,7 @@ add_executable(islwe_game
     play_core.cpp
     scripted_walk.cpp
     scripted_walk_figures.cpp
+    light_tour.cpp
 )
 target_link_libraries(islwe_game PRIVATE
     ISLWE::core

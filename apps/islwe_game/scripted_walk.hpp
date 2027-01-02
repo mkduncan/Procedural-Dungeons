@@ -5,6 +5,7 @@
 #include "islwe/navigation/walk_mesh.hpp"
 #include "islwe/platform/platform.hpp"
 #include "islwe/render/renderer.hpp"
+#include "light_tour.hpp"
 
 #include <array>
 #include <cmath>
@@ -35,6 +36,7 @@ enum class WalkFault : std::uint8_t {
     PaperWall,     // A wall is drawn across the way, and is not there, once in a minute.
     UndrawnWall,   // The walls around the player are not drawn, for two seconds of each minute.
     JumpingBodies, // Bodies are drawn 0.4 m aside in one of three frames.
+    LightInAir,    // A light from nothing shines before the eye, for two seconds of each minute.
 };
 [[nodiscard]] std::optional<WalkFault> parse_walk_fault(std::string_view name) noexcept;
 
@@ -132,6 +134,8 @@ private:
         std::map<std::string, std::int64_t> drawn_not_solid; // Places, by what is drawn there
         std::int64_t solid_not_drawn{0};
         std::int64_t deaths{0};
+        // Point lights, in one of five steps
+        std::int64_t lights{0}, lights_without_a_thing{0};
     };
     [[nodiscard]] Figures& now() noexcept { return figures_[paced() ? 0u : 1u]; }
 
@@ -173,6 +177,7 @@ private:
     void compare_solid_and_drawn(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer,
                                  const PlayState& st);
     void count_light(const std::vector<std::uint8_t>& rgb, std::size_t width, std::size_t height);
+    void count_lights_without_a_thing(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer);
     void count_loose_parts(runtime::InfiniteWorldStreamer& streamer);
     [[nodiscard]] std::array<float, 3> towards(float across, float up) const noexcept;
     void leave_walls_out(runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
@@ -246,6 +251,8 @@ private:
         double lit_share{0.0}; // Of the pixels that are not black
     };
     std::vector<Dark> dark_;
+    ThingsThatShine things_that_shine_;
+    std::set<std::tuple<std::int64_t, std::int64_t, std::int64_t>> places_lit_by_nothing_; // In metres of the world
 
     // Rock and things
     struct SeenSpan {

@@ -1938,7 +1938,7 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(offsetof(render::HudVertex, r) == 16u);
             CHECK(sizeof(render::PushConstants) == 128u);
             CHECK(sizeof(render::ShadowPushConstants) == 80u);
-            CHECK(sizeof(render::SceneLightsUbo) == 544u);
+            CHECK(sizeof(render::SceneLightsUbo) == 560u);
 
             const std::array<render::MemoryTypeProbe, 3> probes{{{0x01u}, {0x06u}, {0x07u}}};
             CHECK(render::find_memory_type_host(probes.data(), 3u, 0b111u, 0x06u) == 1u);
@@ -2677,8 +2677,8 @@ void gate_7_media_audio_klatt_bidi() {
                          {std::tuple{1280u, 720u, 1.0f}, std::tuple{1280u, 720u, 1.5f}, std::tuple{800u, 600u, 1.0f},
                           std::tuple{800u, 600u, 1.25f}, std::tuple{1024u, 600u, 1.5f}}) {
                         for (const auto& [m_page, m_rows, in_main_menu] :
-                             {std::tuple{0, 7, false}, std::tuple{1, 17, false}, std::tuple{2, 18, false},
-                              std::tuple{0, 6, true}, std::tuple{1, 17, true}, std::tuple{2, 18, true},
+                             {std::tuple{0, 8, false}, std::tuple{1, 17, false}, std::tuple{2, 18, false},
+                              std::tuple{0, 7, true}, std::tuple{1, 17, true}, std::tuple{2, 18, true},
                               std::tuple{3, 3, true}, std::tuple{game::PauseMenuState::kNewExpeditionPage, 4, true}}) {
                             render::HudCanvas menu_hud(mw, mh, nullptr);
                             game::UserSettings ms{};
@@ -2758,7 +2758,7 @@ void gate_7_media_audio_klatt_bidi() {
                             CHECK(pm.page == 0 && pm.cursor == row);
                         }
                         pm = saved;
-                        choose(pm, 5);
+                        choose(pm, 6);
                         CHECK(pm.quit_requested);
 
                         // Without a save the first row is a new expedition, and there is nothing to continue
@@ -2782,8 +2782,29 @@ void gate_7_media_audio_klatt_bidi() {
                         choose(pm, 0);
                         CHECK(pm.trigger_new_expedition && pm.new_seed == 2026u && !pm.open && !pm.trigger_continue);
                         pm = empty;
-                        choose(pm, 3);
+                        choose(pm, 4);
                         CHECK(pm.quit_requested);
+
+                        // The brightness moves by a quarter of a stop, ends at two stops each way, and is saved at once
+                        pm = empty;
+                        ms.brightness_steps = 0;
+                        for (int i = 0; i < 3; ++i) {
+                            platform::InputState down{};
+                            down.press(0x28);
+                            step(pm, down);
+                            step(pm, platform::InputState{});
+                        }
+                        for (const auto& [vk, presses, steps] : {std::tuple{0x27, 3, 3}, std::tuple{0x27, 12, 8},
+                                                                 std::tuple{0x25, 1, 7}, std::tuple{0x25, 30, -8}}) {
+                            for (int i = 0; i < presses; ++i) {
+                                key(pm, vk);
+                                step(pm, platform::InputState{});
+                            }
+                            game::UserSettings on_disk{};
+                            CHECK(pm.open && pm.page == 0 && ms.brightness_steps == steps &&
+                                  game::load_user_settings(s_path, on_disk) && on_disk.brightness_steps == steps);
+                        }
+                        ms.brightness_steps = 0;
                     }
                     // A seed is shown as `--seed` takes it, and a typed one never runs over
                     {
