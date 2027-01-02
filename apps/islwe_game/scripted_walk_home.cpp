@@ -168,7 +168,7 @@ JsonValue ScriptedWalk::ways_home_report() const {
         JsonValue j = JsonValue::object();
         j["from_m"] = JsonValue::array();
         for (const std::int64_t v : {w.from.x, w.from.y, w.from.z})
-            j["from_m"].mutable_array().push_back(v / 1000);
+            j["from_m"].mutable_array().emplace_back(v / 1000);
         j["length_dm"] = static_cast<std::int64_t>(std::llround(w.length_m * 10.0));
         j["seconds"] = w.steps / 20;
         j["flares"] = w.flares;
