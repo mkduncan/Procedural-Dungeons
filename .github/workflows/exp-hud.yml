@@ -72,21 +72,9 @@ jobs:
         LP_NUM_THREADS: '4'
       run: 'mkdir -p out; set +e
 
-        python3 - <<''PY''
+        grep -c . /dev/null
 
-        p=''tests/islwe_tests/play_in_the_dark.cpp''; t=open(p).read()
-
-        a="        least = std::min(least, (std::max(one, other) + 0.05) / (std::min(one, other) + 0.05));\n"; assert a in t
-
-        t=t.replace(a,a+''        if ((std::max(one, other) + 0.05) / (std::min(one, other) + 0.05) < 4.5) std::printf("LOW %.3f %.3f colour %.2f %.2f %.2f letter %.3f behind %.3f\n", double(x), double(y), double(v[i].r), double(v[i].g), double(v[i].b), one, other);\n'')
-
-        t=t.replace("#include <cstddef>","#include <cstddef>\n#include <cstdio>"); open(p,''w'').write(t)
-
-        PY
-
-        cmake --build --preset determinism --target islwe_tests > out/build.txt 2>&1; grep -E "error|FAILED" out/build.txt | head; tail -1 out/build.txt
-
-        timeout 900 ./build/determinism/tests/islwe_tests/islwe_tests --gate 7 > out/gate7.txt 2>&1; echo "exit $?"; grep -E ''FAIL|\[7\.9|assertions'' out/gate7.txt | cut -c1-400 | tail -20; grep LOW out/gate7.txt | head -60; grep -c LOW out/gate7.txt
+        timeout 900 ./build/determinism/tests/islwe_tests/islwe_tests --gate 7 > out/gate7.txt 2>&1; echo "exit $?"; grep -E ''FAIL|\[7\.9|assertions'' out/gate7.txt | cut -c1-400 | tail -20
 
         echo "== without room"
 
