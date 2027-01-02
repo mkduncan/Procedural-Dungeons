@@ -25,7 +25,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 6eaa8925976b4f548ce3cdd37595342c2bcf84b1
+        ref: 04a0ad5b636fecf9dccf4abf43ebc5857222e5e4
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
