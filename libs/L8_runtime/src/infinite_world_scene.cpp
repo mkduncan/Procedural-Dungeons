@@ -737,7 +737,8 @@ void InfiniteWorldStreamer::build_render_scene(
         const float d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > kSeenM * kSeenM || !should_emit(l.lx, l.ly, l.lz, 1.0f, true)) continue;
         if (l.of == PlaceLight::Fire) {
-            append_flame(verts_out, indices_out, l.lx, l.ly - 0.48f, l.lz, time_s + 3.7f * l.lx);
+            const float in_its_chunk = l.lx - kChunkM * std::floor(l.lx / kChunkM); // Wherever one looks from
+            append_flame(verts_out, indices_out, l.lx, l.ly - 0.48f, l.lz, time_s + 3.7f * in_its_chunk);
         } else if (l.of == PlaceLight::Forge) {
             append_box_mesh(verts_out, indices_out, l.lx + 0.29f, l.ly - 0.20f, l.lz - 0.35f, 0.02f, 0.20f, 0.26f, 6u,
                             2.15f, 0.82f, 0.22f, 0.75f);
