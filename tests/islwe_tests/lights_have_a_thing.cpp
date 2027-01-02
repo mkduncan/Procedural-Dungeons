@@ -3,6 +3,7 @@
 #include "infinite_world.hpp"
 
 #include "islwe/core/spatial.hpp"
+#include "islwe/render/renderer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace islwe::tests {
@@ -75,6 +77,76 @@ void lights_come_by_and_by() {
     CHECK(rooms == 3u && came_or_went >= 3u && most < 0.15f);
 }
 
+// The same for somebody who turns round where more lights are in view than a picture has place for: of a light that is
+// in view in two pictures, one after the other, no more than a seventh may come or go between them.
+void lights_stay_when_one_turns_round() {
+    runtime::InfiniteWorldStreamer st(seed128_from_u64(42ull, 0ull), 0u);
+    const auto proj = render::make_vulkan_perspective(1.10f, 16.0f / 9.0f, 0.10f, 256.0f);
+    std::size_t rooms = 0u, looked_at = 0u, changed = 0u;
+    float most = 0.0f;
+    for (std::int64_t i = 0; i < 125 && rooms < 3u; ++i) {
+        const ChunkCoord3D c{i % 5 - 2, i / 25 - 2, i / 5 % 5 - 2};
+        if (st.ensure_plan(c.x, c.y, c.z)->lights.size() < 4u) continue;
+        ++rooms;
+        float x = 16.384f, y = 12.0f, z = 16.384f;
+        st.teleport_to_chunk(c.x, c.y, c.z, x, y, z, true);
+        struct Light {
+            std::array<float, 3> at{};
+            float candela{0.0f};
+        };
+        std::map<std::uint64_t, Light> before;
+        std::map<std::uint64_t, float> whole; // The most that there ever was of it
+        std::array<float, 16> view_before{};
+        std::vector<std::pair<std::uint64_t, float>> changes;
+        const auto in_view = [](const std::array<float, 16>& m, const std::array<float, 3>& p) {
+            const auto row = [&](std::size_t r) {
+                return m[r] * p[0] + m[r + 4u] * p[1] + m[r + 8u] * p[2] + m[r + 12u];
+            };
+            return row(3u) > 0.3f && std::fabs(row(0u)) < 0.95f * row(3u) && std::fabs(row(1u)) < 0.95f * row(3u);
+        };
+        for (int step = 0; step < 150; ++step) {
+            const float yaw = 0.05f * static_cast<float>(step);
+            const auto view = render::mul_mat4(
+                proj, render::make_look_at(x, y, z, x + std::sin(yaw), y, z - std::cos(yaw), 0.0f, 1.0f, 0.0f));
+            std::vector<render::GpuPresentationVertex> vertices;
+            std::vector<std::uint32_t> indices;
+            render::SceneLightsUbo picture{};
+            std::array<std::uint64_t, render::kMaxSceneLights> ids{};
+            runtime::ScenePresentationOptions few{};
+            few.max_point_lights = 32u;
+            few.flicker_cap_frac = 0.0f;
+            few.light_ids_out = &ids;
+            st.build_render_scene(1.0f, x, y, z, 0.0f, 0.0f, 0.0f, 0.0f, vertices, indices, picture, nullptr, &view,
+                                  nullptr, yaw, 0.0f, &few);
+            std::map<std::uint64_t, Light> now;
+            for (std::size_t k = 0; k < static_cast<std::size_t>(picture.meta[0]); ++k) {
+                const auto& p = picture.pos_rad[k];
+                now[ids[k]] = {{p[0], p[1], p[2]}, picture.col_int[k][3]};
+                whole[ids[k]] = std::max(whole[ids[k]], picture.col_int[k][3]);
+            }
+            const auto change = [&](std::uint64_t id, const Light& l, float by) {
+                if (step > 0 && in_view(view_before, l.at) && in_view(view, l.at)) changes.emplace_back(id, by);
+            };
+            for (const auto& [id, l] : now)
+                change(id, l, std::fabs(l.candela - (before.contains(id) ? before[id].candela : 0.0f)));
+            for (const auto& [id, l] : before)
+                if (!now.contains(id)) change(id, l, l.candela);
+            before = std::move(now);
+            view_before = view;
+        }
+        for (const auto& [id, by] : changes) {
+            const float part = by / std::max(whole[id], 0.001f);
+            most = std::max(most, part);
+            changed += part > 0.01f ? 1u : 0u;
+        }
+        looked_at += changes.size();
+    }
+    std::cout << "[5.25] turning round in " << rooms << " rooms: " << looked_at << " looks at a light in view, "
+              << changed << " of them at one that was not as strong as before, at most " << most
+              << " of a light came or went from picture to picture\n";
+    CHECK(rooms == 3u && looked_at >= 1000u && changed >= 50u && most < 0.15f);
+}
+
 constexpr std::array<std::array<float, 3>, 5> kChalk{{{0.35f, 1.75f, 1.35f},
                                                       {1.85f, 1.45f, 0.25f},
                                                       {0.28f, 1.15f, 1.95f},
@@ -115,6 +187,7 @@ void lights_have_a_thing() {
             };
             for (std::size_t k = 0; k < static_cast<std::size_t>(picture.meta[0]); ++k) {
                 const auto& p = picture.pos_rad[k];
+                if (std::hypot(p[0] - x, p[1] - y, p[2] - z) > 88.0f) continue; // Behind the veil, as its thing is
                 const auto mm = [](std::int64_t chunk, float m) {
                     return chunk * kChunkExtentMm + std::llround(static_cast<double>(m) * 1000.0);
                 };
@@ -167,11 +240,14 @@ void lights_have_a_thing() {
               << " of them without a light\n";
     CHECK(pictures >= 5u && lights >= 3u * pictures);
     lights_come_by_and_by();
+    lights_stay_when_one_turns_round();
 }
 
 // 5.26 Without a lamp, a lurker sees the player who stands beside a brazier, and not in the dark next to it (§11.4).
 // Each room with a brazier and a lurker near the start of four worlds: a step beside the fire, and at up to four places
-// within 12 m of it that no light reaches, all of them in a clear line from the lurker's head.
+// within 12 m of it that its light does not reach and where there is less than one lux, a fortieth of what falls on
+// somebody beside the fire. All of them are in a clear line from the lurker's head, the dark ones 4 m from it or more:
+// from less far away it makes out somebody in the last light (§11.4).
 void seen_beside_a_brazier() {
     std::size_t beside = 0u, beside_missed = 0u, dark = 0u, dark_seen = 0u, both = 0u, rooms = 0u;
     for (const std::uint64_t seed : {42ull, 777ull, 2026ull, 99999ull}) {
@@ -237,11 +313,16 @@ void seen_beside_a_brazier() {
                     const Vec3Mm head{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
                     const double far_mm = apart(eye, head);
                     if (far_mm > 15'000.0 || far_mm < 1'500.0 || !free_way(head, eye, e.id)) continue;
-                    if (k >= 12 && std::ranges::any_of(sources, [&](const auto& s) {
-                            return apart(s.at_mm, eye) < 1'000.0 * static_cast<double>(s.shine.reach_m) &&
-                                   free_way(eye, s.at_mm, {});
-                        }))
-                        continue;
+                    if (k >= 12) {
+                        if (far_mm < 4'000.0 || free_way(eye, fire, {})) continue;
+                        double lux = 0.0;
+                        for (const auto& s : sources) {
+                            const double m = 0.001 * apart(s.at_mm, body);
+                            if (lux < 0.9 && m < static_cast<double>(s.shine.reach_m) && free_way(body, s.at_mm, {}))
+                                lux += static_cast<double>(s.shine.candela) / std::max(m * m, 0.01);
+                        }
+                        if (lux >= 0.9) continue;
+                    }
                     runtime::FpsControllerState quiet{};
                     quiet.lantern_lit = false;
                     const auto origin = st.origin_chunk();
@@ -255,7 +336,7 @@ void seen_beside_a_brazier() {
                     if (k < 12 && mlx >= 20'000) {
                         ++(sees ? beside : beside_missed);
                         seen_here = seen_here || sees;
-                    } else if (k >= 12 && mlx == 0) {
+                    } else if (k >= 12 && mlx < 1'000) {
                         ++(sees ? dark_seen : dark);
                         hidden_here += sees ? 0u : 1u;
                     }

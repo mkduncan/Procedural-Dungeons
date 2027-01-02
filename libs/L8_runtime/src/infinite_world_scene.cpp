@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace islwe::runtime {
@@ -126,6 +129,7 @@ void InfiniteWorldStreamer::build_render_scene(
     if (pres_opts && pres_opts->static_shadow_chunk_draws_out) pres_opts->static_shadow_chunk_draws_out->clear();
 
     struct RankedLight {
+        bool in_view{};   // Its light may fall on something in the picture
         float sort_key{}; // Less for what matters more to the picture
         std::uint64_t id{};
         std::array<float, 4> at{};
@@ -145,8 +149,8 @@ void InfiniteWorldStreamer::build_render_scene(
         float candela = s.candela;
         if (s.burns) candela *= 1.0f + flame_flickers * std::sin(time_s * 7.1f + static_cast<float>(id % 628u) * 0.01f);
         if (of_folk) candela *= std::min((kFolkSeenM - d) / (kFolkSeenM - kFolkInFullM), 1.0f);
-        const float rank = d / std::pow(s.candela, 0.25f);
-        all_lights.push_back({may_fall_into_view ? rank : rank + 1000.0f,
+        all_lights.push_back({may_fall_into_view,
+                              d / std::pow(s.candela, 0.25f),
                               std::max<std::uint64_t>(id, 1u),
                               {lx, ly, lz, s.reach_m},
                               {s.rgb[0], s.rgb[1], s.rgb[2], candela}});
@@ -1040,12 +1044,14 @@ void InfiniteWorldStreamer::build_render_scene(
         for (const auto& sp : local_sparks) {
             const auto sl = mm_to_chunk_local_f(sp.pos_mm, cur_origin);
             if (!should_emit(sl[0], sl[1], sl[2], 0.5f, false)) continue;
-            const float fade = std::clamp(sp.life_s / std::max(0.05f, sp.max_life_s), 0.0f, 1.0f);
+            const float fade = sp.glow();
             append_box_mesh(verts_out, indices_out, sl[0], sl[1], sl[2], 0.018f * fade + 0.006f, 0.018f * fade + 0.006f,
                             0.032f * fade + 0.008f, 6u, sp.r * fade, sp.g * fade, sp.b * fade, 0.95f);
         }
-        const auto s0l = mm_to_chunk_local_f(local_sparks.front().pos_mm, cur_origin);
-        push_shine(number_of(ShineOf::Sparks), s0l[0], s0l[1], s0l[2], kShineOfSparks);
+        if (const auto light = light_of_sparks(local_sparks)) {
+            const auto at = mm_to_chunk_local_f(light->at_mm, cur_origin);
+            push_shine(number_of(ShineOf::Sparks), at[0], at[1], at[2], light->shine);
+        }
     }
     for (const auto& sc : near_chunks) {
         if (sc.r > 0 || !sc.plan) continue;
@@ -1228,17 +1234,39 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.shadow_triangles += static_shadow_tris;
     last_lod_stats_ = stats;
 
-    std::sort(all_lights.begin(), all_lights.end(), [](const RankedLight& a, const RankedLight& b) {
-        return a.sort_key != b.sort_key ? a.sort_key < b.sort_key : a.id < b.id;
+    std::ranges::sort(all_lights, [](const RankedLight& a, const RankedLight& b) {
+        return std::tuple(!a.in_view, a.sort_key, a.id) < std::tuple(!b.in_view, b.sort_key, b.id);
     });
-    const std::size_t n_lights = std::min({static_cast<std::size_t>(pres_opts ? pres_opts->max_point_lights : 128u),
-                                           render::kMaxSceneLights, all_lights.size()});
-    // Where there are more than there is place for, the last of them are dim, so that none comes or goes at once.
-    if (n_lights < all_lights.size()) {
-        const float end = all_lights[n_lights].sort_key;
-        for (std::size_t i = 0; i < n_lights; ++i)
-            all_lights[i].light[3] *= std::clamp((end - all_lights[i].sort_key) / (0.2f * end), 0.0f, 1.0f);
+    // Where more are in view than there is place for, the last of them are dim. What was in view in the picture before
+    // changes by a twentieth of its strength at most, so that none comes or goes at once when somebody turns round.
+    // A quarter of the places is for those that are on their way out.
+    const std::size_t places =
+        std::min<std::size_t>(pres_opts ? pres_opts->max_point_lights : 128u, render::kMaxSceneLights);
+    const std::size_t steady = places - places / 4u;
+    const auto first_out_of_view = std::ranges::find(all_lights, false, &RankedLight::in_view);
+    const auto how_many_in_view = static_cast<std::size_t>(first_out_of_view - all_lights.begin());
+    const float end = how_many_in_view > steady ? all_lights[steady].sort_key : std::numeric_limits<float>::max();
+    std::unordered_map<std::uint64_t, float> shares;
+    for (auto l = all_lights.begin(); l != first_out_of_view; ++l) {
+        float share = std::clamp((end - l->sort_key) / (0.2f * end), 0.0f, 1.0f);
+        if (const auto before = light_shares_.find(l->id); before != light_shares_.end())
+            share = std::clamp(share, before->second - 0.05f, before->second + 0.05f);
+        shares[l->id] = share;
     }
+    const auto share_of = [&](const RankedLight& l) { return l.in_view ? shares[l.id] : 1.0f; };
+    std::erase_if(all_lights, [&](const RankedLight& l) { return share_of(l) <= 0.0f; });
+    const auto shown = static_cast<std::size_t>(std::ranges::count(all_lights, true, &RankedLight::in_view));
+    if (shown > places) { // Then those go of which there is least
+        std::ranges::stable_sort(all_lights, [&](const RankedLight& a, const RankedLight& b) {
+            return std::tuple(!a.in_view, -share_of(a)) < std::tuple(!b.in_view, -share_of(b));
+        });
+        for (std::size_t i = places; i < shown; ++i)
+            shares[all_lights[i].id] = 0.0f;
+    }
+    const std::size_t n_lights = std::min(places, all_lights.size());
+    for (std::size_t i = 0; i < n_lights; ++i)
+        all_lights[i].light[3] *= share_of(all_lights[i]);
+    light_shares_ = std::move(shares);
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const auto in_pattern = [](std::int64_t chunk) {
         const std::int64_t n = render::kPatternChunks;
