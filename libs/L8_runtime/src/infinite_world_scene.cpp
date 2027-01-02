@@ -728,7 +728,7 @@ void InfiniteWorldStreamer::build_render_scene(
     for (const auto& l : place_lights) {
         const float dx = l.lx - cam_lx, dy = l.ly - cam_ly, dz = l.lz - cam_lz;
         const float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 > kSeenM * kSeenM || !should_emit(l.lx, l.ly, l.lz, 1.0f, false)) continue;
+        if (d2 > kSeenM * kSeenM || !should_emit(l.lx, l.ly, l.lz, 1.0f, true)) continue;
         if (l.of == PlaceLight::Fire) {
             append_flame(verts_out, indices_out, l.lx, l.ly - 0.48f, l.lz, time_s + 3.7f * l.lx);
         } else if (l.of == PlaceLight::Forge) {

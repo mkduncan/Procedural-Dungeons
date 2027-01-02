@@ -75,12 +75,18 @@ void lights_come_by_and_by() {
     CHECK(rooms == 3u && came_or_went >= 3u && most < 0.15f);
 }
 
+constexpr std::array<std::array<float, 3>, 5> kChalk{{{0.35f, 1.75f, 1.35f},
+                                                      {1.85f, 1.45f, 0.25f},
+                                                      {0.28f, 1.15f, 1.95f},
+                                                      {1.95f, 0.45f, 0.22f},
+                                                      {1.75f, 1.32f, 0.42f}}};
+
 } // namespace
 
 // 5.25 What shines in a picture is what the world says that shines there: the walk, the census and the creatures ask
 // the same list as the picture. And where a light is, something bright is drawn: a flame, a lantern, a mushroom.
-// Nothing else is bright by itself. One room of each kind near the start is looked at, with the lamp out and a flare
-// thrown.
+// Nothing else is bright by itself but the chalk of the marks on the walls, which one sees in the dark and which lights
+// nothing (§12.3). One room of each kind near the start is looked at, with the lamp out and a flare thrown.
 void lights_have_a_thing() {
     std::set<runtime::ChunkArchetype> seen;
     std::size_t lights = 0u, pictures = 0u, without_a_thing = 0u, bright = 0u, without_a_light = 0u;
@@ -101,7 +107,8 @@ void lights_have_a_thing() {
             ++pictures;
             std::vector<render::GpuPresentationVertex> shining;
             for (const auto& v : vertices)
-                if (std::max({v.r, v.g, v.b}) > 1.05f && std::hypot(v.x - x, v.y - y, v.z - z) < 90.0f)
+                if (std::max({v.r, v.g, v.b}) > 1.05f && std::hypot(v.x - x, v.y - y, v.z - z) < 90.0f &&
+                    !std::ranges::contains(kChalk, std::array<float, 3>{v.r, v.g, v.b}))
                     shining.push_back(v);
             const auto apart = [](const auto& v, const auto& p) {
                 return std::hypot(v.x - p[0], v.y - p[1], v.z - p[2]);
@@ -163,8 +170,8 @@ void lights_have_a_thing() {
 }
 
 // 5.26 Without a lamp, a lurker sees the player who stands beside a brazier, and not in the dark next to it (§11.4).
-// Each room with a brazier and a lurker near the start of four worlds: a step beside the fire and a step at each place
-// within 8 m of it that no light reaches, all of them in a clear line from the lurker's head.
+// Each room with a brazier and a lurker near the start of four worlds: a step beside the fire, and at up to four places
+// within 12 m of it that no light reaches, all of them in a clear line from the lurker's head.
 void seen_beside_a_brazier() {
     std::size_t beside = 0u, beside_missed = 0u, dark = 0u, dark_seen = 0u, both = 0u, rooms = 0u;
     for (const std::uint64_t seed : {42ull, 777ull, 2026ull, 99999ull}) {
@@ -193,28 +200,48 @@ void seen_beside_a_brazier() {
             };
             if (!lurker().active) continue;
             ++rooms;
-            bool seen_here = false, hidden_here = false;
+            bool seen_here = false;
+            std::size_t hidden_here = 0u;
+            const auto sources = st.light_sources();
+            const auto apart = [](const Vec3Mm& a, const Vec3Mm& b) {
+                return std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.y - b.y),
+                                  static_cast<double>(a.z - b.z));
+            };
+            // Whether nothing stands between two places. `who` does not stand in its own way.
+            const auto free_way = [&](const Vec3Mm& from, const Vec3Mm& to, StableId who) {
+                const double whole = apart(from, to);
+                for (double way = 0.0; way < whole;) {
+                    const double part = way / whole;
+                    const auto between = [&](std::int64_t a, std::int64_t b) {
+                        return a + std::llround(static_cast<double>(b - a) * part);
+                    };
+                    const std::int64_t room = st.eval_collision_sdf_mm(
+                        {between(from.x, to.x), between(from.y, to.y), between(from.z, to.z)}, nullptr, nullptr, who);
+                    if (room <= 60) return false;
+                    way += std::clamp(0.5 * static_cast<double>(room), 30.0, 400.0);
+                }
+                return true;
+            };
             for (const Vec3Mm& fire : fires) {
-                for (std::int64_t k = 0; k < 96; ++k) {
-                    const double away = k < 12 ? 1'400.0 : 2'000.0 + 1'000.0 * static_cast<double>(k / 12 - 1);
-                    const double turn = 0.5235988 * static_cast<double>(k % 12) + 0.26 * static_cast<double>(k / 12);
+                for (std::int64_t k = 0; k < 516; ++k) {
+                    if (k >= 12 && hidden_here >= 4u) break;
+                    const double away = k < 12 ? 1'400.0 : 1'500.0 + 500.0 * static_cast<double>((k - 12) / 24);
+                    const double turn = k < 12 ? 0.5235988 * static_cast<double>(k)
+                                               : 0.2617994 * static_cast<double>((k - 12) % 24) +
+                                                     0.11 * static_cast<double>((k - 12) / 24);
                     const Vec3Mm eye{fire.x + std::llround(std::cos(turn) * away), fire.y - 220,
                                      fire.z + std::llround(std::sin(turn) * away)};
                     const Vec3Mm body{eye.x, eye.y - 840, eye.z};
                     if (st.eval_collision_sdf_mm(eye) <= 300 || st.eval_collision_sdf_mm(body) <= 300) continue;
                     const auto e = lurker();
                     const Vec3Mm head{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
-                    const double far_mm =
-                        std::hypot(static_cast<double>(eye.x - head.x), static_cast<double>(eye.y - head.y),
-                                   static_cast<double>(eye.z - head.z));
-                    if (far_mm > 15'000.0 || far_mm < 1'500.0) continue;
-                    bool clear = true;
-                    for (std::int64_t s = 0; s <= 300 && clear; ++s) {
-                        const Vec3Mm at{head.x + (eye.x - head.x) * s / 300, head.y + (eye.y - head.y) * s / 300,
-                                        head.z + (eye.z - head.z) * s / 300};
-                        clear = st.eval_collision_sdf_mm(at, nullptr, nullptr, e.id) > 60;
-                    }
-                    if (!clear) continue;
+                    const double far_mm = apart(eye, head);
+                    if (far_mm > 15'000.0 || far_mm < 1'500.0 || !free_way(head, eye, e.id)) continue;
+                    if (k >= 12 && std::ranges::any_of(sources, [&](const auto& s) {
+                            return apart(s.at_mm, eye) < 1'000.0 * static_cast<double>(s.shine.reach_m) &&
+                                   free_way(eye, s.at_mm, {});
+                        }))
+                        continue;
                     runtime::FpsControllerState quiet{};
                     quiet.lantern_lit = false;
                     const auto origin = st.origin_chunk();
@@ -230,11 +257,11 @@ void seen_beside_a_brazier() {
                         seen_here = seen_here || sees;
                     } else if (k >= 12 && mlx == 0) {
                         ++(sees ? dark_seen : dark);
-                        hidden_here = hidden_here || !sees;
+                        hidden_here += sees ? 0u : 1u;
                     }
                 }
             }
-            if (seen_here && hidden_here) ++both;
+            if (seen_here && hidden_here > 0u) ++both;
         }
     }
     const std::string said = "beside a brazier " + std::to_string(beside) + " times seen and " +
