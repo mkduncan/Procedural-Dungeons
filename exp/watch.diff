@@ -1,0 +1,88 @@
+diff --git a/apps/islwe_game/scripted_walk.hpp b/apps/islwe_game/scripted_walk.hpp
+index 30de890..bf42054 100644
+--- a/apps/islwe_game/scripted_walk.hpp
++++ b/apps/islwe_game/scripted_walk.hpp
+@@ -161,6 +161,7 @@ private:
+ 
+     // What is counted
+     void note(const std::string& kind, Vec3Mm at, std::string what);
++    void watch_body(runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
+     void count_falls(const world::World& w, runtime::InfiniteWorldStreamer& streamer);
+     void count_heaps(runtime::InfiniteWorldStreamer& streamer);
+     void count_things_in_air(runtime::InfiniteWorldStreamer& streamer, Vec3Mm eye);
+@@ -213,6 +214,9 @@ private:
+     std::pair<StableId, std::uint32_t> use_{};
+     Vec3Mm use_at_{}, last_steer_eye_{};
+     std::int64_t use_left_{0}, uses_{0}, hangs_{0}, hung_{0};
++    QuantizedWorldPoint stood_at_{};
++    std::int64_t still_in_air_{0}, still_on_ground_{0}; // For how many steps
++    std::int64_t hung_a_second_{0}, held_by_its_side_{0}, eye_in_rock_{0};
+     std::int64_t steps_without_light_{0};
+     Vec3Mm dig_at_{};
+     Vec3Mm confined_at_{};
+diff --git a/apps/islwe_game/scripted_walk_figures.cpp b/apps/islwe_game/scripted_walk_figures.cpp
+index 2cba275..45baa6d 100644
+--- a/apps/islwe_game/scripted_walk_figures.cpp
++++ b/apps/islwe_game/scripted_walk_figures.cpp
+@@ -274,6 +274,34 @@ void ScriptedWalk::note(const std::string& kind, Vec3Mm at, std::string what) {
+     if (++notes_by_kind_[kind] <= kNotesOfAKind) notes_.push_back({step_, kind, at, std::move(what)});
+ }
+ 
++// A body that is in the air for more than a second and does not move hangs. One that stands for a second with no floor
++// within its width is held by its side.
++void ScriptedWalk::watch_body(runtime::InfiniteWorldStreamer& streamer, const PlayState& st) {
++    const auto& body = streamer.authoritative_character_body();
++    const bool still = body.pos == stood_at_ && !body.mantling && !st.fps_ctrl.is_dead && step_ > 0;
++    stood_at_ = body.pos;
++    const bool stands = body.mode == physics::LocomotionMode::Stand || body.mode == physics::LocomotionMode::Crouch ||
++                        body.mode == physics::LocomotionMode::Crawl;
++    still_in_air_ = still && stands && !body.grounded ? still_in_air_ + 1 : 0;
++    still_on_ground_ = still && stands && body.grounded ? still_on_ground_ + 1 : 0;
++    const Vec3Mm feet{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
++    if (still_in_air_ == 21) {
++        ++hung_a_second_;
++        note("hangs for a second", feet, "in the air, and does not move");
++    }
++    if (still_on_ground_ != 20) return;
++    for (int i = 0; i < 17; ++i) {
++        const double a = i * (std::numbers::pi / 4.0), far = i == 0 ? 0.0 : (i < 9 ? 160.0 : 320.0);
++        const std::int64_t x = feet.x + std::llround(far * std::sin(a)), z = feet.z + std::llround(far * std::cos(a));
++        for (const std::int64_t up : {-100, -2, 100})
++            if (streamer.eval_collision_sdf_mm({x, feet.y + up, z}) <= 0 &&
++                streamer.eval_collision_sdf_mm({x, feet.y + up + 250, z}) > 0)
++                return;
++    }
++    ++held_by_its_side_;
++    note("held by its side", feet, "stands for a second with no floor below it");
++}
++
+ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& streamer, const PlayState& st,
+                               float echo_s) {
+     auto& f = now();
+@@ -331,6 +359,7 @@ void ScriptedWalk::after_step(world::World& w, runtime::InfiniteWorldStreamer& s
+     }
+     if (step_ % 200 == 199) std::erase_if(known_bodies_, [&](const auto& b) { return b.second.step != step_; });
+ 
++    watch_body(streamer, st);
+     count_falls(w, streamer);
+     count_heaps(streamer);
+     if (step_ % 20 == 0) count_things_in_air(streamer, eye);
+@@ -663,6 +692,8 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
+     tan_y_ = std::tan(std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (std::numbers::pi_v<float> / 360.0f));
+     tan_x_ = tan_y_ * aspect;
+ 
++    if (streamer.eval_local_sdf(eye_[0], eye_[1], eye_[2]) < 0.0f && ++eye_in_rock_ <= kNotesOfAKind)
++        note("eye in the rock", player_mm(streamer, st), "");
+     put_in_fault(frame, streamer, st);
+     ++now().frames;
+     if (part >= 1.0f && step_ % kRaysEverySteps == 0) look_for_chunks(frame, streamer, st);
+@@ -1317,6 +1348,9 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
+     way["digs"] = digs_;
+     way["things_used"] = uses_;
+     way["hung_at_the_rock"] = hung_;
++    way["hung_for_a_second"] = hung_a_second_;
++    way["held_by_its_side"] = held_by_its_side_;
++    way["frames_with_the_eye_in_rock"] = eye_in_rock_;
+     way["did_not_get_out"] = static_cast<std::int64_t>(traps_.size());
+     way["steps_without_oil"] = steps_without_light_;
+     way["before_the_first_hall_mm"] = rounded(before_first_hall_m_);
