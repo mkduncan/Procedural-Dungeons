@@ -46,7 +46,7 @@ void lights_have_a_thing() {
             for (std::size_t k = 0; k < static_cast<std::size_t>(picture.meta[0]); ++k) {
                 const auto& p = picture.pos_rad[k];
                 const auto mm = [](std::int64_t chunk, float m) {
-                    return chunk * runtime::kChunkExtentMm + std::llround(static_cast<double>(m) * 1000.0);
+                    return chunk * kChunkExtentMm + std::llround(static_cast<double>(m) * 1000.0);
                 };
                 const Vec3Mm at{mm(origin.x, p[0]), mm(origin.y, p[1]), mm(origin.z, p[2])};
                 ++lights;
