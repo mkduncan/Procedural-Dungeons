@@ -670,7 +670,25 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
     count_bodies(part, frame, streamer);
     if (part >= 1.0f) count_obstacles(frame, streamer, st);
     if (part >= 1.0f && step_ % 20 == 15) compare_solid_and_drawn(frame, streamer, st);
+    if (part >= 1.0f && step_ % 5 == 2) count_lights_without_a_thing(frame, streamer);
     ++frame_;
+}
+
+void ScriptedWalk::count_lights_without_a_thing(const render::RenderFrameDesc& frame,
+                                                runtime::InfiniteWorldStreamer& streamer) {
+    const auto found = things_that_shine_.lights_without(frame, streamer);
+    now().lights += found.looked_at;
+    for (const Vec3& l : found.without) {
+        ++now().lights_without_a_thing;
+        const Vec3Mm at = world_mm(l, streamer.origin_chunk());
+        if (!places_lit_by_nothing_.insert({floor_div(at.x, 1'000), floor_div(at.y, 1'000), floor_div(at.z, 1'000)})
+                 .second)
+            continue;
+        char what[64];
+        std::snprintf(what, sizeof(what), "%.0f m from the eye",
+                      static_cast<double>(std::hypot(l[0] - eye_[0], l[1] - eye_[1], l[2] - eye_[2])));
+        note("light from nothing", at, what);
+    }
 }
 
 // From the eye through a point of the picture: -1 to 1, to the right and up
@@ -738,6 +756,8 @@ void ScriptedWalk::put_in_fault(render::RenderFrameDesc& frame, runtime::Infinit
             return std::fabs(d.offset_m[0]) < 1.0f && std::fabs(d.offset_m[1]) < 1.0f &&
                    std::fabs(d.offset_m[2]) < 1.0f;
         });
+    } else if (options_.fault == WalkFault::LightInAir && (second == 10 || second == 11)) {
+        put_light_before_eye(frame, look_);
     } else if (options_.fault == WalkFault::PaperWall) {
         if (second == 20 && !fault_at_ && wants_forward_) {
             const Vec3Mm feet = feet_of(last_eye_, st);
@@ -1294,6 +1314,8 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
         c["vanished"] = f.vanished;
         c["longest_gap_frames"] = f.longest_gap_frames;
         j["chunks"] = std::move(c);
+        j["lights"]["in_view"] = f.lights;
+        j["lights"]["without_a_thing"] = f.lights_without_a_thing;
         (void)with_streaming;
         return j;
     };
@@ -1369,6 +1391,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
         dark["least_lit_share_milli"] = rounded(std::ranges::min_element(dark_, {}, &Dark::lit_share)->lit_share);
     }
     root["lamp_off"] = std::move(dark);
+    root["places_lit_by_nothing"] = static_cast<std::int64_t>(places_lit_by_nothing_.size());
 
     JsonValue pace = JsonValue::object();
     const auto paced_s = static_cast<double>(paced_end_us_ > start_us_ ? paced_end_us_ - start_us_ : 0u) * 1e-6;

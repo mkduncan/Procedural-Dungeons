@@ -961,6 +961,7 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `REL-370` | 2027-01-01 | `14a91d6` | `release.yml` tag `v3.7.0` | Win + Linux | PASS 4/4; `v3.7.0` published | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53201754960 | Both digests equal `SHA256SUMS`. |
 | `LIGHT-380a` | 2027-01-02 | `5542924` | experiment: `gate_8` with the validation layer | Linux | S01, S12 and S13 on the picture of 3.7.0: red, figures in part-16. Three older checks failed, and were mended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53229970213 | - |
 | `REGEN-380a` | 2027-01-02 | `514bbcc` | `regen-gate8-refs.yml`, `09` only | Linux | Mean difference `7.7`: the turntable has a black background now, because nothing is drawn there | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53230824861 | - |
+| `TOUR-380a` | 2027-01-02 | `cdd1f5e` | experiment: `--light-tour`, walks and a census of 6 worlds, each with and without `--fault light-in-air` | Linux | The picture of 3.7.0: 163 of the 825 lights in view come from nothing (344 of 1095 with the fault), each point behind rock is lit, one wall differs by 22.7 % across a border | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53240897388 | - |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)

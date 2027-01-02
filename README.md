@@ -161,12 +161,12 @@ All eight say their version, `3.7.0`, with `--version`, explain themselves with 
 | `gate_2_spatial_and_predicates` | Places in millimetres, exact geometry, and the directions of the camera | `84` | `722` |
 | `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `653` | `124,638` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,256` | `117,700` |
-| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `459` | `1,337` |
+| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `461` | `1,466` |
 | `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `713` | `1,993` |
 | `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `656` | `1,941` |
 | `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `200` | `3,261` |
-| **Gates 1 to 7** | Without a graphics card | **`4,203`** | **`249,457`** |
-| **All** | | **`4,403`** | **`252,718`** |
+| **Gates 1 to 7** | Without a graphics card | **`4,205`** | **`249,586`** |
+| **All** | | **`4,405`** | **`252,847`** |
 
 CI runs on the free GitHub runners for Windows, Linux x64 and Linux ARM64. A full run has 15 jobs. Besides the gates they run ten fuzz targets, the address, leak, undefined-behaviour and thread sanitizers, static analysis and coverage, compare the hashes of all four builds, go through every gate of 200 worlds from both sides, and start and play the packaged game in a window. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists the runs.
 

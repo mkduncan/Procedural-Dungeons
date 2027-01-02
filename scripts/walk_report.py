@@ -9,6 +9,7 @@
   walk_report.py keep <walk.json> <kept.json> the same report without its notes, to keep with a release
   walk_report.py png <folder>                 turns the pictures of a walk into PNG files
   walk_report.py census <census.jsonl>...     what the worlds are like, over all seeds of each file, as Markdown
+  walk_report.py light <light.json>...        what the tour of lights measured (`--light-tour`), as Markdown
 """
 
 from __future__ import annotations
@@ -103,6 +104,9 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         through = ", ".join(f"{k} {v}" for k, v in sorted(f["walked_through"].items())) or "none"
         out.append((f"{name}: places where one walks through something drawn", through))
         out.append((f"{name}: places where nothing drawn stops one", str(f["stopped_by_nothing_drawn"])))
+        if "lights" in f:
+            out.append((f"{name}: lights in the picture that come from nothing one can see",
+                        f"{f['lights']['without_a_thing']} of {f['lights']['in_view']}"))
         if "looks_around" in f:
             only_drawn = ", ".join(f"{k} {v}" for k, v in sorted(f["drawn_not_solid"].items())) or "none"
             out.append((f"{name}: places solid within 6 m, where nothing is drawn", f"{f['solid_not_drawn']} ({f['looks_around']} looks)"))
@@ -171,6 +175,7 @@ FAULTS = {
     "stone-in-air": (("rock.small_pieces_in_the_air", "rock.heaps_in_the_air"), 2),  # In the mesh, or in the rock
     "paper-wall": (("settled.walked_through.", "settled.drawn_not_solid."), 2),
     "undrawn-wall": (("settled.solid_not_drawn",), 5),
+    "light-in-air": (("settled.lights.without_a_thing",), 20),
 }
 
 
@@ -270,6 +275,15 @@ def census_rows(worlds: list[dict]) -> list[tuple[str, str]]:
         size = lambda p: f"{p['east_mm'] / 1000:.0f} x {p['south_mm'] / 1000:.0f} m, {p['up_mm'] / 1000:.0f} m high"
         out.append((f"{kind}s", f"{len(places) / len(worlds):.0f} in each world; in one block at most {size(one) if one else '-'}; "
                     f"with its neighbours at most {size(largest)}, in {largest['blocks']} blocks"))
+    if all("light" in w for w in worlds):
+        out.append(("floor that no light reaches", spread(each(lambda w: w["light"]["floors_out_of_reach_milli"] / 10), " %")))
+        unlit = {}
+        for w in worlds:
+            for kind, n in w["light"]["blocks"].items():
+                have = unlit.setdefault(kind, [0, 0])
+                have[0] += n["without_a_light"]
+                have[1] += n["all"]
+        out.append(("blocks without a light of their own, by kind", ", ".join(f"{k} {share(*n)}" for k, n in sorted(unlit.items()))))
     out.append(("persons", spread(each(lambda w: w["persons"]))))
     out.append(("different names and sentences, in all worlds together",
                 f"{len({n for w in worlds for n in w['names']})} and {len({s for w in worlds for s in w['sentences']})}"))
@@ -289,13 +303,41 @@ def census(paths: list[str]) -> int:
     return 0
 
 
+def light_rows(tour: dict) -> list[tuple[str, str]]:
+    def points(p: dict) -> str:
+        return (f"{p['lit']} of {p['points']} lit ({share(p['lit'], p['points'])}), light {p['mean_micro'] / 1e6:.6f} on average, "
+                f"{p['most_micro'] / 1e6:.4f} at most")
+
+    places, border, still = tour["places"], tour["both_sides_of_a_border"], tour["in_a_second"]
+    return [
+        ("places looked at without lamp", f"{places['dark']} out of the reach of each light, {places['behind_rock']} behind rock, {places['lit']} in the light"),
+        ("points that no light reaches", points(tour["out_of_reach"])),
+        ("points behind half a metre of rock or more, from each light in reach", points(tour["behind_rock"])),
+        ("points that a light can reach", points(tour["in_reach"])),
+        ("lights in the pictures that come from nothing one can see", f"{tour['lights']['without_a_thing']} of {tour['lights']['in_view']}"),
+        ("the same wall from both sides of a border between chunks", f"{border['mean_micro'] / 1e4:.1f} % apart on average, "
+         f"{border['most_micro'] / 1e4:.1f} % at most ({border['places']} places)"),
+        ("change of the light within a second, while nothing moves", f"{still['most_micro'] / 1e4:.1f} % at most ({still['places']} places)"),
+    ]
+
+
+def light(paths: list[str]) -> int:
+    tours = [load(p) for p in paths]
+    columns = [dict(light_rows(t)) for t in tours]
+    print("| Light, before exposure and tone curve | " + " | ".join(f"{int.from_bytes(bytes.fromhex(t['seed'])[8:], 'little')} ({t['version']})" for t in tours) + " |")
+    print("|---|" + "---|" * len(tours))
+    for name in columns[0]:
+        print(f"| {name} | " + " | ".join(c[name] for c in columns) + " |")
+    return 0
+
+
 def self_test() -> int:
     """A walk as the game writes it, in small: what differs has to be found, and a fault that does not show as well."""
     bodies = {"steps": 1000, "front_differs_over_10_degrees": 900, "unknown_shape": 0, "frames": 3000, "frames_with_a_jump": 900,
               "steps_to": dict.fromkeys(("n", "ne", "e", "se", "s", "sw", "w", "nw"), 125),
               "wrong_to": dict.fromkeys(("n", "ne", "e", "se", "s", "sw", "w", "nw"), 110)}
     part = {"steps": 2400, "frames": 7200, "deaths": 0, "stopped_by_nothing_drawn": 0, "walked_through": {}, "looks_around": 9,
-            "solid_not_drawn": 0, "drawn_not_solid": {"built or grown": 2}, "bodies": bodies,
+            "solid_not_drawn": 0, "drawn_not_solid": {"built or grown": 2}, "bodies": bodies, "lights": {"in_view": 30, "without_a_thing": 2},
             "pictures": dict.fromkeys(("pictures", "with_clear_pixels", "clear_pixels", "most_clear_pixels", "pixels",
                                        "lines_of_sight", "lines_through_rock", "farthest_drawn_mm", "farthest_seen_mm"), 1),
             "chunks": dict.fromkeys(("frames_with_a_missing_chunk", "missing", "missing_around_the_player", "missing_waits_for_upload",
@@ -315,7 +357,13 @@ def self_test() -> int:
              "slopes_milli": dict.fromkeys(("to_05", "to_15", "to_30", "to_45", "steeper"), 200), "longest_way_without_chamber_mm": 9000,
              "way_to_a_chamber_mm": {"mean": 4000, "farthest": 9000}, "blocks_with_chamber": 1, "nearest_great_cavern": {"in_27_regions": 0},
              "built_places": [{"kind": "mine", "blocks": 1, "east_mm": 1, "south_mm": 2, "up_mm": 3}], "persons": 3, "names": ["A"],
-             "sentences": ["B"]}
+             "sentences": ["B"],
+             "light": {"floors_out_of_reach_milli": 250, "sources": {"fungus": 2}, "blocks": {"DelverMine": {"all": 1, "without_a_light": 1}}}}
+    seen = {"points": 200, "lit": 50, "mean_micro": 1500, "most_micro": 20_000}
+    apart = {"places": 2, "mean_micro": 30_000, "most_micro": 40_000}
+    tour = {"version": "3.8.0", "seed": "26207e51010000002a00000000000000", "places": {"dark": 1, "behind_rock": 2, "lit": 3},
+            "lights": {"in_view": 9, "without_a_thing": 4}, "out_of_reach": seen, "behind_rock": seen, "in_reach": seen,
+            "both_sides_of_a_border": apart, "in_a_second": apart}
     with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as said:
         def write(name: str, value: dict) -> str:
             file = Path(temp) / name / "walk.json"
@@ -344,7 +392,7 @@ def self_test() -> int:
             ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
             ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
             ("stone-in-air", "rock/small_pieces_in_the_air", 4), ("paper-wall", "settled/walked_through/loose thing", 3),
-            ("undrawn-wall", "settled/solid_not_drawn", 7),
+            ("undrawn-wall", "settled/solid_not_drawn", 7), ("light-in-air", "settled/lights/without_a_thing", 24),
         ):
             write(f"walk-42-{fault}", changed(path, value))
         assert faults(temp, list(FAULTS)) == 0, said.getvalue()
@@ -353,7 +401,8 @@ def self_test() -> int:
         assert keep(first, str(Path(temp) / "kept.json")) == 0 and same(first, str(Path(temp) / "kept.json")) == 0
         lines = Path(temp) / "census.jsonl"
         lines.write_text((json.dumps(world) + "\n") * 2, encoding="utf-8")
-        assert census([str(lines)]) == 0 and "2 of 4 (50.00 %)" in said.getvalue()
+        assert census([str(lines)]) == 0 and "2 of 4 (50.00 %)" in said.getvalue() and "DelverMine 100.00 %" in said.getvalue()
+        assert light([write("light", tour)]) == 0 and "50 of 200 lit (25.00 %)" in said.getvalue()
     print("OK: walk_report.py self-test passed.")
     return 0
 
@@ -375,6 +424,8 @@ def main(argv: list[str]) -> int:
         return png(argv[2])
     if len(argv) >= 3 and argv[1] == "census":
         return census(argv[2:])
+    if len(argv) >= 3 and argv[1] == "light":
+        return light(argv[2:])
     print(__doc__, file=sys.stderr)
     return 2
 

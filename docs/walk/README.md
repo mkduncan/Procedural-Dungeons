@@ -1,8 +1,9 @@
 # What a player meets: the walk and the census
 
-From release `3.7.0` on, each release is measured by what a player meets in it, and not by what the code can do. Two instruments do that, in CI, on a build of the release:
+From release `3.7.0` on, each release is measured by what a player meets in it, and not by what the code can do. Three instruments do that, in CI, on a build of the release:
 
 - **The walk:** the game plays itself for an hour of its time, with the keys and the mouse of a player. It goes through passages that it has not seen, digs, talks with people, looks after its lamp, and crosses from one part of the world into the next on the same streaming path as in play. Meanwhile it counts what a player would notice, in the picture and in the rock, and not in the plans behind them. The worlds are always `42`, `777` and `2026`.
+- **The light tour,** from `3.8.0` on, reads the light in the picture before exposure and tone curve, in 40 places of world `42`: where no light reaches, behind rock, on the same wall from both sides of the border between two parts of the world, and from one second to the next. It goes without the lamp and without the display.
 - **The census:** counts what 200 worlds are like around their start: how much of the rock is solid, where the floors are, how far it is to the nearest chamber, who lives there and what they say.
 
 ## The figures of each release
