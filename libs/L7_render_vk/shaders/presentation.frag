@@ -15,12 +15,13 @@ layout(push_constant) uniform Push {
 
 layout(set = 0, binding = 0) uniform sampler2D uAlbedoAo;
 layout(set = 0, binding = 1, std140) uniform SceneLights {
-    vec4 meta;          // x=count, y=time_s, z=water_y_m, w=flags (bit1=shadows_on)
+    vec4 meta;          // x=count, y=time_s, z=water_y_m around the eye, w=flags (bit1=shadows_on)
     vec4 env_params;    // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
     vec4 pattern_origin; // Where the origin of this picture lies in the eight chunks after which the patterns repeat (m)
     vec4 pos_rad[128];   // xyz=where the light is, w=how far it reaches (m)
     vec4 col_int[128];   // rgb=colour, w=candela
     vec4 drawn_from[128]; // xyz=where it was when what stands around it was drawn, w=its place in uLightShadow
+    vec4 water_levels[7]; // Of the 27 chunks around the eye, x before y before z (m). Without water: -100
 } uLights;
 layout(set = 0, binding = 2) uniform samplerCubeShadow uLanternShadow;
 layout(set = 0, binding = 3) uniform sampler2D uNormalRoughMetal;
@@ -30,6 +31,32 @@ layout(set = 0, binding = 5) uniform sampler2D uReflected;         // What a rou
 layout(location = 0) out vec4 out_color;
 
 const float PI = 3.14159265359;
+const float CHUNK_M = 32.768;
+
+float water_level(ivec3 chunk) {
+    ivec3 c = chunk + 1;
+    if (any(lessThan(c, ivec3(0))) || any(greaterThan(c, ivec3(2)))) return -100.0;
+    int i = c.x + 3 * c.y + 9 * c.z;
+    return uLights.water_levels[i >> 2][i & 3];
+}
+
+// How wet the water around a place makes its rock: also water beyond the border of its chunk, so that none crosses a wall.
+float wet_from_water(vec3 p) {
+    ivec3 chunk = ivec3(floor(p / CHUNK_M));
+    vec2 in_chunk = (p - vec3(chunk) * CHUNK_M).xz;
+    bvec2 low = lessThan(in_chunk, vec2(0.5 * CHUNK_M));
+    vec2 to_side = mix(CHUNK_M - in_chunk, in_chunk, low);
+    ivec2 side = ivec2(low.x ? -1 : 1, low.y ? -1 : 1);
+    float most = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 over = ivec2(k & 1, k >> 1);
+        float far = dot(vec2(over), to_side);
+        if (far > 6.0) continue;
+        float above = max(p.y - water_level(chunk + ivec3(over.x * side.x, 0, over.y * side.y)), 0.0);
+        most = max(most, exp(-(far + above) * 1.15));
+    }
+    return most;
+}
 
 float hash31(vec3 p) {
     p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -347,7 +374,7 @@ void main() {
     bool shadows_on = (flags & 2) != 0;
     bool has_flicker_cap = (flags & 4) != 0;
     float flick_amp = has_flicker_cap ? min(0.055, float((flags >> 3) & 127) * 0.001) : 0.055;
-    float time_s = uLights.meta.y, water_y = uLights.meta.z;
+    float time_s = uLights.meta.y, water_y = water_level(ivec3(floor(wp / CHUNK_M)));
 
     // Decode non-interpolated flat material tag + encoded LOD tier (zero rainbow stripes across transitions)
     bool tagged = (pc.camera_pos_mode.w > 0.5) && (v_mat_tag >= 99.5) && (v_mat_tag <= 155.5);
@@ -362,9 +389,9 @@ void main() {
 
     float roughness = 0.80, metallic = 0.0, sss = 0.0, wet_coat = 0.0;
     vec3 albedo = pow(clamp(v_color, 0.0, 1.0), vec3(2.2));
-    float water_wet_band = exp(-max(wp.y - water_y, 0.0) * 1.15);
+    float water_wet_band = wet_from_water(wp);
     float detail_fade = 1.0 - smoothstep(20.0, 44.0, cam_dist);
-    bool cam_underwater = (water_y > -90.0) && (pc.camera_pos_mode.y < water_y);
+    bool cam_underwater = (uLights.meta.z > -90.0) && (pc.camera_pos_mode.y < uLights.meta.z);
 
     if (tagged) {
         if (is_emissive) {
