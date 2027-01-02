@@ -1,0 +1,81 @@
+"""Builds faults into the new code, one of which is switched on by ISLWE_MUTANT=<n>, and lets ONLY=<suite> run one suite.
+red_patch.py steps | body"""
+import os, pathlib, subprocess, sys
+which = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("WHICH", "steps")
+if not os.environ.get("TRY"):
+    subprocess.run(["git", "apply", "--exclude=.github/*", os.environ["RUNNER_TEMP"] + f"/exp/{which}.diff"], check=True)
+pathlib.Path("libs/L0_core/include/islwe/core/mutant.hpp").write_text(
+    "#pragma once\n#include <cstdlib>\nnamespace islwe {\ninline int mutant() {\n    static const int n = std::getenv(\"ISLWE_MUTANT\") ? std::atoi(std::getenv(\"ISLWE_MUTANT\")) : 0;\n    return n;\n}\n}\n")
+
+
+def sub(rel, *pairs):
+    p = pathlib.Path(rel)
+    t = p.read_text(encoding="utf-8")
+    for old, new in pairs:
+        assert t.count(old) == 1, (rel, t.count(old), old[:80])
+        t = t.replace(old, new)
+    i = t.index("#include")
+    t = t[:i] + '#include "islwe/core/mutant.hpp"\n' + t[i:]
+    p.write_text(t, encoding="utf-8")
+
+
+suites = {"steps": ["large_worlds"], "body": ["bodies_get_out", "first_look"]}[which]
+calls = "".join(f'        if (std::string_view(only) == "{s}") {s}();\n' for s in suites)
+if which == "body":
+    calls += '        if (std::string_view(only) == "drawn_is_solid") drawn_is_solid(1u, 3u, true);\n'
+sub("tests/islwe_tests/main.cpp",
+    ("    if (stress_async_loops > 0) {\n",
+     "    if (const char* only = std::getenv(\"ONLY\")) {\n" + calls +
+     "        std::cout << \"MUTANT \" << mutant() << \" \" << only << \": \" << g_failures << \" of \" << g_assertions << \" failed\\n\";\n"
+     "        return g_failures == 0 ? 0 : 1;\n    }\n\n    if (stress_async_loops > 0) {\n"))
+
+if which == "steps":
+    sub("libs/L5_simulation/src/living_world.cpp",
+        ("        const auto after = std::ranges::upper_bound(all, both(a, b), {}, &Between::ends);\n",
+         "        auto after = std::ranges::upper_bound(all, both(a, b), {}, &Between::ends);\n"
+         "        if (mutant() == 1) {\n            const auto low = std::ranges::lower_bound(all, both(a, b), {}, &Between::ends);\n"
+         "            if (low != after) after = std::next(low);\n        }\n"),
+        ("        if (marked(a, b, kCollapsed)) {\n            ge.blocked = true;\n",
+         "        if (marked(a, mutant() == 2 ? a : b, kCollapsed)) {\n            ge.blocked = true;\n"))
+    sub("libs/L3_world/src/step_lists.cpp",
+        ("same(w.Gamma.nodes, nodes_) &&", "(mutant() == 3 || same(w.Gamma.nodes, nodes_)) &&"))
+    sub("libs/L5_simulation/src/rock_mechanics.cpp",
+        ("        if (const world::RoofCheck::From from = world::RoofCheck::from_of(eff); check.from != from) {\n",
+         "        world::RoofCheck::From from = world::RoofCheck::from_of(eff);\n"
+         "        if (mutant() == 4) from[8] = 900;\n        if (check.from != from) {\n"))
+    sub("libs/L3_world/src/flux_ledger.cpp",
+        ("accounts_[guess].owner == owner && stocks_[accounts_[guess].stock] == stock)",
+         "accounts_[guess].owner == owner && (mutant() == 5 || stocks_[accounts_[guess].stock] == stock))"),
+        ("            accounts_[t.account].amount = t.amount;\n", "            if (mutant() != 6) accounts_[t.account].amount = t.amount;\n"))
+    p = pathlib.Path("libs/L2_geometry/src/sparse_volume.cpp")
+    t = p.read_text(encoding="utf-8")
+    head, tail = t.rsplit("    compacted_hash_.reset();\n", 1)
+    # The last is in apply_edit()
+    t = head + "    if (mutant() != 7) compacted_hash_.reset();\n" + tail
+    i = t.index("#include")
+    p.write_text(t[:i] + '#include "islwe/core/mutant.hpp"\n' + t[i:], encoding="utf-8")
+    sub("libs/L5_simulation/src/hydro_gas_fire.cpp",
+        ("    if (seized.empty()) return;\n", "    if (seized.empty() || mutant() == 8) return;\n"),
+        ("        for (std::size_t side = 0; side < 6u; ++side) {\n            const auto it = std::ranges::lower_bound(grids, side_of",
+         "        for (std::size_t side = 0; side < (mutant() == 9 ? 5u : 6u); ++side) {\n            const auto it = std::ranges::lower_bound(grids, side_of"),
+        ("    const std::int64_t cL = hL_s == L.h_um ? L.c_mm_s : hll_wave_speed_mm_s(hL_s);\n",
+         "    const std::int64_t cL = hL_s == L.h_um || mutant() == 10 ? L.c_mm_s : hll_wave_speed_mm_s(hL_s);\n"))
+else:
+    sub("libs/L4_physics/src/physics.cpp",
+        ("    ask(height_mm - 80, radius_mm / 2 - kLeastRoomMm);\n",
+         "    if (mutant() != 1) ask(height_mm - 80, radius_mm / 2 - kLeastRoomMm);\n"),
+        ("    if (n <= 21LL) return false;", "    if (n <= 21LL || mutant() == 2) return false;"),
+        ("                body.grounded = true;\n                (void)slide_off",
+         "                body.grounded = mutant() != 3;\n                if (mutant() != 3) (void)slide_off"),
+        ("    if (mm <= 0 || mm >= enough_mm) return mm;\n", "    if (mm <= 0 || mm >= enough_mm || mutant() == 4) return mm;\n"))
+    sub("libs/L8_runtime/src/infinite_world_planning.cpp",
+        ("    plan->stones_blend = generator() >= config::WorldGenerator::V380;\n",
+         "    plan->stones_blend = generator() >= config::WorldGenerator::V380 && mutant() != 5;\n"),
+        ("                if (room.trap_telegraph != \"visible_dart_embrasure\") continue;\n",
+         "                if (room.trap_telegraph != \"visible_dart_embrasure\" || mutant() == 6) continue;\n"))
+    sub("libs/L8_runtime/src/infinite_world_meshing.cpp",
+        ("(generator() >= config::WorldGenerator::V380) ? 1'200LL : 0LL", "(mutant() != 7) ? 1'200LL : 0LL"))
+    sub("apps/islwe_game/play_core.cpp",
+        ("    return std::llround((static_cast<double>(chunk.y", "    return (mutant() == 8 ? -1 : 1) * std::llround((static_cast<double>(chunk.y"))
+    sub("libs/L8_runtime/src/infinite_world_places.cpp",
+        ("        give_body(thing);\n", "        if (mutant() != 9 || thing.tpl != tpl.crystal) give_body(thing);\n"))
