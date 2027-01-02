@@ -352,7 +352,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     std::filesystem::create_directories(capture_dir, ec);
 
     auto render_chunk_shot = [&](const char* filename, ChunkCoord3D c, float shade_mode, bool shadows, float ch4_halo,
-                                 const std::string& hud_title) -> BmpStats {
+                                 const std::string& hud_title, bool lamp_alone = false) -> BmpStats {
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true);
         // Back camera slightly off-center while guaranteeing camera stays strictly inside open void.
@@ -373,6 +373,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, ch4_halo, 0.0f, 0.0f, shade_mode, fr.world_vertices,
                                     fr.world_indices, fr.lights, &fr.shadow_index_count);
         CHECK(!fr.world_vertices.empty() && !fr.world_indices.empty());
+        if (lamp_alone) fr.lights.meta[0] = 0.0f;
 
         const auto proj =
             render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
@@ -423,17 +424,21 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     check_hud_banner_text_legible(shot_lit, kW, kH, 28u, 22u, 620u, 52u, "01_chunk_0_0_0_ancient_dungeon_lit");
     check_reference_image_256x144(shot_lit, kW, kH, "01_ancient_dungeon_256x144.ppm",
                                   "01_chunk_0_0_0_ancient_dungeon_lit");
+    // The lamp alone: its two fires light most of this room, and their light stops at rock either way.
+    const auto shot_lamp = render_chunk_shot("01a_chunk_0_0_0_lamp_alone.bmp", c_dng, 0.0f, true, 0.0f,
+                                             "ANCIENT DUNGEON | LAMP ALONE", true);
     const auto shot_noshad = render_chunk_shot("01b_chunk_0_0_0_no_shadows.bmp", c_dng, 0.0f, false, 0.0f,
-                                               "ANCIENT DUNGEON | SHADOWS OFF COMPARE");
+                                               "ANCIENT DUNGEON | SHADOWS OFF COMPARE", true);
     // Prove 6-face cubemap shadows actively occlude light (pixel delta between shadows ON vs OFF)
     std::uint64_t diff_pixels = 0;
-    for (std::size_t i = 0; i + 2 < shot_lit.rgb.size() && i + 2 < shot_noshad.rgb.size(); i += 3) {
-        const int dr = std::abs(static_cast<int>(shot_lit.rgb[i]) - static_cast<int>(shot_noshad.rgb[i]));
-        const int dg = std::abs(static_cast<int>(shot_lit.rgb[i + 1]) - static_cast<int>(shot_noshad.rgb[i + 1]));
-        const int db = std::abs(static_cast<int>(shot_lit.rgb[i + 2]) - static_cast<int>(shot_noshad.rgb[i + 2]));
+    for (std::size_t i = 0; i + 2 < shot_lamp.rgb.size() && i + 2 < shot_noshad.rgb.size(); i += 3) {
+        const int dr = std::abs(static_cast<int>(shot_lamp.rgb[i]) - static_cast<int>(shot_noshad.rgb[i]));
+        const int dg = std::abs(static_cast<int>(shot_lamp.rgb[i + 1]) - static_cast<int>(shot_noshad.rgb[i + 1]));
+        const int db = std::abs(static_cast<int>(shot_lamp.rgb[i + 2]) - static_cast<int>(shot_noshad.rgb[i + 2]));
         if (dr + dg + db > 12) ++diff_pixels;
     }
     CHECK_MSG(diff_pixels > 5000u, "Shadow cubemap diff_pixels=" + std::to_string(diff_pixels));
+    std::filesystem::remove(capture_dir / "01a_chunk_0_0_0_lamp_alone.bmp", ec);
     std::filesystem::remove(capture_dir / "01b_chunk_0_0_0_no_shadows.bmp", ec);
 
     const auto st02 =

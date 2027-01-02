@@ -514,6 +514,19 @@ inline void append_biolum_mushroom_cluster(std::vector<render::GpuPresentationVe
     }
 }
 
+// A vertex with more than 1.05 of a colour shines in the picture. What has no light among the lights of the world must
+// not: these have then 1 at most.
+inline void without_shine(std::vector<render::GpuPresentationVertex>& verts, std::size_t from, std::size_t to) {
+    for (std::size_t i = from; i < to; ++i) {
+        auto& v = verts[i];
+        const float most = std::max({v.r, v.g, v.b});
+        if (most <= 1.0f) continue;
+        v.r /= most;
+        v.g /= most;
+        v.b /= most;
+    }
+}
+
 // What is built in settlements and mines goes through the same functions to the eye (DrawnParts) and to the body
 // (SolidParts in infinite_world_places.cpp): what is drawn stops a body, and nothing else does (§10.3, §12.1).
 struct DrawnParts {
@@ -1352,7 +1365,7 @@ void build_city_district_structure(Parts& out, generation::constructed::CityDist
                 0.14f, lod);
         out.box(cx, py + 2.45f, cz, ux * 0.80f, 0.12f, uz * 0.78f, 1u, 0.44f, 0.40f, 0.36f, 0.22f, lod);
         if (lod == 0) {
-            out.box(cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.35f, 0.90f, 0.38f, 0.0f, lod);
+            out.box(cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.85f, 1.16f, 0.46f, 0.0f, lod);
         }
         break;
     case CK::MarketQuay:

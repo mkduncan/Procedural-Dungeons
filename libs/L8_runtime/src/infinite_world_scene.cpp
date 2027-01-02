@@ -261,7 +261,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                 const float d2 = (cx_mid - cam_lx) * (cx_mid - cam_lx) +
                                                  (cy_mid - cam_ly) * (cy_mid - cam_ly) +
                                                  (cz_mid - cam_lz) * (cz_mid - cam_lz);
-                                if (r > 1 || d2 > 42.0f * 42.0f) {
+                                if (r > 1 || (use_static_gpu && d2 > 42.0f * 42.0f)) {
                                     if (use_static_gpu)
                                         out_of_view.push_back({.dx = dx,
                                                                .dy = dy,
@@ -428,6 +428,7 @@ void InfiniteWorldStreamer::build_render_scene(
     auto should_emit = [&](float lx, float ly, float lz, float rad, bool casts_shadow) noexcept -> bool {
         if (!cull_objects) return true;
         if (dyn_frustum.intersects_sphere(lx, ly, lz, rad + 0.75f)) return true;
+        if (casts_shadow && !use_static_gpu) return true; // Then all of it stands in the way of the lights.
         if (casts_shadow && shadows_active) {
             const float dx = lx - cam_lx, dy = ly - cam_ly, dz = lz - cam_lz;
             return (dx * dx + dy * dy + dz * dz) <= 22.0f * 22.0f;
@@ -722,8 +723,11 @@ void InfiniteWorldStreamer::build_render_scene(
             append_box_mesh(verts_out, indices_out, l.lx + 0.29f, l.ly - 0.20f, l.lz - 0.35f, 0.02f, 0.20f, 0.26f, 6u,
                             2.15f, 0.82f, 0.22f, 0.75f);
         } else if (l.of == PlaceLight::Window && d2 > 30.0f * 30.0f) { // Nearer, the mesh of the chunk has it
-            append_box_mesh(verts_out, indices_out, l.lx + 0.30f, l.ly, l.lz, 0.07f, 0.19f, 0.35f, 5u, 1.35f, 0.90f,
-                            0.38f, 0.0f);
+            append_box_mesh(verts_out, indices_out, l.lx + 0.30f, l.ly, l.lz, 0.07f, 0.19f, 0.35f, 5u, 1.85f, 1.16f,
+                            0.46f, 0.0f);
+        } else if (l.of == PlaceLight::Mushrooms && d2 > 30.0f * 30.0f) { // So with these
+            append_box_mesh(verts_out, indices_out, l.lx, l.ly - 0.55f, l.lz, 0.24f, 0.05f, 0.24f, 7u, 0.42f, 1.48f,
+                            1.22f, 0.4f);
         } else if (l.of == PlaceLight::Lantern) {
             const float chain = l.hangs_from_ly - l.ly - 0.16f;
             append_box_mesh(verts_out, indices_out, l.lx, l.ly + 0.16f + 0.5f * chain, l.lz, 0.016f, 0.5f * chain,
@@ -758,7 +762,9 @@ void InfiniteWorldStreamer::build_render_scene(
             const auto lb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
             const float live_yaw = pp.yaw + std::atan2(lb[6], std::max(0.05f, lb[8]));
             const float live_pitch = std::clamp(pp.pitch_tilt - lb[7] * 0.55f, -0.75f, 0.75f);
+            const std::size_t v0 = verts_out.size();
             hang_lantern(px, py, pz, live_yaw, live_pitch);
+            if (!pp.lit) without_shine(verts_out, v0, verts_out.size());
         } else if (pp.kind == PhysicsPropKind::SupplyCrate) {
             if (!should_emit(px, py, pz, 2.5f, true)) continue;
             const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
@@ -792,12 +798,18 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.active_entities = static_cast<std::uint32_t>(visible_entities.size() + active_projs.size());
     std::vector<DrawnBody>* const bodies_out = pres_opts ? pres_opts->drawn_bodies_out : nullptr;
     if (bodies_out) bodies_out->clear();
+    std::size_t dull_from = verts_out.size(); // What has no light does not shine.
+    bool dull = false;
     for (const auto& e : visible_entities) {
         const auto first_vertex = static_cast<std::uint32_t>(verts_out.size());
+        if (dull) without_shine(verts_out, dull_from, first_vertex);
         if (bodies_out) bodies_out->push_back({e.id, e.kind, e.subtype, e.twin, e.pos_mm, first_vertex, first_vertex});
         const auto el = mm_to_chunk_local_f(e.pos_mm, cur_origin);
         const float lx = el[0], ly = el[1], lz = el[2];
-        if (const auto shine = shine_of(e.kind, e.subtype)) push_shine(number_of(e.id.hi, e.id.lo), lx, ly, lz, *shine);
+        const auto shine = shine_of(e.kind, e.subtype);
+        if (shine) push_shine(number_of(e.id.hi, e.id.lo), lx, ly, lz, *shine);
+        dull_from = first_vertex;
+        dull = !shine;
 
         if (e.kind == InteractiveKind::NpcExplorer) {
             if (!should_emit(lx, ly + 0.9f, lz, 3.0f, true)) continue;
@@ -942,6 +954,8 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         }
     }
+
+    if (dull) without_shine(verts_out, dull_from, verts_out.size());
 
     if (bodies_out) { // Each ends where the next one begins. One without vertices is not in the picture.
         std::uint32_t end = static_cast<std::uint32_t>(verts_out.size());
