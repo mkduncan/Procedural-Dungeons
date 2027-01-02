@@ -1405,6 +1405,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                     auto render_cull_variant = [&](bool enable_obj_cull, std::size_t& out_verts) -> BmpStats {
                         runtime::ScenePresentationOptions popt{};
                         popt.enable_object_frustum_culling = enable_obj_cull;
+                        popt.all_in_view_at_once = true; // Else the lights still change from the heading before.
                         render::RenderFrameDesc fr{};
                         cull_vis.build_render_scene(
                             2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices, fr.world_indices,
