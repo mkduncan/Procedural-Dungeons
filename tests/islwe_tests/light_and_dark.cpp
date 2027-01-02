@@ -393,7 +393,8 @@ void many_lights(Bench& b) {
     }
     std::vector<lightcheck::Light> lights;
     for (int i = 0; i < 128; ++i) {
-        const double x = -24.0 + 48.0 * (i % 16) / 15.0, z = -16.0 + 32.0 * (i / 16) / 7.0;
+        const int across = i % 16, down = i / 16;
+        const double x = -24.0 + 48.0 * across / 15.0, z = -16.0 + 32.0 * down / 7.0;
         lights.push_back({{x, 1.2 + 0.3 * (i % 5), z}, 12.0, 7.0, 0.15});
     }
     const Camera cam{{-25.0, 1.7, 17.0}, {0.0, 1.5, 0.0}};
@@ -460,7 +461,8 @@ void white_furnace(Bench& b) {
                 };
                 // Half of the directions by the cosine, half by how the surface mirrors, each weighed by its chance
                 for (int i = 0; i < kSamples; ++i) {
-                    const double u1 = (i / 2 + 0.5) / (kSamples / 2),
+                    const int pair = i / 2;
+                    const double u1 = (pair + 0.5) / (0.5 * kSamples),
                                  phi = 2.0 * std::numbers::pi * std::fmod(0.5 + i * 0.6180339887498949, 1.0);
                     const bool mirrored = (i % 2) != 0;
                     const double ct = mirrored ? std::sqrt((1.0 - u1) / (1.0 + (a2 - 1.0) * u1)) : std::sqrt(1.0 - u1);
