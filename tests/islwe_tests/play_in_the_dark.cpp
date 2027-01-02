@@ -87,7 +87,8 @@ void the_lamp_burns_down() {
         CHECK_MSG(said[i].contains(words[i]), said[i]);
 }
 
-// Each text of the HUD can be read on black rock and on a fire, also with everything on the screen at once
+// Each text of the HUD can be read on black rock and on a fire, also with everything on the screen at once, and as
+// large as the settings let it be
 void texts_can_be_read() {
     world::World w{};
     runtime::InfiniteWorldStreamer streamer(seed128_from_u64(42ull, 0ull), 0u);
@@ -95,7 +96,8 @@ void texts_can_be_read() {
     double least_dark = 1.0e9, least_fire = 1.0e9;
     std::size_t letters = 0u;
     for (const auto& [width, height] : {std::pair{1280u, 720u}, std::pair{1920u, 1080u}}) {
-        for (const float hurt : {0.0f, 1.0f}) {
+        for (const auto& [hurt, ui_scale_q8] : {std::pair{0.0f, 256u}, {1.0f, 256u}, {0.0f, 448u}, {1.0f, 448u}}) {
+            w.Omega.rules.presentation.ui_scale_q8 = static_cast<std::uint16_t>(ui_scale_q8);
             game::PlayState st{};
             st.controls_hint.active = true;
             st.user_settings.show_frame_times = true;
