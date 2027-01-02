@@ -186,6 +186,7 @@ void ScriptedWalk::plan_way(runtime::InfiniteWorldStreamer& streamer, Vec3Mm fee
         way_ = std::move(way.feet_mm);
         at_ = 1;
         goal_ = c.feet;
+        goal_since_ = step_;
         lever_ = c.lever;
         lost_ = 0;
         return;
@@ -423,7 +424,9 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         way_.clear(); // It looks for another way there
         return;
     }
-    if (stuck_ >= 5 && goal_) {
+    // So long takes no way that it chooses. It moves and does not get there.
+    const bool in_vain = !home_ && step_ - goal_since_ > 2'400;
+    if ((stuck_ >= 5 || in_vain) && goal_) {
         given_up_.insert(cell_of(*goal_));
         ++goals_given_up_;
         note("gave up", eye, "on the way to a place " + std::to_string(std::llround(flat_m(*goal_, eye))) + " m off");

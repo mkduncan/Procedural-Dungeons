@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
+#include <utility>
 
 // `--walk-home`: what somebody can do whose lamp is out. From places 60 m and more from a lit room the player of the
 // walk puts out the lamp and goes back to that room with two flares. It sets a foot only where it has seen the floor:
@@ -46,7 +47,7 @@ void ScriptedWalk::maybe_go_home(runtime::InfiniteWorldStreamer& streamer, Vec3M
         if (!known) lit_places_.push_back(feet);
         return;
     }
-    if (step_ % 100 != 7 || here > kSeenMlx) return;
+    if (here > kSeenMlx) return;
     for (const auto& w : ways_home_)
         if (flat_m(w.from, feet) < 20.0) return;
     std::size_t asked = 0;
@@ -66,10 +67,11 @@ void ScriptedWalk::maybe_go_home(runtime::InfiniteWorldStreamer& streamer, Vec3M
         for (std::size_t i = 1; i < way.feet_mm.size(); ++i)
             length += flat_m(way.feet_mm[i - 1u], way.feet_mm[i]);
         if (length < kFromM || length > kToM) continue;
-        home_ = WayHome{};
-        home_->from = feet;
-        home_->to = *it;
-        home_->length_m = length;
+        WayHome home;
+        home.from = feet;
+        home.to = *it;
+        home.length_m = length;
+        home_ = std::move(home);
         way_ = std::move(way.feet_mm);
         at_ = 1;
         goal_ = *it;
@@ -84,16 +86,18 @@ void ScriptedWalk::maybe_go_home(runtime::InfiniteWorldStreamer& streamer, Vec3M
 }
 
 void ScriptedWalk::end_way_home(PlayState& st, const std::string& how) {
-    home_->ended = how;
-    home_->arrived = how == "arrived";
+    if (!home_) return;
+    WayHome& home = *home_;
+    home.ended = how;
+    home.arrived = how == "arrived";
     std::printf("[walk] way home %zu: %.0f m from %lld %lld %lld, %s after %.0f s, %lld flares, %lld strikes, "
                 "%lld steps that it did not see\n",
-                ways_home_.size() + 1u, home_->length_m, static_cast<long long>(home_->from.x / 1000),
-                static_cast<long long>(home_->from.y / 1000), static_cast<long long>(home_->from.z / 1000), how.c_str(),
-                static_cast<double>(home_->steps) * 0.05, static_cast<long long>(home_->flares),
-                static_cast<long long>(home_->strikes), static_cast<long long>(home_->blind_steps));
+                ways_home_.size() + 1u, home.length_m, static_cast<long long>(home.from.x / 1000),
+                static_cast<long long>(home.from.y / 1000), static_cast<long long>(home.from.z / 1000), how.c_str(),
+                static_cast<double>(home.steps) * 0.05, static_cast<long long>(home.flares),
+                static_cast<long long>(home.strikes), static_cast<long long>(home.blind_steps));
     std::cout << std::flush;
-    ways_home_.push_back(*home_);
+    ways_home_.push_back(std::move(home));
     home_.reset();
     way_.clear();
     goal_.reset();
@@ -103,12 +107,14 @@ void ScriptedWalk::end_way_home(PlayState& st, const std::string& how) {
 // Whether it may set a foot before the other. Where it may not, it makes light.
 bool ScriptedWalk::feels_its_way(platform::InputState& in, const config::InputBindings& bind, float sens,
                                  runtime::InfiniteWorldStreamer& streamer, PlayState& st, Vec3Mm eye, Vec3Mm feet) {
-    ++home_->steps;
-    if (flat_m(home_->to, feet) < 1.5 && std::abs(home_->to.y - feet.y) < 2'000) {
+    if (!home_) return true;
+    WayHome& home = *home_;
+    ++home.steps;
+    if (flat_m(home.to, feet) < 1.5 && std::abs(home.to.y - feet.y) < 2'000) {
         end_way_home(st, "arrived");
         return false;
     }
-    if (home_->steps > kAtMost) {
+    if (home.steps > kAtMost) {
         end_way_home(st, "too slow");
         return false;
     }
@@ -117,7 +123,7 @@ bool ScriptedWalk::feels_its_way(platform::InputState& in, const config::InputBi
         const Vec3Mm above{p.x, p.y + 250, p.z};
         return in_sight(streamer, eye, above) && light_mlx(streamer, above) >= kSeenMlx;
     };
-    if (strike_wait_ > 0 || home_->steps % 5 == 1) {
+    if (strike_wait_ > 0 || home.steps % 5 == 1) {
         Vec3Mm from = feet;
         double gone = 0.0;
         bool dark = false;
@@ -157,13 +163,13 @@ bool ScriptedWalk::feels_its_way(platform::InputState& in, const config::InputBi
         if (strike_wait_ == 18) {
             in.keys[throws_ ? bind.key_flare : bind.key_hammer] =
                 in.keys_pressed[throws_ ? bind.key_flare : bind.key_hammer] = true;
-            ++(throws_ ? home_->flares : home_->strikes);
+            ++(throws_ ? home.flares : home.strikes);
         }
         if (strike_wait_ == 0 && unseen_ahead_ > 0.0) {
             // That showed nothing of the floor. It feels for the next step with a foot.
             seen_ = unseen_;
             seen_ahead_ = unseen_ahead_;
-            ++home_->blind_steps;
+            ++home.blind_steps;
         }
         return false;
     }

@@ -235,7 +235,8 @@ private:
     std::set<Cell> visited_, given_up_;
     std::set<StableId> levers_tried_;
     std::set<ChunkCoord3D> chunks_seen_;
-    std::int64_t look_left_{0}, goals_{0}, goals_given_up_{0}, stuck_{0}, since_looked_back_{0}, lost_{0};
+    std::int64_t look_left_{0}, goals_{0}, goals_given_up_{0}, goal_since_{0}, stuck_{0}, since_looked_back_{0},
+        lost_{0};
     std::int64_t dig_left_{0}, digs_{0}, last_dig_step_{-1'000'000};
     float dig_yaw_{0.0f};
     std::set<std::pair<StableId, std::uint32_t>> used_; // People, plants and flasks
