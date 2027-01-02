@@ -1,0 +1,80 @@
+name: 'Experiment: times'
+'on':
+  push:
+    branches:
+    - experiment/3.8.0-times
+permissions:
+  contents: read
+concurrency:
+  group: exp-times
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: 42 108 777 2026 99999
+  VULKAN_SDK_VERSION: 1.4.363.1
+  VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+  MESA_LAVAPIPE_VERSION: 26.3.2
+  MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+  GLSLANG_VERSION: 16.7.0
+jobs:
+  exp:
+    name: times
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: b80783fbd48b41c30b2a13d2c17075e54920d070
+    - name: Cache apt archives (linux-gcc)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+          '
+    - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and build deps
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  gcc-14 g++-14 ninja-build cmake ccache curl ca-certificates \\\n  libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols \\\n  weston libxcb1-dev libasound2-dev xvfb xauth python3\ng++-14 --version\ncmake --version\nninja --version\nwayland-scanner --version\nweston --version\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      id: glslangcache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Cache prebuilt Ring-1 vendor libraries (linux-gcc)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-vendor/linux-gcc
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('third_party/third_party.lock.toml', 'third_party/CMakeLists.txt', 'CMakeLists.txt') }}
+    - name: Restore ccache (linux-gcc)
+      id: ccache_restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/islwe-ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+        restore-keys: 'ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-${{ hashFiles(''CMakeLists.txt'') }}-
+
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-linux-gcc-
+
+          '
+    - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+      env:
+        CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
+        CCACHE_MAXSIZE: 150M
+        CCACHE_COMPRESS: '1'
+      run: "set -o pipefail\ntest \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-gcc\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log\ngrep -q \"ISLWE Linux Wayland xdg-shell backend enabled\" cmake_configure_gcc.log\ngrep -q \"ISLWE Linux XCB backend enabled\" cmake_configure_gcc.log\ncmake --build --preset determinism --target islwe_tests\nccache -s"
+    - name: Experiment
+      env:
+        LP_NUM_THREADS: '4'
+      run: "mkdir -p out/captures; set +e\npython3 - <<'PY'\nimport re\nLAP='''#include <chrono>\n#include <cstdio>\nstatic void lap(const char* what, int line) { static auto t = std::chrono::steady_clock::now(); const auto n = std::chrono::steady_clock::now();\n  std::fprintf(stderr, \"LAP %8.2f s before %s:%d\\n\", std::chrono::duration<double>(n - t).count(), what, line); t = n; }\n'''\np='tests/islwe_tests/gate_8_vulkan_renders.cpp'; L=open(p).read().split('\\n'); start=next(i for i,l in enumerate(L) if l.startswith('void gate_8_vulkan'))\nfor i in range(len(L)-1,start,-1):\n    if re.match(r'    (// |\\{$)',L[i]) and not L[i-1].strip().startswith('//') and (L[i-1].strip()=='' or L[i-1].rstrip().endswith((';','}'))): L.insert(i,'    lap(\"gate_8\", %d);'%(i+1))\ni=next(k for k,l in enumerate(L) if l.startswith('namespace')); L.insert(i,LAP); open(p,'w').write('\\n'.join(L))\np='tests/islwe_tests/light_and_dark.cpp'; L=open(p).read().split('\\n'); start=next(i for i,l in enumerate(L) if l.startswith('void light_and_dark'))\nfor i in range(len(L)-1,start,-1):\n    if re.match(r'    +[a-z_]+\\((b|)\\);$',L[i]): L.insert(i+1,'lap(\"after %s\", %d);'%(L[i].strip().replace('\"',''),i+1))\ni=next(k for k,l in enumerate(L) if l.startswith('namespace')); L.insert(i,LAP); open(p,'w').write('\\n'.join(L))\np='tests/islwe_tests/main.cpp'; t=open(p).read()\nfor f in (\"gate_5_ecology_economy_epistemic_realization\",\"receipts_come_once\",\"rooms_left_behind\",\"lights_have_a_thing\",\"seen_beside_a_brazier\"):\n    t=t.replace(\"if (other_tests) %s();\"%f,'if (other_tests) { lap(\"before %s\", 0); %s(); lap(\"after %s\", 0); }'%(f,f,f))\ni=t.index(\"namespace\"); t=t[:i]+LAP+t[i:]; open(p,'w').write(t)\np='tests/islwe_tests/lights_have_a_thing.cpp'; t=open(p).read()\nt=t.replace(\"    lights_come_by_and_by();\",\"    lights_come_by_and_by(); lap(\\\"after come\\\",0);\").replace(\"    lights_stay_when_one_turns_round();\",\"    lights_stay_when_one_turns_round(); lap(\\\"after turn\\\",0);\")\ni=t.index(\"namespace\"); t=t[:i]+LAP+t[i:]; open(p,'w').write(t)\nPY\ncmake --build --preset determinism --target islwe_tests > out/build.txt 2>&1; grep -E \"error|FAILED\" out/build.txt | head; tail -1 out/build.txt\ntime timeout 900 ./build/determinism/tests/islwe_tests/islwe_tests --gate 5 --without-long > out/gate5.txt 2>&1; grep \"LAP\\|FAIL\" out/gate5.txt\ntime timeout 1200 ./build/determinism/tests/islwe_tests/islwe_tests --gate 8 --capture-dir out/captures > out/gate8.txt 2>&1; grep \"LAP\\|FAIL\" out/gate8.txt\nrm -rf out/captures\nexit 0\n"
+    - name: Keep
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: out
+        path: out
+        retention-days: 5
