@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -353,6 +354,14 @@ void sides_in_turn() {
             if (book.slot_of(i) == now[0]) order.push_back(i);
     }
     CHECK(order.size() == 100u && order.front() == 0u && order[39] < 40u && order[40] >= 40u);
+    // What had to wait comes up in ten pictures. What was drawn before it came into view is there at once.
+    CHECK(book.slot(book.slot_of(0)).share == 1.0f && book.slot(book.slot_of(70)).share == 1.0f);
+    render::LightSlots other;
+    for (int picture = 1; picture <= 12; ++picture) {
+        (void)other.ask(std::span(lights).first(1), here, eye, 1u);
+        CHECK(std::fabs(other.slot(other.slot_of(0)).share - std::min(0.1f * static_cast<float>(picture), 1.0f)) <
+              1e-4f);
+    }
     CHECK(book.ask(lights, here, eye, 1u).empty() && book.waiting() == 0u);
     // Somebody digs beside two of them, one of them moves a hand's breadth, and the origin goes one chunk on.
     lights[3].surroundings = lights[70].surroundings = 2u;

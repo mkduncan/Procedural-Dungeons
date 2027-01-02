@@ -9,11 +9,73 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace islwe::tests {
+
+namespace {
+
+// 5.25 No light comes or goes at once, also where there are more than a picture has place for: somebody walks through
+// rooms with many lights, ten centimetres from picture to picture.
+void lights_come_by_and_by() {
+    runtime::InfiniteWorldStreamer st(seed128_from_u64(42ull, 0ull), 0u);
+    std::size_t rooms = 0u, steps = 0u, came_or_went = 0u;
+    float most = 0.0f;
+    for (std::int64_t i = 0; i < 125 && rooms < 3u; ++i) {
+        const ChunkCoord3D c{i % 5 - 2, i / 25 - 2, i / 5 % 5 - 2};
+        if (st.ensure_plan(c.x, c.y, c.z)->lights.size() < 4u) continue;
+        ++rooms;
+        float x = 16.384f, y = 12.0f, z = 16.384f;
+        st.teleport_to_chunk(c.x, c.y, c.z, x, y, z, true);
+        const auto origin = st.origin_chunk();
+        const auto sources = st.light_sources();
+        const auto whole = [&](const std::array<float, 4>& p) { // What the light itself has
+            const auto m = [](std::int64_t mm, std::int64_t chunk) {
+                return static_cast<float>(mm - chunk * kChunkExtentMm) * 0.001f;
+            };
+            for (const auto& s : sources)
+                if (std::hypot(m(s.at_mm.x, origin.x) - p[0], m(s.at_mm.y, origin.y) - p[1],
+                               m(s.at_mm.z, origin.z) - p[2]) < 0.05f)
+                    return s.shine.candela;
+            return 0.001f;
+        };
+        std::map<std::uint64_t, float> before; // As a part of that
+        for (int step = 0; step < 150; ++step) {
+            std::vector<render::GpuPresentationVertex> vertices;
+            std::vector<std::uint32_t> indices;
+            render::SceneLightsUbo picture{};
+            std::array<std::uint64_t, render::kMaxSceneLights> ids{};
+            runtime::ScenePresentationOptions few{};
+            few.max_point_lights = 12u;
+            few.flicker_cap_frac = 0.0f;
+            few.light_ids_out = &ids;
+            st.build_render_scene(1.0f, 2.0f + 0.1f * static_cast<float>(step), y, z, 0.0f, 0.0f, 0.0f, 0.0f, vertices,
+                                  indices, picture, nullptr, nullptr, nullptr, 0.0f, 0.0f, &few);
+            std::map<std::uint64_t, float> now;
+            for (std::size_t k = 0; k < static_cast<std::size_t>(picture.meta[0]); ++k)
+                now[ids[k]] = picture.col_int[k][3] / whole(picture.pos_rad[k]);
+            const auto change = [&](float by, bool comes_or_goes) {
+                if (step == 0) return;
+                came_or_went += comes_or_goes ? 1u : 0u;
+                most = std::max(most, std::fabs(by));
+            };
+            for (const auto& [id, part] : now)
+                change(part - (before.contains(id) ? before[id] : 0.0f), !before.contains(id));
+            for (const auto& [id, part] : before)
+                if (!now.contains(id)) change(part, true);
+            before = std::move(now);
+            ++steps;
+        }
+    }
+    std::cout << "[5.25] " << steps << " steps in " << rooms << " rooms: " << came_or_went
+              << " times a light came or went, and at most " << most << " of its strength changed in one step\n";
+    CHECK(rooms == 3u && came_or_went >= 3u && most < 0.15f);
+}
+
+} // namespace
 
 // 5.25 What shines in a picture is what the world says that shines there: the walk, the census and the creatures ask
 // the same list as the picture. And where a light is, something bright is drawn: a flame, a lantern, a mushroom.
@@ -97,6 +159,7 @@ void lights_have_a_thing() {
               << " of them without a thing; " << bright << " bright corners, " << without_a_light
               << " of them without a light\n";
     CHECK(pictures >= 5u && lights >= 3u * pictures);
+    lights_come_by_and_by();
 }
 
 // 5.26 Without a lamp, a lurker sees the player who stands beside a brazier, and not in the dark next to it (§11.4).

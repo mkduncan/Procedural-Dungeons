@@ -300,6 +300,7 @@ void VulkanRenderer::Impl::draw_shadows(const RenderFrameDesc& frame, const std:
         if (!asks[i].in_view || slot == kMaxSceneLights || !light_slots.slot(slot).drawn) continue;
         ubo.pos_rad[n] = {asks[i].at_m[0], asks[i].at_m[1], asks[i].at_m[2], asks[i].reach_m};
         ubo.col_int[n] = frame.lights.col_int[i];
+        ubo.col_int[n][3] *= light_slots.slot(slot).share;
         const auto from = light_slots.from_now(slot, origin);
         ubo.drawn_from[n] = {from[0], from[1], from[2], static_cast<float>(slot)};
         ++n;
