@@ -106,7 +106,7 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         out.append((f"{name}: places where nothing drawn stops one", str(f["stopped_by_nothing_drawn"])))
         if "lights" in f:
             out.append((f"{name}: lights in the picture that come from nothing one can see",
-                        f"{f['lights']['without_a_thing']} of {f['lights']['drawn']}"))
+                        f"{f['lights']['without_a_thing']} of {f['lights']['in_view']}"))
         if "looks_around" in f:
             only_drawn = ", ".join(f"{k} {v}" for k, v in sorted(f["drawn_not_solid"].items())) or "none"
             out.append((f"{name}: places solid within 6 m, where nothing is drawn", f"{f['solid_not_drawn']} ({f['looks_around']} looks)"))
@@ -314,7 +314,7 @@ def light_rows(tour: dict) -> list[tuple[str, str]]:
         ("points that no light reaches", points(tour["out_of_reach"])),
         ("points behind half a metre of rock or more, from each light in reach", points(tour["behind_rock"])),
         ("points that a light can reach", points(tour["in_reach"])),
-        ("lights in the pictures that come from nothing one can see", f"{tour['lights']['without_a_thing']} of {tour['lights']['drawn']}"),
+        ("lights in the pictures that come from nothing one can see", f"{tour['lights']['without_a_thing']} of {tour['lights']['in_view']}"),
         ("the same wall from both sides of a border between chunks", f"{border['mean_micro'] / 1e4:.1f} % apart on average, "
          f"{border['most_micro'] / 1e4:.1f} % at most ({border['places']} places)"),
         ("change of the light within a second, while nothing moves", f"{still['most_micro'] / 1e4:.1f} % at most ({still['places']} places)"),
@@ -337,7 +337,7 @@ def self_test() -> int:
               "steps_to": dict.fromkeys(("n", "ne", "e", "se", "s", "sw", "w", "nw"), 125),
               "wrong_to": dict.fromkeys(("n", "ne", "e", "se", "s", "sw", "w", "nw"), 110)}
     part = {"steps": 2400, "frames": 7200, "deaths": 0, "stopped_by_nothing_drawn": 0, "walked_through": {}, "looks_around": 9,
-            "solid_not_drawn": 0, "drawn_not_solid": {"built or grown": 2}, "bodies": bodies, "lights": {"drawn": 30, "without_a_thing": 2},
+            "solid_not_drawn": 0, "drawn_not_solid": {"built or grown": 2}, "bodies": bodies, "lights": {"in_view": 30, "without_a_thing": 2},
             "pictures": dict.fromkeys(("pictures", "with_clear_pixels", "clear_pixels", "most_clear_pixels", "pixels",
                                        "lines_of_sight", "lines_through_rock", "farthest_drawn_mm", "farthest_seen_mm"), 1),
             "chunks": dict.fromkeys(("frames_with_a_missing_chunk", "missing", "missing_around_the_player", "missing_waits_for_upload",
@@ -362,7 +362,7 @@ def self_test() -> int:
     seen = {"points": 200, "lit": 50, "mean_micro": 1500, "most_micro": 20_000}
     apart = {"places": 2, "mean_micro": 30_000, "most_micro": 40_000}
     tour = {"version": "3.8.0", "seed": "26207e51010000002a00000000000000", "places": {"dark": 1, "behind_rock": 2, "lit": 3},
-            "lights": {"drawn": 9, "without_a_thing": 4}, "out_of_reach": seen, "behind_rock": seen, "in_reach": seen,
+            "lights": {"in_view": 9, "without_a_thing": 4}, "out_of_reach": seen, "behind_rock": seen, "in_reach": seen,
             "both_sides_of_a_border": apart, "in_a_second": apart}
     with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as said:
         def write(name: str, value: dict) -> str:

@@ -22,9 +22,12 @@ namespace islwe::game {
 // list.
 class ThingsThatShine {
 public:
-    // The places of the lights with nothing bright within 1.5 m, in metres from the corner of the player's chunk
-    [[nodiscard]] std::vector<std::array<float, 3>> lights_without(const render::RenderFrameDesc& frame,
-                                                                   const runtime::InfiniteWorldStreamer& streamer);
+    struct Found {
+        std::int64_t looked_at{0};                 // Lights in view: nothing else has to be drawn
+        std::vector<std::array<float, 3>> without; // With nothing bright within 1.5 m, from the player's chunk
+    };
+    [[nodiscard]] Found lights_without(const render::RenderFrameDesc& frame,
+                                       const runtime::InfiniteWorldStreamer& streamer);
 
 private:
     struct Bright {
