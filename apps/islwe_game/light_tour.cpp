@@ -26,10 +26,11 @@ using runtime::LightSource;
 using runtime::RockCells;
 
 constexpr float kChunkM = 32.768f;
-constexpr float kBright = 1.05f; // A vertex with more of a colour shines
-constexpr float kThingM = 1.5f;  // So near its light is what shines
-constexpr float kMarginM = 0.5f; // The rock is drawn so exactly
-constexpr float kRockM = 0.5f;   // So much of it stops a light without doubt
+constexpr float kBright = 1.05f;      // A vertex with more of a colour shines
+constexpr float kThingM = 1.5f;       // So near its light is what shines
+constexpr float kThingsSeenM = 88.0f; // So far a thing that shines has to be drawn
+constexpr float kMarginM = 0.5f;      // The rock is drawn so exactly
+constexpr float kRockM = 0.5f;        // So much of it stops a light without doubt
 constexpr float kEyeM = 1.65f;
 constexpr float kNearM = 20.0f; // So far two pictures from both sides of a border have the same meshes
 constexpr int kAcross = RockCells::kAcross, kUp = RockCells::kUp;
@@ -260,8 +261,9 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
         } else {
             if (tour_.put_light_in) put_light_before_eye(frame_, look_);
             if (!name.empty()) frame_.capture_screenshot_bmp_path = tour_.out_dir / (name + ".bmp");
-            lights_ += static_cast<std::int64_t>(frame_.lights.meta[0]);
-            for (const Vec3& at : things_.lights_without(frame_, streamer_)) {
+            const auto found = things_.lights_without(frame_, streamer_);
+            lights_ += found.looked_at;
+            for (const Vec3& at : found.without) {
                 ++lights_without_;
                 char what[96];
                 std::snprintf(what, sizeof(what), "%.1f, %.1f, %.1f m from the eye, in %s",
@@ -428,7 +430,7 @@ bool Tour::write_report() const {
     root["places"]["dark"] = dark_places_;
     root["places"]["behind_rock"] = places_behind_;
     root["places"]["lit"] = lit_places_;
-    root["lights"]["drawn"] = lights_;
+    root["lights"]["in_view"] = lights_;
     root["lights"]["without_a_thing"] = lights_without_;
     root["out_of_reach"] = of_points(out_of_reach_);
     root["behind_rock"] = of_points(behind_rock_);
@@ -446,12 +448,22 @@ bool Tour::write_report() const {
 
 } // namespace
 
-std::vector<Vec3> ThingsThatShine::lights_without(const render::RenderFrameDesc& frame,
-                                                  const runtime::InfiniteWorldStreamer& streamer) {
+ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrameDesc& frame,
+                                                       const runtime::InfiniteWorldStreamer& streamer) {
     const auto count = std::min(static_cast<std::size_t>(frame.lights.meta[0]), frame.lights.pos_rad.size());
-    std::vector<Vec3> without;
-    for (std::size_t i = 0; i < count; ++i)
-        without.push_back({frame.lights.pos_rad[i][0], frame.lights.pos_rad[i][1], frame.lights.pos_rad[i][2]});
+    Found found;
+    std::vector<Vec3>& without = found.without;
+    const auto& m = frame.push.mvp;
+    for (std::size_t i = 0; i < count; ++i) {
+        const Vec3 l{frame.lights.pos_rad[i][0], frame.lights.pos_rad[i][1], frame.lights.pos_rad[i][2]};
+        const auto clip = [&](std::size_t row) {
+            return m[row] * l[0] + m[row + 4u] * l[1] + m[row + 8u] * l[2] + m[row + 12u];
+        };
+        const float ahead = clip(3u); // Metres
+        if (ahead > 0.0f && ahead < kThingsSeenM && std::fabs(clip(0u)) < ahead && std::fabs(clip(1u)) < ahead)
+            without.push_back(l);
+    }
+    found.looked_at = static_cast<std::int64_t>(without.size());
     const auto shines_at = [&](float x, float y, float z) {
         std::erase_if(without, [&](const Vec3& l) {
             return (l[0] - x) * (l[0] - x) + (l[1] - y) * (l[1] - y) + (l[2] - z) * (l[2] - z) < kThingM * kThingM;
@@ -479,7 +491,7 @@ std::vector<Vec3> ThingsThatShine::lights_without(const render::RenderFrameDesc&
         for (const Vec3& p : bright.at)
             shines_at(p[0] + d.offset_m[0], p[1] + d.offset_m[1], p[2] + d.offset_m[2]);
     }
-    return without;
+    return found;
 }
 
 void put_light_before_eye(render::RenderFrameDesc& frame, const Vec3& look) {
