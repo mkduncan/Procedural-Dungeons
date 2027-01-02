@@ -393,7 +393,7 @@ void nothing_shines_by_itself(Bench& b) {
 // picture first in the one and then in the other. The second border is the one at which the patterns begin again.
 void patterns_go_on(Bench& b) {
     constexpr double kPart = 32.768;
-    for (const int border : {1, render::kPatternChunks}) {
+    for (const int border : {std::int64_t{1}, render::kPatternChunks}) {
         std::array<std::vector<double>, 2> seen;
         for (const int side : {0, 1}) {
             const int origin = border - 1 + side;
@@ -416,8 +416,7 @@ void patterns_go_on(Bench& b) {
         for (std::size_t i = 0; i < seen[0].size(); ++i)
             off += std::fabs(seen[0][i] - seen[1][i]);
         off /= static_cast<double>(seen[0].size()) * mean(seen[0]);
-        std::printf("[S13] one wall from both sides of border %d: %.3f %% apart
-", border, 100.0 * off);
+        std::printf("[S13] one wall from both sides of border %d: %.3f %% apart\n", border, 100.0 * off);
         CHECK_MSG(off <= 0.005, "a wall looks different from the two sides of a border: " + std::to_string(off));
     }
 }
@@ -433,8 +432,7 @@ void the_eye(Bench& b) {
         return std::log2(static_cast<double>(b.vk.telemetry().eye.exposure));
     };
     const double in_light = look(60.0), in_dark = look(0.6);
-    std::printf("[Eye] exposure in the light %.3f, in the dark %.3f
-", std::exp2(in_light), std::exp2(in_dark));
+    std::printf("[Eye] exposure in the light %.3f, in the dark %.3f\n", std::exp2(in_light), std::exp2(in_dark));
     CHECK(in_dark > in_light + 2.0);
     for (const float stops : {2.0f, -2.0f, 5.0f}) { // More than two stops is two stops
         b.brightness_stops = stops;
@@ -454,8 +452,7 @@ void the_eye(Bench& b) {
             way = now;
             took_s = b.eye_time_s;
         }
-        std::printf("[Eye] %s: nine tenths of the way after %.2f s
-", into_the_dark ? "into the dark" : "into the light",
+        std::printf("[Eye] %s: nine tenths of the way after %.2f s\n", into_the_dark ? "into the dark" : "into the light",
                     took_s);
         CHECK(steady && way >= 0.9);
         CHECK(into_the_dark ? (took_s >= 2.5 && took_s <= 6.0) : (took_s >= 0.3 && took_s <= 1.5));

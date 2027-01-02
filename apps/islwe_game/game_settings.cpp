@@ -522,7 +522,7 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
 
     // In a low window with large text, the rows shrink until the whole list fits above the lines at the bottom.
-    const float footer_h = (menu.page == 0                                                      ? 122.0f
+    const float footer_h = (menu.page == 0                                                ? 122.0f
                             : menu.page == 3 && menu.expeditions.size() > expedition_rows ? 54.0f
                                                                                           : 30.0f) *
                            sc;

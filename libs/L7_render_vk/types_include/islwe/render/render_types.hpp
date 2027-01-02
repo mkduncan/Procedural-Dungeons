@@ -62,10 +62,10 @@ static_assert(sizeof(TonePushConstants) == 16, "TonePushConstants must be 16 byt
 
 // What the eye is used to, kept on the device from picture to picture (eye.comp)
 struct EyeState {
-    float exposure{1.0f};   // What light is multiplied with before the tone curve
-    float used_to{0.0f};    // log2 of the luminance that the eye is used to
-    float sees{0.0f};       // log2 of the luminance that it looks at
-    float lit_share{0.0f};  // How much of the picture has light in it
+    float exposure{1.0f};  // What light is multiplied with before the tone curve
+    float used_to{0.0f};   // log2 of the luminance that the eye is used to
+    float sees{0.0f};      // log2 of the luminance that it looks at
+    float lit_share{0.0f}; // How much of the picture has light in it
 };
 static_assert(sizeof(EyeState) == 16, "EyeState must be 16 bytes");
 
@@ -75,8 +75,8 @@ struct EyePushConstants {
 };
 static_assert(sizeof(EyePushConstants) == 8, "EyePushConstants must be 8 bytes");
 
-// The setting "Brightness" moves the exposure by up to so many stops each way. It is a factor, so that it lights nothing
-// that has no light.
+// The setting "Brightness" moves the exposure by up to so many stops each way. It is a factor, so that it lights
+// nothing that has no light.
 inline constexpr float kBrightnessStops = 2.0f;
 
 // The value from 0 to 1 that the last pass writes for a grey light after exposure: tone curve and sRGB, as in tone.frag

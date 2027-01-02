@@ -12,7 +12,6 @@ namespace islwe::render {
 
 namespace {
 
-
 // IEEE 754 half -> float, as the 16-bit targets store it
 [[nodiscard]] float half_to_float(std::uint16_t h) noexcept {
     const int exponent = (h >> 10) & 0x1F;
