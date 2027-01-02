@@ -3253,9 +3253,7 @@ Result<world::World> read_authoritative_channels(const Seed128& seed, WorldId ex
         if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u8(t) ||
             t > static_cast<std::uint8_t>(world::RealizationTier::R4))
             return fail();
-        auto& rr = w.Rcal.regions[cc];
-        rr.region_chunk = cc;
-        rr.tier = static_cast<world::RealizationTier>(t);
+        auto& rr = w.Rcal.set_tier(cc, static_cast<world::RealizationTier>(t));
         if (!rd.read_i64(rr.stock_water_mL) || !rd.read_i64(rr.stock_biomass_mg) || !rd.read_i64(rr.stock_goods_g) ||
             !rd.read_i64(rr.stock_credits) || !rd.read_u32(rr.artifact_count))
             return fail();

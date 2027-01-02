@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <optional>
 
 namespace islwe::simulation::structure {
 namespace {
@@ -366,8 +367,8 @@ void commit_physics_semantic_commits(world::World& w, std::span<const physics::P
                 local_mm = Vec3Mm{floor_mod(pos_mm.x, kChunkExtentMm), floor_mod(pos_mm.y, kChunkExtentMm),
                                   floor_mod(pos_mm.z, kChunkExtentMm)};
             }
-            w.Dcal.sdf_edits[cc].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus, local_mm,
-                                                                  Vec3Mm{}, r_talus_mm, 0u, 0u, c.tick.ticks});
+            w.Dcal.add_edit_of_fall(cc, geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus, local_mm, Vec3Mm{},
+                                                               r_talus_mm, 0u, 0u, c.tick.ticks});
             invalidate_collapse_epoch(w, cc, bump_epochs);
             break;
         }
@@ -563,7 +564,7 @@ void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const wor
         breakout.radius_mm = r_carve_mm;
         breakout.mat_id = 0u;
         breakout.tick = w.Omega.now.ticks;
-        w.Dcal.sdf_edits[sp.chunk].push_back(breakout);
+        w.Dcal.add_edit_of_fall(sp.chunk, breakout);
 
         const auto sim = run_voronoi_collapse_to_talus(w.Omega.world_key, ev, w.Omega.now, 2u);
         if (rep_out) {
@@ -673,16 +674,16 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         const auto& sp = w.Rho.spans[idx];
         if (sp.collapsed) return {};
         SpanEval ev{};
-        world::StructuralSpan eff = sp;
         const std::int8_t sat = chunk_water_sat_state(idx);
-        if (sat == 1 && !sp.pore_water_saturated) {
-            ev.sat_enter = true;
-            eff.pore_water_saturated = true;
-            eff.gsi = std::max<std::int32_t>(15, eff.gsi - 6);
-        } else if (sat == -1 && sp.pore_water_saturated) {
-            ev.sat_exit = true;
-            eff.pore_water_saturated = false;
+        ev.sat_enter = sat == 1 && !sp.pore_water_saturated;
+        ev.sat_exit = sat == -1 && sp.pore_water_saturated;
+        std::optional<world::StructuralSpan> turned; // By the water
+        if (ev.sat_enter || ev.sat_exit) {
+            turned = sp;
+            turned->pore_water_saturated = ev.sat_enter;
+            if (ev.sat_enter) turned->gsi = std::max<std::int32_t>(15, sp.gsi - 6);
         }
+        const world::StructuralSpan& eff = turned ? *turned : sp;
         world::RoofCheck& check = w.Rho.checks[idx];
         if (const world::RoofCheck::From from = world::RoofCheck::from_of(eff); check.from != from) {
             check.from = from;
@@ -777,10 +778,11 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             rb_ev.initial_vel_mm_s = Vec3Mm{6'500LL, -1'500LL, 0LL};
 
             const std::int32_t r_carve_mm = volume_conserved_dome_radius_mm(slab_volume_mm3(rb_ev.detached_slab_mm));
-            w.Dcal.sdf_edits[sp.chunk].push_back(geometry::SdfEditDelta{
-                geometry::SdfEditKind::CarveSphere,
-                Vec3Mm{cx - sp.chunk.x * kChunkExtentMm, slab_bot_local_y + 325LL, cz - sp.chunk.z * kChunkExtentMm},
-                Vec3Mm{}, r_carve_mm, 0u, 0u, w.Omega.now.ticks});
+            w.Dcal.add_edit_of_fall(
+                sp.chunk, geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
+                                                 Vec3Mm{cx - sp.chunk.x * kChunkExtentMm, slab_bot_local_y + 325LL,
+                                                        cz - sp.chunk.z * kChunkExtentMm},
+                                                 Vec3Mm{}, r_carve_mm, 0u, 0u, w.Omega.now.ticks});
 
             const auto sim = run_voronoi_collapse_to_talus(w.Omega.world_key, rb_ev, w.Omega.now, 2u);
             rep.voronoi_shards_generated += static_cast<std::uint32_t>(sim.fracture.shards.size());
@@ -799,10 +801,12 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
 
     // Most roofs are the same as in the step before, for which one thread is enough. Those of a world that was just
     // loaded, or made, were never computed.
-    w.Rho.checks.resize(n);
     std::size_t anew = 0;
-    for (std::size_t i = 0; i < n; ++i)
-        anew += !w.Rho.spans[i].collapsed && w.Rho.checks[i].from == world::RoofCheck::From{};
+    if (w.Rho.checks.size() != n) {
+        w.Rho.checks.resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+            anew += !w.Rho.spans[i].collapsed && w.Rho.checks[i].from == world::RoofCheck::From{};
+    }
     if (jobs && jobs->worker_count() > 1u && anew >= 64u) {
         jobs->parallel_for_deterministic(n, eval_one, commit_one);
     } else {

@@ -393,10 +393,11 @@ void drain_play_chunk_sync_queue(world::World& w, runtime::InfiniteWorldStreamer
     }
     auto is_chunk_synced = [&](ChunkCoord3D c) -> bool {
         if (!w.Gcal.chunk_cache.count(c)) return false;
-        for (const auto& ch : w.Hcal.chambers) {
-            if (ch.chunk == c) return true;
-        }
-        return false;
+        // The lists are those of the last step: rooms may have come since, so what they do not know is looked for
+        const auto& rooms = w.Hcal.chambers;
+        return std::ranges::any_of(w.lists->chambers_at(w.lists->of(c)),
+                                   [&](std::uint32_t i) { return i < rooms.size() && rooms[i].chunk == c; }) ||
+               std::ranges::find(rooms, c, &world::HydroChamberNode::chunk) != rooms.end();
     };
     // Pure performance hint: warm upcoming plans first so heavy 27-neighbor terrain accel jobs
     // never starve plan generation ahead of due_tick.

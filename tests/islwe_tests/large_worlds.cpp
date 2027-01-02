@@ -2,6 +2,7 @@
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
@@ -12,13 +13,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <random>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -65,6 +70,13 @@ struct RandomWorld {
             if (way.model == HydraulicEdgeModelId::SluiceGate && one_in(2u))
                 w.Dcal.sluice_apertures[{0x5101CEull, number}] =
                     one_in(2u) ? std::uint16_t{0} : static_cast<std::uint16_t>(below(65'536u));
+            w.Hcal.conduits.push_back(way);
+        }
+        for (int i = 0; i < 6; ++i) { // A second gate between the same two
+            world::HydroConduitEdge way = w.Hcal.conduits[below(w.Hcal.conduits.size())];
+            std::swap(way.node_a, way.node_b);
+            way.model = HydraulicEdgeModelId::SluiceGate;
+            way.aperture_u16 = one_in(2u) ? std::uint16_t{0} : std::uint16_t{40'000};
             w.Hcal.conduits.push_back(way);
         }
         for (int i = 0; i < 16; ++i) {
@@ -245,7 +257,7 @@ void passages_come_out_the_same() {
     std::size_t wrong = 0, wrong_rust = 0, changed = 0, rusted = 0;
     for (std::uint64_t seed = 1; seed <= 60; ++seed) {
         RandomWorld r(seed);
-        for (int round = 0; round < 4; ++round) {
+        for (int round = 0; round < 8; ++round) {
             world::World plain = r.w;
             const auto before = passages_of(r.w);
             passages_one_by_one(plain);
@@ -261,21 +273,39 @@ void passages_come_out_the_same() {
             wrong_rust += passages_of(plain) != passages_of(r.w);
             rusted += passages_of(r.w) != then;
 
-            // The lists of the step have to see what comes and what moves.
-            if (round % 2 == 0) r.grow();
-            r.w.Hcal.chambers[r.below(r.w.Hcal.chambers.size())].chunk = r.chunk();
-            r.w.Rho.spans[r.below(r.w.Rho.spans.size())].chunk = r.chunk();
-            r.w.Gamma.nodes[r.below(r.w.Gamma.nodes.size())].chunk = r.chunk();
-            r.w.Gamma.edges[r.below(r.w.Gamma.edges.size())].to = 3u;
-            r.w.Hcal.conduits[r.below(r.w.Hcal.conduits.size())].node_a = 5u;
+            // The lists of the step have to see what comes and what moves, each of them alone.
+            switch (round) {
+            case 0:
+                r.w.Hcal.chambers[r.below(r.w.Hcal.chambers.size())].chunk = r.chunk();
+                break;
+            case 1:
+                r.w.Rho.spans[r.below(r.w.Rho.spans.size())].chunk = r.chunk();
+                break;
+            case 2:
+                for (int i = 0; i < 4; ++i)
+                    r.w.Gamma.nodes[r.below(r.w.Gamma.nodes.size())].chunk = r.chunk();
+                break;
+            case 3:
+                r.w.Gamma.edges[r.below(r.w.Gamma.edges.size())].to = 3u;
+                break;
+            case 4:
+                r.w.Hcal.conduits[r.below(r.w.Hcal.conduits.size())].node_a = 5u;
+                break;
+            case 5:
+                r.w.Hcal.conduits[r.below(r.w.Hcal.conduits.size())].model = HydraulicEdgeModelId::SluiceGate;
+                break;
+            default:
+                r.grow();
+                break;
+            }
         }
     }
     CHECK_MSG(wrong == 0u && changed >= 60u, "5.25 in " + std::to_string(wrong) +
-                                                 " of 240 worlds a step leaves the passages in another state than its "
+                                                 " of 480 worlds a step leaves the passages in another state than its "
                                                  "rule, and it changed " +
                                                  std::to_string(changed));
     CHECK_MSG(wrong_rust == 0u && rusted >= 200u, "5.25 in " + std::to_string(wrong_rust) +
-                                                      " of 240 worlds rust leaves another state than its rule, and it "
+                                                      " of 480 worlds rust leaves another state than its rule, and it "
                                                       "changed " +
                                                       std::to_string(rusted));
 }
@@ -405,8 +435,8 @@ void accounts_come_out_the_same() {
                 return of.is_null() ? tx::kOutsideAccount
                                     : lines.account(of, quantity, subtype, static_cast<tx::FluxAccount>(draw() % 40u));
             };
-            book->lines.push_back(
-                tx::FluxLine{"ISLWE/TEST/LINE", ordinal, r.amount, account(r.from_owner), account(r.to_owner), 3u, 0u});
+            book->lines.push_back(tx::FluxLine{"ISLWE/TEST/LINE", ordinal, r.amount, account(r.from_owner),
+                                               account(r.to_owner), 3u, false});
             if (from != 0u) {
                 fits = fits && next[{r.from_owner, quantity, subtype}] >= r.amount;
                 next[{r.from_owner, quantity, subtype}] -= r.amount;
@@ -439,6 +469,36 @@ void accounts_come_out_the_same() {
                                                                     " times from a plain one, which refused " +
                                                                     std::to_string(refused) + " of 400 batches");
     CHECK_MSG(told_wrong == 0u, "5.25 " + std::to_string(told_wrong) + " lines tell another receipt than was booked");
+
+    // Between two stocks nothing can go over, but for two lines that even out. Water cannot become a gas.
+    tx::ConservationGate mixed;
+    const tx::FluxAccount water = mixed.account(owner(1u), tx::ConservedQuantity::WaterMilliliters, 0u),
+                          gas = mixed.account(owner(1u), tx::ConservedQuantity::GasMicromoles, 0u),
+                          more_gas = mixed.account(owner(2u), tx::ConservedQuantity::GasMicromoles, 0u);
+    mixed.seed(water, 100);
+    mixed.seed(gas, 100);
+    const auto booked = [&](std::initializer_list<tx::FluxLine> some) {
+        const auto book = std::make_shared<tx::FluxBook>();
+        for (const tx::FluxLine& line : some)
+            book->lines.push_back(line);
+        const auto done = mixed.commit_book(book);
+        return done.has_value() ? std::string("taken") : done.error().code;
+    };
+    const auto amounts = [&] {
+        return std::array<std::int64_t, 3>{mixed.balance(owner(1u), tx::ConservedQuantity::WaterMilliliters, 0u),
+                                           mixed.balance(owner(1u), tx::ConservedQuantity::GasMicromoles, 0u),
+                                           mixed.balance(owner(2u), tx::ConservedQuantity::GasMicromoles, 0u)};
+    };
+    const char* const kTag = "ISLWE/TEST/LINE";
+    const std::array<std::int64_t, 3> full{100, 100, 0};
+    CHECK(booked({{kTag, 1u, 7, gas, more_gas, 3u, false}, {kTag, 2u, 5, water, gas, 3u, false}}) ==
+              "E_GATE_CONSERVATION" &&
+          amounts() == full);
+    CHECK(booked({{kTag, 3u, 7, gas, more_gas, 3u, false}, {kTag, 4u, 101, water, gas, 3u, false}}) ==
+              "E_GATE_NEG_BAL" &&
+          amounts() == full && !mixed.has_balance(owner(2u), tx::ConservedQuantity::GasMicromoles, 0u));
+    CHECK(booked({{kTag, 5u, 5, water, gas, 3u, false}, {kTag, 6u, 5, gas, water, 3u, true}}) == "taken" &&
+          amounts() == full);
 }
 
 // A volume tells the hash of what it holds now, not of what it held before.
@@ -476,6 +536,212 @@ void volumes_tell_their_hash() {
                                              " times after a change");
 }
 
+// A small world with all that a step goes through: water, air in rooms and in cells, heat, frost, acid, fires, rust,
+// roofs, gates and doors. It is of `3.7.0`, and goes on for 120 steps. Now and then a place becomes finer or coarser,
+// a room comes, a door turns, and the ledger begins anew. Tells its state after each step, what a listener would hear
+// in it, the crusts on its rock, and what the ledger took.
+std::string small_world_after_steps(std::uint64_t seed, JobSystem* jobs) {
+    std::mt19937_64 draw(seed);
+    const auto below = [&](std::int64_t n) {
+        return static_cast<std::int64_t>(draw() % static_cast<std::uint64_t>(n));
+    };
+    const auto one_in = [&](std::int64_t n) { return below(n) == 0; };
+    const Seed128 seed128 = seed128_from_u64(0x5A11ull, seed);
+    world::World w =
+        world::World::create(seed128, *config::resolve_rule_stack("default", seed128, config::WorldGenerator::V370));
+    const auto place = [&] { return ChunkCoord3D{below(4) - 1, -1 - below(2), below(3) - 1}; };
+    const auto add_room = [&] {
+        world::HydroChamberNode room{};
+        room.id = {0x5A12ull, w.Hcal.chambers.size()};
+        room.chunk = place();
+        room.floor_y_mm = below(3'000);
+        room.ceil_y_mm = room.floor_y_mm + 4'000;
+        room.capacity_mL = one_in(5) ? 100'000'000'000 + below(200'000'000'000) : 2'000'000 + below(400'000'000);
+        room.water_mL = one_in(3) ? 0 : below(room.capacity_mL);
+        room.pH_q8 = static_cast<std::int32_t>(600 + below(1'300));
+        room.temperature_mK = static_cast<std::int32_t>(262'000 + below(40'000));
+        room.wall_temperature_mK = one_in(3) ? room.temperature_mK : static_cast<std::int32_t>(262'000 + below(40'000));
+        room.exposes_sulfide = one_in(2);
+        room.exposes_coal = one_in(3);
+        room.sealed = one_in(4);
+        room.vented = !room.sealed;
+        room.silt_turbidity_q16 = static_cast<std::int32_t>(below(90'000));
+        room.scent_intensity_q16 = static_cast<std::int32_t>(below(65'536));
+        room.ice_mass_mg = one_in(3) ? below(900'000'000) : 0;
+        for (auto& zone : room.gas_umol)
+            zone = {below(9'000'000),
+                    below(40'000'000),
+                    below(900'000),
+                    one_in(3) ? below(5'000'000) : 0,
+                    0,
+                    below(50'000),
+                    0,
+                    one_in(4) ? below(20'000) : 0};
+        if (one_in(3)) // Nearly the same air from the floor to the roof
+            for (std::size_t s = 0; s < 8u; ++s)
+                for (const std::size_t zone : {1u, 2u})
+                    room.gas_umol[zone][s] = room.gas_umol[0][s] > 0 ? room.gas_umol[0][s] + below(70) : 0;
+        w.Hcal.chambers.push_back(room);
+        const auto crust = static_cast<std::uint16_t>(64'000 + below(1'000));
+        if (const auto [rock, is_new] = w.M.chunks.try_emplace(room.chunk); is_new) { // No crust ever gets less
+            rock->second.chunk = room.chunk;
+            rock->second.yellowboy_ochre_u16 = rock->second.soot_u16 = crust;
+        }
+        world::TopologyNode node{};
+        node.id = {0x5A13ull, w.Gamma.nodes.size()};
+        node.chunk = room.chunk;
+        w.Gamma.nodes.push_back(node);
+        world::StructuralSpan roof{};
+        roof.id = {0x5A14ull, w.Rho.spans.size()};
+        roof.chunk = one_in(4) ? place() : room.chunk;
+        roof.span_mm = static_cast<std::int32_t>(3'000 + below(12'000));
+        roof.arch_thickness_mm = static_cast<std::int32_t>(500 + below(2'500));
+        roof.depth_m = static_cast<std::int32_t>(100 + below(2'000));
+        roof.shoring_support_mm = static_cast<std::int32_t>(below(2'000));
+        roof.iron_corrosion_u16 = static_cast<std::int32_t>(one_in(3) ? 49'120 : below(49'000));
+        w.Rho.spans.push_back(roof);
+        const auto other = [&](std::size_t n) {
+            return static_cast<std::uint32_t>(below(static_cast<std::int64_t>(n)));
+        };
+        for (int i = 0; i < 2; ++i) {
+            world::HydroConduitEdge way{};
+            way.node_a = static_cast<std::uint32_t>(w.Hcal.chambers.size() - 1u);
+            way.node_b = other(w.Hcal.chambers.size());
+            way.model = static_cast<world::HydraulicEdgeModelId>(below(5));
+            way.crest_y_mm = below(2'500);
+            way.conductance = below(40'000);
+            way.air_conductance = one_in(3) ? below(60'000) : below(400);
+            way.aperture_u16 = static_cast<std::uint16_t>(one_in(2) ? 65'535 : below(65'536));
+            w.Hcal.conduits.push_back(way);
+            world::TopologyEdge edge{};
+            edge.from = other(w.Gamma.nodes.size());
+            edge.to = other(w.Gamma.nodes.size());
+            edge.has_door = edge.door_open = one_in(3);
+            if (edge.has_door && one_in(2)) w.Dcal.door_states[{0xD002ED6Eull, w.Gamma.edges.size()}] = one_in(2);
+            w.Gamma.edges.push_back(edge);
+        }
+    };
+    for (int i = 0; i < 18; ++i)
+        add_room();
+    // Small rooms whose water stands within three mm of that of their neighbour, some of them nearly full
+    for (int i = 0; i < 8; ++i) {
+        const auto first = static_cast<std::uint32_t>(w.Hcal.chambers.size());
+        const std::int64_t level_mm = one_in(2) ? 3'395 + below(10) : 500 + below(3'000);
+        for (const std::int64_t higher_mm : {std::int64_t{0}, 1 + below(3)}) {
+            add_room();
+            auto& room = w.Hcal.chambers.back();
+            room.floor_y_mm = 1'000;
+            room.ceil_y_mm = 5'000;
+            room.capacity_mL = (2'000'000 + below(6'000'000)) * (one_in(3) ? 50 : 1);
+            room.water_mL = (level_mm + higher_mm) * room.capacity_mL / 4'000 + 300;
+            room.sealed = false;
+            room.vented = true;
+        }
+        world::HydroConduitEdge way{};
+        way.node_a = first;
+        way.node_b = first + 1u;
+        way.model = world::HydraulicEdgeModelId::SubmergedOrifice;
+        way.conductance = 1'000 + below(20'000);
+        way.aperture_u16 = 65'535;
+        w.Hcal.conduits.push_back(way);
+    }
+    // Water that falls through two gates into the same room, which is finer for a while
+    const auto upper = static_cast<std::uint32_t>(w.Hcal.chambers.size());
+    for (const std::int64_t floor_mm : {9'000, 0}) {
+        add_room();
+        auto& room = w.Hcal.chambers.back();
+        room.floor_y_mm = floor_mm;
+        room.ceil_y_mm = floor_mm + 4'000;
+        room.capacity_mL = 400'000'000;
+        room.water_mL = floor_mm > 0 ? 380'000'000 : 20'000'000;
+    }
+    const ChunkCoord3D below_the_gates = w.Hcal.chambers[upper + 1u].chunk;
+    for (const std::uint16_t aperture : {std::uint16_t{0}, std::uint16_t{65'535}}) {
+        world::HydroConduitEdge gate{};
+        gate.node_a = upper;
+        gate.node_b = upper + 1u;
+        gate.model = world::HydraulicEdgeModelId::SluiceGate;
+        gate.conductance = 2'000;
+        gate.aperture_u16 = aperture;
+        w.Hcal.conduits.push_back(gate);
+    }
+    w.Gamma.edges.push_back(world::TopologyEdge{.from = upper, .to = upper + 1u});
+    for (const std::uint32_t with_cells : {0u, 7u})
+        (void)simulation::enable_spatial_gas_grid(w, w.Hcal.chambers[with_cells].chunk, with_cells);
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        world::ActiveFire fire{};
+        fire.id = {0x5A15ull, i};
+        fire.chamber_index = i * 4u;
+        fire.gas_zone = static_cast<std::uint8_t>(below(3));
+        fire.fuel_g = 500 + below(4'000);
+        fire.active = true;
+        w.Rho.fires.push_back(fire);
+    }
+    for (int i = 0; i < 8; ++i) {
+        const ChunkCoord3D heard_at = place();
+        w.Psi.chunks[heard_at].chunk = heard_at;
+    }
+    std::vector<std::uint8_t> told;
+    const auto tell = [&](std::int64_t value) {
+        for (int i = 0; i < 64; i += 8)
+            told.push_back(static_cast<std::uint8_t>(static_cast<std::uint64_t>(value) >> i));
+    };
+    const auto tell_id = [&](StableId id) {
+        tell(static_cast<std::int64_t>(id.hi));
+        tell(static_cast<std::int64_t>(id.lo));
+    };
+    for (int step = 0; step < 120; ++step) {
+        if (step == 42) simulation::transition_region_tier(w, below_the_gates, world::RealizationTier::R4);
+        if (step == 72) simulation::transition_region_tier(w, below_the_gates, world::RealizationTier::R1);
+        if (step % 10 == 0) {
+            simulation::transition_region_tier(w, place(), static_cast<world::RealizationTier>(below(5)));
+            if (step % 30 == 0) add_room();
+            if (step == 60) w.flux_gate = tx::ConservationGate{};
+            if (!w.Dcal.door_states.empty()) w.Dcal.door_states.begin()->second = one_in(2);
+        }
+        simulation::step_world_tick(w, kEnvStepTicks20Hz, jobs);
+        std::ranges::copy(w.compute_authoritative_hash(), std::back_inserter(told));
+        for (const auto& [chunk, psi] : w.Psi.chunks) {
+            tell(std::llround(static_cast<double>(psi.wind_speed_mps) * 1.0e3));
+            tell(std::llround(static_cast<double>(psi.wind_whistle_hz)));
+            tell(psi.blast_overpressure_Pa);
+        }
+        for (const auto& [chunk, budget] : w.L.chunks)
+            tell(static_cast<std::int64_t>(budget.sim_tier));
+        for (const auto& [chunk, rock] : w.M.chunks) {
+            tell(rock.yellowboy_ochre_u16);
+            tell(rock.soot_u16);
+        }
+        for (const auto& edge : w.Gamma.edges)
+            tell(edge.capabilities);
+        for (const tx::FluxReceipt& r : w.flux_gate.committed_receipts_of(w.Omega.now.ticks - kEnvStepTicks20Hz)) {
+            tell_id(r.transaction_id);
+            tell_id(r.from_owner);
+            tell_id(r.to_owner);
+            tell(r.amount);
+        }
+    }
+    return hex_encode(w.compute_authoritative_hash()).substr(0u, 16u) + " " +
+           hex_encode(blake3_hash(told)).substr(0u, 32u);
+}
+
+// The step of a world gives what it gave in `3.7.0`: these are its worlds.
+void small_worlds_go_on_as_before() {
+    constexpr std::array<std::string_view, 6> kWorlds{
+        {"625990cbd473d798 3e78d1ec714a89147c09a83e8cb5dcaf", "95a8e09831956427 02b858ca7d092a115d87ccd6b94bfdb2",
+         "4b2bcac749501f2f 92c04f8f105d67f384a7c026bde8f727", "70dc7a169259ec08 064800ffdbc73a347c27b5506b3f4ffd",
+         "57bf16f5e42defbb 6ed09ef0574938a3f5a95979d0e70a64", "b0783cc881dbe801 d7e3d2e06e1e1c8822d56823bb53dc5f"}};
+    JobSystem four(4u);
+    for (std::uint64_t seed = 1; seed <= kWorlds.size(); ++seed) {
+        for (JobSystem* jobs : {static_cast<JobSystem*>(nullptr), &four}) {
+            const std::string now = small_world_after_steps(seed, jobs);
+            CHECK_MSG(now == kWorlds[seed - 1u], "5.25 the small world " + std::to_string(seed) +
+                                                     (jobs != nullptr ? " with four threads" : " with one") +
+                                                     " is now " + now);
+        }
+    }
+}
+
 } // namespace
 
 // 5.25 What a step keeps, so that it does not go through the whole of a large world for each passage, roof and receipt
@@ -485,6 +751,7 @@ void large_worlds() {
     roofs_are_computed_again();
     accounts_come_out_the_same();
     volumes_tell_their_hash();
+    small_worlds_go_on_as_before();
 }
 
 } // namespace islwe::tests

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,7 +90,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 // Synchronizes ConservationGate balances & refreshes Stage-1/Stage-9 Theta stubs and L fidelity channel (§4.1, §4.2)
 void sync_world_flux_gate(world::World& w);
 void compact_closed_history_stubs(world::World& w, std::size_t keep_recent_events = 6u);
-void refresh_fidelity_channel(world::World& w);
+// `changed` is the region whose tier is another one now.
+void refresh_fidelity_channel(world::World& w, std::optional<ChunkCoord3D> changed = std::nullopt);
 
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
 void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,

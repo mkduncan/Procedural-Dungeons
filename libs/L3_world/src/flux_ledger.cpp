@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <iterator>
 #include <limits>
 #include <utility>
@@ -154,6 +155,11 @@ Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uin
     return out;
 }
 
+std::uint64_t ConservationGate::Numbering::next() noexcept {
+    static std::atomic<std::uint64_t> last{0u};
+    return last.fetch_add(1u, std::memory_order_relaxed) + 1u;
+}
+
 FluxAccount ConservationGate::find(StableId owner, Stock stock) const noexcept {
     if (account_slots_.empty()) return kOutsideAccount;
     const std::size_t mask = account_slots_.size() - 1u;
@@ -161,8 +167,8 @@ FluxAccount ConservationGate::find(StableId owner, Stock stock) const noexcept {
                        stock.subtype_id * 0x85EBCA6Bu) &
                       mask;
     while (account_slots_[idx] != 0u) {
-        const Account& a = accounts_[account_slots_[idx] - 1u];
-        if (a.owner == owner && stocks_[a.stock] == stock) return account_slots_[idx] - 1u;
+        const FluxAccount a = account_slots_[idx] - 1u;
+        if (owners_[a] == owner && stocks_[accounts_[a].stock] == stock) return a;
         idx = (idx + 1u) & mask;
     }
     return kOutsideAccount;
@@ -171,18 +177,18 @@ FluxAccount ConservationGate::find(StableId owner, Stock stock) const noexcept {
 FluxAccount ConservationGate::account(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
                                       FluxAccount guess) {
     const Stock stock{quantity, subtype_id};
-    if (guess < accounts_.size() && accounts_[guess].owner == owner && stocks_[accounts_[guess].stock] == stock)
-        return guess;
+    if (guess < accounts_.size() && owners_[guess] == owner && stocks_[accounts_[guess].stock] == stock) return guess;
     if (const FluxAccount known = find(owner, stock); known != kOutsideAccount) return known;
     const auto it = std::ranges::find(stocks_, stock);
     const auto number = static_cast<std::uint32_t>(it - stocks_.begin());
     if (it == stocks_.end()) stocks_.push_back(stock);
-    accounts_.push_back(Account{owner, 0LL, number, 0u, false});
+    accounts_.push_back(Account{0LL, number, false});
+    owners_.push_back(owner);
     const auto put = [&](FluxAccount a) {
         const Stock& of = stocks_[accounts_[a].stock];
         const std::size_t mask = account_slots_.size() - 1u;
-        std::size_t idx = (FlatTxIdSet::hash_id(accounts_[a].owner) +
-                           static_cast<std::size_t>(of.quantity) * 0x9E3779B1u + of.subtype_id * 0x85EBCA6Bu) &
+        std::size_t idx = (FlatTxIdSet::hash_id(owners_[a]) + static_cast<std::size_t>(of.quantity) * 0x9E3779B1u +
+                           of.subtype_id * 0x85EBCA6Bu) &
                           mask;
         while (account_slots_[idx] != 0u)
             idx = (idx + 1u) & mask;
@@ -230,16 +236,24 @@ std::int64_t ConservationGate::balance(StableId owner, ConservedQuantity quantit
     return a != kOutsideAccount ? accounts_[a].amount : 0LL;
 }
 
-FluxReceipt ConservationGate::receipt_of(const FluxBook& book, const FluxLine& line) const {
-    if (line.tag == nullptr) return book.whole[static_cast<std::size_t>(line.ordinal)];
-    const StableId from = line.from == kOutsideAccount ? StableId{} : accounts_[line.from].owner;
-    const StableId to = line.to == kOutsideAccount ? StableId{} : accounts_[line.to].owner;
-    const Stock& stock = stocks_[accounts_[line.from == kOutsideAccount ? line.to : line.from].stock];
+namespace {
+
+StableId id_of(const WorldKey& world_key, std::int64_t tick, const FluxLine& line) {
     std::array<std::uint8_t, 16> scope{};
     encode_u32_le(scope.data(), line.scope);
-    encode_i64_le(scope.data() + 4u, book.tick);
-    return FluxReceipt{derive_stable_id_v3(book.world_key, line.tag, 10u, scope, line.ordinal),
-                       line.passage != 0u ? StableId{0x434F4E44ull, line.passage} : (to.is_null() ? from : to),
+    encode_i64_le(scope.data() + 4u, tick);
+    return derive_stable_id_v3(world_key, line.tag, 10u, scope, line.ordinal);
+}
+
+} // namespace
+
+FluxReceipt ConservationGate::receipt_of(const FluxBook& book, const FluxLine& line) const {
+    if (line.tag == nullptr) return book.whole[static_cast<std::size_t>(line.ordinal)];
+    const StableId from = line.from == kOutsideAccount ? StableId{} : owners_[line.from];
+    const StableId to = line.to == kOutsideAccount ? StableId{} : owners_[line.to];
+    const Stock& stock = stocks_[accounts_[line.from == kOutsideAccount ? line.to : line.from].stock];
+    return FluxReceipt{id_of(book.world_key, book.tick, line),
+                       line.by_passage ? StableId{0x434F4E44ull, line.scope + 1ull} : (to.is_null() ? from : to),
                        from,
                        to,
                        book.tick,
@@ -252,10 +266,11 @@ FluxReceipt ConservationGate::receipt_of(const FluxBook& book, const FluxLine& l
 bool ConservationGate::booked(StableId transaction_id) {
     for (Known* known : {&*latest_, &*before_}) {
         for (; known->told < known->books.size(); ++known->told) {
-            const FluxBook& book = *known->books[known->told];
-            known->ids_of_lines.reserve_for(known->ids_of_lines.count + book.lines.size());
-            for (const FluxLine& line : book.lines)
-                if (line.tag != nullptr) known->ids_of_lines.insert_unchecked(receipt_of(book, line).transaction_id);
+            const Known::Lines& book = known->books[known->told];
+            known->ids_of_lines.reserve_for(known->own_lines);
+            book.origins->for_each([&](const FluxLine& line) {
+                if (line.tag != nullptr) known->ids_of_lines.insert_unchecked(id_of(book.world_key, book.tick, line));
+            });
         }
         if (known->ids_of_lines.contains(transaction_id)) return true;
     }
@@ -277,7 +292,6 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
     const auto book = std::make_shared<FluxBook>();
-    book->lines.reserve(receipts.size());
     book->whole.reserve(receipts.size());
     for (const FluxReceipt& r : receipts)
         book->add(r);
@@ -330,97 +344,94 @@ Result<void> ConservationGate::commit_book(std::shared_ptr<const FluxBook> book)
         latest_->clear_for(before_->ids.count);
         latest_->from_tick = tick;
     }
-    latest_->add(book);
+    latest_->add(*book);
     kept_.push_back(std::move(book));
     ++revision_;
     return {};
 }
 
-// Takes each amount from its donor and gives it to its receiver, or changes nothing and says why not
+// Takes each amount from its donor and gives it to its receiver, or changes nothing and says why not (§4.2). What a
+// line takes from one account it gives to the other, so that each stock grows by what comes from outside and shrinks by
+// what goes there, and by nothing else. Only a line between two stocks could change that, and the sum of those is
+// taken.
 Result<void> ConservationGate::move(const FluxBook& book) {
-    struct Touched {
-        FluxAccount account{0};
-        std::int64_t amount{0};
-        bool open{false};
+    std::vector<FluxAccount> opened;
+    std::vector<WideInt128> across; // What the lines between two stocks brought to each
+    std::size_t done = 0;
+    const auto told = [&](FluxLines::Move m) { // With the accounts of a whole receipt
+        if (m.from != FluxLines::kWholeReceipt) return m;
+        const FluxReceipt& r = book.whole[static_cast<std::size_t>(m.amount)];
+        const auto of = [&](StableId owner) {
+            return owner.is_null() ? kOutsideAccount : account(owner, r.quantity, r.subtype_id);
+        };
+        const FluxAccount from = of(r.from_owner);
+        return FluxLines::Move{r.amount, from, of(r.to_owner)};
     };
-    std::vector<Touched> touched;
-    touched.reserve(book.lines.size());
-    std::vector<WideInt128> from_outside, to_outside, gained;
-    ++batches_;
-    const auto touch = [&](FluxAccount a) -> Account& {
-        Account& at = accounts_[a];
-        if (at.touched_by != batches_) {
-            at.touched_by = batches_;
-            touched.push_back(Touched{a, at.amount, at.open});
-            at.open = true;
+    const auto at = [&](FluxAccount a) -> Account& {
+        Account& account = accounts_[a];
+        if (!account.open) {
+            account.open = true;
+            opened.push_back(a);
         }
-        return at;
+        return account;
     };
     const auto refuse = [&](FailureKind kind, const char* code, const char* why) -> Result<void> {
-        for (const Touched& t : touched) {
-            accounts_[t.account].amount = t.amount;
-            accounts_[t.account].open = t.open;
-        }
+        const auto give = [&](FluxAccount a, std::uint64_t amount) { // In between it may come to more than there can be
+            accounts_[a].amount = static_cast<std::int64_t>(static_cast<std::uint64_t>(accounts_[a].amount) + amount);
+        };
+        for (const auto& block : book.lines.moves())
+            for (std::size_t i = 0; i < block.size() && done > 0u; ++i, --done) {
+                const FluxLines::Move m = told(block[i]);
+                if (m.from != kOutsideAccount) give(m.from, static_cast<std::uint64_t>(m.amount));
+                if (m.to != kOutsideAccount) give(m.to, 0ull - static_cast<std::uint64_t>(m.amount));
+            }
+        for (const FluxAccount a : opened)
+            accounts_[a].open = false;
         return std::unexpected(Error{kind, code, why});
     };
-    const auto outside = [&](std::vector<WideInt128>& sums, std::uint32_t stock, std::int64_t amount) {
-        if (sums.size() < stocks_.size()) sums.resize(stocks_.size());
-        sums[stock] = wide_add(sums[stock], wide_from_i64(amount));
-    };
 
-    for (const FluxLine& line : book.lines) {
-        FluxAccount from = line.from, to = line.to;
-        std::int64_t amount = line.amount;
-        if (line.tag == nullptr) {
-            const FluxReceipt& r = book.whole[static_cast<std::size_t>(line.ordinal)];
-            from = r.from_owner.is_null() ? kOutsideAccount : account(r.from_owner, r.quantity, r.subtype_id);
-            to = r.to_owner.is_null() ? kOutsideAccount : account(r.to_owner, r.quantity, r.subtype_id);
-            amount = r.amount;
+    for (const auto& block : book.lines.moves())
+        for (const FluxLines::Move& move : block) {
+            const auto [amount, from, to] = told(move);
+            if (amount < 0LL || (from == kOutsideAccount && to == kOutsideAccount))
+                return refuse(FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields");
+            if (from != kOutsideAccount) {
+                Account& donor = at(from);
+                if (donor.amount < amount)
+                    return refuse(FailureKind::UnsatisfiableConstraint, "E_GATE_NEG_BAL",
+                                  "Donor balance insufficient for FluxReceipt debit");
+                donor.amount -= amount;
+            }
+            if (to != kOutsideAccount) {
+                Account& receiver = at(to);
+                std::int64_t next = 0LL;
+                if (!checked_add_i64(receiver.amount, amount, &next)) {
+                    if (from != kOutsideAccount) accounts_[from].amount += amount;
+                    return refuse(FailureKind::Overflow, "E_GATE_ADD_OVERFLOW", "Recipient balance overflow");
+                }
+                receiver.amount = next;
+                if (from != kOutsideAccount && accounts_[from].stock != receiver.stock) {
+                    across.resize(stocks_.size());
+                    WideInt128 &less = across[accounts_[from].stock], &more = across[receiver.stock];
+                    less = wide_sub(less, wide_from_i64(amount));
+                    more = wide_add(more, wide_from_i64(amount));
+                }
+            }
+            ++done;
         }
-        if (amount < 0LL || (from == kOutsideAccount && to == kOutsideAccount))
-            return refuse(FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields");
-        if (from != kOutsideAccount) {
-            Account& donor = touch(from);
-            if (donor.amount < amount)
-                return refuse(FailureKind::UnsatisfiableConstraint, "E_GATE_NEG_BAL",
-                              "Donor balance insufficient for FluxReceipt debit");
-            donor.amount -= amount;
-            if (to == kOutsideAccount) outside(to_outside, donor.stock, amount);
-        }
-        if (to != kOutsideAccount) {
-            Account& receiver = touch(to);
-            std::int64_t next = 0LL;
-            if (!checked_add_i64(receiver.amount, amount, &next))
-                return refuse(FailureKind::Overflow, "E_GATE_ADD_OVERFLOW", "Recipient balance overflow");
-            receiver.amount = next;
-            if (from == kOutsideAccount) outside(from_outside, receiver.stock, amount);
-        }
-    }
-
-    // 128-bit exact conservation verification per touched (ConservedQuantity, subtype_id):
-    // sum(fin_val - init_val) over all modified keys == ext_sources - ext_sinks (untouched keys contribute 0).
-    gained.resize(stocks_.size());
-    for (const Touched& t : touched) {
-        const Account& a = accounts_[t.account];
-        gained[a.stock] = wide_add(gained[a.stock], wide_sub(wide_from_i64(a.amount), wide_from_i64(t.amount)));
-    }
-    from_outside.resize(stocks_.size());
-    to_outside.resize(stocks_.size());
-    for (std::size_t i = 0; i < stocks_.size(); ++i) {
-        if (!wide_is_zero(wide_sub(wide_sub(from_outside[i], to_outside[i]), gained[i])))
-            return refuse(FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
-                          "128-bit zero-sum conservation check failed");
-    }
+    if (!std::ranges::all_of(across, wide_is_zero))
+        return refuse(FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
+                      "128-bit zero-sum conservation check failed");
     return {};
 }
 
-void ConservationGate::Known::add(const std::shared_ptr<const FluxBook>& book) {
-    ids.reserve_for(ids.count + book->whole.size());
-    for (const FluxReceipt& r : book->whole)
+void ConservationGate::Known::add(const FluxBook& book) {
+    ids.reserve_for(ids.count + book.whole.size());
+    for (const FluxReceipt& r : book.whole)
         ids.insert_unchecked(r.transaction_id);
-    if (!book->has_own_lines()) return;
-    books.push_back(book);
-    own_lines += book->lines.size() - book->whole.size();
+    if (!book.has_own_lines()) return;
+    books.push_back({book.world_key, book.tick, book.lines.origins()});
+    own_lines += book.lines.size() - book.whole.size();
 }
 
 void ConservationGate::Known::clear_for(std::size_t next) {
@@ -434,8 +445,7 @@ void ConservationGate::Known::clear_for(std::size_t next) {
 std::vector<FluxReceipt> ConservationGate::receipts_of(const FluxBook& book) const {
     std::vector<FluxReceipt> of;
     of.reserve(book.lines.size());
-    for (const FluxLine& line : book.lines)
-        of.push_back(receipt_of(book, line));
+    book.lines.for_each([&](const FluxLine& line) { of.push_back(receipt_of(book, line)); });
     return of;
 }
 
@@ -449,9 +459,10 @@ std::vector<FluxReceipt> ConservationGate::committed_receipts() const {
 std::vector<FluxReceipt> ConservationGate::committed_receipts_of(std::int64_t tick) const {
     std::vector<FluxReceipt> of;
     for (const auto& book : kept_)
-        for (const FluxLine& line : book->lines)
+        book->lines.for_each([&](const FluxLine& line) {
             if ((line.tag == nullptr ? book->whole[static_cast<std::size_t>(line.ordinal)].tick : book->tick) == tick)
                 of.push_back(receipt_of(*book, line));
+        });
     return of;
 }
 
@@ -467,13 +478,13 @@ void ConservationGate::keep_receipts_from(std::int64_t tick) {
             const auto rest = std::make_shared<FluxBook>();
             rest->world_key = book->world_key;
             rest->tick = book->tick;
-            for (const FluxLine& line : book->lines) {
+            book->lines.for_each([&](const FluxLine& line) {
                 if (line.tag != nullptr) {
                     if (book->tick >= tick) rest->lines.push_back(line);
                 } else if (const auto& r = book->whole[static_cast<std::size_t>(line.ordinal)]; r.tick >= tick) {
                     rest->add(r);
                 }
-            }
+            });
             kept.push_back(rest);
         }
     }
@@ -489,7 +500,7 @@ void ConservationGate::restore_committed_ledger(std::span<const FluxReceipt> rec
     for (const auto& r : receipts)
         if (!r.transaction_id.is_null()) book->add(r);
     if (!book->empty()) {
-        latest_->add(book);
+        latest_->add(*book);
         kept_.push_back(book);
     }
     before_->from_tick = latest_->from_tick = now_tick;

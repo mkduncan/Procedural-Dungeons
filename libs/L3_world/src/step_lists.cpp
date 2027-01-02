@@ -3,6 +3,7 @@
 #include "islwe/world/channels.hpp"
 
 #include <algorithm>
+#include <map>
 #include <utility>
 
 namespace islwe::world {
@@ -21,6 +22,9 @@ namespace {
 }
 [[nodiscard]] std::uint64_t ends_of_conduit(const HydroConduitEdge& e) noexcept {
     return (static_cast<std::uint64_t>(e.node_a) << 32u) | e.node_b;
+}
+[[nodiscard]] bool is_sluice(const HydroConduitEdge& e) noexcept {
+    return e.model == HydraulicEdgeModelId::SluiceGate;
 }
 
 } // namespace
@@ -54,32 +58,74 @@ std::uint32_t StepLists::number(ChunkCoord3D chunk) {
 }
 
 bool StepLists::fits(const World& w) const noexcept {
-    const auto same = [&](const auto& list, const std::vector<std::uint32_t>& places) {
-        return std::ranges::equal(
-            list, places, {}, [](const auto& e) { return e.chunk; },
-            [&](std::uint32_t place) { return chunks_[place]; });
+    // Nearly always they do, so that it is quickest to go through all without asking after each.
+    const auto same = [](std::size_t n, std::size_t known, auto&& differ) {
+        if (n != known) return false;
+        std::uint64_t any = 0u;
+        for (std::size_t i = 0; i < known; ++i)
+            any |= differ(i);
+        return any == 0u;
     };
-    return same(w.Hcal.chambers, chambers_) && same(w.Rho.spans, spans_) && same(w.Gamma.nodes, nodes_) &&
-           std::ranges::equal(w.Gamma.edges, edge_ends_, {}, ends_of) &&
-           std::ranges::equal(w.Hcal.conduits, conduit_ends_, {}, ends_of_conduit);
+    const auto apart = [&](ChunkCoord3D c, std::uint32_t place) noexcept {
+        const ChunkCoord3D& at = chunks_[place];
+        return static_cast<std::uint64_t>((c.x ^ at.x) | (c.y ^ at.y) | (c.z ^ at.z));
+    };
+    const auto& rooms = w.Hcal.chambers;
+    const auto& ways = w.Hcal.conduits;
+    return same(rooms.size(), chambers_.size(),
+                [&](std::size_t i) {
+                    const StableId id = rooms[i].id;
+                    return apart(rooms[i].chunk, chambers_[i]) | (id.hi ^ ids_[i].hi) | (id.lo ^ ids_[i].lo);
+                }) &&
+           same(w.Rho.spans.size(), spans_.size(),
+                [&](std::size_t i) { return apart(w.Rho.spans[i].chunk, spans_[i]); }) &&
+           same(w.Gamma.nodes.size(), nodes_.size(),
+                [&](std::size_t i) { return apart(w.Gamma.nodes[i].chunk, nodes_[i]); }) &&
+           same(w.Gamma.edges.size(), edge_ends_.size(),
+                [&](std::size_t i) { return ends_of(w.Gamma.edges[i]) ^ edge_ends_[i]; }) &&
+           same(ways.size(), conduit_ends_.size(), [&](std::size_t i) {
+               return (ends_of_conduit(ways[i]) ^ conduit_ends_[i]) |
+                      (static_cast<std::uint64_t>(is_sluice(ways[i])) ^ sluice_[i]);
+           });
+}
+
+StepLists::Held::Held(World& w) : lists_(*w.lists) {
+    lists_.look(w);
+    lists_.held_for_ = &w;
+}
+StepLists::Held::~Held() {
+    lists_.held_for_ = nullptr;
 }
 
 void StepLists::look(const World& w) {
-    if (fits(w)) return;
+    if (held_for_ == &w) return;
+    if (!fits(w)) make(w);
+    if (numbering_ == w.flux_gate.numbering()) return;
+    std::ranges::fill(accounts_, Accounts{});
+    numbering_ = w.flux_gate.numbering();
+}
+
+void StepLists::make(const World& w) {
     const auto place_all = [&](const auto& list, std::vector<std::uint32_t>& places) {
         places.clear();
         for (const auto& e : list)
             places.push_back(number(e.chunk));
     };
     place_all(w.Hcal.chambers, chambers_);
+    ids_.clear();
+    for (const HydroChamberNode& ch : w.Hcal.chambers)
+        ids_.push_back(ch.id);
     place_all(w.Rho.spans, spans_);
     place_all(w.Gamma.nodes, nodes_);
     edge_ends_.clear();
     for (const TopologyEdge& e : w.Gamma.edges)
         edge_ends_.push_back(ends_of(e));
     conduit_ends_.clear();
-    for (const HydroConduitEdge& e : w.Hcal.conduits)
+    sluice_.clear();
+    for (const HydroConduitEdge& e : w.Hcal.conduits) {
         conduit_ends_.push_back(ends_of_conduit(e));
+        sluice_.push_back(is_sluice(e));
+    }
 
     const auto group = [](std::size_t groups, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& pairs) {
         Groups g;
@@ -96,6 +142,7 @@ void StepLists::look(const World& w) {
     };
     const auto numbered = [](const std::vector<std::uint32_t>& places) {
         std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+        pairs.reserve(places.size());
         for (std::uint32_t i = 0; i < places.size(); ++i)
             pairs.emplace_back(places[i], i);
         return pairs;
@@ -116,6 +163,28 @@ void StepLists::look(const World& w) {
         if (e.node_b < chambers_.size() && e.node_b != e.node_a) ends.emplace_back(e.node_b, i);
     }
     conduits_of_ = group(chambers_.size(), ends);
+    const auto places_of = [&](const std::vector<std::uint64_t>& both, const std::vector<std::uint32_t>& of) {
+        const auto place = [&](std::uint64_t i) { return std::min(at(of, i), static_cast<std::uint32_t>(places())); };
+        std::vector<Ends> all;
+        all.reserve(both.size());
+        for (const std::uint64_t e : both)
+            all.push_back(Ends{place(e >> 32u), place(e & 0xFFFFFFFFull)});
+        return all;
+    };
+    edge_places_ = places_of(edge_ends_, nodes_);
+    conduit_places_ = places_of(conduit_ends_, chambers_);
+    const auto both = [](Ends e) { return std::pair(std::min(e[0], e[1]), std::max(e[0], e[1])); };
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> gates;
+    for (std::uint32_t i = 0; i < sluice_.size(); ++i)
+        if (const Ends e = conduit_places_[i]; sluice_[i] != 0u && std::max(e[0], e[1]) < places())
+            gates.insert_or_assign(both(e), i);
+    gate_of_edge_.clear();
+    for (const Ends e : edge_places_) {
+        const auto it = gates.find(both(e));
+        gate_of_edge_.push_back(it == gates.end() ? kNowhere : it->second);
+    }
+    accounts_.assign(chambers_.size(), Accounts{});
+    full_.resize(places(), 0u);
 }
 
 } // namespace islwe::world

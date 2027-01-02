@@ -317,6 +317,12 @@ struct PersistentDeltaChannel {
     std::vector<ShoringPostRecord> shoring_posts;
     std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> undo_stack;
     std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> redo_stack;
+    std::uint64_t edits_of_falls{0}; // How many came from falls of rock. It is not saved: a step compares it.
+
+    void add_edit_of_fall(ChunkCoord3D chunk, const geometry::SdfEditDelta& edit) {
+        sdf_edits[chunk].push_back(edit);
+        ++edits_of_falls;
+    }
 };
 
 // 8. A — Spatial Anchors (Authoritative)
@@ -829,6 +835,8 @@ struct ChamberAcoustics {
 };
 struct AcousticsChannel {
     std::map<ChunkCoord3D, ChamberAcoustics> chunks;
+    // Where the last step left a wind or a blast, which the next one takes away. None: it looks everywhere.
+    std::optional<std::vector<ChunkCoord3D>> windy, blasted;
 };
 
 // 19. S — Cultural Style (Derivable)
@@ -855,6 +863,17 @@ struct RegionRealizationRecord {
 
 struct RealizationChannel {
     std::map<ChunkCoord3D, RegionRealizationRecord> regions;
+    std::vector<ChunkCoord3D> finest; // Those of R4
+
+    // The only way to give a region its tier
+    RegionRealizationRecord& set_tier(ChunkCoord3D region, RealizationTier tier) {
+        RegionRealizationRecord& rec = regions[region];
+        rec.region_chunk = region;
+        rec.tier = tier;
+        std::erase(finest, region);
+        if (tier == RealizationTier::R4) finest.push_back(region);
+        return rec;
+    }
 };
 
 // Deterministic Concurrent Proposal & Tick Barrier Protocol (§4.2, §4.2.1)

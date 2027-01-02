@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -592,23 +593,24 @@ void compact_closed_history_stubs(world::World& w, std::size_t keep_recent_event
     w.Theta.event_stubs.push_back(std::move(stub));
 }
 
-void refresh_fidelity_channel(world::World& w) {
+void refresh_fidelity_channel(world::World& w, std::optional<ChunkCoord3D> changed) {
     const auto hbudget = hardware_tier_budget(w.Omega.rules.presentation.hardware_tier);
     w.L.active_geometry_budget = static_cast<std::uint32_t>(hbudget.vram_soft_cap_mib);
     w.L.active_sim_budget = static_cast<std::uint32_t>(std::max<std::size_t>(1u, w.E.soa.size()));
-    // Both lists are in the order of their places, and mostly have the same ones
-    auto old = w.L.chunks.begin();
-    for (const auto& [rc, rrec] : w.Rcal.regions) {
+    const auto budget_of = [](const world::RegionRealizationRecord& rrec) {
         const std::uint8_t lod =
             (rrec.tier == world::RealizationTier::R4) ? 0u : ((rrec.tier == world::RealizationTier::R3) ? 1u : 2u);
-        const std::uint32_t prio = 100u + static_cast<std::uint32_t>(rrec.tier) * 100u;
-        while (old != w.L.chunks.end() && old->first < rc)
-            old = w.L.chunks.erase(old);
-        if (old == w.L.chunks.end() || old->first != rc)
-            old = w.L.chunks.emplace_hint(old, rc, world::ChunkFidelityBudget{});
-        (old++)->second = world::ChunkFidelityBudget{rc, lod, rrec.tier, prio};
-    }
-    w.L.chunks.erase(old, w.L.chunks.end());
+        return world::ChunkFidelityBudget{rrec.region_chunk, lod, rrec.tier,
+                                          100u + static_cast<std::uint32_t>(rrec.tier) * 100u};
+    };
+    if (changed)
+        if (const auto it = w.Rcal.regions.find(*changed); it != w.Rcal.regions.end())
+            w.L.chunks.insert_or_assign(*changed, budget_of(it->second));
+    // The tier of a region comes with its budget, so that as many of both are the same ones
+    if (w.L.chunks.size() == w.Rcal.regions.size()) return;
+    w.L.chunks.clear();
+    for (const auto& [rc, rrec] : w.Rcal.regions)
+        w.L.chunks.emplace_hint(w.L.chunks.end(), rc, budget_of(rrec));
 }
 
 void run_world_genesis(world::World& w, std::uint32_t history_years) {
@@ -1695,9 +1697,7 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 }
 
 void transition_region_tier(world::World& w, ChunkCoord3D region, world::RealizationTier target_tier) {
-    auto& rec = w.Rcal.regions[region];
-    rec.region_chunk = region;
-    rec.tier = target_tier;
+    auto& rec = w.Rcal.set_tier(region, target_tier);
 
     // 1. Real R4 <-> R0..R3 grid demotion/promotion conserving exact integer water & gas moles (AP1-C4, AP4-C2)
     std::uint32_t region_ch_idx = 0xFFFFFFFFu;
@@ -1867,6 +1867,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
             w.Gcal.chunk_cache.erase(region);
             w.Phi.chunks.erase(region);
             w.M.chunks.erase(region);
+            w.lists->lost_crusts(region);
             w.Psi.chunks.erase(region);
             w.S.chunks.erase(region);
         }
@@ -1913,7 +1914,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
     rec.stock_goods_g = goods_g;
     rec.stock_credits = credits;
     rec.artifact_count = arts;
-    refresh_fidelity_channel(w);
+    refresh_fidelity_channel(w, region);
 }
 
 bool verify_single_custodian_artifacts(const world::World& w) noexcept {
@@ -1952,18 +1953,18 @@ void step_passages(world::World& w) {
     constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
     constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
     constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
-    constexpr std::uint32_t kNowhere = world::StepLists::kNowhere;
     w.lists->look(w);
     const world::StepLists& at = *w.lists;
+    const std::uint32_t nowhere = static_cast<std::uint32_t>(at.places()); // The place of an end that is at none
 
     // What a passage finds at the places of its ends
-    enum : std::uint8_t { kCollapsed = 1u, kDug = 2u, kGateEnd = 4u, kDoorEnd = 8u };
-    std::vector<std::uint8_t> marks(at.places(), 0u);
+    enum : std::uint8_t { kCollapsed = 1u, kDug = 2u, kDoorEnd = 4u, kStateOfDoor = 8u };
+    std::vector<std::uint8_t> marks(at.places() + 1u, 0u);
     const auto marked = [&](std::uint32_t a, std::uint32_t b, std::uint8_t mark) noexcept {
-        return ((a != kNowhere && (marks[a] & mark) != 0u) || (b != kNowhere && (marks[b] & mark) != 0u));
+        return ((marks[a] | marks[b]) & mark) != 0u;
     };
-    // Gates and doors between two places, and whether they are open. Of more than one between the same two the last
-    // counts. They are looked up when all are there and sorted.
+    // Doors between two places, and whether they are open. Of more than one between the same two the last counts. They
+    // are looked up when all are there and sorted.
     struct Between {
         std::uint64_t ends;
         bool open;
@@ -1971,29 +1972,18 @@ void step_passages(world::World& w) {
     const auto both = [](std::uint32_t a, std::uint32_t b) noexcept {
         return (static_cast<std::uint64_t>(std::min(a, b)) << 32u) | std::max(a, b);
     };
-    std::vector<Between> gates, doors;
-    const auto put = [&](std::vector<Between>& all, std::uint32_t a, std::uint32_t b, bool open, std::uint8_t mark) {
-        if (a == kNowhere || b == kNowhere) return;
-        all.push_back(Between{both(a, b), open});
-        marks[a] |= mark;
-        marks[b] |= mark;
-    };
-    const auto last_between = [&](const std::vector<Between>& all, std::uint32_t a, std::uint32_t b,
-                                  std::uint8_t mark) -> const Between* {
-        if (a == kNowhere || b == kNowhere || (marks[a] & marks[b] & mark) == 0u) return nullptr;
-        const auto after = std::ranges::upper_bound(all, both(a, b), {}, &Between::ends);
-        return after == all.begin() || std::prev(after)->ends != both(a, b) ? nullptr : &*std::prev(after);
+    std::vector<Between> doors;
+    const auto door_between = [&](std::uint32_t a, std::uint32_t b) -> const Between* {
+        if ((marks[a] & marks[b] & kDoorEnd) == 0u) return nullptr;
+        const auto after = std::ranges::upper_bound(doors, both(a, b), {}, &Between::ends);
+        return after == doors.begin() || std::prev(after)->ends != both(a, b) ? nullptr : &*std::prev(after);
     };
 
-    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
-        auto& edge = w.Hcal.conduits[ei];
-        if (edge.model != world::HydraulicEdgeModelId::SluiceGate) continue;
-        const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
-        if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end())
-            edge.aperture_u16 = it->second;
-        put(gates, at.of_chamber(edge.node_a), at.of_chamber(edge.node_b), edge.aperture_u16 > 0u, kGateEnd);
-    }
-    std::ranges::stable_sort(gates, {}, &Between::ends);
+    for (const auto& [sid, aperture] : w.Dcal.sluice_apertures)
+        if (sid.hi == 0x5101CEull && sid.lo < w.Hcal.conduits.size())
+            if (auto& edge = w.Hcal.conduits[static_cast<std::size_t>(sid.lo)];
+                edge.model == world::HydraulicEdgeModelId::SluiceGate)
+                edge.aperture_u16 = aperture;
     for (std::size_t si = 0u; si < w.Rho.spans.size(); ++si)
         if (w.Rho.spans[si].collapsed) marks[at.of_span(si)] |= kCollapsed;
     // Live digging, not what was dug when the world was made
@@ -2003,7 +1993,7 @@ void step_passages(world::World& w) {
                    (ed.kind == geometry::SdfEditKind::CarveSphere || ed.kind == geometry::SdfEditKind::CarveBox);
         });
         if (!dug) continue;
-        if (const std::uint32_t place = at.of(cc); place != kNowhere) marks[place] |= kDug;
+        if (const std::uint32_t place = at.of(cc); place != world::StepLists::kNowhere) marks[place] |= kDug;
     }
 
     // The state of a door stands under the passage, under one of its ends, or under a thing that is at one of them
@@ -2011,41 +2001,50 @@ void step_passages(world::World& w) {
         std::uint32_t place;
         bool open;
     };
+    constexpr std::uint64_t kDoorOfPassage = 0xD002ED6Eull; // With the number of the passage
     std::vector<DoorThing> door_things;
-    bool knows_door_things = false;
     // Few ends have a door: a bit for each id that has one, so that the others are not looked up
     std::array<std::uint64_t, 64> door_bits{};
     const auto door_bit = [](StableId id) noexcept {
         const std::uint64_t h = (id.hi ^ (id.lo * 0x9E3779B97F4A7C15ull)) * 0xBF58476D1CE4E5B9ull;
         return static_cast<std::size_t>(h >> 52u);
     };
-    for (const auto& [id, open] : w.Dcal.door_states)
+    for (const auto& [id, open] : w.Dcal.door_states) {
         door_bits[door_bit(id) / 64u] |= 1ull << (door_bit(id) % 64u);
+        if (id.hi != kDoorOfPassage || id.lo >= w.Gamma.edges.size()) continue;
+        for (const std::uint32_t place : at.places_of_edges()[static_cast<std::size_t>(id.lo)])
+            marks[place] |= kStateOfDoor;
+    }
     const auto door_of = [&](StableId id) -> const bool* {
         if ((door_bits[door_bit(id) / 64u] & (1ull << (door_bit(id) % 64u))) == 0u) return nullptr;
         const auto it = w.Dcal.door_states.find(id);
         return it == w.Dcal.door_states.end() ? nullptr : &it->second;
     };
+    std::vector<const bool*> door_of_node; // Or none
+    if (!w.Dcal.door_states.empty()) {
+        door_of_node.reserve(w.Gamma.nodes.size());
+        for (const auto& node : w.Gamma.nodes) {
+            door_of_node.push_back(door_of(node.id));
+            if (door_of_node.back() != nullptr) marks[at.of_node(door_of_node.size() - 1u)] |= kStateOfDoor;
+        }
+        for (const auto& ent : w.E.entities) {
+            const bool* open = door_of(ent.id);
+            if (!open) continue;
+            const std::uint32_t place =
+                at.of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                   floor_div(ent.pos.z_mm, kChunkExtentMm)});
+            if (place == world::StepLists::kNowhere) continue;
+            door_things.push_back(DoorThing{place, *open});
+            marks[place] |= kStateOfDoor;
+        }
+    }
     const auto door_state = [&](std::size_t gi, const world::TopologyEdge& ge, std::uint32_t a,
                                 std::uint32_t b) -> const bool* {
-        if (const bool* open = door_of(StableId{0xD002ED6Eull, static_cast<std::uint64_t>(gi)}); open != nullptr)
+        if (const bool* open = door_of(StableId{kDoorOfPassage, static_cast<std::uint64_t>(gi)}); open != nullptr)
             return open;
-        if (ge.from < w.Gamma.nodes.size())
-            if (const bool* open = door_of(w.Gamma.nodes[ge.from].id); open != nullptr) return open;
-        if (ge.to < w.Gamma.nodes.size())
-            if (const bool* open = door_of(w.Gamma.nodes[ge.to].id); open != nullptr) return open;
+        for (const std::uint32_t node : {ge.from, ge.to})
+            if (node < door_of_node.size() && door_of_node[node] != nullptr) return door_of_node[node];
         if (!ge.has_door) return nullptr;
-        if (!knows_door_things) {
-            knows_door_things = true;
-            for (const auto& ent : w.E.entities) {
-                const bool* open = door_of(ent.id);
-                if (!open) continue;
-                const std::uint32_t place =
-                    at.of(ChunkCoord3D{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
-                                       floor_div(ent.pos.z_mm, kChunkExtentMm)});
-                if (place != kNowhere) door_things.push_back(DoorThing{place, *open});
-            }
-        }
         const auto it =
             std::ranges::find_if(door_things, [&](const DoorThing& t) { return t.place == a || t.place == b; });
         return it == door_things.end() ? nullptr : &it->open;
@@ -2062,18 +2061,25 @@ void step_passages(world::World& w) {
     };
     bool changed = false;
     for (std::size_t gi = 0u; gi < w.Gamma.edges.size(); ++gi) {
+        const auto [a, b] = at.places_of_edges()[gi];
+        const std::uint32_t gate = at.gates_of_edges()[gi];
+        if ((marks[a] | marks[b]) == 0u && gate == world::StepLists::kNowhere) continue; // Nothing that changes it
         auto& ge = w.Gamma.edges[gi];
         const std::uint32_t before = passage_state(ge);
-        const std::uint32_t a = at.of_node(ge.from), b = at.of_node(ge.to);
-        if (const Between* gate = last_between(gates, a, b, kGateEnd)) set(ge.capabilities, kCapFluid, gate->open);
-        if (!w.Dcal.door_states.empty()) {
+        if (gate != world::StepLists::kNowhere)
+            set(ge.capabilities, kCapFluid, w.Hcal.conduits[gate].aperture_u16 > 0u);
+        if (marked(a, b, kStateOfDoor)) {
             if (const bool* state = door_state(gi, ge, a, b); state != nullptr) {
                 const bool open = *state;
                 ge.has_door = true;
                 ge.door_open = open;
                 ge.blocked = !open;
                 set(ge.capabilities, static_cast<std::uint16_t>(kCapWalk | kCapFluid), open);
-                put(doors, a, b, open, kDoorEnd);
+                if (a != nowhere && b != nowhere) {
+                    doors.push_back(Between{both(a, b), open});
+                    marks[a] |= kDoorEnd;
+                    marks[b] |= kDoorEnd;
+                }
             }
         }
         if (marked(a, b, kCollapsed)) {
@@ -2088,12 +2094,13 @@ void step_passages(world::World& w) {
     if (changed) ++w.N.version;
 
     std::ranges::stable_sort(doors, {}, &Between::ends);
-    for (auto& cd : w.Hcal.conduits) {
-        const std::uint32_t a = at.of_chamber(cd.node_a), b = at.of_chamber(cd.node_b);
+    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+        const auto [a, b] = at.places_of_conduits()[ei];
+        if ((marks[a] | marks[b]) == 0u) continue;
+        auto& cd = w.Hcal.conduits[ei];
         if (cd.model != world::HydraulicEdgeModelId::DarcySeepage) {
             if (cd.model != world::HydraulicEdgeModelId::SluiceGate)
-                if (const Between* door = last_between(doors, a, b, kDoorEnd))
-                    cd.aperture_u16 = door->open ? 65535u : 0u;
+                if (const Between* door = door_between(a, b)) cd.aperture_u16 = door->open ? 65535u : 0u;
             // About a tenth of the opening seeps through what came down
             if (marked(a, b, kCollapsed)) cd.aperture_u16 = std::min<std::uint16_t>(cd.aperture_u16, 6'554u);
         } else if (marked(a, b, kDug)) {
@@ -2125,14 +2132,11 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     const WorldTime next_now = advance_world_time(snap.tick, WorldDuration{dt_ticks});
     const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ticks, 0LL, 120'000'000LL));
     w.flux_gate.keep_receipts_from(snap.tick.ticks - dt_ticks);
-    std::size_t pre_sdf_edits = 0u;
-    for (const auto& [cc, vec] : w.Dcal.sdf_edits) {
-        (void)cc;
-        pre_sdf_edits += vec.size();
-    }
+    const std::uint64_t edits_before = w.Dcal.edits_of_falls;
 
     // Stage 1: Intake quantized due ScheduledEvents from Channel T (§4.2)
     std::uint64_t st_t0 = stamp();
+    std::optional<world::StepLists::Held> lists_held(w);
     if (dt_ticks > 0LL) {
         const auto due_events = w.T.pop_due(next_now);
         for (const auto& ev : due_events) {
@@ -2235,18 +2239,14 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     (void)committed;
 #endif
 
+    lists_held.reset();
     w.Omega.now = next_now;
     ++w.Omega.snapshot.world_rev;
     ++w.Omega.snapshot.env_epoch;
     ++w.Omega.snapshot.phys_epoch;
     w.Omega.snapshot.tick = w.Omega.now;
 
-    std::size_t post_sdf_edits = 0u;
-    for (const auto& [cc, vec] : w.Dcal.sdf_edits) {
-        (void)cc;
-        post_sdf_edits += vec.size();
-    }
-    if (post_sdf_edits != pre_sdf_edits) {
+    if (w.Dcal.edits_of_falls != edits_before) {
         ++w.Omega.snapshot.geom_rev;
         ++w.N.version;
     }
@@ -2264,6 +2264,10 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
         const std::uint64_t th0 = stamp();
         const auto h1 = w.compute_authoritative_hash();
         const auto h2 = w.compute_authoritative_hash();
+        if (!w.lists->fits(w)) {
+            std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: a room, roof, passage or way moved within a step\n");
+            std::abort();
+        }
         const std::uint64_t th1 = stamp();
         if (now_fn != nullptr) {
             if (th1 >= th0) stage_timings->determinism_hash_us += (th1 - th0);

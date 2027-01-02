@@ -157,11 +157,11 @@ All eight say their version, `3.7.0`, with `--version`, explain themselves with 
 
 | Gate | What it tests | Checks | Assertions |
 | :--- | :--- | :---: | :---: |
-| `gate_1_crypto_math_config` | Hashes, random numbers, whole-number mathematics, text and settings against known values, and the C interface | `383` | `1,127` |
+| `gate_1_crypto_math_config` | Hashes, random numbers, whole-number mathematics, text and settings against known values, and the C interface | `382` | `1,126` |
 | `gate_2_spatial_and_predicates` | Places in millimetres, exact geometry, and the directions of the camera | `84` | `722` |
 | `gate_3_sdf_surfacenets_portal_lattice` | Rock and its surface, seams, loading while you walk, digging, falling roofs, fights, and saving a running game | `653` | `124,638` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | Rocks, ores and caves, water, air and roofs, dungeons, mines, settlements, gates, and the ways of creatures | `1,256` | `117,700` |
-| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `465` | `1,343` |
+| `gate_5_ecology_economy_epistemic_realization` | The simulated world with 1 to 8 threads, species, goods and recipes, the senses of creatures, and replays | `459` | `1,337` |
 | `gate_6_persistence_crash_recovery_sandbox` | Saves: format, damage, breaking off at every step, converting, packages | `713` | `1,993` |
 | `gate_7_media_audio_klatt_bidi` | Objects, materials, sound, music, voice, text, input, settings and autosave | `656` | `1,941` |
 | `gate_8_vulkan_shadowed_ggx_screenshots` | The picture, against 23 reference pictures and with the Vulkan validation layers | `200` | `3,261` |

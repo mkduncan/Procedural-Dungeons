@@ -81,15 +81,110 @@ struct FluxLine {
     std::int64_t amount{0};
     FluxAccount from{kOutsideAccount};
     FluxAccount to{kOutsideAccount};
-    std::uint32_t scope{0};   // The room or the passage
-    std::uint32_t passage{0}; // One more than the number of the passage that the interface is. None: the receiver is it
+    std::uint32_t scope{0}; // The room or the passage
+    bool by_passage{false}; // Whether the interface is the passage with this number. Otherwise it is the receiver
+};
+
+// The lines of a book, in blocks, so that a long book takes its memory piece by piece, and no line moves when another
+// one comes. What moves stands apart from where it comes from: a gate compares ids for a second of the world, and needs
+// only the second for them. So the first is used again after two steps, while the processor still has it at hand.
+class FluxLines {
+public:
+    struct Move {
+        std::int64_t amount; // Of a whole receipt its place among them
+        FluxAccount from, to;
+    };
+    // The numbers of accounts that stand for a whole receipt
+    static constexpr FluxAccount kWholeReceipt = 0xFFFFFFFEu;
+    struct Origin {
+        const char* tag;
+        std::uint32_t scope;
+        std::uint32_t ahead; // Of the first ordinal of its block, twice, and one more for the passage
+    };
+    struct Origins {
+        struct Block {
+            std::uint64_t first_ordinal{0};
+            std::vector<Origin> of;
+        };
+        std::vector<Block> blocks;
+
+        // Calls fn with each line, without what moves
+        template <typename Fn> void for_each(Fn&& fn) const {
+            for (const Block& block : blocks)
+                for (const Origin& o : block.of)
+                    fn(line_of(block, o));
+        }
+        [[nodiscard]] static FluxLine line_of(const Block& block, const Origin& o) noexcept {
+            FluxLine line{};
+            line.tag = o.tag;
+            line.ordinal = block.first_ordinal + (o.ahead >> 1u);
+            line.scope = o.scope;
+            line.by_passage = (o.ahead & 1u) != 0u;
+            return line;
+        }
+    };
+
+    FluxLines() : origins_(std::make_shared<Origins>()) {}
+    FluxLines(const FluxLines&) = delete;
+    FluxLines& operator=(const FluxLines&) = delete;
+    ~FluxLines() = default;
+
+    void push_back(const FluxLine& line) {
+        const bool whole = line.tag == nullptr;
+        std::uint64_t ahead = whole || moves_.empty() ? 0u : line.ordinal - origins_->blocks.back().first_ordinal;
+        if (moves_.empty() || moves_.back().size() == kLinesOfBlock || ahead >= kFarthest) {
+            open(line.ordinal);
+            ahead = 0u;
+        }
+        moves_.back().push_back(whole ? Move{static_cast<std::int64_t>(line.ordinal), kWholeReceipt, kWholeReceipt}
+                                      : Move{line.amount, line.from, line.to});
+        origins_->blocks.back().of.push_back(
+            Origin{line.tag, line.scope, static_cast<std::uint32_t>(ahead << 1u) | (line.by_passage ? 1u : 0u)});
+        ++size_;
+    }
+    [[nodiscard]] bool empty() const noexcept { return size_ == 0u; }
+    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] std::shared_ptr<const Origins> origins() const noexcept { return origins_; }
+
+    template <typename Fn> void for_each(Fn&& fn) const {
+        for (std::size_t b = 0; b < moves_.size(); ++b) {
+            const Origins::Block& block = origins_->blocks[b];
+            for (std::size_t i = 0; i < moves_[b].size(); ++i) {
+                FluxLine line = Origins::line_of(block, block.of[i]);
+                const Move& m = moves_[b][i];
+                if (line.tag == nullptr) {
+                    line.ordinal = static_cast<std::uint64_t>(m.amount);
+                } else {
+                    line.amount = m.amount;
+                    line.from = m.from;
+                    line.to = m.to;
+                }
+                fn(line);
+            }
+        }
+    }
+    [[nodiscard]] std::span<const std::vector<Move>> moves() const noexcept { return moves_; }
+
+private:
+    static constexpr std::size_t kLinesOfBlock = 1'024u;
+    static constexpr std::uint64_t kFarthest = 1ull << 31u;
+
+    void open(std::uint64_t first_ordinal) {
+        moves_.emplace_back().reserve(kLinesOfBlock);
+        origins_->blocks.push_back({first_ordinal, {}});
+        origins_->blocks.back().of.reserve(kLinesOfBlock);
+    }
+
+    std::vector<std::vector<Move>> moves_;
+    std::shared_ptr<Origins> origins_;
+    std::size_t size_{0};
 };
 
 // The receipts of one batch, in their order
 struct FluxBook {
     WorldKey world_key{};
     std::int64_t tick{0}; // Of every line that is no whole receipt
-    std::vector<FluxLine> lines;
+    FluxLines lines;
     std::vector<FluxReceipt> whole;
 
     [[nodiscard]] bool empty() const noexcept { return lines.empty(); }
@@ -116,6 +211,10 @@ public:
     // `guess` is what it was the last time.
     [[nodiscard]] FluxAccount account(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
                                       FluxAccount guess = kOutsideAccount);
+    // As long as this stays the same, a number means the account that it meant before.
+    [[nodiscard]] std::uint64_t numbering() const noexcept { return numbering_.value; }
+    // Whether it has a balance. Before nobody has to count what there was.
+    [[nodiscard]] bool is_open(FluxAccount account) const noexcept { return accounts_[account].open; }
     // Gives an account that has no balance yet this one
     void seed(FluxAccount account, std::int64_t amount) noexcept {
         Account& a = accounts_[account];
@@ -152,18 +251,29 @@ public:
     void clear() noexcept;
 
 private:
+    // Another one for each gate, for a copy too: both go on for themselves.
+    struct Numbering {
+        std::uint64_t value{next()};
+
+        Numbering() = default;
+        Numbering(const Numbering&) noexcept : Numbering() {}
+        Numbering& operator=(const Numbering&) noexcept {
+            value = next();
+            return *this;
+        }
+        ~Numbering() = default;
+        [[nodiscard]] static std::uint64_t next() noexcept;
+    };
     struct Stock {
         ConservedQuantity quantity{ConservedQuantity::MassMg};
         std::uint32_t subtype_id{0};
 
         friend bool operator==(const Stock&, const Stock&) noexcept = default;
     };
-    struct Account {
-        StableId owner{};
+    struct Account { // Its owner stands apart, since a step asks for thousands of amounts and for few owners
         std::int64_t amount{0};
-        std::uint32_t stock{0};      // Its place in stocks_
-        std::uint32_t touched_by{0}; // The last batch that moved something here
-        bool open{false};            // Whether it has a balance
+        std::uint32_t stock{0}; // Its place in stocks_
+        bool open{false};       // Whether it has a balance
     };
 
     // Deterministic flat open-addressed set for non-null StableId deduplication (never iterated; empty == is_null()).
@@ -221,15 +331,20 @@ private:
         }
     };
     struct Known {
-        FlatTxIdSet ids;                                    // Of the whole receipts
-        std::vector<std::shared_ptr<const FluxBook>> books; // With the other lines
+        struct Lines {
+            WorldKey world_key{};
+            std::int64_t tick{0};
+            std::shared_ptr<const FluxLines::Origins> origins;
+        };
+        FlatTxIdSet ids;          // Of the whole receipts
+        std::vector<Lines> books; // The other lines
         std::size_t own_lines{0};
         FlatTxIdSet ids_of_lines; // Made only when a receipt from elsewhere is compared with them,
         std::size_t told{0};      // for so many of the books
         std::int64_t from_tick{std::numeric_limits<std::int64_t>::min()}; // Every receipt from here on is known
 
         [[nodiscard]] std::size_t count() const noexcept { return ids.count + own_lines; }
-        void add(const std::shared_ptr<const FluxBook>& book);
+        void add(const FluxBook& book);
         void clear_for(std::size_t next);
     };
 
@@ -238,10 +353,11 @@ private:
     [[nodiscard]] bool booked(StableId transaction_id);
     [[nodiscard]] Result<void> move(const FluxBook& book);
 
+    Numbering numbering_;
     std::vector<Account> accounts_;
+    std::vector<StableId> owners_; // Of the accounts
     std::vector<std::uint32_t> account_slots_; // An open-addressed table: one more than the number of the account
     std::vector<Stock> stocks_;
-    std::uint32_t batches_{0};
     Apart<Known> before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
     std::vector<std::shared_ptr<const FluxBook>> kept_;
     std::uint64_t revision_{0};

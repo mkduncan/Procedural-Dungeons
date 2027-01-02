@@ -2842,6 +2842,8 @@ void gate_5_ecology_economy_epistemic_realization() {
     }
 
     // 5.15 PR #78 micro-dispatch >= 64 threshold guards & 1T == 4T hash parity across all 4 simulation loops
+    // Rock and ecology ask other threads from 64 on. Acid, frost, air and heat of a room cost less than that since
+    // 3.8.0, and never do.
     {
         JobSystem js4(4u);
         JobSystem js1(1u);
@@ -2902,7 +2904,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "5.15: step_rock_mechanics 1T vs 4T hash mismatch at n=64");
         }
 
-        // 2. step_acid_mine_drainage (w.Hcal.chambers >= 64u)
+        // 2. step_acid_mine_drainage (one pass over the rooms)
         {
             world::World w63 = world::World::create(seed, rs);
             for (std::int64_t i = 0; i < 63; ++i)
@@ -2918,12 +2920,12 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::uint64_t d1 = js4.parallel_dispatches();
             simulation::step_acid_mine_drainage(w64, kEnvStepTicks20Hz, &js4);
             simulation::step_acid_mine_drainage(w64_1t, kEnvStepTicks20Hz, &js1);
-            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u, "5.15: step_acid_mine_drainage must dispatch for n=64");
+            CHECK_MSG(js4.parallel_dispatches() == d1, "5.15: step_acid_mine_drainage must stay inline for n=64");
             CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
                       "5.15: step_acid_mine_drainage 1T vs 4T hash mismatch at n=64");
         }
 
-        // 2b. step_freeze_thaw_phase_coupling (w.Hcal.chambers >= 64u)
+        // 2b. step_freeze_thaw_phase_coupling (one pass over the rooms)
         {
             auto make_ice_chamber = [&](std::int64_t i) {
                 world::HydroChamberNode ch = make_chamber(i);
@@ -2947,13 +2949,13 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::uint64_t d1 = js4.parallel_dispatches();
             simulation::step_freeze_thaw_phase_coupling(w64, 120'000, &js4);
             simulation::step_freeze_thaw_phase_coupling(w64_1t, 120'000, &js1);
-            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u,
-                      "5.15: step_freeze_thaw_phase_coupling must dispatch for n=64");
+            CHECK_MSG(js4.parallel_dispatches() == d1,
+                      "5.15: step_freeze_thaw_phase_coupling must stay inline for n=64");
             CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
                       "5.15: step_freeze_thaw_phase_coupling 1T vs 4T hash mismatch at n=64");
         }
 
-        // 3. step_three_zone_gases_and_wind (w.Hcal.chambers >= 64u)
+        // 3. step_three_zone_gases_and_wind (one pass over the rooms)
         {
             world::World w63 = world::World::create(seed, rs);
             for (std::int64_t i = 0; i < 63; ++i)
@@ -2970,8 +2972,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::uint64_t d1 = js4.parallel_dispatches();
             simulation::step_three_zone_gases_and_wind(w64, kEnvStepTicks20Hz, &js4);
             simulation::step_three_zone_gases_and_wind(w64_1t, kEnvStepTicks20Hz, &js1);
-            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u,
-                      "5.15: step_three_zone_gases_and_wind must dispatch for nc=64");
+            CHECK_MSG(js4.parallel_dispatches() == d1,
+                      "5.15: step_three_zone_gases_and_wind must stay inline for nc=64");
             CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
                       "5.15: step_three_zone_gases_and_wind 1T vs 4T hash mismatch at nc=64");
         }
@@ -3001,7 +3003,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "5.15: step_ecology 1T vs 4T hash mismatch at n_regs=64");
         }
 
-        // 5. step_thermal_conduction (w.Hcal.chambers >= 64u)
+        // 5. step_thermal_conduction (one pass over the rooms)
         {
             auto make_warm = [&](std::int64_t i) {
                 world::HydroChamberNode ch = make_chamber(i);
@@ -3023,7 +3025,7 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::uint64_t d1 = js4.parallel_dispatches();
             simulation::step_thermal_conduction(w64, kEnvStepTicks20Hz, &js4);
             simulation::step_thermal_conduction(w64_1t, kEnvStepTicks20Hz, &js1);
-            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u, "5.15: step_thermal_conduction must dispatch for nc=64");
+            CHECK_MSG(js4.parallel_dispatches() == d1, "5.15: step_thermal_conduction must stay inline for nc=64");
             CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
                       "5.15: step_thermal_conduction 1T vs 4T hash mismatch at nc=64");
         }

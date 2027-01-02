@@ -490,6 +490,7 @@ void World::drop_derivable_caches() {
     L.active_sim_budget = 0u;
     N.cached_portal_edges = 0;
     M.chunks.clear();
+    lists = {};
     Psi.chunks.clear();
     S.chunks.clear();
 }
