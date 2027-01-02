@@ -320,8 +320,13 @@ def light_rows(tour: dict) -> list[tuple[str, str]]:
         return (f"{p['lit']} of {p['points']} lit ({share(p['lit'], p['points'])}), light {p['mean_micro'] / 1e6:.6f} on average, "
                 f"{p['most_micro'] / 1e6:.4f} at most")
 
+    def turned(t: dict) -> str:
+        first, last, took = t["made_out_at_once"], t["made_out_in_the_end"], t["took_s"]
+        return (f"{first['mean_micro'] / 1e4:.0f} % of what has light can be made out at once, {last['mean_micro'] / 1e4:.0f} % "
+                f"({last['least_micro'] / 1e4:.0f} % at least) after {took['mean_micro'] / 1e6:.1f} s ({took['most_micro'] / 1e6:.1f} s at most)")
+
     places, border, still = tour["places"], tour["both_sides_of_a_border"], tour["in_a_second"]
-    return [
+    rows = [
         ("places looked at without lamp", f"{places['dark']} out of the reach of each light, {places['behind_rock']} behind rock, {places['lit']} in the light"),
         ("points that no light reaches", points(tour["out_of_reach"])),
         ("points behind half a metre of rock or more, from each light in reach", points(tour["behind_rock"])),
@@ -331,6 +336,10 @@ def light_rows(tour: dict) -> list[tuple[str, str]]:
          f"{border['most_micro'] / 1e4:.1f} % at most ({border['places']} places)"),
         ("change of the light within a second, while nothing moves", f"{still['most_micro'] / 1e4:.1f} % at most ({still['places']} places)"),
     ]
+    for key, name in (("turned_from_the_light", "from a fire or a lamp to the dark side of the room"), ("turned_to_the_light", "and back")):
+        if key in tour:
+            rows.append((name, turned(tour[key])))
+    return rows
 
 
 def light(paths: list[str]) -> int:
@@ -390,7 +399,8 @@ def self_test() -> int:
     apart = {"places": 2, "mean_micro": 30_000, "most_micro": 40_000}
     tour = {"version": "3.8.0", "seed": "26207e51010000002a00000000000000", "places": {"dark": 1, "behind_rock": 2, "lit": 3},
             "lights": {"in_view": 9, "without_a_thing": 4}, "out_of_reach": seen, "behind_rock": seen, "in_reach": seen,
-            "both_sides_of_a_border": apart, "in_a_second": apart}
+            "both_sides_of_a_border": apart, "in_a_second": apart,
+            "turned_from_the_light": {"made_out_at_once": apart, "made_out_in_the_end": {**apart, "least_micro": 20_000}, "took_s": apart}}
     with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as said:
         def write(name: str, value: dict) -> str:
             file = Path(temp) / name / "walk.json"

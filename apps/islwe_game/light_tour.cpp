@@ -218,6 +218,7 @@ private:
     void stand(Vec3Mm eye, ChunkCoord3D in);
     [[nodiscard]] std::expected<Seen, Status> look(float yaw, float pitch, bool lamp, const std::string& name);
     void sort_points(const Seen& seen, const std::string& name);
+    [[nodiscard]] Status turn_from_the_light(float yaw, const std::string& name);
     void note(const std::string& kind, std::string what) { notes_.push_back(kind + ": " + std::move(what)); }
     void note_share(const std::string& kind, double share, const std::string& name) {
         char what[48];
@@ -236,11 +237,16 @@ private:
     float time_s_{2.5f};
     bool eye_follows_{false}; // Otherwise the eye is used at once to what it sees, as from place to place
     float eye_time_s_{0.0f};  // Of the last picture of the light
+    bool turns_{false};       // From a light to the dark side and back: all lights are there, and no depth is asked
 
     std::int64_t pictures_{0}, lights_{0}, lights_without_{0};
     std::int64_t dark_places_{0}, places_behind_{0}, lit_places_{0};
     Points out_of_reach_, behind_rock_, in_reach_;
     std::vector<double> borders_, still_; // Each a share of the mean
+    struct Turned { // How much of what has light can be made out, and how long the eye takes, into the dark and back
+        std::array<double, 2> at_once{}, in_the_end{}, took_s{};
+    };
+    std::vector<Turned> turned_;
     std::vector<std::string> notes_;
 };
 
@@ -264,6 +270,7 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
     Seen seen;
     // The depth first, without time for the eye: the light is then seen as the picture before it has left the eye.
     for (const bool depth : {true, false}) {
+        if (depth && turns_) continue;
         tour_.gather(time_s_, look_, frame_);
         frame_.hud_vertices.clear();
         frame_.capture_screenshot_bmp_path.clear();
@@ -285,7 +292,8 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
                 note("light without a thing", what);
             }
         }
-        if (!eye_follows_) frame_.lights_drawn_anew_each_picture = 0u; // At a new place all lights are there at once.
+        if (!eye_follows_ || turns_)
+            frame_.lights_drawn_anew_each_picture = 0u; // At a new place all lights are there at once.
         frame_.eye_time_s = !eye_follows_ ? -1.0f : depth ? eye_time_s_ : time_s_;
         if (!depth) eye_time_s_ = time_s_;
         if (const Status drawn = vk_.render_frame(frame_); !drawn.ok()) return std::unexpected(drawn);
@@ -350,6 +358,57 @@ void Tour::sort_points(const Seen& seen, const std::string& name) {
     note("points", what);
 }
 
+// The eye is used to what shines there, turns away from it, and after eight seconds back.
+Status Tour::turn_from_the_light(float yaw, const std::string& name) {
+    struct Shown {
+        double brightness{0.0}, made_out{0.0};
+    };
+    const auto shown = [&](float at, const std::string& picture) -> std::expected<Shown, Status> {
+        const auto seen = look(at, -0.05f, false, picture);
+        if (!seen) return std::unexpected(seen.error());
+        const float exposure = vk_.telemetry().eye.exposure;
+        double sum = 0.0;
+        std::int64_t has_light = 0, made_out = 0;
+        for (std::size_t k = 0; k < seen->light.rgb.size(); k += 3u) {
+            const float* l = &seen->light.rgb[k];
+            if (luminance(l) <= 0.0f) continue;
+            const Vec3 on{on_screen(l[0] * exposure), on_screen(l[1] * exposure), on_screen(l[2] * exposure)};
+            const float y = luminance(on.data());
+            sum += static_cast<double>(y);
+            ++has_light;
+            made_out += y > 0.0018f && y < 0.95f ? 1 : 0; // 6 and 249 of 255
+        }
+        return Shown{sum, has_light > 0 ? static_cast<double>(made_out) / static_cast<double>(has_light) : 1.0};
+    };
+    turns_ = true;
+    if (const auto used_to_it = shown(yaw, {}); !used_to_it) return used_to_it.error();
+    eye_follows_ = true;
+    Turned t;
+    for (const std::size_t back : {std::size_t{0}, std::size_t{1}}) {
+        const int pictures = back == 0u ? 32 : 16;
+        const float every_s = back == 0u ? 0.25f : 0.1f;
+        std::vector<double> brightness;
+        for (int i = 0; i < pictures; ++i) {
+            time_s_ += every_s;
+            const bool kept = i == 0 || i + 1 == pictures;
+            const auto s = shown(back == 0u ? yaw + std::numbers::pi_v<float> : yaw,
+                                 kept ? name + (back == 0u ? "-away-" : "-back-") + std::to_string(i) : std::string{});
+            if (!s) return s.error();
+            brightness.push_back(s->brightness);
+            if (i == 0) t.at_once[back] = s->made_out;
+            t.in_the_end[back] = s->made_out;
+        }
+        int used = pictures;
+        while (used > 0 &&
+               std::fabs(brightness[static_cast<std::size_t>(used - 1)] - brightness.back()) <= 0.1 * brightness.back())
+            --used;
+        t.took_s[back] = static_cast<double>(every_s) * static_cast<double>(used + 1);
+    }
+    turns_ = eye_follows_ = false;
+    turned_.push_back(t);
+    return kStatusOk;
+}
+
 Status Tour::go() {
     const Places places = find_places(world_, streamer_.origin_chunk(), tour_.places_of_a_kind);
     const auto chunk_of = [](Vec3Mm p) {
@@ -396,6 +455,7 @@ Status Tour::go() {
         eye_follows_ = false;
         still_.push_back(most > 0.0 ? (most - least) / most : 0.0);
         note_share("brightness of the picture within a second", still_.back(), name);
+        if (const Status turned = turn_from_the_light(place.yaw, name); !turned.ok()) return turned;
     }
     for (const auto& place : places.borders) {
         const ChunkCoord3D east = chunk_of(place.eye), west{east.x - 1, east.y, east.z};
@@ -460,6 +520,21 @@ bool Tour::write_report() const {
     root["in_reach"] = of_points(in_reach_);
     root["both_sides_of_a_border"] = of_shares(borders_);
     root["in_a_second"] = of_shares(still_);
+    for (const std::size_t back : {std::size_t{0}, std::size_t{1}}) {
+        std::vector<double> at_once, in_the_end, took_s;
+        double least = 1.0;
+        for (const auto& t : turned_) {
+            at_once.push_back(t.at_once[back]);
+            in_the_end.push_back(t.in_the_end[back]);
+            took_s.push_back(t.took_s[back]);
+            least = std::min(least, t.in_the_end[back]);
+        }
+        JsonValue& j = root[back == 0u ? "turned_from_the_light" : "turned_to_the_light"];
+        j["made_out_at_once"] = of_shares(at_once);
+        j["made_out_in_the_end"] = of_shares(in_the_end);
+        j["made_out_in_the_end"]["least_micro"] = micro(least);
+        j["took_s"] = of_shares(took_s);
+    }
     JsonValue notes = JsonValue::array();
     for (const auto& n : notes_)
         notes.mutable_array().emplace_back(n);
