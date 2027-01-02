@@ -454,8 +454,8 @@ void the_eye(Bench& b) {
             way = now;
             took_s = b.eye_time_s;
         }
-        std::printf("[Eye] %s: nine tenths of the way after %.2f s\n", into_the_dark ? "into the dark" : "into the light",
-                    took_s);
+        std::printf("[Eye] %s: nine tenths of the way after %.2f s\n",
+                    into_the_dark ? "into the dark" : "into the light", took_s);
         CHECK(steady && way >= 0.9);
         CHECK(into_the_dark ? (took_s >= 2.5 && took_s <= 6.0) : (took_s >= 0.3 && took_s <= 1.5));
     }
