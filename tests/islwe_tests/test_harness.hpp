@@ -57,6 +57,7 @@ void receipts_come_once();
 void rock_far_away();
 void rooms_left_behind();
 void lights_have_a_thing();
+void seen_beside_a_brazier();
 void save_of_3_5_0(const std::filesystem::path& dir);
 void fights_go_on(std::uint64_t first_seed, std::uint64_t last_seed, const std::filesystem::path& dir);
 void games_go_on();

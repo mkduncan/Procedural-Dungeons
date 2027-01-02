@@ -86,8 +86,93 @@ void lights_have_a_thing() {
                                       std::to_string(static_cast<int>(st.ensure_plan(c.x, c.y, c.z)->archetype)));
         }
     }
-    std::cout << "[5.25] " << lights << " lights in " << pictures << " pictures\n";
+    std::cout << "[5.25] " << lights << " lights in " << pictures << " pictures, " << without_a_thing
+              << " of them without a thing; " << bright << " bright corners, " << without_a_light
+              << " of them without a light\n";
     CHECK(pictures >= 5u && lights >= 3u * pictures);
+}
+
+// 5.26 Without a lamp, a lurker sees the player who stands beside a brazier, and not in the dark next to it (§11.4).
+// Each room with a brazier and a lurker near the start of four worlds: a step beside the fire and a step at each place
+// within 8 m of it that no light reaches, all of them in a clear line from the lurker's head.
+void seen_beside_a_brazier() {
+    std::size_t beside = 0u, beside_missed = 0u, dark = 0u, dark_seen = 0u, both = 0u, rooms = 0u;
+    for (const std::uint64_t seed : {42ull, 777ull, 2026ull, 99999ull}) {
+        runtime::InfiniteWorldStreamer st(seed128_from_u64(seed, 0ull), 1u, 16u, 320u);
+        for (std::int64_t i = 0; i < 245 && rooms < 24u; ++i) {
+            const ChunkCoord3D c{i % 7 - 3, i / 49 - 2, i / 7 % 7 - 3};
+            const auto plan = st.ensure_plan(c.x, c.y, c.z);
+            std::vector<Vec3Mm> fires;
+            for (const auto& l : plan->lights)
+                if (l.of == runtime::PlaceLight::Fire) {
+                    const auto mm = [](std::int64_t chunk, float m) {
+                        return chunk * kChunkExtentMm + std::llround(static_cast<double>(m) * 1000.0);
+                    };
+                    fires.push_back({mm(c.x, l.lx), mm(c.y, l.ly), mm(c.z, l.lz)});
+                }
+            if (fires.empty()) continue;
+            float x = 16.384f, y = 12.4f, z = 16.384f;
+            st.teleport_to_chunk(c.x, c.y, c.z, x, y, z, false);
+            st.flush_streaming();
+            const auto lurker = [&] {
+                for (const auto& e : st.snapshot_entities())
+                    if (e.active && e.home_chunk == c && e.kind == runtime::InteractiveKind::HostilePredator &&
+                        e.subtype == 1u)
+                        return e;
+                return runtime::WorldInteractiveEntity{};
+            };
+            if (!lurker().active) continue;
+            ++rooms;
+            bool seen_here = false, hidden_here = false;
+            for (const Vec3Mm& fire : fires) {
+                for (std::int64_t k = 0; k < 96; ++k) {
+                    const double away = k < 12 ? 1'400.0 : 2'000.0 + 1'000.0 * static_cast<double>(k / 12 - 1);
+                    const double turn = 0.5235988 * static_cast<double>(k % 12) + 0.26 * static_cast<double>(k / 12);
+                    const Vec3Mm eye{fire.x + std::llround(std::cos(turn) * away), fire.y - 220,
+                                     fire.z + std::llround(std::sin(turn) * away)};
+                    const Vec3Mm body{eye.x, eye.y - 840, eye.z};
+                    if (st.eval_collision_sdf_mm(eye) <= 300 || st.eval_collision_sdf_mm(body) <= 300) continue;
+                    const auto e = lurker();
+                    const Vec3Mm head{e.pos_mm.x, e.pos_mm.y + e.half_h_mm * 17 / 10, e.pos_mm.z};
+                    const double far_mm =
+                        std::hypot(static_cast<double>(eye.x - head.x), static_cast<double>(eye.y - head.y),
+                                   static_cast<double>(eye.z - head.z));
+                    if (far_mm > 15'000.0 || far_mm < 1'500.0) continue;
+                    bool clear = true;
+                    for (std::int64_t s = 0; s <= 300 && clear; ++s) {
+                        const Vec3Mm at{head.x + (eye.x - head.x) * s / 300, head.y + (eye.y - head.y) * s / 300,
+                                        head.z + (eye.z - head.z) * s / 300};
+                        clear = st.eval_collision_sdf_mm(at, nullptr, nullptr, e.id) > 60;
+                    }
+                    if (!clear) continue;
+                    runtime::FpsControllerState quiet{};
+                    quiet.lantern_lit = false;
+                    const auto origin = st.origin_chunk();
+                    st.step_living_entities(static_cast<float>(eye.x - origin.x * kChunkExtentMm) * 0.001f,
+                                            static_cast<float>(eye.y - origin.y * kChunkExtentMm) * 0.001f,
+                                            static_cast<float>(eye.z - origin.z * kChunkExtentMm) * 0.001f, quiet,
+                                            0.05f);
+                    const auto after = lurker();
+                    const bool sees = after.alerted_sight && after.alert_hold_s > 3.19f;
+                    const std::int64_t mlx = st.last_perception().player_mlx;
+                    if (k < 12 && mlx >= 20'000) {
+                        ++(sees ? beside : beside_missed);
+                        seen_here = seen_here || sees;
+                    } else if (k >= 12 && mlx == 0) {
+                        ++(sees ? dark_seen : dark);
+                        hidden_here = hidden_here || !sees;
+                    }
+                }
+            }
+            if (seen_here && hidden_here) ++both;
+        }
+    }
+    const std::string said = "beside a brazier " + std::to_string(beside) + " times seen and " +
+                             std::to_string(beside_missed) + " times not, in the dark next to it " +
+                             std::to_string(dark_seen) + " times seen and " + std::to_string(dark) +
+                             " times not; both in " + std::to_string(both) + " of " + std::to_string(rooms) + " rooms";
+    CHECK_MSG(beside >= 10u && beside_missed == 0u && dark >= 10u && dark_seen == 0u && both >= 2u, "5.26: " + said);
+    std::cout << "[5.26] " << said << "\n";
 }
 
 } // namespace islwe::tests
