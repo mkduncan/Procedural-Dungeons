@@ -733,6 +733,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         submit_us = (sub_t1 >= sub_t0) ? (sub_t1 - sub_t0) : 0u;
     }
     s.render_fence_in_flight = true;
+    s.scene_color_drawn = true;
 
     Status capture_status = kStatusOk;
     if (do_frame_capture) {
@@ -884,7 +885,7 @@ Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_b
 Status VulkanRenderer::read_linear_light(LinearPicture& out) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
     auto& s = *impl_;
-    if (s.telem.frames_rendered == 0u) return Status{StatusCode::Unavailable, "no frame rendered yet"};
+    if (!s.scene_color_drawn) return Status{StatusCode::Unavailable, "no frame rendered yet"};
     s.wait_render_fence_if_in_flight();
     const std::uint32_t w = s.scene_extent.width;
     const std::uint32_t h = s.scene_extent.height;
