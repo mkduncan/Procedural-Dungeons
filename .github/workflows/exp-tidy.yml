@@ -1,0 +1,70 @@
+name: 'Experiment: tidy'
+'on':
+  push:
+    branches:
+    - experiment/3.8.0-tidy
+permissions:
+  contents: read
+concurrency:
+  group: exp-tidy
+  cancel-in-progress: true
+env:
+  DETERMINISM_SEEDS: 42 108 777 2026 99999
+  VULKAN_SDK_VERSION: 1.4.363.1
+  VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  VULKAN_RT_SHA256: edb78025d7c95057face972caa0618d64e66e18aad86fba1a8b8b1a2ef6e5b5e
+  MESA_LAVAPIPE_VERSION: 26.3.2
+  MESA_LAVAPIPE_SHA256: 2fc7f2f952d981b34284b6531765e18d242aad3f9053d6742cf59ab7d3c5466b
+  GLSLANG_VERSION: 16.7.0
+jobs:
+  format-and-tidy:
+    name: Format & Static Analysis (clang-format-18 / clang-tidy-18)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+        ref: e2c49fd1ee4e36e33f91add6b5afb8be87c8c856
+    - name: Run the checks that need no build (the same script as before a push)
+      run: python3 scripts/prepush.py --ci
+    - name: Check the runs that the next release's notes cite, as the release gate does
+      if: github.repository == 'mkduncan/Procedural-Dungeons'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: python3 scripts/verify_release_gate.py --repo "${{ github.repository }}" --check-changelog-runs CHANGELOG.md
+    - name: Cache apt archives (format-and-tidy)
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/islwe-apt-archives
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-format-and-tidy-${{ hashFiles('scripts/apt_install_resilient.sh') }}
+        restore-keys: 'apt-v1-${{ runner.os }}-${{ runner.arch }}-format-and-tidy-
+
+          '
+    - name: Install clang-format-18, clang-tidy-18, Clang 18, and build headers
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      timeout-minutes: 10
+      run: "APT_CACHE_DIR=\"$HOME/.cache/islwe-apt-archives\" bash scripts/apt_install_resilient.sh \\\n  clang-format-18 clang-tidy-18 clang-18 libc++-18-dev libc++abi-18-dev ninja-build \\\n  cmake curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \\\n  wayland-protocols libxcb1-dev libasound2-dev python3\nclang-format-18 --version\nclang-tidy-18 --version\nclang++-18 --version\n"
+    - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      id: glslangcache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+        key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      run: "GLSLANG_PREFIX=\"$HOME/.local/glslang-${GLSLANG_VERSION}\"\nif [ \"${{ steps.glslangcache.outputs.cache-hit }}\" != \"true\" ] || [ ! -x \"$GLSLANG_PREFIX/bin/glslangValidator\" ]; then\n  bash scripts/install_pinned_glslang.sh \"$GLSLANG_PREFIX\"\nfi\necho \"$GLSLANG_PREFIX/bin\" >> \"$GITHUB_PATH\"\n\"$GLSLANG_PREFIX/bin/glslangValidator\" --version\n"
+    - name: Check C++ formatting (clang-format-18)
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      run: 'python3 scripts/check_format.py --clang-format clang-format-18
+
+        '
+    - name: Configure and generate SPIR-V / Wayland headers / lookup tables for clang-tidy-18
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      run: "test \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=clang-18 \\\n  -DCMAKE_CXX_COMPILER=clang++-18 \\\n  -DCMAKE_CXX_FLAGS=\"-stdlib=libc++\" \\\n  -DCMAKE_EXE_LINKER_FLAGS=\"-stdlib=libc++\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON\npython3 scripts/check_hygiene_and_determinism.py --check-compile-commands build/determinism/compile_commands.json\ncmake --build --preset determinism --target islwe_tablegen_generate islwe_render_vk islwe_platform\n"
+    - name: Run clang-tidy-18 across all C++ translation units
+      if: needs.ci-plan.outputs.docs_only != 'true'
+      run: "python3 scripts/run_clang_tidy.py \\\n  --build-dir build/determinism \\\n  --clang-tidy clang-tidy-18 \\\n  --warnings-as-errors\n"
