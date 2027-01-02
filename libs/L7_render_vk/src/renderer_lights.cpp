@@ -321,7 +321,8 @@ void VulkanRenderer::Impl::draw_shadows(const RenderFrameDesc& frame, const std:
 
     // 2. The lights of the world
     const std::size_t count =
-        lights ? std::min(static_cast<std::size_t>(std::max(frame.lights.meta[0], 0.0f) + 0.5f), kMaxSceneLights) : 0u;
+        lights ? std::min(static_cast<std::size_t>(std::max(std::lround(frame.lights.meta[0]), 0L)), kMaxSceneLights)
+               : 0u;
     std::vector<LightAsks> asks(count);
     for (std::size_t i = 0; i < count; ++i) {
         const auto& p = frame.lights.pos_rad[i];

@@ -308,10 +308,11 @@ void seen_beside_a_brazier() {
             for (const Vec3Mm& fire : fires) {
                 for (std::int64_t k = 0; k < 516; ++k) {
                     if (k >= 12 && hidden_here >= 4u) break;
-                    const double away = k < 12 ? 1'400.0 : 1'500.0 + 500.0 * static_cast<double>((k - 12) / 24);
-                    const double turn = k < 12 ? 0.5235988 * static_cast<double>(k)
-                                               : 0.2617994 * static_cast<double>((k - 12) % 24) +
-                                                     0.11 * static_cast<double>((k - 12) / 24);
+                    const std::int64_t ring = (k - 12) / 24;
+                    const double away = k < 12 ? 1'400.0 : 1'500.0 + 500.0 * static_cast<double>(ring);
+                    const double turn =
+                        k < 12 ? 0.5235988 * static_cast<double>(k)
+                               : 0.2617994 * static_cast<double>((k - 12) % 24) + 0.11 * static_cast<double>(ring);
                     const Vec3Mm eye{fire.x + std::llround(std::cos(turn) * away), fire.y - 220,
                                      fire.z + std::llround(std::sin(turn) * away)};
                     const Vec3Mm body{eye.x, eye.y - 840, eye.z};

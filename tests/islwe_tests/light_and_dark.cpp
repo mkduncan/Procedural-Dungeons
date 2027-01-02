@@ -344,7 +344,8 @@ void through_a_dug_hole(Bench& b) {
     std::uint32_t sides = 0u, looks = 0u;
     float most = 0.0f;
     for (int turn = 0; turn < 36; ++turn) {
-        const double yaw = 0.5235988 * turn + 0.1, pitch = 0.45 * (turn / 12 - 1);
+        const int row = turn / 12 - 1;
+        const double yaw = 0.5235988 * turn + 0.1, pitch = 0.45 * row;
         const Camera hand{
             {-4.0, 1.6, 1.0},
             {-4.0 + std::cos(yaw) * std::cos(pitch), 1.6 + std::sin(pitch), 1.0 + std::sin(yaw) * std::cos(pitch)}};

@@ -261,7 +261,8 @@ void InfiniteWorldStreamer::build_render_scene(
                         }
                         if (p.has_water && std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) <= 1) {
                             const float w_delta = sluice_water_deltas_.count(c) ? sluice_water_deltas_.at(c) : 0.0f;
-                            const auto i = static_cast<std::size_t>(dx + 1 + 3 * (dy + 1) + 9 * (dz + 1));
+                            const auto i = static_cast<std::size_t>(std::int64_t{dx} + 1 + 3 * (std::int64_t{dy} + 1) +
+                                                                    9 * (std::int64_t{dz} + 1));
                             lights_out.water_levels[i / 4u][i % 4u] = ch_oy + p.water_ly + w_delta;
                         }
                         for (std::size_t i = 0; i < p.lights.size(); ++i) {
