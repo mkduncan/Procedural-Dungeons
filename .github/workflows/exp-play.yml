@@ -20,12 +20,12 @@ jobs:
   exp:
     name: play
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 80
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 0a6c12203ddca3eaa6bf30bb5fd58e3ffa7537d6
+        ref: e1e308e87a5baae38aa64537f6f52950b0e8949a
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -74,9 +74,9 @@ jobs:
 
         set +e
 
-        timeout 900 ./build/determinism/tests/islwe_tests/islwe_tests --gate 7 --gate 1 > out/gate71.txt 2>&1; echo "exit $?" >> out/gate71.txt
+        timeout 900 ./build/determinism/tests/islwe_tests/islwe_tests --gate 1 --gate 5 --gate 7 --gate 8 --capture-dir out/captures > out/gate71.txt 2>&1; echo "exit $?" >> out/gate71.txt
 
-        grep -E ''FAIL|exit|assed|\[7\.9'' out/gate71.txt | tail -60
+        grep -E ''FAIL|exit|assed|\[7\.9|\[5\.2|\[S'' out/gate71.txt | tail -60
 
         export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
 
