@@ -962,6 +962,8 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `LIGHT-380a` | 2027-01-02 | `5542924` | experiment: `gate_8` with the validation layer | Linux | S01, S12 and S13 on the picture of 3.7.0: red, figures in part-16. Three older checks failed, and were mended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53229970213 | - |
 | `REGEN-380a` | 2027-01-02 | `514bbcc` | `regen-gate8-refs.yml`, `09` only | Linux | Mean difference `7.7`: the turntable has a black background now, because nothing is drawn there | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53230824861 | - |
 | `TOUR-380a` | 2027-01-02 | `20ab697` | experiment: `--light-tour`, walks and a census of 6 worlds, each with and without `--fault light-in-air` | Linux | The picture of 3.7.0: 812 of 2160 lights come from nothing, each point behind rock is lit, one wall differs by 22.7 % across a border. The fault is found | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53230714685 | - |
+| `LIGHT-380b` | 2027-01-02 | `6328c99` | experiment: all gates with the validation layer | Linux | Only 20 references of `gate_8` fail, as they should: the eye exposes the picture now. Nine tenths of the way into the dark take `4.2 s`, into the light `0.8 s`. One wall from both sides of a border: `0.003 %` apart at most | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53236651599 | - |
+| `REGEN-380b` | 2027-01-02 | `faf6129` | `regen-gate8-refs.yml` | Linux | All 23 references with the eye: `20` were off by more than their bound, by a mean difference of `6.1` to `49.3` | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53237201376 | - |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)
