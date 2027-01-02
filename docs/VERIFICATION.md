@@ -959,6 +959,8 @@ On **2026-12-07**, the repository owner delegated all open owner decisions from 
 | `CI-main-14a91d6` | 2027-01-01 | `14a91d6` (`main`) | `ci.yml` push on `main` | Linux | PASS: the same tree as `c69f530`, so `ci-plan` leaves the other jobs out | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53197875891 | - |
 | `REL-370b` | 2027-01-01 | `14a91d6` (`main`) | `release.yml` manual, publishes nothing | Win + Linux | PASS: the gate and both packages | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53197908472 | - |
 | `REL-370` | 2027-01-01 | `14a91d6` | `release.yml` tag `v3.7.0` | Win + Linux | PASS 4/4; `v3.7.0` published | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53201754960 | Both digests equal `SHA256SUMS`. |
+| `LIGHT-380a` | 2027-01-02 | `5542924` | experiment: `gate_8` with the validation layer | Linux | S01, S12 and S13 on the picture of 3.7.0: red, figures in part-16. Three older checks failed, and were mended | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53229970213 | - |
+| `REGEN-380a` | 2027-01-02 | `514bbcc` | `regen-gate8-refs.yml`, `09` only | Linux | Mean difference `7.7`: the turntable has a black background now, because nothing is drawn there | https://github.com/mkduncan/Procedural-Dungeons/actions/runs/53230824861 | - |
 ---
 
 ### PR #146 Play-Loop Digest Shift Analysis (`d75892b` vs `1e46d5e`)

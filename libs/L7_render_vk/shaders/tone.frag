@@ -20,8 +20,8 @@ vec3 display_linear(vec3 light) {
     return (pc.as_it_is != 0u) ? min(l, vec3(1.0)) : tone_curve(l * pc.exposure);
 }
 
-// Samples are weighed by how bright they look and not by how much light they hold, so that one bright texel does not
-// swallow the dark ones beside it.
+// The sharper filter weighs samples by how bright they look and not by how much light they hold, so that one bright
+// texel does not swallow the dark ones beside it.
 vec3 seen(vec3 light) {
     return sqrt(display_linear(light));
 }
@@ -50,10 +50,8 @@ vec3 scaled() {
     vec3 c10 = fetch(base + ivec2(1, 0), last);
     vec3 c01 = fetch(base + ivec2(0, 1), last);
     vec3 c11 = fetch(base + ivec2(1, 1), last);
-    if (pc.filter_mode == 2u) {
-        vec3 two = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
-        return two * two;
-    }
+    if (pc.filter_mode == 2u)
+        return mix(mix(c00 * c00, c10 * c10, f.x), mix(c01 * c01, c11 * c11, f.x), f.y);
 
     // 5-tap Keys bicubic (B=0, C=0.35), held between the least and the greatest of the four texels around the sample
     // so that no ring appears beside an edge.
