@@ -193,6 +193,7 @@ int main(int argc, char** argv) try {
         if (other_tests) gate_5_ecology_economy_epistemic_realization();
         if (other_tests) receipts_come_once();
         if (other_tests) rooms_left_behind();
+        if (other_tests) lights_have_a_thing();
         if (long_views) rock_without_holes();
         if (!long_tests) return;
         levels_by_distance();
