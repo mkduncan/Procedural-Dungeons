@@ -55,6 +55,7 @@ void levels_by_distance();
 void rock_without_holes();
 void bodies_face_their_way();
 void receipts_come_once();
+void large_worlds();
 void rock_far_away();
 void rooms_left_behind();
 void lights_have_a_thing();

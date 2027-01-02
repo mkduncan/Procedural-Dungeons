@@ -57,6 +57,12 @@ ScriptedWalk::Cell ScriptedWalk::cell_of(Vec3Mm p) noexcept {
     return {floor_div(p.x, 8'192LL), floor_div(p.y, 4'096LL), floor_div(p.z, 8'192LL)};
 }
 
+void ScriptedWalk::took(std::uint64_t us, std::uint64_t check_us) {
+    took_us_.resize(static_cast<std::size_t>(step_ / kStepsOfFiveMinutes) + 1u);
+    took_us_.back()[0] += us - check_us;
+    took_us_.back()[1] += check_us;
+}
+
 void ScriptedWalk::keep_pace() {
     const std::uint64_t now = platform::Platform::monotonic_time_us();
     if (start_us_ == 0u) start_us_ = due_us_ = now;

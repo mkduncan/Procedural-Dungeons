@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **What to do in the dark.** When your lamp goes out for want of oil, the game says once what is left to you: a flare, sparks from the hammer, and the way to your waystone. `L` without oil says why nothing burns.
 
 ### Fixed
+- **A long evening stays smooth.** Each step of the world went through every room that you had ever been near, and for each of them through all ways, roofs, doors and receipts, so that the game got slower with every room. Now it knows which ways, roofs and doors belong to a room, and looks again only where something changed. Nothing that happens in the world is different for it: after each of the steps that were compared, in three worlds after five minutes, half an hour and an hour of a walk, its state is that of `3.7.0` to the last bit.
 - **Patterns on rock go on where one part of the world ends and the next begins.** Cracks, lichen and masonry started anew every 32.768 m, so that a wall had a line across it, and the same wall looked different from both sides of that line: 22.7 % on average in the world of 42, and up to 33.5 %. Rock near water was wet only while you stood in the part of the world that the water is in; now it is wet from wherever you look.
 - **Large letters stay on their cards.** With the interface at 1.5 or 1.75 times its size, the long lines of the display ran out over the picture, where one could not read them in front of a fire. They are smaller now where the card has no room for them.
 

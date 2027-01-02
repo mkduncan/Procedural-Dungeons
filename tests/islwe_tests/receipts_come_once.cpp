@@ -26,12 +26,19 @@ std::vector<tx::FluxReceipt> receipts_at(const world::World& w, std::int64_t tic
     return w.flux_gate.committed_receipts_of(tick);
 }
 
-// How many of these receipts the gate takes again, each by itself. It may take none, and say why with this code.
+// How many of these receipts the gate takes again, each by itself, and with another amount, tick and receiver under the
+// same id. It may take none, and say why with this code.
 std::size_t taken_again(world::World& w, const std::vector<tx::FluxReceipt>& receipts, const std::string& code) {
     std::size_t taken = 0;
     for (const auto& r : receipts) {
-        const auto res = w.flux_gate.commit_batch({&r, 1u}, w.flux_gate.revision());
-        taken += res.has_value() || res.error().code != code;
+        tx::FluxReceipt other = r;
+        other.amount = r.amount / 2;
+        if (code == "E_GATE_DUP_TX") other.tick = w.Omega.now.ticks;
+        other.to_owner = StableId{7u, 7u};
+        for (const tx::FluxReceipt& again : {r, other}) {
+            const auto res = w.flux_gate.commit_batch({&again, 1u}, w.flux_gate.revision());
+            taken += res.has_value() || res.error().code != code;
+        }
     }
     return taken;
 }

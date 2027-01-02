@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/apart.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
@@ -9,10 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <map>
+#include <memory>
 #include <span>
-#include <tuple>
-#include <utility>
 #include <vector>
 
 namespace islwe::tx {
@@ -64,13 +63,46 @@ struct FluxReceipt {
 [[nodiscard]] Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uint8_t> bytes,
                                                                       std::size_t max_raw_bytes = (64u << 20));
 
-// So long a gate knows a receipt by its id (§4.2): one second of the world. A receipt is committed in the step that
-// makes it, or between that step and the next.
+// So long a gate knows a receipt (§4.2): one second of the world. A receipt is committed in the step that makes it, or
+// between that step and the next.
 inline constexpr std::int64_t kReceiptKnownTicks = 120'000;
+
+// An account of a gate: one stock of one owner. Its number is the same as long as the gate lives.
+using FluxAccount = std::uint32_t;
+inline constexpr FluxAccount kOutsideAccount = 0xFFFFFFFFu; // Outside the world: no owner
+
+// A receipt as the step of the world writes it. A step makes thousands, and nearly none is ever read, so that what
+// can be told from the line is made only when somebody asks for the receipt: its id, which comes from the running
+// number of the world, and its owners.
+struct FluxLine {
+    const char* tag{
+        nullptr}; // What its id is derived from. None: a whole receipt, and `ordinal` is its place among them
+    std::uint64_t ordinal{0};
+    std::int64_t amount{0};
+    FluxAccount from{kOutsideAccount};
+    FluxAccount to{kOutsideAccount};
+    std::uint32_t scope{0};   // The room or the passage
+    std::uint32_t passage{0}; // One more than the number of the passage that the interface is. None: the receiver is it
+};
+
+// The receipts of one batch, in their order
+struct FluxBook {
+    WorldKey world_key{};
+    std::int64_t tick{0}; // Of every line that is no whole receipt
+    std::vector<FluxLine> lines;
+    std::vector<FluxReceipt> whole;
+
+    [[nodiscard]] bool empty() const noexcept { return lines.empty(); }
+    [[nodiscard]] bool has_own_lines() const noexcept { return lines.size() > whole.size(); }
+    void add(const FluxReceipt& r) {
+        lines.push_back(FluxLine{nullptr, whole.size()});
+        whole.push_back(r);
+    }
+};
 
 // Atomic 128-bit zero-sum transaction verifier (§4.2).
 // Rejects any invalid, negative, overflowing, duplicate, nonzero-flag, or stale batch cleanly without mutating state.
-// A receipt that comes again is refused by its id while the gate knows it, and after that by its tick.
+// A receipt that comes again is refused while the gate knows it, and after that by its tick.
 class ConservationGate {
 public:
     [[nodiscard]] Result<void> set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
@@ -79,38 +111,59 @@ public:
     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
                                        std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
+
+    // The number of an account, for the lines of a book. It has no balance before set_balance, seed or a receipt.
+    // `guess` is what it was the last time.
+    [[nodiscard]] FluxAccount account(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
+                                      FluxAccount guess = kOutsideAccount);
+    // Gives an account that has no balance yet this one
+    void seed(FluxAccount account, std::int64_t amount) noexcept {
+        Account& a = accounts_[account];
+        if (a.open) return;
+        a.open = true;
+        a.amount = std::max<std::int64_t>(0LL, amount);
+    }
+
     // Those that it still keeps whole, for a save and for whoever asks what moved. Each step of the world lets go of
     // those from before the last one.
-    [[nodiscard]] const std::vector<FluxReceipt>& committed_receipts() const noexcept { return kept_; }
+    [[nodiscard]] std::vector<FluxReceipt> committed_receipts() const;
     [[nodiscard]] std::vector<FluxReceipt> committed_receipts_of(std::int64_t tick) const;
+    [[nodiscard]] std::vector<FluxReceipt> receipts_of(const FluxBook& book) const;
     void keep_receipts_from(std::int64_t tick);
+    // Whether it was given a whole receipt with this id. The ids of the other lines come from the running number of the
+    // world, and nobody else makes one of them.
     [[nodiscard]] bool knows(StableId transaction_id) const noexcept {
-        return latest_.ids.contains(transaction_id) || before_.ids.contains(transaction_id);
+        return latest_->ids.contains(transaction_id) || before_->ids.contains(transaction_id);
     }
-    // How many it knows by their ids: those of the last one to two kReceiptKnownTicks
-    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_.ids.count + latest_.ids.count; }
+    // How many it knows: those of the last one to two kReceiptKnownTicks
+    [[nodiscard]] std::size_t known_receipts() const noexcept { return before_->count() + latest_->count(); }
     [[nodiscard]] std::size_t room_for_ids() const noexcept {
-        return (before_.ids.slots.size() + latest_.ids.slots.size()) / 2u;
+        return (before_->ids.slots.size() + latest_->ids.slots.size()) / 2u;
     }
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
+    // The same for a book of the world itself, whose accounts are those of this gate. It keeps the book. The ids in it
+    // are new: they come from the running number of the world, or were compared by `knows`. What comes from elsewhere
+    // goes through commit_batch, which compares an id with those of every line too.
+    [[nodiscard]] Result<void> commit_book(std::shared_ptr<const FluxBook> book);
     // After loading, `receipts` are those of the save, and every receipt from before `now_tick` counts as committed.
     void restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev, std::int64_t now_tick);
     void clear() noexcept;
 
 private:
-    struct BalanceKey {
-        StableId owner{};
+    struct Stock {
         ConservedQuantity quantity{ConservedQuantity::MassMg};
         std::uint32_t subtype_id{0};
 
-        friend bool operator<(const BalanceKey& a, const BalanceKey& b) noexcept {
-            const auto qa = static_cast<std::uint16_t>(a.quantity);
-            const auto qb = static_cast<std::uint16_t>(b.quantity);
-            return std::tie(a.owner, qa, a.subtype_id) < std::tie(b.owner, qb, b.subtype_id);
-        }
-        friend bool operator==(const BalanceKey&, const BalanceKey&) noexcept = default;
+        friend bool operator==(const Stock&, const Stock&) noexcept = default;
+    };
+    struct Account {
+        StableId owner{};
+        std::int64_t amount{0};
+        std::uint32_t stock{0};      // Its place in stocks_
+        std::uint32_t touched_by{0}; // The last batch that moved something here
+        bool open{false};            // Whether it has a balance
     };
 
     // Deterministic flat open-addressed set for non-null StableId deduplication (never iterated; empty == is_null()).
@@ -168,15 +221,29 @@ private:
         }
     };
     struct Known {
-        FlatTxIdSet ids;
+        FlatTxIdSet ids;                                    // Of the whole receipts
+        std::vector<std::shared_ptr<const FluxBook>> books; // With the other lines
+        std::size_t own_lines{0};
+        FlatTxIdSet ids_of_lines; // Made only when a receipt from elsewhere is compared with them,
+        std::size_t told{0};      // for so many of the books
         std::int64_t from_tick{std::numeric_limits<std::int64_t>::min()}; // Every receipt from here on is known
 
-        void add(StableId id);
+        [[nodiscard]] std::size_t count() const noexcept { return ids.count + own_lines; }
+        void add(const std::shared_ptr<const FluxBook>& book);
+        void clear_for(std::size_t next);
     };
 
-    std::map<BalanceKey, std::int64_t> balances_;
-    Known before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
-    std::vector<FluxReceipt> kept_;
+    [[nodiscard]] FluxAccount find(StableId owner, Stock stock) const noexcept;
+    [[nodiscard]] FluxReceipt receipt_of(const FluxBook& book, const FluxLine& line) const;
+    [[nodiscard]] bool booked(StableId transaction_id);
+    [[nodiscard]] Result<void> move(const FluxBook& book);
+
+    std::vector<Account> accounts_;
+    std::vector<std::uint32_t> account_slots_; // An open-addressed table: one more than the number of the account
+    std::vector<Stock> stocks_;
+    std::uint32_t batches_{0};
+    Apart<Known> before_, latest_; // When latest_ holds kReceiptKnownTicks, before_ is forgotten and takes its place.
+    std::vector<std::shared_ptr<const FluxBook>> kept_;
     std::uint64_t revision_{0};
 };
 

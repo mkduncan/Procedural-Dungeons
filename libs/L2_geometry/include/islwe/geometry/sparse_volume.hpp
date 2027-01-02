@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -161,6 +163,9 @@ private:
     std::uint32_t compaction_count_{0};
     std::size_t compacted_edit_count_{0};
     std::vector<SdfEditDelta> edit_log_;
+    // What compute_compacted_hash made the last time, as long as no edit has come since
+    mutable std::mutex hash_mutex_;
+    mutable std::optional<Blake3Hash> compacted_hash_;
 };
 
 } // namespace islwe::geometry

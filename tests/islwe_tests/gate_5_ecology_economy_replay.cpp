@@ -2479,8 +2479,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(snap1.tick.ticks == snap0.tick.ticks + kEnvStepTicks20Hz);
             CHECK(snap1.geom_rev == snap0.geom_rev + 1u && p4_w.N.version == n_ver0 + 1u);
             CHECK(p4_w.T.size() + 1u == t_pre); // custom due event popped cleanly
-            CHECK(!p4_w.last_upgx_batch.empty());
-            const auto upgx_dec = tx::deserialize_upgx_batch(p4_w.last_upgx_batch);
+            CHECK(!p4_w.upgx_of_last_batch().empty());
+            const auto upgx_dec = tx::deserialize_upgx_batch(p4_w.upgx_of_last_batch());
             CHECK(upgx_dec.has_value() && !upgx_dec->empty());
 
             // Drive caravan to delivery and verify O(1) despawn keeps E/SoA/ActiveEntityIndex synchronized
@@ -2703,8 +2703,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             const Blake3Hash h_wt8 = wt8.compute_authoritative_hash();
             CHECK_MSG(h_wt1 == h_wt4 && h_wt1 == h_wt8,
                       "Parallel 1T == 4T == 8T step_world_tick diverged on authoritative hash (§4.2)");
-            CHECK(blake3_hash(wt1.last_upgx_batch) == blake3_hash(wt4.last_upgx_batch) &&
-                  blake3_hash(wt1.last_upgx_batch) == blake3_hash(wt8.last_upgx_batch));
+            CHECK(blake3_hash(wt1.upgx_of_last_batch()) == blake3_hash(wt4.upgx_of_last_batch()) &&
+                  blake3_hash(wt1.upgx_of_last_batch()) == blake3_hash(wt8.upgx_of_last_batch()));
 
             bool saw_bio_flux = false;
             bool saw_water_flux = false;

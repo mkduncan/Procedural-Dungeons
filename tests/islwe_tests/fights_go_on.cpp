@@ -150,7 +150,7 @@ public:
         return w.compute_authoritative_hash(world::World::HashScope::WithoutPopulation);
     }
 
-    world::World w{};
+    world::World w;
     std::unique_ptr<InfiniteWorldStreamer> st;
     game::PlayCore p;
     simulation::ReplaySession replay; // What a game that records writes down

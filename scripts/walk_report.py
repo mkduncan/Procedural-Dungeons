@@ -5,6 +5,8 @@
   walk_report.py same <a.json> <b.json>       fails when two walks of one seed do not give the same figures
   walk_report.py faults <folder> <fault>...   fails when a fault that was put in on purpose (`--walk-fault`) does not
                                               show against `walk-42-first`; the folder holds one folder for each walk
+  walk_report.py steady <walk.json>...        fails when a step takes more than 1.2 times as long in the last five
+                                              minutes of a walk as in the first
   walk_report.py notes <walk.json> [<kind>]   what was noted, with its place
   walk_report.py keep <walk.json> <kept.json> the same report without its notes, to keep with a release
   walk_report.py png <folder>                 turns the pictures of a walk into PNG files
@@ -140,7 +142,27 @@ def rows(walk: dict) -> list[tuple[str, str]]:
     steps, seconds = pace["paced_steps"], pace["paced_seconds_milli"] / 1000
     out.append(("pace", f"{steps / 20:.0f} s of the game took {seconds:.0f} s; first complete view after "
                 f"{pace['first_complete_view_frames']} frames, {pace['first_complete_view_ms'] / 1000:.1f} s"))
+    if len(pace.get("step_us", [])) > 1:
+        first, last, times = slower(walk)
+        out.append(("a step of the world", f"{first / 1000:.1f} ms in the first five minutes, {last / 1000:.1f} ms in the "
+                    f"last ({times:.2f} times as long)"))
     return out
+
+
+def slower(walk: dict) -> tuple[int, int, float]:
+    """How long a step takes in the first five minutes of a walk and in the last, and how many times as long that is."""
+    first, last = walk["pace"]["step_us"][0], walk["pace"]["step_us"][-1]
+    return first, last, last / max(first, 1)
+
+
+def steady(paths: list[str]) -> int:
+    """After an hour a step may take 1.2 times as long as at the start (docs/walk/README.md)."""
+    wrong = 0
+    for path in paths:
+        first, last, times = slower(load(path))
+        wrong += times > 1.2
+        print(f"{'OK' if times <= 1.2 else 'SLOWER'}: {path}: {first} us for a step in the first five minutes, {last} in the last, {times:.2f} times as long")
+    return 1 if wrong else 0
 
 
 def table(paths: list[str]) -> int:
@@ -387,7 +409,8 @@ def self_test() -> int:
             "rock": {**dict.fromkeys(("spans", "fell_when_they_joined", "fell_later_by_themselves", "fell_near_a_dig", "heaps",
                                       "heaps_in_the_air", "chunks_looked_at_for_parts", "drawn_parts_in_the_air", "pieces_in_the_air", "small_pieces_in_the_air"), 0), "things_in_the_air": {}},
             "memory": [{"step": 0, "mib": 160}, {"step": 1200, "mib": 200}], "notes": [], "notes_of_a_kind": {},
-            "pace": dict.fromkeys(("paced_steps", "paced_seconds_milli", "first_complete_view_frames", "first_complete_view_ms"), 1)}
+            "pace": {**dict.fromkeys(("paced_steps", "paced_seconds_milli", "first_complete_view_frames", "first_complete_view_ms"), 1),
+                     "step_us": [5000, 7000, 6000]}}
     world = {"version": "3.6.0", "blocks": 2, "solid_blocks": 1, "open_share_milli": 140, "under_water_share_milli": 17,
              "floors": {"commonest_height_mm": 10750, "share_there_milli": 660}, "kinds": {"DelverMine": 1, "NaturalCavern": 1},
              "slopes_milli": dict.fromkeys(("to_05", "to_15", "to_30", "to_45", "steeper"), 200), "longest_way_without_chamber_mm": 9000,
@@ -425,6 +448,9 @@ def self_test() -> int:
         assert same(first, write("walk-42-again", changed("settled/pictures/clear_pixels", 99))) == 1, "a hole passed"
         assert same(first, write("walk-42-again", changed("settled/pictures/lines_through_rock", 9))) == 0, "a plant that sways counts"
         assert same(first, write("walk-42-again", changed("settled/pictures/lines_through_rock", 99))) == 1, "a wall that one sees through passed"
+        assert same(first, write("walk-42-again", changed("pace/step_us", [1, 2]))) == 0, "the speed of the machine counts"
+        assert steady([first]) == 0 and "1.20 times as long" in said.getvalue()
+        assert steady([first, write("walk-42-slower", changed("pace/step_us", [5000, 5000, 6001]))]) == 1, "a slow step passed"
         for fault, path, value in (
             ("turned-bodies", "settled/bodies/wrong_to/n", 900), ("jumping-bodies", "settled/bodies/frames_with_a_jump", 20_000),
             ("missing-chunk", "settled/chunks/missing_around_the_player", 180), ("weak-roofs", "rock/fell_when_they_joined", 50),
@@ -456,6 +482,8 @@ def main(argv: list[str]) -> int:
         return table(argv[2:])
     if len(argv) == 4 and argv[1] == "same":
         return same(argv[2], argv[3])
+    if len(argv) >= 3 and argv[1] == "steady":
+        return steady(argv[2:])
     if len(argv) >= 4 and argv[1] == "faults" and set(argv[3:]) <= set(FAULTS):
         return faults(argv[2], argv[3:])
     if len(argv) == 4 and argv[1] == "keep":

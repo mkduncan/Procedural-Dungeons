@@ -1856,8 +1856,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(loaded_rt->Omega.snapshot == wrt.Omega.snapshot);
                 CHECK(loaded_rt->E.soa.size() == wrt.E.entities.size());
                 CHECK(loaded_rt->E.active_index.size() == wrt.E.entities.size());
-                CHECK(loaded_rt->last_upgx_batch == wrt.last_upgx_batch);
-                const auto upgx_rt = tx::deserialize_upgx_batch(wrt.last_upgx_batch);
+                CHECK(loaded_rt->upgx_of_last_batch() == wrt.upgx_of_last_batch());
+                const auto upgx_rt = tx::deserialize_upgx_batch(wrt.upgx_of_last_batch());
                 CHECK(upgx_rt.has_value() && loaded_rt->flux_gate.committed_receipts() == *upgx_rt);
                 CHECK(loaded_rt->compute_authoritative_hash() == wrt.compute_authoritative_hash());
 
@@ -1867,7 +1867,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     simulation::step_world_tick(loaded_mut, kEnvStepTicks20Hz, nullptr);
                 }
                 CHECK(loaded_mut.compute_authoritative_hash() == wrt.compute_authoritative_hash());
-                CHECK(loaded_mut.last_upgx_batch == wrt.last_upgx_batch);
+                CHECK(loaded_mut.upgx_of_last_batch() == wrt.upgx_of_last_batch());
             }
         }
 
