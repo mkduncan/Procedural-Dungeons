@@ -317,7 +317,8 @@ void ScriptedWalk::steer(platform::InputState& in, const world::World& w, runtim
         use_left_ = 12;
         return;
     }
-    if (step_ % 100 == 50 && st.fps_ctrl.lamp_oil < 45.0f && st.fps_ctrl.collected_flora > 0u) press(bind.key_craft_2);
+    if (!home_ && step_ % 100 == 50 && st.fps_ctrl.lamp_oil < 45.0f && st.fps_ctrl.collected_flora > 0u)
+        press(bind.key_craft_2); // Oil made lights the lamp.
 
     // It falls and does not get lower: it hangs at the rock. It looks for a way out of that as a player does.
     hangs_ = !st.fps_ctrl.grounded && !st.fps_ctrl.swimming && flat_m(eye, last_steer_eye_) < 0.005 &&

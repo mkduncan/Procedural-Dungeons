@@ -28,6 +28,8 @@ using runtime::RockCells;
 constexpr float kChunkM = 32.768f;
 constexpr float kBright = 1.05f;      // A vertex with more of a colour shines
 constexpr float kThingM = 1.5f;       // So near its light is what shines
+constexpr float kPartM = 0.3f;        // Corners in a row no farther apart are of one part
+constexpr float kMoteM = 0.05f;       // A smaller part is dust in the light of the lamp, and no light comes from it.
 constexpr float kThingsSeenM = 88.0f; // So far a thing that shines has to be drawn
 constexpr float kMarginM = 0.5f;      // The rock is drawn so exactly
 constexpr float kRockM = 0.5f;        // So much of it stops a light without doubt
@@ -569,8 +571,18 @@ ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrame
             return (l[0] - x) * (l[0] - x) + (l[1] - y) * (l[1] - y) + (l[2] - z) * (l[2] - z) < kThingM * kThingM;
         });
     };
-    for (const auto& v : frame.world_vertices)
-        if (std::max({v.r, v.g, v.b}) > kBright) shines_at(v.x, v.y, v.z);
+    // One part after the other: bright corners in a row, near each other.
+    const auto& v = frame.world_vertices;
+    for (std::size_t first = 0u, end = 0u; first < v.size(); first = std::max(end, first + 1u)) {
+        float size = 0.0f;
+        for (end = first; end < v.size() && std::max({v[end].r, v[end].g, v[end].b}) > kBright; ++end) {
+            const float away = std::hypot(v[end].x - v[first].x, v[end].y - v[first].y, v[end].z - v[first].z);
+            if (away > kPartM) break;
+            size = std::max(size, away);
+        }
+        for (std::size_t i = first; i < end && size >= kMoteM; ++i)
+            shines_at(v[i].x, v[i].y, v[i].z);
+    }
     const ChunkCoord3D origin = streamer.origin_chunk();
     std::erase_if(of_rock_, [](const auto& b) { return b.second.mesh.expired(); });
     for (const auto& d : frame.static_chunk_draws) {
