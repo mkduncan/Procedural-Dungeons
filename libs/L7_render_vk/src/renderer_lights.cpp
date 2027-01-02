@@ -71,6 +71,40 @@ void reflected(float ndotv, float rough, float& of_f0, float& rest) noexcept {
     return inside(w);
 }
 
+// Which sides of the lamp look at something in the picture: those whose quarter turn meets what the eye sees of the
+// reach of the lamp. The corners of that are the eye, and four points as far as the light gets.
+[[nodiscard]] std::array<bool, kLightSides> sides_in_view(const std::array<float, 16>& mvp,
+                                                          const std::array<float, 3>& eye,
+                                                          const std::array<float, 3>& at, float reach) noexcept {
+    std::array<bool, kLightSides> seen;
+    seen.fill(true);
+    const std::array<float, 3> forward{mvp[3], mvp[7], mvp[11]}, x{mvp[0], mvp[4], mvp[8]}, y{mvp[1], mvp[5], mvp[9]};
+    const auto square = [](const std::array<float, 3>& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
+    const float xx = square(x), yy = square(y);
+    if (std::fabs(square(forward) - 1.0f) > 0.01f || xx <= 0.0f || yy <= 0.0f) return seen; // Not the view of an eye
+    const std::array<float, 3> apart{eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]};
+    const float far_away = reach + std::sqrt(square(apart));
+    std::array<std::array<float, 3>, 5> corners;
+    corners.fill(apart);
+    for (std::size_t c = 0; c < 4u; ++c)
+        for (std::size_t k = 0; k < 3u; ++k)
+            corners[c][k] +=
+                far_away * (forward[k] + (c % 2u == 0u ? x[k] : -x[k]) / xx + (c / 2u == 0u ? y[k] : -y[k]) / yy);
+    constexpr float kBeside = 1.05f; // A shadow is read a few texels beside its place.
+    for (std::size_t side = 0; side < kLightSides; ++side) {
+        const std::size_t k = side / 2u;
+        const float way = side % 2u == 0u ? 1.0f : -1.0f;
+        const auto all_beyond = [&](std::size_t other, float turn) {
+            return std::ranges::all_of(
+                corners, [&](const auto& p) { return kBeside * way * p[k] < (other == k ? 0.0f : turn * p[other]); });
+        };
+        seen[side] = !all_beyond(k, 0.0f);
+        for (const std::size_t other : {(k + 1u) % 3u, (k + 2u) % 3u})
+            if (all_beyond(other, 1.0f) || all_beyond(other, -1.0f)) seen[side] = false;
+    }
+    return seen;
+}
+
 constexpr VkPipelineStageFlags2 kDepthStages =
     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 constexpr VkAccessFlags2 kDepthAccess =
@@ -213,8 +247,11 @@ void VulkanRenderer::Impl::draw_shadows(const RenderFrameDesc& frame, const std:
         lamp_origin = origin;
         lamp_seen_from = from;
         lamp_surroundings = around;
+        const auto& seen_from = frame.push.camera_pos_mode;
+        const auto looked_at = sides_in_view(frame.push.mvp, {seen_from[0], seen_from[1], seen_from[2]}, at, from[3]);
         const auto draw_cube = [&](const DepthCube& cube, bool still, bool moving, bool keep) {
             for (std::uint32_t side = 0; side < kLightSides; ++side) {
+                if (moving && !looked_at[side]) continue; // Nobody sees what this side would show.
                 begin(cube.sides[side], cube.framebuffers[side], {shadow_size, shadow_size}, keep);
                 draw_side(at, from[3], side, {0, 0}, shadow_size, still, moving);
                 end();
