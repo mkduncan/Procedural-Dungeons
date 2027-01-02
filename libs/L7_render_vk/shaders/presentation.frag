@@ -257,7 +257,7 @@ Surface surface_of(vec3 n, vec3 n_geom, vec3 v, vec3 albedo, float rough, float 
     s.ndotv = clamp(abs(dot(n, v)), 1e-3, 1.0);
     s.a = max(rough * rough, 0.002);
     s.f0 = mix(vec3(0.04), albedo, metal);
-    vec2 back = texture(uReflected, vec2(s.ndotv, rough)).rg;
+    vec2 back = texture(uReflected, vec2(s.ndotv, (rough * 31.0 + 0.5) / 32.0)).rg;
     float all_of_it = max(back.x + back.y, 0.05);
     s.often = vec3(1.0) + s.f0 * (1.0 / all_of_it - 1.0);
     s.scattered = albedo * (1.0 - metal) * (vec3(1.0) - (s.f0 * back.x + vec3(back.y)) * s.often) / PI;
@@ -688,7 +688,7 @@ void main() {
     vec3 piezo = (uLights.env_params.y > 0.0001)
                ? (vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm2(q, 918.0), 4.0)))
                : vec3(0.0);
-    vec3 emissive = is_emissive ? pow(v_color / max(max_c, 1.0), vec3(1.6)) * (3.0 * clamp((max_c - 1.0) * 1.35, 0.25, 2.4)) : vec3(0.0);
+    vec3 emissive = is_emissive ? pow(v_color / max(max_c, 1.0), vec3(1.6)) * clamp(0.5 * exp(6.0 * (max_c - 1.48)), 0.35, 12.0) : vec3(0.0);
     vec3 lit = direct * mix(0.24, 1.0, ao) + piezo;
 
     // What the air and the water between them and the eye take away. Nothing shines by itself there: with no light it is

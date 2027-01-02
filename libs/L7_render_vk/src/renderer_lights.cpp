@@ -85,7 +85,7 @@ bool VulkanRenderer::Impl::build_reflected_texture() {
         for (std::uint32_t x = 0; x < kAcross; ++x) {
             float of_f0 = 0.0f, rest = 0.0f;
             reflected((static_cast<float>(x) + 0.5f) / static_cast<float>(kAcross),
-                      (static_cast<float>(y) + 0.5f) / static_cast<float>(kDown), of_f0, rest);
+                      static_cast<float>(y) / static_cast<float>(kDown - 1u), of_f0, rest); // Down to quite rough
             const std::size_t i = 2u * (static_cast<std::size_t>(y) * kAcross + x);
             texels[i] = float_to_half(of_f0);
             texels[i + 1u] = float_to_half(rest);

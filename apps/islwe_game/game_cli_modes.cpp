@@ -1,4 +1,5 @@
 #include "game_cli_modes.hpp"
+#include "game_settings.hpp"
 
 #include "islwe/audio/audio_engine.hpp"
 #include "islwe/config/config.hpp"
@@ -412,6 +413,8 @@ int run_verify_budgets(const tools::CliArgs& args) {
                 sopts.static_gpu_renderer = &vk;
                 sopts.static_chunk_draws_out = &rf.static_chunk_draws;
                 sopts.static_shadow_chunk_draws_out = &rf.static_shadow_chunk_draws;
+                sopts.light_ids_out = &rf.light_ids;
+                sopts.rock_in_picture_out = &rf.rock_in_picture;
             }
             const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) /
                                                                          static_cast<float>(ropts.height));
@@ -429,6 +432,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
                 render::carry_lamp(rf.push, {lx + 0.35f, ly - 0.25f, lz - 0.45f}, render::kLampCandela);
                 rf.render_shadows = rules->presentation.shadows_enabled;
                 rf.max_flicker_frac = sopts.flicker_cap_frac;
+                rf.lights_drawn_anew_each_picture = f < 2 ? 0u : lights_anew_of(rules->presentation.quality_tier);
                 const std::uint64_t tf0 = platform::Platform::monotonic_time_us();
                 const Status rst = vk.render_frame(rf);
                 const std::uint64_t tf1 = platform::Platform::monotonic_time_us();

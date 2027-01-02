@@ -5,6 +5,7 @@
 #include "islwe/core/spatial.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -70,9 +71,15 @@ void lights_have_a_thing() {
             std::size_t dark = 0u;
             render::GpuPresentationVertex example{};
             for (const auto& v : shining) {
-                float nearest = 1.0e9f;
-                for (std::size_t k = 0; k < static_cast<std::size_t>(picture.meta[0]); ++k)
-                    nearest = std::min(nearest, apart(v, picture.pos_rad[k]));
+                float nearest = 1.0e9f; // Of all the lights of the world: a picture takes no more than 128 of them.
+                for (const auto& s : sources) {
+                    const auto m = [](std::int64_t mm, std::int64_t chunk) {
+                        return static_cast<float>(mm - chunk * kChunkExtentMm) * 0.001f;
+                    };
+                    nearest =
+                        std::min(nearest, apart(v, std::array<float, 3>{m(s.at_mm.x, origin.x), m(s.at_mm.y, origin.y),
+                                                                        m(s.at_mm.z, origin.z)}));
+                }
                 if (nearest < 2.5f) continue;
                 ++dark;
                 if (nearest > worst) worst = nearest, example = v;

@@ -26,10 +26,11 @@ using runtime::LightSource;
 using runtime::RockCells;
 
 constexpr float kChunkM = 32.768f;
-constexpr float kBright = 1.05f; // A vertex with more of a colour shines
-constexpr float kThingM = 1.5f;  // So near its light is what shines
-constexpr float kMarginM = 0.5f; // The rock is drawn so exactly
-constexpr float kRockM = 0.5f;   // So much of it stops a light without doubt
+constexpr float kBright = 1.05f;      // A vertex with more of a colour shines
+constexpr float kThingM = 1.5f;       // So near its light is what shines
+constexpr float kThingsSeenM = 88.0f; // So far a thing that shines has to be drawn
+constexpr float kMarginM = 0.5f;      // The rock is drawn so exactly
+constexpr float kRockM = 0.5f;        // So much of it stops a light without doubt
 constexpr float kEyeM = 1.65f;
 constexpr float kNearM = 20.0f; // So far two pictures from both sides of a border have the same meshes
 constexpr int kAcross = RockCells::kAcross, kUp = RockCells::kUp;
@@ -224,6 +225,7 @@ private:
     Vec3 look_{};
     float time_s_{2.5f};
     bool eye_follows_{false}; // Otherwise the eye is used at once to what it sees, as from place to place
+    float eye_time_s_{0.0f};  // Of the last picture of the light
 
     std::int64_t pictures_{0}, lights_{0}, lights_without_{0};
     std::int64_t dark_places_{0}, places_behind_{0}, lit_places_{0};
@@ -250,7 +252,8 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
     st_.fps_ctrl.lantern_lit = lamp;
     look_ = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
     Seen seen;
-    for (const bool depth : {false, true}) {
+    // The depth first, without time for the eye: the light is then seen as the picture before it has left the eye.
+    for (const bool depth : {true, false}) {
         tour_.gather(time_s_, look_, frame_);
         frame_.hud_vertices.clear();
         frame_.capture_screenshot_bmp_path.clear();
@@ -260,8 +263,9 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
         } else {
             if (tour_.put_light_in) put_light_before_eye(frame_, look_);
             if (!name.empty()) frame_.capture_screenshot_bmp_path = tour_.out_dir / (name + ".bmp");
-            lights_ += static_cast<std::int64_t>(frame_.lights.meta[0]);
-            for (const Vec3& at : things_.lights_without(frame_, streamer_)) {
+            const auto found = things_.lights_without(frame_, streamer_);
+            lights_ += found.looked_at;
+            for (const Vec3& at : found.without) {
                 ++lights_without_;
                 char what[96];
                 std::snprintf(what, sizeof(what), "%.1f, %.1f, %.1f m from the eye, in %s",
@@ -271,7 +275,8 @@ std::expected<Tour::Seen, Status> Tour::look(float yaw, float pitch, bool lamp, 
                 note("light without a thing", what);
             }
         }
-        frame_.eye_time_s = eye_follows_ ? time_s_ : -1.0f;
+        frame_.eye_time_s = !eye_follows_ ? -1.0f : depth ? eye_time_s_ : time_s_;
+        if (!depth) eye_time_s_ = time_s_;
         if (const Status drawn = vk_.render_frame(frame_); !drawn.ok()) return std::unexpected(drawn);
         if (const Status read = vk_.read_linear_light(depth ? seen.depth : seen.light); !read.ok())
             return std::unexpected(read);
@@ -428,7 +433,7 @@ bool Tour::write_report() const {
     root["places"]["dark"] = dark_places_;
     root["places"]["behind_rock"] = places_behind_;
     root["places"]["lit"] = lit_places_;
-    root["lights"]["drawn"] = lights_;
+    root["lights"]["in_view"] = lights_;
     root["lights"]["without_a_thing"] = lights_without_;
     root["out_of_reach"] = of_points(out_of_reach_);
     root["behind_rock"] = of_points(behind_rock_);
@@ -446,12 +451,22 @@ bool Tour::write_report() const {
 
 } // namespace
 
-std::vector<Vec3> ThingsThatShine::lights_without(const render::RenderFrameDesc& frame,
-                                                  const runtime::InfiniteWorldStreamer& streamer) {
+ThingsThatShine::Found ThingsThatShine::lights_without(const render::RenderFrameDesc& frame,
+                                                       const runtime::InfiniteWorldStreamer& streamer) {
     const auto count = std::min(static_cast<std::size_t>(frame.lights.meta[0]), frame.lights.pos_rad.size());
-    std::vector<Vec3> without;
-    for (std::size_t i = 0; i < count; ++i)
-        without.push_back({frame.lights.pos_rad[i][0], frame.lights.pos_rad[i][1], frame.lights.pos_rad[i][2]});
+    Found found;
+    std::vector<Vec3>& without = found.without;
+    const auto& m = frame.push.mvp;
+    for (std::size_t i = 0; i < count; ++i) {
+        const Vec3 l{frame.lights.pos_rad[i][0], frame.lights.pos_rad[i][1], frame.lights.pos_rad[i][2]};
+        const auto clip = [&](std::size_t row) {
+            return m[row] * l[0] + m[row + 4u] * l[1] + m[row + 8u] * l[2] + m[row + 12u];
+        };
+        const float ahead = clip(3u); // Metres
+        if (ahead > 0.0f && ahead < kThingsSeenM && std::fabs(clip(0u)) < ahead && std::fabs(clip(1u)) < ahead)
+            without.push_back(l);
+    }
+    found.looked_at = static_cast<std::int64_t>(without.size());
     const auto shines_at = [&](float x, float y, float z) {
         std::erase_if(without, [&](const Vec3& l) {
             return (l[0] - x) * (l[0] - x) + (l[1] - y) * (l[1] - y) + (l[2] - z) * (l[2] - z) < kThingM * kThingM;
@@ -479,7 +494,7 @@ std::vector<Vec3> ThingsThatShine::lights_without(const render::RenderFrameDesc&
         for (const Vec3& p : bright.at)
             shines_at(p[0] + d.offset_m[0], p[1] + d.offset_m[1], p[2] + d.offset_m[2]);
     }
-    return without;
+    return found;
 }
 
 void put_light_before_eye(render::RenderFrameDesc& frame, const Vec3& look) {

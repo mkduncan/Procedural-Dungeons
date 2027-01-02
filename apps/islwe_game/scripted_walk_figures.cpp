@@ -677,8 +677,9 @@ void ScriptedWalk::frame(float part, float aspect, render::RenderFrameDesc& fram
 
 void ScriptedWalk::count_lights_without_a_thing(const render::RenderFrameDesc& frame,
                                                 runtime::InfiniteWorldStreamer& streamer) {
-    now().lights += static_cast<std::int64_t>(frame.lights.meta[0]);
-    for (const Vec3& l : things_that_shine_.lights_without(frame, streamer)) {
+    const auto found = things_that_shine_.lights_without(frame, streamer);
+    now().lights += found.looked_at;
+    for (const Vec3& l : found.without) {
         ++now().lights_without_a_thing;
         const Vec3Mm at = world_mm(l, streamer.origin_chunk());
         if (!places_lit_by_nothing_.insert({floor_div(at.x, 1'000), floor_div(at.y, 1'000), floor_div(at.z, 1'000)})
@@ -1381,7 +1382,7 @@ bool ScriptedWalk::write_report(const Seed128& seed, std::string_view gpu, std::
         c["vanished"] = f.vanished;
         c["longest_gap_frames"] = f.longest_gap_frames;
         j["chunks"] = std::move(c);
-        j["lights"]["drawn"] = f.lights;
+        j["lights"]["in_view"] = f.lights;
         j["lights"]["without_a_thing"] = f.lights_without_a_thing;
         j["lights"]["appeared"] = f.lights_appeared;
         j["lights"]["vanished"] = f.lights_vanished;

@@ -1810,21 +1810,6 @@ Uploads uploads_of_picture(std::uint64_t picture) noexcept {
     return {2u, picture < kPicturesOfStart};
 }
 
-// For so many lights the rock around them may be drawn again in one picture of a game.
-std::uint32_t lights_anew_of(config::QualityTier tier) noexcept {
-    switch (tier) {
-    case config::QualityTier::Low:
-        return 1u;
-    case config::QualityTier::Medium:
-        return 2u;
-    case config::QualityTier::High:
-        return 4u;
-    case config::QualityTier::Ultra:
-        return 6u;
-    }
-    return 1u;
-}
-
 void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const world::World& w,
                                runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                                const runtime::LocalEnvironmentSample& env, PlayState& st,
@@ -1885,7 +1870,7 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
         static_cast<float>(st.shade_mode));
     frame.hud_vertices = hud.vertices();
     frame.render_shadows = pres.shadows_enabled;
-    frame.lights_drawn_anew_each_picture = uploads.in_each_picture == 0u ? 0u : lights_anew_of(pres.quality_tier);
+    frame.lights_drawn_anew_each_picture = uploads.in_each_picture == 0u ? 0u : game::lights_anew_of(pres.quality_tier);
     frame.max_flicker_frac = flicker_cap;
     frame.eye_time_s = st.frame_num == 0u ? -1.0f : time_s; // At the start the eye is used to what it sees
     frame.brightness_stops = static_cast<float>(st.user_settings.brightness_steps) * 0.25f;
