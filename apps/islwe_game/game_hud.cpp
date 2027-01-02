@@ -102,8 +102,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     char kit_bar[260];
     std::snprintf(
         kit_bar, sizeof(kit_bar),
-        "OIL %.0f%% | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4] Craft | [ESC] Menu",
-        st.fps_ctrl.lamp_oil, st.fps_ctrl.stamina, st.fps_ctrl.body_temp_c,
+        "OIL %.0f MIN | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4] Craft | [ESC] Menu",
+        std::ceil(runtime::lamp_minutes_left(st.fps_ctrl.lamp_oil)), st.fps_ctrl.stamina, st.fps_ctrl.body_temp_c,
         (st.fps_ctrl.wetness > 25.0f ? "[WET]" : ""), env.safety_factor, st.fps_ctrl.collected_flora,
         st.fps_ctrl.collected_ore, st.fps_ctrl.piton_count, st.fps_ctrl.flare_count);
     const float kit_w = std::min(max_hud_w, std::min(960.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
@@ -129,11 +129,20 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                      "WASD Move | Click/H Hammer | E Interact | L Lamp | ESC (uncaptured) Menu", 0.92f, 0.95f, 0.98f,
                      1.0f);
     }
+    float card_y = st.controls_hint.active ? (hint_y + hint_h + 8.0f) : hint_y;
+    const float guide_max_w = std::min(max_hud_w, std::max(320.0f, rad_left - 24.0f));
     if (st.first_session_guide.visible() && !st.pause_menu.open) {
-        const float guide_y = st.controls_hint.active ? (hint_y + hint_h + 8.0f) : hint_y;
-        const float guide_max_w = std::min(max_hud_w, std::max(320.0f, rad_left - 24.0f));
+        const float guide_y = card_y;
+        card_y += 64.0f * ui_sc;
         draw_first_session_guide(hud, width, height, ui_sc, guide_y, guide_max_w, st.first_session_guide, pres.bindings,
                                  GuideHintContext{st.fps_ctrl.lantern_lit, streamer.has_checkpoint_breadcrumb()});
+    }
+    if (st.lamp_told.help_s > 0.0f && !st.pause_menu.open) {
+        const float card_w = std::min(guide_max_w, 680.0f * ui_sc);
+        hud.add_rect(12.0f, card_y, card_w, 56.0f * ui_sc, 0.03f, 0.05f, 0.09f, 0.92f);
+        hud.add_rect_outline(12.0f, card_y, card_w, 56.0f * ui_sc, 2.0f, 0.96f, 0.78f, 0.30f, 0.98f);
+        hud.add_text(24.0f, card_y + 9.0f * ui_sc, ui_sc, dark_help_title(), 0.96f, 0.78f, 0.30f, 1.0f);
+        hud.add_text(24.0f, card_y + 31.0f * ui_sc, ui_sc, dark_help_words(pres.bindings), 0.94f, 0.96f, 0.99f, 1.0f);
     }
 
     // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7,

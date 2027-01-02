@@ -2,6 +2,7 @@
 
 #include "game_hud.hpp"
 #include "infinite_world.hpp"
+#include "islwe/core/utf8_json.hpp"
 #include "islwe/navigation/walk_mesh.hpp"
 #include "islwe/platform/platform.hpp"
 #include "islwe/render/renderer.hpp"
@@ -48,6 +49,16 @@ struct WalkOptions {
     std::int64_t keep_picture_every{3'000};
     WalkFault fault{WalkFault::None};
     std::filesystem::path out_dir{"walk"}; // For the report and the pictures
+    std::size_t ways_home{0}; // So many times it puts out the lamp and goes back to a lit room; then it ends
+};
+
+// A way back without the lamp
+struct WayHome {
+    Vec3Mm from{}, to{};
+    double length_m{0.0};
+    std::int64_t steps{0}, flares{0}, strikes{0};
+    bool arrived{false};
+    std::string ended;
 };
 
 // The triangles of the mesh of one chunk, by cells of half a metre
@@ -76,7 +87,9 @@ class ScriptedWalk {
 public:
     explicit ScriptedWalk(WalkOptions options);
 
-    [[nodiscard]] bool done() const noexcept { return step_ >= options_.steps; }
+    [[nodiscard]] bool done() const noexcept {
+        return step_ >= options_.steps || (options_.ways_home > 0u && ways_home_.size() >= options_.ways_home);
+    }
     [[nodiscard]] bool paced() const noexcept { return step_ < options_.paced_steps; }
     // At the pace of the clock: waits until the next step is due
     void keep_pace();
@@ -136,6 +149,7 @@ private:
         std::int64_t deaths{0};
         // Point lights, in one of five steps
         std::int64_t lights{0}, lights_without_a_thing{0};
+        std::int64_t lights_appeared{0}, lights_vanished{0}; // In view, from one frame to the next
     };
     [[nodiscard]] Figures& now() noexcept { return figures_[paced() ? 0u : 1u]; }
 
@@ -162,6 +176,15 @@ private:
     [[nodiscard]] static int stance_at(const navigation::WalkMesh& mesh, Vec3Mm feet);
     static void turn(platform::InputState& in, const PlayState& st, float mouse_sens, float yaw, float pitch,
                      float most);
+    [[nodiscard]] static float yaw_towards(Vec3Mm from, Vec3Mm to) noexcept;
+
+    // Without the lamp
+    [[nodiscard]] static double light_mlx(runtime::InfiniteWorldStreamer& streamer, Vec3Mm at);
+    void maybe_go_home(runtime::InfiniteWorldStreamer& streamer, Vec3Mm feet, PlayState& st);
+    [[nodiscard]] bool feels_its_way(platform::InputState& in, const config::InputBindings& bind, float sens,
+                                     runtime::InfiniteWorldStreamer& streamer, PlayState& st, Vec3Mm eye, Vec3Mm feet);
+    void end_way_home(PlayState& st, const std::string& how);
+    [[nodiscard]] JsonValue ways_home_report() const;
 
     // What is counted
     void note(const std::string& kind, Vec3Mm at, std::string what);
@@ -178,6 +201,7 @@ private:
                                  const PlayState& st);
     void count_light(const std::vector<std::uint8_t>& rgb, std::size_t width, std::size_t height);
     void count_lights_without_a_thing(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer);
+    void count_lights_that_come_and_go(const render::RenderFrameDesc& frame, runtime::InfiniteWorldStreamer& streamer);
     void count_loose_parts(runtime::InfiniteWorldStreamer& streamer);
     [[nodiscard]] std::array<float, 3> towards(float across, float up) const noexcept;
     void leave_walls_out(runtime::InfiniteWorldStreamer& streamer, const PlayState& st);
@@ -228,6 +252,14 @@ private:
     bool wants_forward_{false}, was_dead_{false};
     Vec3Mm stuck_from_{}, last_eye_{}, first_eye_{}, second_ago_{};
     double length_m_{0.0}, farthest_m_{0.0};
+    std::vector<Vec3Mm> lit_places_;
+    std::optional<WayHome> home_;
+    std::vector<WayHome> ways_home_;
+    Vec3Mm seen_{};          // The farthest floor along the way that it has seen
+    double seen_ahead_{0.0}; // So far it is along the way
+    int strike_wait_{0};     // Steps until it strikes or throws again
+    bool throws_{false};
+    std::uint32_t flares_before_{0};
 
     // What it met
     std::map<std::string, std::int64_t> chunks_by_kind_;
@@ -252,6 +284,14 @@ private:
     };
     std::vector<Dark> dark_;
     ThingsThatShine things_that_shine_;
+    struct LightThere {
+        Vec3Mm at{};
+        runtime::ShineOf of{};
+    };
+    std::map<std::uint64_t, LightThere> lights_there_; // In the frame before
+    std::array<float, 16> view_before_{};
+    ChunkCoord3D origin_before_{};
+    Vec3Mm eye_before_{};
     std::set<std::tuple<std::int64_t, std::int64_t, std::int64_t>> places_lit_by_nothing_; // In metres of the world
 
     // Rock and things

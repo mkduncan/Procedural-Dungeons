@@ -204,7 +204,12 @@ int main(int argc, char** argv) try {
         if (other_tests) gate_6_persistence_crash_recovery_sandbox();
         if (long_tests) games_go_on();
     });
-    run_gate(7, "media_audio_klatt_bidi", gate_7_media_audio_klatt_bidi);
+    run_gate(7, "media_audio_klatt_bidi", [] {
+        gate_7_media_audio_klatt_bidi();
+#ifndef ISLWE_HEADLESS_ONLY
+        play_in_the_dark();
+#endif
+    });
     bool skipped_explicit_gate8 = false;
 #ifndef ISLWE_HEADLESS_ONLY
     if (should_run(8)) {

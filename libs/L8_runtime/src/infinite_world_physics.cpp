@@ -654,7 +654,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
 
     // Realistic Davy Safety Lamp fungal-lipid oil consumption & Subterranean Thermoregulation (§12.1, AP5-B14)
     if (ctrl.lantern_lit && !ctrl.free_fly && !ctrl.is_dead) {
-        ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - 0.22f * dt);
+        ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - kLampOilPerSecond * dt);
         if (ctrl.lamp_oil <= 0.0f) ctrl.lantern_lit = false;
     }
 

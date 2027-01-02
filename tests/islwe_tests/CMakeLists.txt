@@ -35,7 +35,10 @@ if(NOT ISLWE_HEADLESS_ONLY)
         gate_8_vulkan_renders.cpp
         hits_on_screen.cpp
         light_and_dark.cpp
+        play_in_the_dark.cpp
+        ../../apps/islwe_game/game_hud.cpp
         ../../apps/islwe_game/game_settings.cpp
+        ../../apps/islwe_game/lamp_words.cpp
         ../../apps/islwe_game/frame_time_overlay.cpp
         ../../apps/islwe_game/first_session_guide.cpp
         ../../apps/islwe_game/hit_marks.cpp

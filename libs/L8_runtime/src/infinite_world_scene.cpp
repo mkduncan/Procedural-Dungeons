@@ -1144,8 +1144,10 @@ void InfiniteWorldStreamer::build_render_scene(
         const float lx_vm = cam_lx + fx * 0.48f + rx * (0.28f + bob_x) + ux * (-0.16f + bob_y);
         const float ly_vm = cam_ly + fy * 0.48f + ry * (0.28f + bob_x) + uy * (-0.16f + bob_y);
         const float lz_vm = cam_lz + fz * 0.48f + rz * (0.28f + bob_x) + uz * (-0.16f + bob_y);
-        const float sputter =
-            (viewmodel_ctrl->lamp_oil < 14.0f) ? (1.0f + flicker_cap * det_sin_f(time_s * 19.0f)) : 1.0f;
+        const float sputter = lamp_minutes_left(viewmodel_ctrl->lamp_oil) < kLampLastMinutes
+                                  ? 1.0f + flicker_cap * det_sin_f(time_s * 19.0f)
+                                  : 1.0f;
+        const float flame = lamp_flame(viewmodel_ctrl->lamp_oil);
         const float lamp_em = viewmodel_ctrl->lantern_lit ? (1.28f * sputter) : 0.32f;
         const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
         const auto sl_hang = tpl_sl.anchor_or("hang_ring", {0.0f, 0.24f, 0.0f});
@@ -1158,7 +1160,7 @@ void InfiniteWorldStreamer::build_render_scene(
             const float flk = 1.0f + std::min(0.05f, flicker_cap) * det_sin_f(time_s * 11.3f);
             const float flame_dy = (sl_gauze[1] - sl_hang[1]) * 0.52f;
             append_box_mesh(verts_out, indices_out, lx_vm + ux * flame_dy, ly_vm + uy * flame_dy, lz_vm + uz * flame_dy,
-                            0.014f, (0.024f + ch4_halo * 0.026f) * flk, 0.014f, 6u,
+                            0.014f * flame, (0.024f * flame + ch4_halo * 0.026f) * flk, 0.014f * flame, 6u,
                             (1.95f - ch4_halo * 1.45f) * sputter, (1.32f - ch4_halo * 0.30f) * sputter,
                             (0.42f + ch4_halo * 1.65f) * sputter, 0.92f);
         }

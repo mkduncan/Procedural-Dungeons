@@ -61,6 +61,12 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         if "did_not_get_out" in way:
             out.append(("places that the player did not get out of", str(way["did_not_get_out"])))
         out.append(("without oil for the lamp", share(way["steps_without_oil"], way["steps"]) + " of the way"))
+        if "ways_home" in way:
+            home = way["ways_home"]
+            there = [w for w in home if w["ended"] == "arrived"]
+            out.append(("ways back to a lit room without the lamp", f"{len(there)} of {len(home)}"
+                        + (f", {min(w['length_dm'] for w in home) / 10:.0f} to {max(w['length_dm'] for w in home) / 10:.0f} m, "
+                           f"at most {max(w['seconds'] for w in home)} s" if home else "")))
     if "met" in walk:
         met = walk["met"]
         out.append(("longest way without a hall 12 m wide", f"{way['longest_without_a_hall_mm'] / 1000:.0f} m; "
@@ -107,6 +113,9 @@ def rows(walk: dict) -> list[tuple[str, str]]:
         if "lights" in f:
             out.append((f"{name}: lights in the picture that come from nothing one can see",
                         f"{f['lights']['without_a_thing']} of {f['lights']['drawn']}"))
+            if "appeared" in f["lights"]:
+                out.append((f"{name}: lights in view that appear or vanish from one frame to the next",
+                            f"{f['lights']['appeared']} appear, {f['lights']['vanished']} vanish"))
         if "looks_around" in f:
             only_drawn = ", ".join(f"{k} {v}" for k, v in sorted(f["drawn_not_solid"].items())) or "none"
             out.append((f"{name}: places solid within 6 m, where nothing is drawn", f"{f['solid_not_drawn']} ({f['looks_around']} looks)"))

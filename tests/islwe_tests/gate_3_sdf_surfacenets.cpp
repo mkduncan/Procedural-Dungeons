@@ -2491,7 +2491,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 popt.flicker_cap_frac = 0.08f;
                 runtime::FpsControllerState lctrl{};
                 lctrl.lantern_lit = true;
-                lctrl.lamp_oil = 10.0f; // Low-oil sputter regime
+                lctrl.lamp_oil = 5.0f; // Low-oil sputter regime
                 st_sc.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr, &lctrl,
                                          0.0f, 0.0f, &popt);
                 CHECK_MSG(rl.meta[0] <= 4.0f, "max_point_lights=4 not enforced: got " + std::to_string(rl.meta[0]));

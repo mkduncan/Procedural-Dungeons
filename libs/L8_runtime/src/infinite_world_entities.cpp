@@ -1360,7 +1360,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             }
         }
         last_perception_.player_mlx =
-            (ctrl.lantern_lit ? simulation::kOwnLampMlx : 0) +
+            (ctrl.lantern_lit ? std::llround(static_cast<double>(simulation::kOwnLampMlx) *
+                                             static_cast<double>(lamp_flame(ctrl.lamp_oil)))
+                              : 0) +
             simulation::illuminance_mlx(
                 player_body_mm, lights, [&](Vec3Mm p) { return fast_collision_sdf_mm_for_ray(p); },
                 last_perception_.work);

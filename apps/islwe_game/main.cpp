@@ -5,6 +5,7 @@
 #include "game_settings.hpp"
 #include "hit_marks.hpp"
 #include "infinite_world.hpp"
+#include "lamp_words.hpp"
 #include "light_tour.hpp"
 #include "loopback_server.hpp"
 #include "main_menu.hpp"
@@ -1432,6 +1433,10 @@ step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& strea
     }
 
     const float flicker_cap = std::clamp(static_cast<float>(pres.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);
+    if (const std::string words = game::lamp_in_words(st.lamp_told, st.fps_ctrl.lamp_oil,
+                                                      st.fps_ctrl.collected_flora > 0u, st.user_settings.bindings);
+        !words.empty())
+        st.push_caption(words);
     if (step.lamp_went_out) {
         st.push_caption("[GAS] CHOKEDAMP! O2 below 12.5% in floor sump — Davy Safety Lamp extinguished!");
     }
@@ -1874,9 +1879,10 @@ void prepare_play_render_frame(std::uint32_t width, std::uint32_t height, const 
 
     frame.push.mvp = mvp;
     frame.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-    render::carry_lamp(frame.push,
-                       {cam_x + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f, cam_z + 0.28f * game_det_sin_f(st.yaw)},
-                       st.fps_ctrl.lantern_lit ? render::kLampCandela : 0.0f, static_cast<float>(st.shade_mode));
+    render::carry_lamp(
+        frame.push, {cam_x + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f, cam_z + 0.28f * game_det_sin_f(st.yaw)},
+        st.fps_ctrl.lantern_lit ? render::kLampCandela * runtime::lamp_flame(st.fps_ctrl.lamp_oil) : 0.0f,
+        static_cast<float>(st.shade_mode));
     frame.hud_vertices = hud.vertices();
     frame.render_shadows = pres.shadows_enabled;
     frame.lights_drawn_anew_each_picture = uploads.in_each_picture == 0u ? 0u : lights_anew_of(pres.quality_tier);
@@ -2551,15 +2557,19 @@ int run_play(const tools::CliArgs& args) {
         const auto seconds = args.try_get_i64("walk", 3'600);
         const auto paced_seconds = args.try_get_i64("walk-paced", 630);
         const auto picture_every = args.try_get_i64("walk-picture-every", wopts.picture_every);
+        const auto ways_home = args.try_get_i64("walk-home", 0);
         const auto fault = game::parse_walk_fault(args.get("walk-fault", "none"));
-        if (!seconds || !paced_seconds || !picture_every || !fault || *seconds < 1 || *paced_seconds < 0) {
-            return game::emit_game_cli_error("usage: --walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>] "
-                                             "[--walk-picture-every <steps>] [--walk-fault <name>]");
+        if (!seconds || !paced_seconds || !picture_every || !ways_home || !fault || *seconds < 1 ||
+            *paced_seconds < 0 || *ways_home < 0) {
+            return game::emit_game_cli_error(
+                "usage: --walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>] "
+                "[--walk-picture-every <steps>] [--walk-fault <name>] [--walk-home <ways>]");
         }
         wopts.steps = *seconds * 20;
         wopts.paced_steps = std::min(*paced_seconds * 20, wopts.steps);
         wopts.picture_every = *picture_every;
         wopts.fault = *fault;
+        wopts.ways_home = static_cast<std::size_t>(*ways_home);
         wopts.out_dir = args.get("walk-out", "walk");
         walk.emplace(wopts);
     }
@@ -3322,7 +3332,11 @@ int run_play(const tools::CliArgs& args) {
                 st.push_caption(st.fps_ctrl.free_fly ? "[MODE] Free-Fly Spectator (E/Q vertical)"
                                                      : "[MODE] Grounded First-Person Physics");
             }
-            if (in.keys_pressed[bind.key_lantern]) {
+            if (in.keys_pressed[bind.key_lantern] && st.fps_ctrl.lamp_oil <= 0.0f) {
+                st.push_caption("[LAMP] There is no oil in it. Glowing fungi give oil: take them with [" +
+                                game::format_vk_label(bind.key_interact) + "], then press [" +
+                                game::format_vk_label(bind.key_craft_2) + "]");
+            } else if (in.keys_pressed[bind.key_lantern]) {
                 st.fps_ctrl.lantern_lit = !st.fps_ctrl.lantern_lit;
                 guide_lamp_toggled = true;
                 st.push_caption(st.fps_ctrl.lantern_lit
@@ -3636,6 +3650,8 @@ int run_play(const tools::CliArgs& args) {
                 save_settings_or_say_so(st);
             }
         }
+        if (!sim_paused)
+            st.lamp_told.help_s = st.fps_ctrl.lantern_lit ? 0.0f : std::max(0.0f, st.lamp_told.help_s - frame_dt_s);
 
         if (!no_gpu) {
             const float interp_alpha =
@@ -3879,7 +3895,7 @@ int main(int argc, char** argv) {
                 << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n"
                 << "                  [--startup-log <path>] [--no-messagebox]\n"
                 << "                  [--walk <seconds> [--walk-paced <seconds>] [--walk-out <dir>] "
-                   "[--walk-picture-every <steps>] [--walk-fault <name>]]\n"
+                   "[--walk-picture-every <steps>] [--walk-fault <name>] [--walk-home <ways>]]\n"
                 << "                  [--light-tour <dir> [--light-without-source]]\n";
             return 0;
         }

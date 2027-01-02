@@ -653,6 +653,24 @@ struct HitMark {
     float left_s{0.0f};
 };
 
+// The oil of the lamp, 100 when it is full: how long it lasts, and how strong the flame is that it feeds. From a
+// quarter of an hour on the flame is smaller, and in the last three minutes it is small and unsteady.
+inline constexpr float kLampFullMinutes = 50.0f;
+inline constexpr float kLampLowMinutes = 15.0f;
+inline constexpr float kLampLastMinutes = 3.0f;
+inline constexpr float kLampOilPerSecond = 100.0f / (kLampFullMinutes * 60.0f);
+[[nodiscard]] constexpr float lamp_minutes_left(float oil) noexcept {
+    return oil * 0.01f * kLampFullMinutes;
+}
+[[nodiscard]] constexpr float lamp_flame(float oil) noexcept {
+    const float left = lamp_minutes_left(oil);
+    const auto falls = [left](float at) { // Within six seconds
+        const float k = (at - left) * 10.0f;
+        return k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
+    };
+    return 1.0f - 0.3f * falls(kLampLowMinutes) - 0.3f * falls(kLampLastMinutes);
+}
+
 struct FpsControllerState {
     float vx{0.0f}, vy{0.0f}, vz{0.0f};
     float eye_height_m{1.68f};
