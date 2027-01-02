@@ -1,70 +1,8 @@
 {
-  "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=9642c58e3cc7fa59d9fb73dd80a4cc5d52f025a7; run_id=52187042539)",
-  "generated_utc": "2026-12-27T23:22:47Z",
+  "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=faf612976ef990abb7ecc51b9eddf5d54a1188d9; run_id=53237201376)",
+  "generated_utc": "2027-01-02T02:54:05Z",
   "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-  "later": [
-    {
-      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; commit=43105eb7c482a8f7e83f09999bb7e746c6171c00; run_id=52403196772)",
-      "generated_utc": "2026-12-28T22:58:07Z",
-      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
-      "references": [
-        "20_hit_bite_144x96.ppm",
-        "21_hit_dart_144x96.ppm",
-        "22_hit_blast_144x96.ppm",
-        "23_hit_falling_rock_144x96.ppm"
-      ]
-    },
-    {
-      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=f9b5e734f339840e06f748f857105bc7d34d4d05; run_id=52673269655)",
-      "generated_utc": "2026-12-30T03:48:41Z",
-      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
-      "references": [
-        "12_npc_tools_256x144.ppm",
-        "19_settlement_256x144.ppm",
-        "21_hit_dart_144x96.ppm"
-      ]
-    },
-    {
-      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=83bff36a2e491a043a1abfc6f1bde36c69857c1c; run_id=53133459372)",
-      "generated_utc": "2027-01-01T11:54:52Z",
-      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-      "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
-      "references": [
-        "05_delver_mine_256x144.ppm",
-        "07_flooded_grotto_256x144.ppm",
-        "08_deep_cavern_256x144.ppm",
-        "13_mine_cart_npc_256x144.ppm",
-        "14_underwater_siphon_256x144.ppm",
-        "15_echo_stalker_256x144.ppm",
-        "18_mine_hoist_256x144.ppm",
-        "19_settlement_256x144.ppm",
-        "20_hit_bite_144x96.ppm",
-        "21_hit_dart_144x96.ppm"
-      ]
-    },
-    {
-      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=baa9ffb381937a7ba90613ce3039e7ba3d28ed5e; run_id=53133685795)",
-      "generated_utc": "2027-01-01T11:53:12Z",
-      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
-      "references": [
-        "06_crystal_rift_256x144.ppm",
-        "07_flooded_grotto_256x144.ppm"
-      ]
-    },
-    {
-      "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=514bbcce872eca064451c2886b91afc49eecff9c; run_id=53230824861)",
-      "generated_utc": "2027-01-02T01:45:02Z",
-      "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
-      "references": [
-        "09_asset_pbr_turntable_256x144.ppm"
-      ]
-    }
-  ],
-  "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
   "reference_count": 23,
   "references": [
     "01_ancient_dungeon_256x144.ppm",
