@@ -25,7 +25,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: e1e308e87a5baae38aa64537f6f52950b0e8949a
+        ref: 6eaa8925976b4f548ce3cdd37595342c2bcf84b1
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -66,7 +66,7 @@ jobs:
         CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         CCACHE_MAXSIZE: 150M
         CCACHE_COMPRESS: '1'
-      run: "set -o pipefail\ntest \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-gcc\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log\ngrep -q \"ISLWE Linux Wayland xdg-shell backend enabled\" cmake_configure_gcc.log\ngrep -q \"ISLWE Linux XCB backend enabled\" cmake_configure_gcc.log\ncmake --build --preset determinism --target islwe_game islwe_tests\nccache -s"
+      run: "set -o pipefail\ntest \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-gcc\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log\ngrep -q \"ISLWE Linux Wayland xdg-shell backend enabled\" cmake_configure_gcc.log\ngrep -q \"ISLWE Linux XCB backend enabled\" cmake_configure_gcc.log\ncmake --build --preset determinism --target islwe_tests islwe_game\nccache -s"
     - name: Experiment
       env:
         LP_NUM_THREADS: '4'
