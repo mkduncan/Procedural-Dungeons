@@ -207,8 +207,8 @@ private:
     [[nodiscard]] Returned table(double ndotv, double roughness) const {
         if (roughness != table_for_) {
             for (std::size_t i = 0; i < table_.size(); ++i) {
-                table_[i] =
-                    returned_by_reflection(std::max(static_cast<double>(i) / static_cast<double>(table_.size() - 1u), 1e-3), roughness);
+                table_[i] = returned_by_reflection(
+                    std::max(static_cast<double>(i) / static_cast<double>(table_.size() - 1u), 1e-3), roughness);
             }
             table_for_ = roughness;
         }

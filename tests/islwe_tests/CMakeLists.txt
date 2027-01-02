@@ -24,6 +24,7 @@ set(ISLWE_TEST_SOURCES
     roofs_hold.cpp
     air_and_flame.cpp
     worlds_keep_their_generator.cpp
+    lights_have_a_thing.cpp
     walkers.cpp
     ../../apps/islwe_game/air_words.cpp
     ../../apps/islwe_game/game_saves.cpp
