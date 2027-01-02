@@ -142,7 +142,9 @@ public:
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
-    // The same for a book whose accounts are those of this gate. It keeps the book.
+    // The same for a book of the world itself, whose accounts are those of this gate. It keeps the book. The ids in it
+    // are new: they come from the running number of the world, or were compared by `knows`. What comes from elsewhere
+    // goes through commit_batch, which compares an id with those of every line too.
     [[nodiscard]] Result<void> commit_book(std::shared_ptr<const FluxBook> book);
     // After loading, `receipts` are those of the save, and every receipt from before `now_tick` counts as committed.
     void restore_committed_ledger(std::span<const FluxReceipt> receipts, std::uint64_t rev, std::int64_t now_tick);
@@ -221,6 +223,8 @@ private:
         FlatTxIdSet ids;                                    // Of the whole receipts
         std::vector<std::shared_ptr<const FluxBook>> books; // With the other lines
         std::size_t own_lines{0};
+        FlatTxIdSet ids_of_lines; // Made only when a receipt from elsewhere is compared with them,
+        std::size_t told{0};      // for so many of the books
         std::int64_t from_tick{std::numeric_limits<std::int64_t>::min()}; // Every receipt from here on is known
 
         [[nodiscard]] std::size_t count() const noexcept { return ids.count + own_lines; }
@@ -230,7 +234,7 @@ private:
 
     [[nodiscard]] FluxAccount find(StableId owner, Stock stock) const noexcept;
     [[nodiscard]] FluxReceipt receipt_of(const FluxBook& book, const FluxLine& line) const;
-    [[nodiscard]] bool booked(const FluxReceipt& r) const;
+    [[nodiscard]] bool booked(StableId transaction_id);
     [[nodiscard]] Result<void> move(const FluxBook& book);
 
     std::vector<Account> accounts_;

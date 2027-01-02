@@ -248,14 +248,16 @@ FluxReceipt ConservationGate::receipt_of(const FluxBook& book, const FluxLine& l
                        line.amount};
 }
 
-// Whether this receipt is one of the lines whose ids are made only when somebody asks. What moved is compared first.
-bool ConservationGate::booked(const FluxReceipt& r) const {
-    for (const Known* known : {&latest_, &before_}) {
-        for (const auto& book : known->books) {
-            if (book->tick != r.tick) continue;
-            for (const FluxLine& line : book->lines)
-                if (line.tag != nullptr && line.amount == r.amount && receipt_of(*book, line) == r) return true;
+// Whether one of the lines has this id, whatever the receipt says besides
+bool ConservationGate::booked(StableId transaction_id) {
+    for (Known* known : {&latest_, &before_}) {
+        for (; known->told < known->books.size(); ++known->told) {
+            const FluxBook& book = *known->books[known->told];
+            known->ids_of_lines.reserve_for(known->ids_of_lines.count + book.lines.size());
+            for (const FluxLine& line : book.lines)
+                if (line.tag != nullptr) known->ids_of_lines.insert_unchecked(receipt_of(book, line).transaction_id);
         }
+        if (known->ids_of_lines.contains(transaction_id)) return true;
     }
     return false;
 }
@@ -270,6 +272,10 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
         return std::unexpected(
             Error{FailureKind::StaleSnapshot, "E_GATE_STALE_REV", "Stale expected_revision rejected without mutation"});
     }
+    for (const FluxReceipt& r : receipts)
+        if (booked(r.transaction_id))
+            return std::unexpected(
+                Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
     const auto book = std::make_shared<FluxBook>();
     book->lines.reserve(receipts.size());
     book->whole.reserve(receipts.size());
@@ -301,7 +307,7 @@ Result<void> ConservationGate::commit_book(std::shared_ptr<const FluxBook> book)
                 Error{FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields"});
         }
         if (r.tick < before_.from_tick) return old();
-        if (knows(r.transaction_id) || booked(r)) return again();
+        if (knows(r.transaction_id)) return again();
     }
     if (book->whole.size() > 1u) {
         std::vector<StableId> ids;
@@ -421,6 +427,8 @@ void ConservationGate::Known::clear_for(std::size_t next) {
     ids.clear_for(next);
     books.clear();
     own_lines = 0u;
+    ids_of_lines = {};
+    told = 0u;
 }
 
 std::vector<FluxReceipt> ConservationGate::receipts_of(const FluxBook& book) const {
