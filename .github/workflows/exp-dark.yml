@@ -20,12 +20,12 @@ jobs:
   exp:
     name: dark
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 80
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: b60a7a0bf492c778978af4392b2a8970c231fed2
+        ref: e5759e7fc0b5846c59db2389154d734ddd566aef
     - name: Cache apt archives (linux-gcc)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -66,37 +66,47 @@ jobs:
         CCACHE_DIR: ${{ runner.temp }}/islwe-ccache
         CCACHE_MAXSIZE: 150M
         CCACHE_COMPRESS: '1'
-      run: "set -o pipefail\ntest \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-gcc\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log\ngrep -q \"ISLWE Linux Wayland xdg-shell backend enabled\" cmake_configure_gcc.log\ngrep -q \"ISLWE Linux XCB backend enabled\" cmake_configure_gcc.log\ncmake --build --preset determinism --target islwe_tests islwe_game islwe_worldtool\nccache -s"
+      run: "set -o pipefail\ntest \"$(command -v glslangValidator)\" = \"$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator\"\nglslangValidator --version\ncmake --preset determinism \\\n  -DCMAKE_C_COMPILER=gcc-14 \\\n  -DCMAKE_CXX_COMPILER=g++-14 \\\n  -DCMAKE_C_COMPILER_LAUNCHER=ccache \\\n  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\\n  -DISLWE_PREBUILT_VENDOR_DIR=\"$HOME/.cache/islwe-vendor/linux-gcc\" \\\n  -DISLWE_ENABLE_GPU_TESTS=ON \\\n  -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log\ngrep -q \"ISLWE Linux Wayland xdg-shell backend enabled\" cmake_configure_gcc.log\ngrep -q \"ISLWE Linux XCB backend enabled\" cmake_configure_gcc.log\ncmake --build --preset determinism --target islwe_tests islwe_game\nccache -s"
     - name: Experiment
       env:
         LP_NUM_THREADS: '4'
-      run: 'mkdir -p out/captures out/tour out/walk
+      run: 'mkdir -p out/captures out/tour
 
         set +e
 
-        ISLWE_VK_VALIDATION=1 ISLWE_REQUIRE_VK_VALIDATION=1 timeout 1500 ./build/determinism/tests/islwe_tests/islwe_tests --capture-dir out/captures > out/tests.txt 2>&1
+        ISLWE_VK_VALIDATION=1 ISLWE_REQUIRE_VK_VALIDATION=1 timeout 2400 ./build/determinism/tests/islwe_tests/islwe_tests --capture-dir out/captures > out/tests.txt 2>&1
 
         echo "exit $?" >> out/tests.txt
 
-        grep -E ''FAIL|exit|Passed|passed|\[5\.2[45]\]|\[S[01]'' out/tests.txt | tail -200
+        grep -E ''FAIL|exit|Passed|passed|\[5\.2[456]\]|\[S[01]'' out/tests.txt | tail -200
 
         export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
 
-        G=$PWD/build/determinism/apps/islwe_game/islwe_game; T=$PWD/build/determinism/apps/islwe_worldtool/islwe_worldtool
+        G=$PWD/build/determinism/apps/islwe_game/islwe_game
 
-        { time timeout 700 "$G" --play --seed 42 --quality low --light-tour "$PWD/out/tour"; } > out/tour.txt 2>&1; echo "tour exit $?" | tee -a out/tour.txt; tail -30 out/tour.txt
-
-        python3 scripts/walk_report.py png out/tour
+        { time timeout 700 "$G" --play --seed 42 --quality low --light-tour "$PWD/out/tour"; } > out/tour.txt 2>&1; echo "tour exit $?" | tee -a out/tour.txt; tail -3 out/tour.txt
 
         python3 scripts/walk_report.py light out/tour/light.json
 
-        { time timeout 400 "$G" --play --seed 42 --quality low --walk 60 --walk-paced 0 --walk-out "$PWD/out/walk"; } > out/walk.txt 2>&1; echo "exit $?"; tail -5 out/walk.txt
+        rm -f out/tour/*.bmp
 
-        python3 scripts/walk_report.py table out/walk/walk.json
+        echo "== without the memory of the shares"
 
-        time "$T" census --start 1 --count 6 > out/census.jsonl; python3 scripts/walk_report.py census out/census.jsonl
+        python3 - <<''PY''
 
-        rm -f out/walk*/*.bmp
+        p=''libs/L8_runtime/src/infinite_world_scene.cpp''
+
+        t=open(p).read()
+
+        a=t.index("        if (const auto before = light_shares_.find(l->id)"); b=t.index("        shares[l->id] = share;",a)
+
+        open(p,''w'').write(t[:a]+t[b:])
+
+        PY
+
+        cmake --build --preset determinism --target islwe_tests > out/build.txt 2>&1; grep -E "error|FAILED" out/build.txt | head; tail -1 out/build.txt
+
+        timeout 900 ./build/determinism/tests/islwe_tests/islwe_tests --gate 5 > out/gate5_old.txt 2>&1; echo "exit $?"; grep -E ''FAIL|\[5\.2[456]\]|assertions'' out/gate5_old.txt | tail -20
 
         exit 0
 
